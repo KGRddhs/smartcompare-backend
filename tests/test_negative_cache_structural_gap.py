@@ -140,8 +140,8 @@ class TestGetPriceNegativeCacheShortCircuit:
         """With nocache=True the sentinel is bypassed so a forced refresh can
         re-attempt the cascade (e.g. eval nocache runs). The load-bearing pin is
         that get_negative_cache is NEVER consulted under nocache — the cascade's
-        final amount depends on the live Tier-1.5 path, so we don't assert on it
-        (that would be a flaky network assertion)."""
+        final amount is not pinned: the cascade ends at the mocked Tier-3 (no live
+        tier runs), and the test asks only that a result comes back."""
         service = self._service()
         stored = {"amount": 85.0, "currency": "BHD", "source_method": "converted_usd"}
         with ExitStack() as es:
@@ -157,11 +157,23 @@ class TestGetPriceNegativeCacheShortCircuit:
             m_neg = es.enter_context(patch(
                 "app.services.structured_comparison_service.get_negative_cache",
                 return_value=stored))
-            # Keep the cascade cheap + hermetic: no Serper shopping results and
-            # no Tier-1.5 escalation, so it terminates at the mocked Tier-3.
+            # Keep the cascade cheap + hermetic: no Serper shopping results, the
+            # page-scrape tiers (the speculative and discovery prefetches and the
+            # Tier-1.5 escalation) closed at their shared ENABLE_PAGE_SCRAPE gate
+            # and no Tier-2 model read, so it terminates at the mocked Tier-3. The
+            # should_escalate patch alone does not close the escalation: with no
+            # Tier-1 source the gate returns True before it is read.
             es.enter_context(patch(
                 "app.services.structured_comparison_service.search_product_prices",
                 new=AsyncMock(return_value={"shopping": [], "organic": []})))
+            es.enter_context(patch(
+                "app.services.structured_comparison_service.ENABLE_PAGE_SCRAPE", False))
+            es.enter_context(patch(
+                "app.services.structured_comparison_service.extract_price",
+                new=AsyncMock(return_value=(
+                    {"amount": None, "currency": "BHD"},
+                    {"prompt_tokens": 0, "completion_tokens": 0},
+                ))))
             es.enter_context(patch(
                 "app.services.structured_comparison_service.should_escalate",
                 return_value=False))

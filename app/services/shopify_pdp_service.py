@@ -646,7 +646,9 @@ async def _fetch_feed_body(
 
     503 is the storefront's burst-throttle answer, so it is retried EXACTLY
     once, and the retry waits out a fresh per-domain slot rather than hammering
-    the throttle. Every other status is a single attempt.
+    the throttle. Every other status is a single attempt. With
+    ``ENABLE_SHOPIFY_NAMED_LIVE_READ`` ON a 503 ends the host for the compare
+    and is not retried.
 
     Shared by the ``.js`` and ``.json`` feeds on purpose: they are two endpoints
     of ONE storefront, behind one rate limiter and one redirect/SSRF policy, so
