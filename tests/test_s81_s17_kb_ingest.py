@@ -921,17 +921,39 @@ def test_S10_builder_only_writes(monkeypatch):
                 assert set(row) == set(kb_service.KB_BUILDER_KEYS[o["table"]]), (o["table"], row)
 
 
+# INC-P4a (ruling ORCH-P4A-A): the store gate stores only a read of a shop with Bahrain
+# evidence, so the three rows that expect an offer row move their shops to .bh twins.
+HOST_A_BH = "store-a.example.bh"
+HOST_B_BH = "store-b.example.bh"
+
+
+def _on_bahrain(obj):
+    """A deep copy with every HOST_A / HOST_B text moved to its .bh twin."""
+    if isinstance(obj, dict):
+        return {key: _on_bahrain(value) for key, value in obj.items()}
+    if isinstance(obj, list):
+        return [_on_bahrain(value) for value in obj]
+    if isinstance(obj, str):
+        return obj.replace(HOST_A, HOST_A_BH).replace(HOST_B, HOST_B_BH)
+    return copy.deepcopy(obj)
+
+
+def _bahrain_records():
+    return _records(**{HOST_A_BH: _view(HOST_A_BH), HOST_B_BH: _view(HOST_B_BH)})
+
+
 @pytest.mark.parametrize("level", ["high", "medium", "low", "unresolved"])
 def test_S11_confidence_gates(monkeypatch, level):
+    records = None
     if level == "high":
-        data = _pair()
+        data, records = _on_bahrain(_pair()), _bahrain_records()  # INC-P4a: a Bahrain shop
     elif level == "medium":
         data = [_product(0, review_count=None), _product(1, brand="")]
     elif level == "low":
         data = [_product(0), copy.deepcopy(_product(0))]
     else:
         data = [_product(0, brand="", name="Unknown Product"), _product(1)]
-    client = _run_job(monkeypatch, data)
+    client = _run_job(monkeypatch, data, records=records)
     written = {o["table"] for o in client.writes()}
     if level == "high":
         assert written >= KB_WRITE_TABLES, written
@@ -977,17 +999,17 @@ def test_S12_offer_refusals(monkeypatch, case):
 def test_S12_offer_allowed(monkeypatch):
     from app.services import kb_service
 
-    p0 = _product(0)
+    p0 = _on_bahrain(_product(0))  # INC-P4a: a Bahrain shop
     p1 = _with_price(_product(1), url="https://" + HOST_Z + "/products/velvet-dusk")
-    client = _run_job(monkeypatch, [p0, p1])
+    client = _run_job(monkeypatch, [p0, p1], records=_bahrain_records())
     rows = client.rows("kb_offers")
     assert len(rows) == 1, rows
     row = rows[0]
     ts = kb_service._ts_iso(NOW)
     assert row["variant_id"] == _pid(p0) + "|100", row
-    assert row["merchant_id"] == HOST_A and row["market"] == "BH", row
+    assert row["merchant_id"] == HOST_A_BH and row["market"] == "BH", row
     assert row["observed_currency"] == "BHD" and row["evidence_rung"] == "page_evidence", row
-    assert row["canonical_url"] == "https://" + HOST_A + "/products/nimbus-noir", row
+    assert row["canonical_url"] == "https://" + HOST_A_BH + "/products/nimbus-noir", row
     assert Decimal(row["amount"]) == Decimal("42.5"), row
     assert row["captured_at"] == row["first_seen"] == row["last_seen"] == ts, row
 
@@ -995,12 +1017,12 @@ def test_S12_offer_allowed(monkeypatch):
 def test_S13_re_observation_is_one_update(monkeypatch):
     from app.services import kb_service
 
-    p0 = _product(0)
+    p0 = _on_bahrain(_product(0))  # INC-P4a: a Bahrain shop
     p1 = _with_price(_product(1), url="https://" + HOST_Z + "/products/velvet-dusk")
     client = _KbClient()
-    _run_job(monkeypatch, [p0, p1], client=client)
+    _run_job(monkeypatch, [p0, p1], client=client, records=_bahrain_records())
     client.ops.clear()
-    _run_job(monkeypatch, [p0, p1], client=client)
+    _run_job(monkeypatch, [p0, p1], client=client, records=_bahrain_records())
     offer_ins = [o for o in client.ops if o["table"] == "kb_offers" and o["op"] == "upsert"]
     assert offer_ins and all(o["returned"] == [] for o in offer_ins), offer_ins
     updates = [o for o in client.ops if o["table"] == "kb_offers" and o["op"] == "update"]
