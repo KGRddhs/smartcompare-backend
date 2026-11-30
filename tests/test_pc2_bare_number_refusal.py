@@ -525,3 +525,81 @@ async def test_r11_broader_search_refusal_also_stops_the_sentinel(monkeypatch):
     assert not (price and price.get("amount") == 449.0), price
     assert price and price.get("estimated") is True, price
     assert store == {}, store
+
+
+# ------------------------------------------- fix round 1 (the adversary's m1 and m3), rows first
+# m1: the refusal sits AFTER every filter, so a bare row the filters drop anyway is no
+# refusal: no bare_number note, and the request ends exactly as today (its sentinel is
+# written). m3: two behaviours no row held (the list filled without a refusal; the
+# clobber-guard log skipped without a refusal).
+OFF_TITLE = "Garden Hose Reel Cart 100ft"
+
+
+def test_r12_an_off_title_bare_row_is_no_refusal_at_the_front_door(monkeypatch):
+    _set(monkeypatch, "true")
+
+    def _go():
+        ps.price_trace_bind()
+        ps.price_trace_product(NAME)
+        result = _front([_item("158.00", title=OFF_TITLE)])
+        return result, ps.price_miss_summary(NAME)
+    result, summary = contextvars.copy_context().run(_go)
+    assert result is None
+    assert "bare_number" not in summary["rejected"], summary
+
+
+@pytest.mark.asyncio
+async def test_r12b_an_off_title_bare_row_keeps_today_s_sentinel(monkeypatch):
+    from app.services.price_service import NEGATIVE_PRICE_CACHE_TTL
+    monkeypatch.setenv("ENABLE_EXACT_PRICE_GATE", "true")
+    written = {}
+    for value in (None, "true"):
+        _set(monkeypatch, value)
+        svc, store, _calls = _stub_cascade(
+            monkeypatch, shopping=[_item("158.00", title=OFF_TITLE)],
+        )
+        price = await _get(svc)
+        assert price and price.get("estimated") is True, (value, price)
+        assert len(store) == 1, (value, store)
+        (key, (_v, ttl)), = store.items()
+        assert ttl == NEGATIVE_PRICE_CACHE_TTL, (value, ttl)
+        written[value] = key
+    assert written[None] == written["true"]
+
+
+@pytest.mark.asyncio
+async def test_p12_a_non_bare_row_with_the_switch_on_keeps_today_s_sentinel(monkeypatch):
+    """Kills a list that fills without a refusal (the adversary's M7)."""
+    from app.services.price_service import NEGATIVE_PRICE_CACHE_TTL
+    monkeypatch.setenv("ENABLE_EXACT_PRICE_GATE", "true")
+    _set(monkeypatch, "true")
+    svc, store, _calls = _stub_cascade(
+        monkeypatch, shopping=[_item("$158.00", title=OFF_TITLE)],
+    )
+    price = await _get(svc)
+    assert price and price.get("estimated") is True, price
+    assert len(store) == 1, store
+    assert list(store.values())[0][1] == NEGATIVE_PRICE_CACHE_TTL
+
+
+@pytest.mark.asyncio
+async def test_p13_the_clobber_guard_log_runs_without_a_refusal_and_not_after_one(
+        monkeypatch, caplog):
+    """With the clobber guard keeping L1 (_persist_tier3_estimate False): the switch on
+    and no refusal logs today's line (kills the adversary's M16); a bare refusal logs
+    nothing there (kills M15, the shape that blamed the clobber guard)."""
+    import logging
+    monkeypatch.setenv("ENABLE_EXACT_PRICE_GATE", "true")
+    _set(monkeypatch, "true")
+    line = "nogenuine sentinel NOT planted"
+    for shopping, want in (([], True), (_bare_only(), False)):
+        svc, store, _calls = _stub_cascade(monkeypatch, shopping=shopping)
+
+        async def _kept_l1(*a, **k):
+            return False
+        monkeypatch.setattr(svc, "_persist_tier3_estimate", _kept_l1)
+        caplog.clear()
+        with caplog.at_level(logging.INFO, logger="app.services.structured_comparison_service"):
+            await _get(svc)
+        assert (line in caplog.text) is want, (shopping, caplog.text[-400:])
+        assert store == {}, store
