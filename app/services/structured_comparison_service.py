@@ -1559,6 +1559,8 @@ from app.services.price_service import (
     shopping_listing_matches,
     shopping_strict_currency_enabled,
     shopping_strict_currency_pend,
+    shopping_bare_number_refusal_enabled,
+    shopping_bare_number_refused,
     shopping_currency_truth_enabled,
     _shopping_display_currency,
     _shopping_unconvertible_foreign_iso,
@@ -10245,6 +10247,16 @@ class StructuredComparisonService:
                     # OFF: skipped, byte-identical to the M13-10 parse parity.
                     if shopping_strict_currency_enabled() and (
                         shopping_strict_currency_pend(price_str, detected, currency)
+                    ):
+                        continue
+                    # PC2 (ENABLE_SHOPPING_BARE_NUMBER_REFUSAL, read FIRST): the SAME
+                    # shared bare-number rule as the front door (the CD-wave-diffs-03
+                    # lesson). The tier1_shopping branch runs only after a GENUINE
+                    # Tier-1 win, which a US-leg list cannot produce, so this is
+                    # unreachable from a US-leg list today; kept for parity
+                    # (ORCH-PC2-C (iii)). Silent, like D03 and STRICT here.
+                    if shopping_bare_number_refusal_enabled() and (
+                        shopping_bare_number_refused(price_str, shopping_region)
                     ):
                         continue
                     amount = parse_price_string(
