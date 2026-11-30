@@ -486,3 +486,42 @@ async def test_p11_the_next_request_reruns_the_cascade(monkeypatch):
     await _get(svc, nocache=False)
     assert calls["shopping"] > first, "the second request was served a sentinel"
     assert store == {}
+
+
+# ------------------------------------------- the broader-search caller (row first)
+# The broader-search fallback (scs, a second Serper search with the variant-stripped
+# name) returns its price directly. A bare row it refuses must also stop the Tier-3
+# sentinel (ORCH-PC2-D (c)): the request-scoped list is passed by BOTH callers.
+def _stub_by_call(monkeypatch, lists):
+    """_stub_cascade, but the n-th shopping search returns lists[n] (the last repeats)."""
+    import app.services.structured_comparison_service as scs
+    svc, store, calls = _stub_cascade(monkeypatch, shopping=[])
+
+    async def _shopping(*a, **k):
+        i = min(calls["shopping"], len(lists) - 1)
+        calls["shopping"] += 1
+        return {"shopping": [dict(x) for x in lists[i]], "organic": [],
+                "shopping_region": "us_fallback"}
+    monkeypatch.setattr(scs, "search_product_prices", _shopping)
+    return svc, store, calls
+
+
+async def _get_broader(svc):
+    return await svc._get_price(
+        brand="Apple", name="iPhone 15 Pro", variant=None, region="bahrain",
+        search_query="Apple iPhone 15 Pro", nocache=True, category="electronics",
+    )
+
+
+@pytest.mark.asyncio
+async def test_r11_broader_search_refusal_also_stops_the_sentinel(monkeypatch):
+    monkeypatch.setenv("ENABLE_EXACT_PRICE_GATE", "true")
+    _set(monkeypatch, "true")
+    bare = [_item("449.00", title="Apple iPhone 15", source="Best Buy",
+                  link="https://x/bestbuy")]
+    svc, store, calls = _stub_by_call(monkeypatch, [[], bare])
+    price = await _get_broader(svc)
+    assert calls["shopping"] >= 2, "the broader search did not run"
+    assert not (price and price.get("amount") == 449.0), price
+    assert price and price.get("estimated") is True, price
+    assert store == {}, store
