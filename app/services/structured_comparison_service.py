@@ -9570,27 +9570,28 @@ class StructuredComparisonService:
                 _pc2_no_sentinel = (
                     shopping_bare_number_refusal_enabled() and bool(_pc2_bare_refusals)
                 )
-                if _tier3_persisted and not _pc2_no_sentinel:
-                    self._record_negative_price_cache(
-                        cache_key, price,
-                        guard_rejected=_guard_rejected_this_request,
-                        transient_discovery=sitemap_discovery_is_cold(category),
-                        # R4 — a Serper-outage estimate is TRANSIENT too: the discovery
-                        # tiers all errored, so the cascade ran blind; cap to 24h so the
-                        # outage never freezes the estimate for 30 days.
-                        discovery_degraded=_discovery_degraded,
-                        # Codex re-review HIGH-3 — stamp the RAW cold sitemap domains
-                        # (NOT cron-gated) so a 30d-negcached estimate written while the
-                        # cron was OFF gets read-side-invalidated the moment the index warms.
-                        category=category,
-                    )
-                else:
-                    logger.info(
-                        "[PRICE] nogenuine sentinel NOT planted for %s: the clobber "
-                        "guard kept a genuine L1 price, so this Tier-3 estimate is "
-                        "the OPPOSITE of a structural dead-end (#54 x #53)",
-                        cache_key,
-                    )
+                if not _pc2_no_sentinel:
+                    if _tier3_persisted:
+                        self._record_negative_price_cache(
+                            cache_key, price,
+                            guard_rejected=_guard_rejected_this_request,
+                            transient_discovery=sitemap_discovery_is_cold(category),
+                            # R4 — a Serper-outage estimate is TRANSIENT too: the discovery
+                            # tiers all errored, so the cascade ran blind; cap to 24h so the
+                            # outage never freezes the estimate for 30 days.
+                            discovery_degraded=_discovery_degraded,
+                            # Codex re-review HIGH-3 — stamp the RAW cold sitemap domains
+                            # (NOT cron-gated) so a 30d-negcached estimate written while the
+                            # cron was OFF gets read-side-invalidated the moment the index warms.
+                            category=category,
+                        )
+                    else:
+                        logger.info(
+                            "[PRICE] nogenuine sentinel NOT planted for %s: the clobber "
+                            "guard kept a genuine L1 price, so this Tier-3 estimate is "
+                            "the OPPOSITE of a structural dead-end (#54 x #53)",
+                            cache_key,
+                        )
                 price["_cached"] = False
                 return price
 
