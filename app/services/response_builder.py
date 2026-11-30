@@ -15,6 +15,7 @@ from app.services.scoring_service import (
     compute_confidence,
     confidence_single_computation_enabled,
     count_missing_dim_cells,
+    dim_winner_truth_enabled,
 )
 from app.services.text_sanitize import has_score_internals, strip_score_internals, scrub_review_summary
 # B1 (S80, ENABLE_RESULT_STATUS_METADATA): the pure predicates; the flag is read per call.
@@ -1089,10 +1090,15 @@ def _rating_candidate(products: List[Dict[str, Any]], winner_index: int) -> Opti
 def _top_dim_candidate(
     dimensions: List[Dict[str, Any]],
     winner_index: int,
+    *,
+    skip_null_winner: bool = False,
 ) -> Optional[Dict[str, Any]]:
     """Build the dim-margin candidate fact for the WINNER's strongest dim.
     Skips price + reviews (they're already covered by dedicated candidates)
-    so this fires for category-specific dims like build_quality / performance."""
+    so this fires for category-specific dims like build_quality / performance.
+
+    INC-RT1 (ENABLE_DIM_WINNER_TRUTH): `skip_null_winner` also skips a dim whose
+    `winner` key is present and None (a dim without the key ranks as today)."""
     if not dimensions:
         return None
     best = None
@@ -1100,6 +1106,8 @@ def _top_dim_candidate(
     for d in dimensions:
         key = d.get("key", "")
         if key in ("price", "reviews", "value"):
+            continue
+        if skip_null_winner and "winner" in d and d["winner"] is None:
             continue
         sa = d.get("score_a")
         sb = d.get("score_b")
@@ -1122,15 +1130,22 @@ def _top_dim_candidate(
 def _runner_up_dim_candidate(
     dimensions: List[Dict[str, Any]],
     winner_index: int,
+    *,
+    skip_null_winner: bool = False,
 ) -> Optional[Dict[str, Any]]:
     """Find the dim where the RUNNER-UP beats the winner by the largest
-    margin. Used by line2."""
+    margin. Used by line2.
+
+    INC-RT1 (ENABLE_DIM_WINNER_TRUTH): `skip_null_winner` skips a dim whose
+    `winner` key is present and None (a dim without the key ranks as today)."""
     if not dimensions:
         return None
     runner_index = 1 - winner_index
     best = None
     best_margin = 0.0
     for d in dimensions:
+        if skip_null_winner and "winner" in d and d["winner"] is None:
+            continue
         sa = d.get("score_a")
         sb = d.get("score_b")
         if sa is None or sb is None:
@@ -1305,6 +1320,8 @@ def _build_factual_verdict(
     scoring_result: Dict[str, Any],
     winner_index: int,
     dimensions: Optional[List[Dict[str, Any]]] = None,
+    *,
+    dim_truth: Optional[bool] = None,
 ) -> Optional[Dict[str, Any]]:
     """Bundle C § 1b — compose factual_verdict.line1 + .line2 from existing
     fields. Pure template, zero GPT cost.
@@ -1315,10 +1332,15 @@ def _build_factual_verdict(
             dim (or a price/rating fallback if no dim margin found).
 
     Returns None when fewer than 2 products are supplied (defensive — the
-    caller already short-circuits this case in _build_scoring_v2)."""
+    caller already short-circuits this case in _build_scoring_v2).
+
+    INC-RT1 (ENABLE_DIM_WINNER_TRUTH, default OFF): `dim_truth` None reads the
+    switch here, per call; ON, line1 and line2 skip a dim whose `winner` key is
+    present and None (a dim without the key ranks as today)."""
     if len(products) < 2:
         return None
     dimensions = dimensions or []
+    skip_null_winner = bool(dim_winner_truth_enabled() if dim_truth is None else dim_truth)
 
     winner_name = _product_name(products[winner_index])
     runner_name = _product_name(products[1 - winner_index])
@@ -1331,7 +1353,7 @@ def _build_factual_verdict(
     candidates = [c for c in (
         _price_candidate(products, winner_index),
         _rating_candidate(products, winner_index),
-        _top_dim_candidate(dimensions, winner_index),
+        _top_dim_candidate(dimensions, winner_index, skip_null_winner=skip_null_winner),
         _review_density_candidate(products, winner_index),
     ) if c is not None]
 
@@ -1344,7 +1366,7 @@ def _build_factual_verdict(
         line1 = f"{winner_name} edges ahead on the overall picture."
 
     # line2 — runner-up's strongest counter-fact.
-    runner_dim = _runner_up_dim_candidate(dimensions, winner_index)
+    runner_dim = _runner_up_dim_candidate(dimensions, winner_index, skip_null_winner=skip_null_winner)
     line2 = _format_line2(runner_name, runner_dim, products, winner_index)
 
     return {"line1": line1, "line2": line2}
@@ -1475,11 +1497,14 @@ def _build_scoring_v2(
                 score_a, score_b = new_win, new_los
             else:
                 score_b, score_a = new_win, new_los
-    dimensions = build_dimensions_v2(product_data, scoring_result, category)
+    # INC-RT1 (ENABLE_DIM_WINNER_TRUTH, default OFF): read ONCE per scoring_v2 build and
+    # handed to the dims and to the factual verdict, so both see the same value.
+    dim_truth = dim_winner_truth_enabled()
+    dimensions = build_dimensions_v2(product_data, scoring_result, category, dim_truth=dim_truth)
     # Bundle C § 1b A.3.2 — compose factual_verdict from existing fields.
     # Pure template, zero GPT cost. qa-bundle-c D.1.3 confirmed missing.
     factual_verdict = _build_factual_verdict(
-        product_data, scoring_result, winner_index, dimensions
+        product_data, scoring_result, winner_index, dimensions, dim_truth=dim_truth
     )
     # Lane 1 L1.6 — surface the existing per-leg confidence on scoring_v2
     # so the design Screen 1 confidence pills + tap-to-reveal sheet can
