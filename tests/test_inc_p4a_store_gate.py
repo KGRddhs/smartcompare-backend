@@ -8,7 +8,8 @@ StructuredComparisonService._kb_ingest_tail and the FY25 compare driver. A name
 the unit adds is never touched directly; need() asserts that a name exists before
 it is read. PIN rows pass at base and must keep passing after GREEN.
 
-Expected at base: 52 RED nodes fail (AssertionError only), 41 PIN nodes pass.
+Expected at base: 53 RED nodes fail (AssertionError only), 41 PIN nodes pass. The L3
+row was added after GREEN (ruling ORCH-P4A-D).
 
 Harness: the S81-17 job harness of tests/test_s81_s17_kb_ingest.py, copied here,
 never imported: an in-memory service-role client recorder with insert-ignore
@@ -515,6 +516,28 @@ def test_red_L1_job_line_counts(monkeypatch, caplog, lmg):
         if "[KB_INGEST]" in msg:
             for token in ("Acme", "Nimbus", "Zephyra", HOST_BH, HOST_P1, "http", "fragrances|"):
                 assert token not in msg, msg
+
+
+def test_red_L3_title_only_size_keys_the_variant(monkeypatch):
+    """L3 of the GREEN report (ruling ORCH-P4A-D): a passing own read whose ONLY size is in
+    its title (no size label) is stored under that size's variant at the price of the same
+    listing with a label (spec 3.2: the variant row and the offer use the listing's own
+    size). Base keys the variant by the label alone: the price lands on the sizeless one."""
+    for lmg in LMG_CELLS:
+        labelled = _run_job(monkeypatch, [_product(), _p1()], lmg=lmg)
+        data = [_product(size=_DROP), _p1()]
+        pid0 = _pid(data[0])
+        want = _offers_for(labelled, pid0)
+        assert len(want) == 1 and want[0]["variant_id"] == pid0 + "|100", ("control", lmg, want)
+        client = _run_job(monkeypatch, data, lmg=lmg)
+        rows = _offers_for(client, pid0)
+        assert len(rows) == 1, (lmg, client.rows("kb_offers"))
+        row = rows[0]
+        assert row["variant_id"] == want[0]["variant_id"] and row["size_ml"] == 100, (lmg, row)
+        assert Decimal(row["amount"]) == Decimal(want[0]["amount"]) == Decimal("42.5"), (lmg, row)
+        sizes = {v.get("size_ml") for v in client.rows("kb_variants")
+                 if str(v.get("id", "")).startswith(pid0 + "|")}
+        assert sizes == {100}, (lmg, sizes)
 
 
 # ===========================================================================
