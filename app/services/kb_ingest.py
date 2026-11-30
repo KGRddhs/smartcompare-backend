@@ -39,7 +39,8 @@ counts every refusal by its reason (STORE_REASONS, ints only). FIX1 B1 (ruling
 ORCH-P4A-E): at the two exits the cache marks are read before build_comparison_response
 swaps each price for its public view, which drops every ``_`` key (:func:`cache_marks`,
 only with ``ENABLE_KB_INGEST``), and :func:`build_job` puts them back into the projected
-price only.
+price only. FIX1 M2: the listing's identity is its ``title``, else its ``name`` (the generic
+HTML extractor never writes ``title``), for the copy, size and display checks.
 
 Test seams (module attributes read at call time): ``_now`` (aware datetime) and
 ``_admin_client`` (called to obtain the service-role client).
@@ -215,16 +216,32 @@ def _offer_candidate(price: Dict[str, Any]) -> bool:
     return isinstance(amount, (int, float)) and not isinstance(amount, bool) and amount > 0
 
 
+def _listing_title(price: Any) -> Optional[str]:
+    """FIX1 M2 (ruling ORCH-P4A-E): the listing's own title: ``price.title``, else
+    ``price.name`` (the generic HTML extractor stamps the identity as name and never writes
+    title); a list is joined, as is_price_showable joins it. None when neither holds text.
+    Never raises."""
+    item = _dict(price)
+    for key in ("title", "name"):
+        value = item.get(key)
+        if isinstance(value, (list, tuple)):
+            value = " ".join(str(part) for part in value)
+        if isinstance(value, str) and value.strip():
+            return value
+    return None
+
+
 def _own_size_ml(price: Any) -> Optional[int]:
-    """The listing's OWN bottle size: the one strict ml token of its title, else of
-    ``price.size`` (the reader of price_service.listing_size_ml); None when there is none,
-    when either holds two, or when the two disagree. Never raises. Only the size check
-    reads it: the variant is keyed by the size label, as before (FIX1 M1)."""
+    """The listing's OWN bottle size: the one strict ml token of its title (its name when
+    the title is absent, FIX1 M2), else of ``price.size`` (the reader of
+    price_service.listing_size_ml); None when there is none, when either holds two, or
+    when the two disagree. Never raises. Only the size check reads it: the variant is
+    keyed by the size label, as before (FIX1 M1)."""
     try:
         from app.services.price_service import _p2_strict_tokens
 
         item = _dict(price)
-        in_title = _p2_strict_tokens(item.get("title"))
+        in_title = _p2_strict_tokens(_listing_title(item))
         in_label = _p2_strict_tokens(item.get("size"))
         if len(in_title) > 1 or len(in_label) > 1 or (in_title and in_label
                                                        and in_title != in_label):
@@ -299,7 +316,7 @@ def _check_marketplace(product: Dict[str, Any], price: Dict[str, Any]) -> Option
 def _check_copy(product: Dict[str, Any], price: Dict[str, Any]) -> Optional[str]:
     from app.services.price_service import is_counterfeit_listing
 
-    return "copy" if is_counterfeit_listing(price.get("title")) else None
+    return "copy" if is_counterfeit_listing(_listing_title(price)) else None
 
 
 def _check_size(product: Dict[str, Any], price: Dict[str, Any]) -> Optional[str]:
@@ -473,8 +490,9 @@ def field_status(product_data: Any, result: Any, *, captured_at: Any, vision: bo
 _PRICE_KEYS: Tuple[str, ...] = (
     "amount", "currency", "url", "source_method", "estimated", "_cached", "size", "image_url",
     "in_stock", "_cache_source",
-    # INC-P4a: what store_refusal reads besides the keys above
-    "title", "retailer", "seller", "original_currency", "_seen_at",
+    # INC-P4a: what store_refusal reads besides the keys above (FIX1 M2: name, the generic
+    # HTML extractor's listing identity, read when title is absent)
+    "title", "name", "retailer", "seller", "original_currency", "_seen_at",
 )
 
 #: INC-P4a B1 (ruling ORCH-P4A-E): the cache marks the response builder's public view drops
