@@ -1,0 +1,10 @@
+# Relay rulings on INC-C1c (2026-11-22 to the merge, AST)
+
+The relay's words on the follow-up unit INC-C1c of INC-C1b (PR #432), in order. INC-C1c is client only: the image-load breadcrumb reads a host only from http and https picture addresses, and any other address kind sends the fixed word "unknown".
+
+- 2026-11-22 13:0x ORCH-C1B-E and ORCH-C1C-A: one remaining address kind outside http and https is handled by the follow-up unit INC-C1c, stated in neutral words; hard publish rule: no app update is published before INC-C1c is merged. INC-C1c is the main lane's first small unit after the INC-C1b merge, before INC-RT1.
+- 2026-11-22 13:27 ORCH-C1C-B: if the new rows fail on an expect and the pin passes at main 3046c652, the RED gate is accepted in advance; the fix, the c1b and c1c test folders, tsc and eslint run in the same slot; then the INC-C1b reviewer re-reads the delta; a sound verdict is the word to push and open the draft PR.
+- 2026-11-22 13:5x the relay read PR #434 as sound (one service file +5 -5, one new test file; neutral body). ORDER: the data lane's PR #433 merges first; then main is merged into the branch with a merge commit (ORCH-MERGE-A: no rebase, no force push), pushed, and the seven checks run again; the relay gives its dated word on that head.
+- 2026-11-30 (the next relay, after the stop of 22 Nov): the plan stands; the relay reads the seven checks itself and gives the dated word with the head and main as guards; no app update before INC-C1c is merged.
+- 2026-11-30 17:17 MERGE-IN: main cb995c65 (with PR #433) merged into the branch as a merge commit (head 987ec8f7; no rebase, no force push); it shares no file with this unit, so no local test ran after it; the seven checks on that head are the check.
+- 2026-11-30 17:47 MERGE WORD (dated), guards head 987ec8f7 and main cb995c65 after 7 of 7 green (read 17:47:26); merged at 17:48:04 AST as merge commit 116f7c286a9953c1488a064cfe2a4d5b1fd7ec92 (a merge commit, no squash, no bypass, nothing published).
