@@ -603,3 +603,26 @@ async def test_p13_the_clobber_guard_log_runs_without_a_refusal_and_not_after_on
             await _get(svc)
         assert (line in caplog.text) is want, (shopping, caplog.text[-400:])
         assert store == {}, store
+
+
+@pytest.mark.asyncio
+async def test_p14_a_guard_dropped_candidate_keeps_today_s_24h_sentinel(monkeypatch):
+    """The delta re-read's n2: with the switch on, a NON-bare candidate that the Tier-1
+    plausibility guard drops is no refusal, so the request keeps today's guard-reject
+    sentinel (24 hours, the same key). Kills a list that fills at the moved position for
+    every candidate (M7b)."""
+    from app.services.price_service import PRICE_CACHE_TTL
+    monkeypatch.setenv("ENABLE_EXACT_PRICE_GATE", "true")
+    row = _item("$99999.00", title="Apple iPhone 15 Pro", source="Unknown Store XYZ",
+                link="https://x/unknown")
+    written = {}
+    for value in (None, "true"):
+        _set(monkeypatch, value)
+        svc, store, _calls = _stub_cascade(monkeypatch, shopping=[row])
+        price = await _get_broader(svc)
+        assert price and price.get("estimated") is True, (value, price)
+        assert len(store) == 1, (value, store)
+        (key, (_v, ttl)), = store.items()
+        assert ttl == PRICE_CACHE_TTL, (value, ttl)
+        written[value] = key
+    assert written[None] == written["true"]
