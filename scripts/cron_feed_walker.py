@@ -31,6 +31,23 @@ whose size another variant of the same product shares is refused
 Every request to the host waits at least FEED_WALKER_SHOPIFY_DELAY_SECONDS
 (default 10, clamped 2..60; a larger stored crawl delay wins), and one INFO line
 per Shopify host carries the meta outcome and the two counts.
+
+ENABLE_FEED_WALKER_WOO_BRAND_ATTR (read once at the top of each Woo host walk,
+never memoised; Shopify and other hosts never read it): unset / false /
+garbage -> OFF, the walk above, request for request; true / 1 / yes / on -> a
+Woo product whose ``brands`` field names no brand may take it from ONE Store
+API attribute that passes the live Woo service's name test (``taxonomy``
+``pa_brand`` or ``name`` ``brand``) and carries exactly one term whose folded
+text equals a house of the Latin house list (the lexicon's houses and the price
+service's fragrance brand keywords; the whole value, never a substring), when
+the title names no other house of that list: the product is kept under the
+term as the shop wrote it and counted ``brand_from_attr``. Every other such
+product waits with nothing stored: ``no_brand`` as with the switch off,
+``brand_attr_wait`` and one reason (``brand_attr_missing``,
+``brand_attr_ambiguous``, ``brand_attr_unresolved``, ``brand_attr_conflict``).
+Categories, tags, the title, descriptions and other attributes are never a
+brand source, the guards and the price checks run first, and one INFO line per
+Woo host carries the six counts.
 """
 from __future__ import annotations
 
@@ -40,7 +57,7 @@ import json
 import logging
 import re
 import sys
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, FrozenSet, List, Optional, Tuple
 from urllib.parse import urlsplit
 
 from scripts import kb_seed_common as common
@@ -61,6 +78,10 @@ SKU_MAX = 128
 STRICT_FLAG = "ENABLE_FEED_WALKER_SHOPIFY_STRICT"
 SHOPIFY_DELAY_KNOB = "FEED_WALKER_SHOPIFY_DELAY_SECONDS"
 _ISO2 = re.compile(r"[A-Z]{2}")
+WOO_BRAND_ATTR_FLAG = "ENABLE_FEED_WALKER_WOO_BRAND_ATTR"
+#: the Arabic-script blocks: Arabic, Arabic Supplement, Arabic Extended-A and the two presentation-form blocks
+_ARABIC_BLOCKS = ((0x0600, 0x06FF), (0x0750, 0x077F), (0x08A0, 0x08FF), (0xFB50, 0xFDFF), (0xFE70, 0xFEFF))
+_FOLD_RUN = re.compile(r"[\W_]+")
 
 
 def feed_walker_mode() -> str:
@@ -78,6 +99,11 @@ def currency_probes() -> int:
 def shopify_strict_enabled() -> bool:
     """ENABLE_FEED_WALKER_SHOPIFY_STRICT with the house idiom, read per call."""
     return common.house_flag(STRICT_FLAG)
+
+
+def woo_brand_attr_enabled() -> bool:
+    """ENABLE_FEED_WALKER_WOO_BRAND_ATTR with the house idiom, read per call."""
+    return common.house_flag(WOO_BRAND_ATTR_FLAG)
 
 
 def shopify_delay_seconds() -> float:
@@ -169,6 +195,8 @@ class HostWalk:
         self.notes: List[str] = []
         self.strict = False
         self.meta = "skipped"
+        self.woo_attr = False
+        self.houses: Optional[FrozenSet[str]] = None
 
     def bump(self, key: str) -> None:
         common.bump(self.counts, key)
@@ -376,6 +404,99 @@ def _woo_sale_list(prices: Dict[str, Any], amount: Any) -> Tuple[Any, Any]:
     return amount, None
 
 
+def _fold(text: str) -> str:
+    """A brand term or a house as it is compared: casefold, ``&`` -> ``and``, every
+    run of punctuation or whitespace -> one space, stripped."""
+    return _FOLD_RUN.sub(" ", text.casefold().replace("&", " and ")).strip()
+
+
+def _arabic_script(text: str) -> bool:
+    return any(lo <= ord(ch) <= hi for ch in text for lo, hi in _ARABIC_BLOCKS)
+
+
+def _attr_houses() -> FrozenSet[str]:
+    """The houses a brand attribute term may name, folded: the lexicon's ``houses``
+    (through the category gate's loader) and the price service's fragrance brand
+    keywords."""
+    from app.services import category_gate as cg
+    from app.services import price_service as ps
+
+    lexicon = cg.load_lexicon()
+    names = [" ".join(getattr(term, "tokens", ()) or ()) for term in getattr(lexicon, "terms", ()) or ()
+             if getattr(term, "section", None) == "fragrance" and getattr(term, "group", None) == "houses"]
+    names.extend(ps.FRAGRANCE_BRAND_KEYWORDS)
+    # The list is used with its Latin entries only: an entry holding an Arabic-script
+    # character is left out, so an Arabic-script term waits brand_attr_unresolved.
+    return frozenset(f for f in (_fold(n) for n in names if isinstance(n, str) and not _arabic_script(n)) if f)
+
+
+def _run_in(words: List[str], parts: List[str]) -> bool:
+    """True when ``parts`` occur in ``words`` as one run of whole words."""
+    n = len(parts)
+    return n > 0 and any(words[i:i + n] == parts for i in range(len(words) - n + 1))
+
+
+def _names_other_house(title: str, house: str, houses: FrozenSet[str]) -> bool:
+    """True when the title names, as whole words, a house of ``houses`` whose words
+    neither equal, contain nor are contained in the words of ``house``."""
+    words = _fold(title).split()
+    mine = house.split()
+    for other in houses:
+        theirs = other.split()
+        if not _run_in(theirs, mine) and not _run_in(mine, theirs) and _run_in(words, theirs):
+            return True
+    return False
+
+
+def _brand_attribute(attr: Any) -> bool:
+    """The live Woo service's name test: ``taxonomy`` ``pa_brand`` or ``name``
+    ``brand`` (stripped, casefolded)."""
+    if not isinstance(attr, dict):
+        return False
+    taxonomy, label = attr.get("taxonomy"), attr.get("name")
+    return ((isinstance(taxonomy, str) and taxonomy.strip().casefold() == "pa_brand")
+            or (isinstance(label, str) and label.strip().casefold() == "brand"))
+
+
+def _woo_attr_brand(product: Dict[str, Any], title: str,
+                    houses: FrozenSet[str]) -> Tuple[Optional[str], str]:
+    """The brand a Woo product's attributes give (pure): (the term as the shop wrote
+    it, stripped, ``brand_from_attr``) when exactly one attribute passes the name
+    test and carries exactly one term whose folded text is a house of ``houses``,
+    and the title names no other house; else (None, the reason the product waits).
+    Categories, tags, descriptions and every other attribute are never read."""
+    attrs = product.get("attributes")
+    picked = [a for a in (attrs if isinstance(attrs, list) else []) if _brand_attribute(a)]
+    if not picked:
+        return None, "brand_attr_missing"
+    if len(picked) > 1:
+        return None, "brand_attr_ambiguous"
+    terms = picked[0].get("terms")
+    term = terms[0] if isinstance(terms, list) and len(terms) == 1 else None
+    text = term.get("name") if isinstance(term, dict) else None
+    if not isinstance(text, str) or not text.strip():
+        return None, "brand_attr_ambiguous"
+    house = _fold(text)
+    if house not in houses:
+        return None, "brand_attr_unresolved"
+    if _names_other_house(title, house, houses):
+        return None, "brand_attr_conflict"
+    return text.strip(), "brand_from_attr"
+
+
+def _take_attr_brand(walk: HostWalk, product: Dict[str, Any], title: str) -> Optional[str]:
+    """Switch ON, a Woo product whose ``brands`` field names no brand: the
+    attribute's brand, counted ``brand_from_attr``; or None, counted
+    ``brand_attr_wait`` and its reason (``_product`` then counts ``no_brand``)."""
+    if walk.houses is None:
+        walk.houses = _attr_houses()
+    brand, outcome = _woo_attr_brand(product, title, walk.houses)
+    walk.bump(outcome)
+    if brand is None:
+        walk.bump("brand_attr_wait")
+    return brand
+
+
 def map_woo(walk: HostWalk, product: Any, row_cur: Optional[str], observed: Any) -> None:
     from app.services import price_service as ps
     from app.services import woocommerce_service as ws
@@ -402,6 +523,8 @@ def map_woo(walk: HostWalk, product: Any, row_cur: Optional[str], observed: Any)
     brands = product.get("brands")
     brand = (brands[0].get("name")
              if isinstance(brands, list) and brands and isinstance(brands[0], dict) else None)
+    if walk.woo_attr and not (isinstance(brand, str) and brand.strip()):
+        brand = _take_attr_brand(walk, product, name)
     pid = _product(walk, brand, name, [], observed)
     if pid is None:
         return
@@ -497,6 +620,7 @@ async def walk_host(walk: HostWalk, fetcher: Any, now: Any) -> None:
     request to it waits the Shopify floor."""
     mech = walk.entry.get("mechanism")
     walk.strict = mech == "shopify" and shopify_strict_enabled()
+    walk.woo_attr = mech == "woo_store_json" and woo_brand_attr_enabled()
     if mech not in READERS:
         walk.reason = "no_reader"
         return
@@ -602,6 +726,12 @@ async def _run(args: argparse.Namespace, mode: str, client: Any) -> int:
             logger.info("%s strict host=%s meta=%s size_collision=%d size_collision_variants=%d", PREFIX,
                         walk.host, walk.meta, walk.counts.get("size_collision", 0),
                         walk.counts.get("size_collision_variants", 0))
+        if walk.woo_attr:
+            logger.info("%s woo_brand_attr host=%s from_attr=%d wait=%d missing=%d ambiguous=%d "
+                        "unresolved=%d conflict=%d", PREFIX, walk.host, walk.counts.get("brand_from_attr", 0),
+                        walk.counts.get("brand_attr_wait", 0), walk.counts.get("brand_attr_missing", 0),
+                        walk.counts.get("brand_attr_ambiguous", 0), walk.counts.get("brand_attr_unresolved", 0),
+                        walk.counts.get("brand_attr_conflict", 0))
         common.bump(totals, walk.reason)
         report["hosts"].append({"host": walk.host, "reason": walk.reason, "pages": walk.pages,
                                 "products": walk.products, "kept": walk.kept, "offers": len(walk.offer_rows),
