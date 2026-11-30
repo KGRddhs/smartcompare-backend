@@ -23,7 +23,7 @@ Row classes:
                       refused is a pair INC-M1d refuses (the recorded m1d_on column);
                   (c) test_pin_c_no_accept_beyond_switch_off: every accept with the switch ON
                       is an accept with the switch OFF.
-  test_limit_*  the five stated limits L-2 to L-6: strict xfail, raises=AssertionError.
+  test_limit_*  the six stated limits L-2 to L-7: strict xfail, raises=AssertionError.
 Every RED and PIN row runs in both ENABLE_LISTING_MATCH_GUARD cells (unset, "true"; it is ON in
 production). An autouse fixture deletes every ENABLE_* name and WARMER_CONTEXT and clears the
 descriptor memo before and after each test (monkeypatch restores the environment), so
@@ -370,6 +370,11 @@ LIMIT_ROWS = (
      "READ walk concflank cf:1852 (truth wrong): FX4-1's set reading; the word-order refusal is INC-M1c-R's"),
     ("l6_lancme_paris_typo_one_word_form", LVEB, LVEB_TITLE, "Lancme Paris", True, True, False,
      "INFERRED base: one-word house forms take no typo"),
+    # L-7 (added after GREEN, ruling ORCH-M1D2-A): G1 reads the query as before, so a query written
+    # with "St" names no house for G1 and another house's brand field passes; a wide query read (the
+    # GREEN mutant m13) would refuse this pair and turn the row XPASS.
+    ("l7_st_query_yves_rocher_brand", "Yves St Laurent Libre EDP", "Libre EDP 90ml", "Yves Rocher", False, True, True,
+     "INFERRED base (the d1_s15 shape with 'St'): a query written with 'St' names no house for G1"),
 )
 
 # Rows whose base (switch OFF) verdict is reasoned, not measured: probe them before the RED run.
@@ -378,6 +383,7 @@ INFERRED_BASE_IDS = (
     "pb_g3_colonia_eau_fraiche_edc", "pb_g3_fico_di_amalfi_edc",
     "pb_g1_paris_with_paris_title", "pb_g1_christian_paris_house_title",
     "sub_le_labo_le_parfum_spelled_both", "l6_lancme_paris_typo_one_word_form",
+    "l7_st_query_yves_rocher_brand",
 )
 
 
@@ -683,15 +689,16 @@ def test_pin_c_no_accept_beyond_switch_off(monkeypatch, lmg):
 
 
 @pytest.mark.xfail(strict=True, raises=AssertionError, reason=(
-    "INC-M1d2 stated limits L-2 to L-6 (spec section 3): each row asserts the wanted verdict with "
+    "INC-M1d2 stated limits L-2 to L-7 (spec section 3; L-7 added after GREEN): each row asserts the wanted verdict with "
     "the switch ON; INC-M1d and INC-M1d2 both miss it"))
 @pytest.mark.parametrize("lmg", LMG_CELLS, ids=LMG_IDS)
 @pytest.mark.parametrize("row", LIMIT_ROWS, ids=[r[0] for r in LIMIT_ROWS])
 def test_limit_stated(monkeypatch, row, lmg):
-    """Spec L-2 to L-6 (xfail, strict). L-2 the Y Parfum query against the Y Le Parfum title (a
+    """Spec L-2 to L-7 (xfail, strict). L-2 the Y Parfum query against the Y Le Parfum title (a
     right pair, refused); L-3 a store-name brand sharing a guarded word (refused); L-4 m5,
     "Emporio ..." counts as Armani (accepted); L-5 FX4-1's set reading, Le Male Le Parfum against
-    Le Male Parfum (accepted); L-6 a typo in a one-word house form (refused)."""
+    Le Male Parfum (accepted); L-6 a typo in a one-word house form (refused); L-7 a query written
+    with "St" against another house's brand field (accepted: G1 reads the query narrowly)."""
     lid, query, title, brand, wanted, _base_off, _m1d_on, src = row
     _cell(monkeypatch, lmg, SWITCH_ON)
     got = _sel(query, title, brand)
