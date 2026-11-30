@@ -10661,6 +10661,55 @@ def shopping_strict_currency_pend(
     return False
 
 
+def shopping_bare_number_refusal_enabled() -> bool:
+    """True iff a US-leg Serper shopping item whose price string carries no
+    currency we can read is REFUSED at both shopping doors (default OFF).
+
+    PC2 (rulings ORCH-PC2-A to D). Every Gulf ask buys only the gl=us shopping
+    leg, and a bare "158.00" there is never converted (``detect_currency`` is
+    None) yet ships stamped with the ask currency: 158 "BHD" ``converted_usd``,
+    a raw foreign number shown as a Bahrain figure. Neither
+    ENABLE_SHOPPING_STRICT_CURRENCY nor ENABLE_SHOPPING_CURRENCY_TRUTH stops it
+    (an empty residue never pends). Read PER CALL from os.getenv so Railway can
+    flip it without a restart; every call site reads it FIRST, so flag-OFF is
+    byte-identical.
+    """
+    return os.getenv("ENABLE_SHOPPING_BARE_NUMBER_REFUSAL", "").strip().lower() in (
+        "true", "1", "yes", "on",
+    )
+
+
+def shopping_bare_number_refused(price_str: Any, shopping_region: Optional[str]) -> bool:
+    """True iff a Serper shopping item must be REFUSED as a bare number (PC2).
+
+    The ONE shared rule of both doors (``extract_price_from_shopping`` and the
+    M13-10 stash ``_seed_shortcircuit_candidates``); pure, no flag read here:
+    callers gate on ``shopping_bare_number_refusal_enabled()`` first. All three
+    must hold: (1) the item came from the gl=us leg (``shopping_region``
+    "us_fallback" or "us", the ``region_is_us_fallback`` test); (2)
+    ``detect_currency`` finds no currency in the string; (3) its residue (the
+    M13-09 transform) resolves to NO currency: neither
+    ``_normalize_currency_code`` nor the GCC glyph mirror gives an ISO code. So
+    a bare number ("158.00"), an ASCII word ("From 158") or an unreadable sign
+    is refused; a readable sign never is (the target glyph ships; a foreign one
+    is STRICT's case). W4-1's step 1 resolves exactly the residues (3) counts as
+    a currency, so the rule needs no detected-currency argument. Refusal only:
+    it never converts and never admits anything.
+    """
+    if str(shopping_region or "").lower() not in ("us_fallback", "us"):
+        return False
+    text = str(price_str or "")
+    if detect_currency(text) is not None:
+        return False
+    residue = _shopping_price_residue(text)
+    if residue and (
+        _normalize_currency_code(residue) is not None
+        or _GCC_SYMBOL_RESIDUE.get(residue) is not None
+    ):
+        return False
+    return True
+
+
 def shopping_currency_truth_enabled() -> bool:
     """True iff the Serper-shopping tier stamps the currency it PARSED and
     requires HOST evidence for a ``local_bhd`` label (default OFF).
@@ -11085,6 +11134,8 @@ def extract_price_from_shopping(
     currency: str,
     shopping_region: Optional[str] = None,
     category: Optional[str] = None,
+    *,
+    bare_refusals: Optional[List[int]] = None,
 ) -> Optional[Dict[str, Any]]:
     """Extract best matching price from Serper Shopping results.
 
@@ -11100,6 +11151,10 @@ def extract_price_from_shopping(
     stamped ``converted_usd`` — NEVER ``local_bhd``. Only genuinely native-BHD
     prices get ``local_bhd``. Ahmed's directive: US-converted is an HONEST
     last-resort label, not a fake local price.
+
+    PC2: ``bare_refusals`` (keyword-only, optional) is a list the caller owns.
+    One entry is appended per item the bare-number rule refuses (only with
+    ENABLE_SHOPPING_BARE_NUMBER_REFUSAL on); it never changes the result.
     """
     if not shopping_items:
         return None
@@ -11301,6 +11356,22 @@ def extract_price_from_shopping(
                     product_name,
                 )
                 source_method = "converted_usd"
+        # PC2 (ENABLE_SHOPPING_BARE_NUMBER_REFUSAL, default OFF, read FIRST): a
+        # US-leg item with no readable currency is REFUSED here, AFTER every
+        # filter, so only a row that would otherwise have become a candidate is
+        # refused, never stamped with the ask currency (ORCH-PC2-B; the
+        # adversary's m1: a row the filters drop anyway is no refusal). The house
+        # miss note records it; a caller that passes ``bare_refusals`` learns
+        # that a refusal fired (ORCH-PC2-D: no sentinel after it). Flag OFF:
+        # skipped, byte-identical.
+        if shopping_bare_number_refusal_enabled() and shopping_bare_number_refused(
+            price_str, shopping_region
+        ):
+            price_miss_note(None, "rejected", family="shopping", rule="bare_number",
+                            title=title)
+            if bare_refusals is not None:
+                bare_refusals.append(1)
+            continue
         # W4-2 (ENABLE_SHOPPING_DISCOVERY_URL_SPLIT, coupled to W4-1) — a
         # SEARCH link (a listing ``link`` or the synthesized no-link fallback)
         # never enters ``url``; it rides in the private ``_discovery_url``.
