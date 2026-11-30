@@ -5,7 +5,7 @@
   "written_on": "2026-11-30",
   "n_entries": 22,
   "n_titles": 66,
-  "rule": "Every text comes from the house's own page, our own stored shop rows, our own server log, a live-captured repo fixture or the owner's own words; never a reference site. No price. A row with verdict open is not truth.",
+  "rule": "Every text comes from the house's own page, our own stored shop rows, our own server log, a live-captured repo fixture, a Bahrain shop's own page read by our agent or the owner's own words; never a reference site. No price. A row with verdict open is not truth.",
   "verdicts": [
    "match",
    "refuse",
@@ -477,7 +477,7 @@
      "vendor": "Golden Collections",
      "verdict": "refuse",
      "reasons": [
-      "other_concentration"
+      "other_line"
      ],
      "basis": [],
      "needs": "",
@@ -951,14 +951,10 @@
     {
      "text": "Maheeb Edp 200ML",
      "vendor": null,
-     "verdict": "match",
-     "reasons": [
-      "same_product"
-     ],
-     "basis": [
-      "concentration"
-     ],
-     "needs": "",
+     "verdict": "open",
+     "reasons": [],
+     "basis": [],
+     "needs": "the house: the title names none; its vendor on the house shop was not recorded",
      "sources": [
       "src-01",
       "src-05"
@@ -1009,9 +1005,9 @@
    ],
    "open": [
     "gender",
-    "every size the house shop offers"
+    "every size and concentration the house shop offers"
    ],
-   "status": "ready"
+   "status": "partial"
   },
   {
    "id": "probe-03",
@@ -1047,14 +1043,10 @@
     {
      "text": "Mubeen Edp 100ml",
      "vendor": null,
-     "verdict": "match",
-     "reasons": [
-      "same_product"
-     ],
-     "basis": [
-      "concentration"
-     ],
-     "needs": "",
+     "verdict": "open",
+     "reasons": [],
+     "basis": [],
+     "needs": "the house: the title names none; its vendor on the house shop was not recorded",
      "sources": [
       "src-02"
      ]
@@ -1089,9 +1081,9 @@
    ],
    "open": [
     "gender",
-    "every size the house shop offers"
+    "every size and concentration the house shop offers"
    ],
-   "status": "ready"
+   "status": "partial"
   },
   {
    "id": "probe-04",
