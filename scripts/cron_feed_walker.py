@@ -39,9 +39,13 @@ Woo product whose ``brands`` field names no brand may take it from ONE Store
 API attribute that passes the live Woo service's name test (``taxonomy``
 ``pa_brand`` or ``name`` ``brand``) and carries exactly one term whose folded
 text equals a house of the Latin house list (the lexicon's houses and the price
-service's fragrance brand keywords; the whole value, never a substring), when
-the title names no other house of that list: the product is kept under the
-term as the shop wrote it and counted ``brand_from_attr``. Every other such
+service's fragrance brand keywords; the whole value, never a substring) and
+holds no format or control character, when the title names no other house:
+neither a house of that list as folded words, nor, in a broad form (entities
+unescaped, accents stripped, ``&`` read as ``and``, the word ``and`` dropped),
+any house of the lexicon (its Arabic-script spellings included) or of the
+keywords. The product is then kept under the term as the shop wrote it and
+counted ``brand_from_attr``. Every other such
 product waits with nothing stored: ``no_brand`` as with the switch off,
 ``brand_attr_wait`` and one reason (``brand_attr_missing``,
 ``brand_attr_ambiguous``, ``brand_attr_unresolved``, ``brand_attr_conflict``).
@@ -53,10 +57,12 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import html
 import json
 import logging
 import re
 import sys
+import unicodedata
 from typing import Any, Dict, FrozenSet, List, Optional, Tuple
 from urllib.parse import urlsplit
 
@@ -197,6 +203,7 @@ class HostWalk:
         self.meta = "skipped"
         self.woo_attr = False
         self.houses: Optional[FrozenSet[str]] = None
+        self.broad_houses: FrozenSet[Tuple[str, ...]] = frozenset()
 
     def bump(self, key: str) -> None:
         common.bump(self.counts, key)
@@ -448,6 +455,43 @@ def _names_other_house(title: str, house: str, houses: FrozenSet[str]) -> bool:
     return False
 
 
+def _broad_words(text: str) -> List[str]:
+    """A title, a term or a house in the broad form: HTML entities unescaped, ``&`` read as ``and``,
+    the category gate's normalisation (Latin accents stripped, casefolded, Arabic letter forms
+    folded, every other non-letter, non-digit a separator), the word ``and`` dropped."""
+    from app.services import category_gate as cg
+
+    return [w for w in cg.normalize(html.unescape(text).replace("&", " and ")) if w != "and"]
+
+
+def _broad_houses() -> FrozenSet[Tuple[str, ...]]:
+    """Every house of the lexicon (its Arabic-script spellings included, as its loader tokenised
+    them) and every fragrance brand keyword, in the broad form."""
+    from app.services import category_gate as cg
+    from app.services import price_service as ps
+
+    lexicon = cg.load_lexicon()
+    forms = {tuple(t for t in (getattr(term, "tokens", ()) or ()) if t != "and")
+             for term in getattr(lexicon, "terms", ()) or ()
+             if getattr(term, "section", None) == "fragrance" and getattr(term, "group", None) == "houses"}
+    forms.update(tuple(_broad_words(k)) for k in ps.FRAGRANCE_BRAND_KEYWORDS if isinstance(k, str))
+    return frozenset(f for f in forms if f)
+
+
+def _broad_other_house(title: str, term: str, broad_houses: FrozenSet[Tuple[str, ...]]) -> bool:
+    """True when the title in the broad form names, as whole words, a house of ``broad_houses`` that
+    is not the term's own house (the same broad form, or contained in it, or containing it): the
+    printed spellings the folded test does not read (an accent, an ampersand, an HTML entity, an
+    Arabic-script spelling)."""
+    words = _broad_words(title)
+    own = _broad_words(term)
+    for house in broad_houses:
+        parts = list(house)
+        if not _run_in(parts, own) and not _run_in(own, parts) and _run_in(words, parts):
+            return True
+    return False
+
+
 def _brand_attribute(attr: Any) -> bool:
     """The live Woo service's name test: ``taxonomy`` ``pa_brand`` or ``name``
     ``brand`` (stripped, casefolded)."""
@@ -458,13 +502,15 @@ def _brand_attribute(attr: Any) -> bool:
             or (isinstance(label, str) and label.strip().casefold() == "brand"))
 
 
-def _woo_attr_brand(product: Dict[str, Any], title: str,
-                    houses: FrozenSet[str]) -> Tuple[Optional[str], str]:
+def _woo_attr_brand(product: Dict[str, Any], title: str, houses: FrozenSet[str],
+                    broad_houses: FrozenSet[Tuple[str, ...]]) -> Tuple[Optional[str], str]:
     """The brand a Woo product's attributes give (pure): (the term as the shop wrote
     it, stripped, ``brand_from_attr``) when exactly one attribute passes the name
-    test and carries exactly one term whose folded text is a house of ``houses``,
-    and the title names no other house; else (None, the reason the product waits).
-    Categories, tags, descriptions and every other attribute are never read."""
+    test and carries exactly one term that holds no format or control character
+    and whose folded text is a house of ``houses``, and the title names no other
+    house (``_names_other_house`` over ``houses``, ``_broad_other_house`` over
+    ``broad_houses``); else (None, the reason the product waits). Categories,
+    tags, descriptions and every other attribute are never read."""
     attrs = product.get("attributes")
     picked = [a for a in (attrs if isinstance(attrs, list) else []) if _brand_attribute(a)]
     if not picked:
@@ -476,10 +522,13 @@ def _woo_attr_brand(product: Dict[str, Any], title: str,
     text = term.get("name") if isinstance(term, dict) else None
     if not isinstance(text, str) or not text.strip():
         return None, "brand_attr_ambiguous"
+    # A term holding a format or control character (an invisible mark) is never resolved or stored.
+    if any(unicodedata.category(ch) in ("Cf", "Cc") for ch in text):
+        return None, "brand_attr_unresolved"
     house = _fold(text)
     if house not in houses:
         return None, "brand_attr_unresolved"
-    if _names_other_house(title, house, houses):
+    if _names_other_house(title, house, houses) or _broad_other_house(title, text, broad_houses):
         return None, "brand_attr_conflict"
     return text.strip(), "brand_from_attr"
 
@@ -490,7 +539,8 @@ def _take_attr_brand(walk: HostWalk, product: Dict[str, Any], title: str) -> Opt
     ``brand_attr_wait`` and its reason (``_product`` then counts ``no_brand``)."""
     if walk.houses is None:
         walk.houses = _attr_houses()
-    brand, outcome = _woo_attr_brand(product, title, walk.houses)
+        walk.broad_houses = _broad_houses()
+    brand, outcome = _woo_attr_brand(product, title, walk.houses, walk.broad_houses)
     walk.bump(outcome)
     if brand is None:
         walk.bump("brand_attr_wait")
