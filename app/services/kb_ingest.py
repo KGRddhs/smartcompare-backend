@@ -585,11 +585,18 @@ def _bump_gaps(client: Any, gaps: List[Dict[str, Any]], returned: List[Dict[str,
             counts["gap_cas_lost"] += 1
 
 
+def _count_refusal(counts: Dict[str, int], reason: Optional[str]) -> None:
+    """INC-P4a: one offer candidate the job did not write, by its reason (None: the S81-17
+    conditions refused it, refused_base)."""
+    counts["refused"] += 1
+    counts["refused_" + (reason or "base")] += 1
+
+
 def run_job(snap: Dict[str, Any]) -> None:
     """The worker-thread job (never on the loop). Raises only what the client raises
     (the fire-and-forget done-callback logs it as one WARNING)."""
     started = time.monotonic()
-    counts = dict.fromkeys(_COUNT_KEYS, 0)
+    counts = dict.fromkeys(_COUNT_KEYS + _REFUSAL_COUNTS, 0)
     client = _admin_client()
     if client is None:
         logger.warning("[KB_INGEST] no service-role client")
@@ -615,7 +622,9 @@ def run_job(snap: Dict[str, Any]) -> None:
             rows[table].append(row)
 
     if confidence in ("high", "medium"):
-        for product in snap.get("products") or []:
+        listed = list(snap.get("products") or [])
+        verdicts = _store_verdicts(listed, confidence, kb)  # INC-P4a: the store gate first
+        for index, product in enumerate(listed):
             if not isinstance(product, dict) or not _is_fragrance(product.get("category"), kb):
                 continue
             pid = kb.kb_product_id(product.get("brand"), product.get("name"),
@@ -623,6 +632,12 @@ def run_job(snap: Dict[str, Any]) -> None:
             if pid is None:
                 continue
             price = _dict(product.get("price"))
+            refusal = verdicts[index]
+            candidate = confidence == "high" and _offer_candidate(price)
+            if refusal == "vendor_brand":  # INC-P4a: a shop's own name as the brand: no row
+                if candidate:
+                    _count_refusal(counts, refusal)
+                continue
             url = price.get("url")
             host = _url_host(url)
             row = live_robots.match_row(records, host) if host else None
@@ -635,7 +650,7 @@ def run_job(snap: Dict[str, Any]) -> None:
                 _add(KB_PRODUCTS_TABLE, kb.build_product_row(
                     id=pid, brand=product.get("brand"), name=product.get("name"),
                     identity_confidence="high", updated_at=captured, concentration=conc))
-                size_ml = _size_ml(price)
+                size_ml = _own_size_ml(price)  # INC-P4a: the listing's own size
                 vid = kb.kb_variant_key(pid, conc, size_ml)
                 facts = _dict(product.get("jsonld_facts"))
                 gtin = facts.get("gtin") if kb.gtin_check_digit_ok(facts.get("gtin")) else None
@@ -647,7 +662,7 @@ def run_job(snap: Dict[str, Any]) -> None:
                 method = price.get("source_method")
                 rung = rung_for(method)
                 canonical = kb.canonical_offer_url(url)
-                if (method in _GENUINE_BH_SOURCE_METHODS and rung is not None
+                if (refusal is None and method in _GENUINE_BH_SOURCE_METHODS and rung is not None
                         and price.get("estimated") is not True and canonical is not None
                         and allowed and snap.get("region") == "bahrain" and vid is not None
                         and price.get("_cache_source") != "kb"):  # S81-18 C4: never re-observe a KB price
@@ -657,6 +672,8 @@ def run_job(snap: Dict[str, Any]) -> None:
                         amount=price.get("amount"), observed_currency=price.get("currency"),
                         evidence_rung=rung, canonical_url=canonical, captured_at=captured,
                         size_ml=size_ml, in_stock=stock if isinstance(stock, bool) else None))
+                elif candidate:  # INC-P4a: counted by its reason, else refused_base
+                    _count_refusal(counts, refusal)
 
                 image = price.get("image_url")
                 if (isinstance(image, str) and allowed and jsonld_widen.allowed_image_url(
@@ -707,9 +724,10 @@ def run_job(snap: Dict[str, Any]) -> None:
     _bump_gaps(client, rows[KB_GAPS_TABLE], gaps, kb._ts_iso(captured), counts)
     logger.info(
         "[KB_INGEST] job products=%d variants=%d offers=%d offer_updates=%d images=%d "
-        "reviews=%d gaps=%d gap_increments=%d gap_cas_lost=%d not_built=%d elapsed_ms=%d",
+        "reviews=%d gaps=%d gap_increments=%d gap_cas_lost=%d not_built=%d elapsed_ms=%d %s",
         counts["products"], counts["variants"], counts["offers"], counts["offer_updates"],
         counts["images"], counts["reviews"], counts["gaps"], counts["gap_increments"],
         counts["gap_cas_lost"], counts["not_built"],
         int((time.monotonic() - started) * 1000),
+        " ".join("%s=%d" % (key, counts[key]) for key in _REFUSAL_COUNTS),  # INC-P4a: ints
     )
