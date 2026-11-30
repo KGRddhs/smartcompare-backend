@@ -30,8 +30,10 @@ ints only.
 INC-P4a STORE GATE (ruling ORCH-P4A-A; no new switch: it rides ``ENABLE_KB_INGEST``):
 before any row of a product, :func:`store_refusal` decides whether its price may become a
 kb_offers row. Stored only: our own read of a shop's page or platform API in this run, in
-BHD, on a product page of a host with Bahrain evidence, with the listing's own one bottle
-size, not a copy, not a marketplace seller, and a price the display would show. A shop's
+BHD, on a product page of a host with Bahrain evidence, with one bottle size of its own
+(its title's, else its label's; FIX1 M1: the variant and the offer stay keyed by the size
+label, as before), not a copy, not a marketplace seller, and a price the display would
+show. A shop's
 own name as the brand writes no row of that product at all. Refusal only; the job line
 counts every refusal by its reason (STORE_REASONS, ints only). FIX1 B1 (ruling
 ORCH-P4A-E): at the two exits the cache marks are read before build_comparison_response
@@ -216,7 +218,8 @@ def _offer_candidate(price: Dict[str, Any]) -> bool:
 def _own_size_ml(price: Any) -> Optional[int]:
     """The listing's OWN bottle size: the one strict ml token of its title, else of
     ``price.size`` (the reader of price_service.listing_size_ml); None when there is none,
-    when either holds two, or when the two disagree. Never raises."""
+    when either holds two, or when the two disagree. Never raises. Only the size check
+    reads it: the variant is keyed by the size label, as before (FIX1 M1)."""
     try:
         from app.services.price_service import _p2_strict_tokens
 
@@ -679,7 +682,7 @@ def run_job(snap: Dict[str, Any]) -> None:
                 _add(KB_PRODUCTS_TABLE, kb.build_product_row(
                     id=pid, brand=product.get("brand"), name=product.get("name"),
                     identity_confidence="high", updated_at=captured, concentration=conc))
-                size_ml = _own_size_ml(price)  # INC-P4a: the listing's own size
+                size_ml = _size_ml(price)  # INC-P4a M1: keyed as base keys it (the size label)
                 vid = kb.kb_variant_key(pid, conc, size_ml)
                 facts = _dict(product.get("jsonld_facts"))
                 gtin = facts.get("gtin") if kb.gtin_check_digit_ok(facts.get("gtin")) else None
