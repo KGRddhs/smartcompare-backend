@@ -8398,6 +8398,7 @@ _M1D2_COLOGNE_NATIVE: Tuple[Tuple[FrozenSet[str], FrozenSet[str]], ...] = (
     (frozenset({"atelier", "cologne"}), frozenset()),
     (frozenset({"roger", "gallet"}), frozenset()),
     (frozenset({"hermes"}), frozenset({"orange", "verte"})),
+    (frozenset({"hermes"}), frozenset({"dorange", "verte"})),  # "d'Orange" with an ASCII apostrophe
     (frozenset({"hermes"}), frozenset({"rhubarbe", "ecarlate"})),
     (frozenset({"guerlain"}), frozenset({"imperiale"})),
 )
