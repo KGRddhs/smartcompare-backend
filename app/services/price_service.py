@@ -16236,7 +16236,11 @@ async def _fetch_shopify_catalog(domain: str) -> Optional[Dict[str, Any]]:
     # hit (no blind BHD). Cached with the catalog (one fetch per domain/6h).
     data["_store_currency"] = await _fetch_shopify_currency(domain)
 
-    await run_redis_offloop(set_cached, cache_key, data, _SHOPIFY_CATALOG_TTL, durable=True)
+    await run_redis_offloop(
+        set_cached, cache_key, data,
+        _SHOPIFY_NEG_TTL if named and not data["_store_currency"] else _SHOPIFY_CATALOG_TTL,
+        durable=True,
+    )
     return data
 
 
