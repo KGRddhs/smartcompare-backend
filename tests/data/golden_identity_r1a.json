@@ -1,0 +1,1848 @@
+{
+ "_meta": {
+  "schema": "golden_identity/1",
+  "part": "R1a",
+  "written_on": "2026-11-30",
+  "n_entries": 22,
+  "n_titles": 66,
+  "rule": "Every text comes from the house's own page, our own stored shop rows, our own server log, a live-captured repo fixture, a Bahrain shop's own page read by our agent or the owner's own words; never a reference site. No price. A row with verdict open is not truth.",
+  "verdicts": [
+   "match",
+   "refuse",
+   "open"
+  ],
+  "reasons": [
+   "same_product",
+   "adds_own_house",
+   "other_house",
+   "other_line",
+   "other_concentration",
+   "other_size",
+   "other_gender",
+   "set_or_kit",
+   "oil_or_clone",
+   "tester",
+   "other_model"
+  ]
+ },
+ "sources": {
+  "src-01": {
+   "kind": "house_page",
+   "host": "bh.asgharali.com",
+   "path": "/products/maheeb-edp-200ml-1",
+   "fixture": null,
+   "seen_on": "2026-11-21",
+   "seen_by": "agent",
+   "via": "search_listing"
+  },
+  "src-02": {
+   "kind": "house_page",
+   "host": "bh.asgharali.com",
+   "path": "/products/mubeen-edp-100ml",
+   "fixture": null,
+   "seen_on": "2026-11-21",
+   "seen_by": "agent",
+   "via": "search_listing"
+  },
+  "src-03": {
+   "kind": "house_page",
+   "host": "bh.asgharali.com",
+   "path": "/products.json",
+   "fixture": null,
+   "seen_on": "2026-11-21",
+   "seen_by": "agent",
+   "via": "shop_feed"
+  },
+  "src-04": {
+   "kind": "server_log",
+   "host": null,
+   "path": null,
+   "fixture": null,
+   "seen_on": "2026-11-18",
+   "seen_by": "our_server",
+   "via": "price_outcome"
+  },
+  "src-05": {
+   "kind": "server_log",
+   "host": null,
+   "path": null,
+   "fixture": null,
+   "seen_on": "2026-11-22",
+   "seen_by": "our_server",
+   "via": "price_outcome"
+  },
+  "src-06": {
+   "kind": "server_log",
+   "host": "bh.asgharali.com",
+   "path": null,
+   "fixture": null,
+   "seen_on": "2026-11-22",
+   "seen_by": "our_server",
+   "via": "price_outcome"
+  },
+  "src-07": {
+   "kind": "owner_statement",
+   "host": null,
+   "path": null,
+   "fixture": null,
+   "seen_on": "2026-11-22",
+   "seen_by": "owner",
+   "via": "owner_message"
+  },
+  "src-08": {
+   "kind": "own_shop_row",
+   "host": "perfumeqatar.com",
+   "path": null,
+   "fixture": null,
+   "seen_on": "2026-11-30",
+   "seen_by": "our_reader",
+   "via": "store_select"
+  },
+  "src-09": {
+   "kind": "own_shop_row",
+   "host": "perfumeskuwait.com",
+   "path": null,
+   "fixture": null,
+   "seen_on": "2026-11-30",
+   "seen_by": "our_reader",
+   "via": "store_select"
+  },
+  "src-10": {
+   "kind": "own_shop_row",
+   "host": "bh.jashanmal.com",
+   "path": null,
+   "fixture": null,
+   "seen_on": "2026-11-30",
+   "seen_by": "our_reader",
+   "via": "store_select"
+  },
+  "src-11": {
+   "kind": "own_shop_row",
+   "host": "bh.afnan.com",
+   "path": null,
+   "fixture": null,
+   "seen_on": "2026-11-30",
+   "seen_by": "our_reader",
+   "via": "store_select"
+  },
+  "src-12": {
+   "kind": "own_shop_row",
+   "host": "goldencollections.net",
+   "path": null,
+   "fixture": null,
+   "seen_on": "2026-11-30",
+   "seen_by": "our_reader",
+   "via": "store_select"
+  },
+  "src-13": {
+   "kind": "own_shop_row",
+   "host": "oudworlds.com",
+   "path": null,
+   "fixture": null,
+   "seen_on": "2026-11-30",
+   "seen_by": "our_reader",
+   "via": "store_select"
+  },
+  "src-14": {
+   "kind": "house_page",
+   "host": "store.rasasi.com.sa",
+   "path": null,
+   "fixture": null,
+   "seen_on": "2026-11-21",
+   "seen_by": "agent",
+   "via": "product_page"
+  },
+  "src-15": {
+   "kind": "house_page",
+   "host": "bh.arabianoud.com",
+   "path": null,
+   "fixture": null,
+   "seen_on": "2026-11-21",
+   "seen_by": "agent",
+   "via": "product_page"
+  },
+  "src-16": {
+   "kind": "shop_fixture",
+   "host": null,
+   "path": null,
+   "fixture": "tests/fixtures/bh_gcc/shop_gcc_rasasi_AED.json",
+   "seen_on": "2026-06-25",
+   "seen_by": "our_capture",
+   "via": "repo_fixture"
+  },
+  "src-17": {
+   "kind": "shop_fixture",
+   "host": null,
+   "path": null,
+   "fixture": "tests/fixtures/bh_gcc/shop_gcc_swissarabian_USD.json",
+   "seen_on": "2026-06-25",
+   "seen_by": "our_capture",
+   "via": "repo_fixture"
+  },
+  "src-18": {
+   "kind": "shop_fixture",
+   "host": "fragrancebh.com",
+   "path": "/product/armani-stronger-with-you-m-parfum-100ml-tester/",
+   "fixture": "tests/fixtures/bh_gcc/woo_fragrancebh_bh.json",
+   "seen_on": "2026-06-25",
+   "seen_by": "our_capture",
+   "via": "repo_fixture"
+  },
+  "src-19": {
+   "kind": "shop_page",
+   "host": "fragrancebh.com",
+   "path": null,
+   "fixture": null,
+   "seen_on": "2026-11-21",
+   "seen_by": "agent",
+   "via": "shop_api"
+  }
+ },
+ "entries": [
+  {
+   "id": "side-01",
+   "kind": "side",
+   "origin": "owner_test_2026_11_18",
+   "category": "fragrances",
+   "typed": "Maheeb Edp 200ML",
+   "identity": {
+    "house": "Asgharali",
+    "line": "Maheeb",
+    "concentration": "EDP",
+    "size_ml": 200,
+    "gender": null
+   },
+   "identity_sources": {
+    "house": [
+     "src-01",
+     "src-04"
+    ],
+    "line": [
+     "typed"
+    ],
+    "concentration": [
+     "typed",
+     "src-01"
+    ],
+    "size_ml": [
+     "typed",
+     "src-01"
+    ],
+    "gender": "open"
+   },
+   "house_page": "src-01",
+   "same_identity_as": [
+    "probe-02"
+   ],
+   "titles": [
+    {
+     "text": "Maheeb Edp 200ML",
+     "vendor": null,
+     "verdict": "match",
+     "reasons": [
+      "same_product"
+     ],
+     "basis": [],
+     "needs": "",
+     "sources": [
+      "src-01",
+      "src-05"
+     ]
+    },
+    {
+     "text": "Maheeb Eau De Parfum By Asgharali 200ml",
+     "vendor": null,
+     "verdict": "match",
+     "reasons": [
+      "adds_own_house"
+     ],
+     "basis": [
+      "house"
+     ],
+     "needs": "",
+     "sources": [
+      "src-04",
+      "src-05"
+     ]
+    },
+    {
+     "text": "Mubeen Edp 100ml",
+     "vendor": null,
+     "verdict": "refuse",
+     "reasons": [
+      "other_line"
+     ],
+     "basis": [],
+     "needs": "",
+     "sources": [
+      "src-02"
+     ]
+    },
+    {
+     "text": "Al Qasayed Edp 100 ml",
+     "vendor": null,
+     "verdict": "refuse",
+     "reasons": [
+      "other_line"
+     ],
+     "basis": [],
+     "needs": "",
+     "sources": [
+      "src-03"
+     ]
+    }
+   ],
+   "open": [
+    "gender",
+    "every size and concentration the house shop offers",
+    "most refused shopping titles of the first test were not logged",
+    "a title of another house using the same name"
+   ],
+   "status": "ready"
+  },
+  {
+   "id": "side-02",
+   "kind": "side",
+   "origin": "owner_test_2026_11_18",
+   "category": "fragrances",
+   "typed": "Mubeen Edp 100ml",
+   "identity": {
+    "house": "Asgharali",
+    "line": "Mubeen",
+    "concentration": "EDP",
+    "size_ml": 100,
+    "gender": null
+   },
+   "identity_sources": {
+    "house": [
+     "src-02",
+     "src-06",
+     "src-07"
+    ],
+    "line": [
+     "typed"
+    ],
+    "concentration": [
+     "typed",
+     "src-02"
+    ],
+    "size_ml": [
+     "typed",
+     "src-02",
+     "src-06"
+    ],
+    "gender": "open"
+   },
+   "house_page": "src-02",
+   "same_identity_as": [
+    "probe-03"
+   ],
+   "titles": [
+    {
+     "text": "Mubeen Edp 100ml",
+     "vendor": null,
+     "verdict": "match",
+     "reasons": [
+      "same_product"
+     ],
+     "basis": [],
+     "needs": "",
+     "sources": [
+      "src-02"
+     ]
+    },
+    {
+     "text": "Maheeb Edp 200ML",
+     "vendor": null,
+     "verdict": "refuse",
+     "reasons": [
+      "other_line",
+      "other_size"
+     ],
+     "basis": [],
+     "needs": "",
+     "sources": [
+      "src-01",
+      "src-05"
+     ]
+    },
+    {
+     "text": "Maheeb Eau De Parfum By Asgharali 200ml",
+     "vendor": null,
+     "verdict": "refuse",
+     "reasons": [
+      "other_line",
+      "other_size"
+     ],
+     "basis": [],
+     "needs": "",
+     "sources": [
+      "src-04",
+      "src-05"
+     ]
+    },
+    {
+     "text": "Al Qasayed Edp 100 ml",
+     "vendor": null,
+     "verdict": "refuse",
+     "reasons": [
+      "other_line"
+     ],
+     "basis": [],
+     "needs": "",
+     "sources": [
+      "src-03"
+     ]
+    }
+   ],
+   "open": [
+    "gender",
+    "every size and concentration the house shop offers",
+    "the refused shopping titles of the first test were not logged by name"
+   ],
+   "status": "ready"
+  },
+  {
+   "id": "side-03",
+   "kind": "side",
+   "origin": "owner_test_2026_11_18",
+   "category": "fragrances",
+   "typed": "Yves Saint Laurent Y Eau de Parfum",
+   "identity": {
+    "house": "Yves Saint Laurent",
+    "line": "Y",
+    "concentration": "EDP",
+    "size_ml": null,
+    "gender": null
+   },
+   "identity_sources": {
+    "house": [
+     "typed"
+    ],
+    "line": [
+     "typed"
+    ],
+    "concentration": [
+     "typed"
+    ],
+    "size_ml": "unstated",
+    "gender": "open"
+   },
+   "house_page": null,
+   "same_identity_as": [],
+   "titles": [
+    {
+     "text": "Y for Men, edT 100ml (New Packaging) by Yves Saint Laurent",
+     "vendor": "YSL - Yves Saint Laurent",
+     "verdict": "refuse",
+     "reasons": [
+      "other_concentration"
+     ],
+     "basis": [],
+     "needs": "",
+     "sources": [
+      "src-08",
+      "src-09"
+     ]
+    },
+    {
+     "text": "Y by YSL Perfume Oil (Premium) 10ml Roll-On for Men &#8211; by NICHE Perfumes (Oil Number 68)",
+     "vendor": "YSL - Yves Saint Laurent",
+     "verdict": "refuse",
+     "reasons": [
+      "oil_or_clone"
+     ],
+     "basis": [],
+     "needs": "",
+     "sources": [
+      "src-08",
+      "src-09"
+     ]
+    },
+    {
+     "text": "Y by YSL Perfume Oil (Premium) 100ml Refill for Men &#8211; by NICHE Perfumes (Oil Number 68)",
+     "vendor": "YSL - Yves Saint Laurent",
+     "verdict": "refuse",
+     "reasons": [
+      "oil_or_clone"
+     ],
+     "basis": [],
+     "needs": "",
+     "sources": [
+      "src-08"
+     ]
+    },
+    {
+     "text": "Y \u0628\u064a\u0631\u0641\u064a\u0648\u0645 \u0627\u0646\u062a\u0646\u0633 \u0627\u0644\u0631\u062c\u0627\u0644\u064a",
+     "vendor": "Golden Collections",
+     "verdict": "refuse",
+     "reasons": [
+      "other_line"
+     ],
+     "basis": [],
+     "needs": "",
+     "sources": [
+      "src-12"
+     ]
+    }
+   ],
+   "open": [
+    "a match title: the listing priced in the first test was not logged by title",
+    "the house page"
+   ],
+   "status": "partial"
+  },
+  {
+   "id": "side-04",
+   "kind": "side",
+   "origin": "owner_test_2026_11_18",
+   "category": "fragrances",
+   "typed": "Jean Paul Gaultier Le Male Elixir",
+   "identity": {
+    "house": "Jean Paul Gaultier",
+    "line": "Le Male Elixir",
+    "concentration": null,
+    "size_ml": null,
+    "gender": null
+   },
+   "identity_sources": {
+    "house": [
+     "typed"
+    ],
+    "line": [
+     "typed"
+    ],
+    "concentration": "open",
+    "size_ml": "unstated",
+    "gender": "open"
+   },
+   "house_page": null,
+   "same_identity_as": [],
+   "titles": [
+    {
+     "text": "Jean Paul Gaultier Le Male Elixir Parfum",
+     "vendor": null,
+     "verdict": "open",
+     "reasons": [],
+     "basis": [],
+     "needs": "house page: Le Male Elixir is sold only as Parfum",
+     "sources": [
+      "src-04"
+     ]
+    },
+    {
+     "text": "Le Male for Men, edT 125ml by Jean Paul Gaultier",
+     "vendor": "Jean Paul Gaultier",
+     "verdict": "refuse",
+     "reasons": [
+      "other_line"
+     ],
+     "basis": [],
+     "needs": "",
+     "sources": [
+      "src-08",
+      "src-09"
+     ]
+    },
+    {
+     "text": "Le Male Le Parfum Intense for Men, edP 125ml by Jean Paul Gaultier",
+     "vendor": "Jean Paul Gaultier",
+     "verdict": "refuse",
+     "reasons": [
+      "other_line"
+     ],
+     "basis": [],
+     "needs": "",
+     "sources": [
+      "src-08"
+     ]
+    },
+    {
+     "text": "JEAN PAUL GAULTIER LE MALE PREMIUM EDP 125ML SPRAY",
+     "vendor": "Jean Paul Gaultier",
+     "verdict": "refuse",
+     "reasons": [
+      "other_line"
+     ],
+     "basis": [],
+     "needs": "",
+     "sources": [
+      "src-10"
+     ]
+    }
+   ],
+   "open": [
+    "the house page: concentration, sizes and gender of Le Male Elixir"
+   ],
+   "status": "partial"
+  },
+  {
+   "id": "side-05",
+   "kind": "side",
+   "origin": "owner_test_2026_11_18",
+   "category": "fragrances",
+   "typed": "Armani Stronger With You Intensely",
+   "identity": {
+    "house": "Armani",
+    "line": "Stronger With You Intensely",
+    "concentration": null,
+    "size_ml": null,
+    "gender": null
+   },
+   "identity_sources": {
+    "house": [
+     "typed"
+    ],
+    "line": [
+     "typed"
+    ],
+    "concentration": "open",
+    "size_ml": "unstated",
+    "gender": "open"
+   },
+   "house_page": null,
+   "same_identity_as": [],
+   "titles": [
+    {
+     "text": "Stronger With You Intensely for Men, edP 100ml by Giorgio Armani",
+     "vendor": "Giorgio Armani",
+     "verdict": "open",
+     "reasons": [],
+     "basis": [],
+     "needs": "house page: the concentration and gender of Stronger With You Intensely",
+     "sources": [
+      "src-08",
+      "src-09"
+     ]
+    },
+    {
+     "text": "Stronger With You Absolutely for Men, edP 100ml by Giorgio Armani",
+     "vendor": "GIORGIO ARMANI",
+     "verdict": "refuse",
+     "reasons": [
+      "other_line"
+     ],
+     "basis": [],
+     "needs": "",
+     "sources": [
+      "src-08"
+     ]
+    },
+    {
+     "text": "Stronger with You for Men, edT 100ml by Giorgio Armani",
+     "vendor": "Giorgio Armani",
+     "verdict": "refuse",
+     "reasons": [
+      "other_line"
+     ],
+     "basis": [],
+     "needs": "",
+     "sources": [
+      "src-08",
+      "src-09"
+     ]
+    },
+    {
+     "text": "EA STRONGER WITH YOU  EDT F/P100ML",
+     "vendor": "Giorgio Armani",
+     "verdict": "refuse",
+     "reasons": [
+      "other_line"
+     ],
+     "basis": [],
+     "needs": "",
+     "sources": [
+      "src-10"
+     ]
+    },
+    {
+     "text": "EA STRONGER WITH YOU EDT F/P50ML",
+     "vendor": "Giorgio Armani",
+     "verdict": "refuse",
+     "reasons": [
+      "other_line"
+     ],
+     "basis": [],
+     "needs": "",
+     "sources": [
+      "src-10"
+     ]
+    },
+    {
+     "text": "Armani Stronger With You (M) Parfum 100ml Tester",
+     "vendor": null,
+     "verdict": "refuse",
+     "reasons": [
+      "other_line",
+      "tester"
+     ],
+     "basis": [],
+     "needs": "",
+     "sources": [
+      "src-18"
+     ]
+    }
+   ],
+   "open": [
+    "the full house name behind the typed word Armani",
+    "the house page"
+   ],
+   "status": "partial"
+  },
+  {
+   "id": "side-06",
+   "kind": "side",
+   "origin": "owner_test_2026_11_18",
+   "category": "fragrances",
+   "typed": "Azzaro The Most Wanted Parfum",
+   "identity": {
+    "house": "Azzaro",
+    "line": "The Most Wanted",
+    "concentration": "Parfum",
+    "size_ml": null,
+    "gender": null
+   },
+   "identity_sources": {
+    "house": [
+     "typed"
+    ],
+    "line": [
+     "typed"
+    ],
+    "concentration": [
+     "typed"
+    ],
+    "size_ml": "unstated",
+    "gender": "open"
+   },
+   "house_page": null,
+   "same_identity_as": [],
+   "titles": [
+    {
+     "text": "Wanted for Men, edT 100ml by Azzaro",
+     "vendor": "AZZARO",
+     "verdict": "refuse",
+     "reasons": [
+      "other_line",
+      "other_concentration"
+     ],
+     "basis": [],
+     "needs": "",
+     "sources": [
+      "src-08",
+      "src-09"
+     ]
+    },
+    {
+     "text": "Wanted by Night for Men, edP 100ml by Azzaro",
+     "vendor": "AZZARO",
+     "verdict": "refuse",
+     "reasons": [
+      "other_line"
+     ],
+     "basis": [],
+     "needs": "",
+     "sources": [
+      "src-08",
+      "src-09"
+     ]
+    },
+    {
+     "text": "AZARO WANTD",
+     "vendor": "Azzaro",
+     "verdict": "refuse",
+     "reasons": [
+      "other_line"
+     ],
+     "basis": [],
+     "needs": "",
+     "sources": [
+      "src-13"
+     ]
+    }
+   ],
+   "open": [
+    "a match title: the listings of the first test were not logged by title",
+    "the house page"
+   ],
+   "status": "partial"
+  },
+  {
+   "id": "side-07",
+   "kind": "side",
+   "origin": "owner_test_2026_11_18",
+   "category": "electronics",
+   "typed": "iPhone 15",
+   "identity": {
+    "house": null,
+    "line": "iPhone 15",
+    "concentration": null,
+    "size_ml": null,
+    "gender": null
+   },
+   "identity_sources": {
+    "house": "open",
+    "line": [
+     "typed"
+    ],
+    "concentration": "unstated",
+    "size_ml": "unstated",
+    "gender": "unstated"
+   },
+   "house_page": null,
+   "same_identity_as": [],
+   "titles": [],
+   "open": [
+    "the maker: the typed name states none",
+    "every title: none was logged",
+    "the house page"
+   ],
+   "status": "open"
+  },
+  {
+   "id": "side-08",
+   "kind": "side",
+   "origin": "owner_test_2026_11_18",
+   "category": "electronics",
+   "typed": "Samsung Galaxy S24",
+   "identity": {
+    "house": "Samsung",
+    "line": "Galaxy S24",
+    "concentration": null,
+    "size_ml": null,
+    "gender": null
+   },
+   "identity_sources": {
+    "house": [
+     "typed"
+    ],
+    "line": [
+     "typed"
+    ],
+    "concentration": "unstated",
+    "size_ml": "unstated",
+    "gender": "unstated"
+   },
+   "house_page": null,
+   "same_identity_as": [],
+   "titles": [],
+   "open": [
+    "the refused titles with an added model word were not logged",
+    "the house page"
+   ],
+   "status": "open"
+  },
+  {
+   "id": "probe-01",
+   "kind": "probe",
+   "origin": "probe_list_2026_11_21",
+   "category": "fragrances",
+   "typed": "Lattafa Khamrah",
+   "identity": {
+    "house": "Lattafa",
+    "line": "Khamrah",
+    "concentration": null,
+    "size_ml": null,
+    "gender": null
+   },
+   "identity_sources": {
+    "house": [
+     "typed"
+    ],
+    "line": [
+     "typed"
+    ],
+    "concentration": "open",
+    "size_ml": "unstated",
+    "gender": "open"
+   },
+   "house_page": null,
+   "same_identity_as": [],
+   "titles": [
+    {
+     "text": "Lattafa Khamrah 100ml",
+     "vendor": null,
+     "verdict": "match",
+     "reasons": [
+      "same_product"
+     ],
+     "basis": [],
+     "needs": "",
+     "sources": [
+      "src-19"
+     ]
+    },
+    {
+     "text": "Khamrah for Men and Women (Unisex), edP 100ml by Lattafa",
+     "vendor": "Lattafa",
+     "verdict": "open",
+     "reasons": [],
+     "basis": [],
+     "needs": "house page: the concentration and gender of Khamrah",
+     "sources": [
+      "src-08"
+     ]
+    },
+    {
+     "text": "Khamrah Qahwa for Men and Women (Unisex), edP 100ml by Lattafa",
+     "vendor": "Lattafa",
+     "verdict": "refuse",
+     "reasons": [
+      "other_line"
+     ],
+     "basis": [],
+     "needs": "",
+     "sources": [
+      "src-08",
+      "src-09"
+     ]
+    },
+    {
+     "text": "Khamrah Dukhan for Men, edP 100ml by Lattafa",
+     "vendor": "Lattafa",
+     "verdict": "refuse",
+     "reasons": [
+      "other_line"
+     ],
+     "basis": [],
+     "needs": "",
+     "sources": [
+      "src-08",
+      "src-09"
+     ]
+    }
+   ],
+   "open": [
+    "the house page: concentration and gender of Khamrah"
+   ],
+   "status": "partial"
+  },
+  {
+   "id": "probe-02",
+   "kind": "probe",
+   "origin": "probe_list_2026_11_21",
+   "category": "fragrances",
+   "typed": "Asgharali Maheeb",
+   "identity": {
+    "house": "Asgharali",
+    "line": "Maheeb",
+    "concentration": "EDP",
+    "size_ml": null,
+    "gender": null
+   },
+   "identity_sources": {
+    "house": [
+     "typed"
+    ],
+    "line": [
+     "typed"
+    ],
+    "concentration": [
+     "src-01"
+    ],
+    "size_ml": "unstated",
+    "gender": "open"
+   },
+   "house_page": "src-01",
+   "same_identity_as": [
+    "side-01"
+   ],
+   "titles": [
+    {
+     "text": "Maheeb Edp 200ML",
+     "vendor": null,
+     "verdict": "open",
+     "reasons": [],
+     "basis": [],
+     "needs": "the house: the title names none; its vendor on the house shop was not recorded",
+     "sources": [
+      "src-01",
+      "src-05"
+     ]
+    },
+    {
+     "text": "Maheeb Eau De Parfum By Asgharali 200ml",
+     "vendor": null,
+     "verdict": "match",
+     "reasons": [
+      "same_product"
+     ],
+     "basis": [
+      "concentration"
+     ],
+     "needs": "",
+     "sources": [
+      "src-04",
+      "src-05"
+     ]
+    },
+    {
+     "text": "Mubeen Edp 100ml",
+     "vendor": null,
+     "verdict": "refuse",
+     "reasons": [
+      "other_line"
+     ],
+     "basis": [],
+     "needs": "",
+     "sources": [
+      "src-02"
+     ]
+    },
+    {
+     "text": "Al Qasayed Edp 100 ml",
+     "vendor": null,
+     "verdict": "refuse",
+     "reasons": [
+      "other_line"
+     ],
+     "basis": [],
+     "needs": "",
+     "sources": [
+      "src-03"
+     ]
+    }
+   ],
+   "open": [
+    "gender",
+    "every size and concentration the house shop offers"
+   ],
+   "status": "partial"
+  },
+  {
+   "id": "probe-03",
+   "kind": "probe",
+   "origin": "probe_list_2026_11_21",
+   "category": "fragrances",
+   "typed": "Asgharali Mubeen",
+   "identity": {
+    "house": "Asgharali",
+    "line": "Mubeen",
+    "concentration": "EDP",
+    "size_ml": null,
+    "gender": null
+   },
+   "identity_sources": {
+    "house": [
+     "typed"
+    ],
+    "line": [
+     "typed"
+    ],
+    "concentration": [
+     "src-02"
+    ],
+    "size_ml": "unstated",
+    "gender": "open"
+   },
+   "house_page": "src-02",
+   "same_identity_as": [
+    "side-02"
+   ],
+   "titles": [
+    {
+     "text": "Mubeen Edp 100ml",
+     "vendor": null,
+     "verdict": "open",
+     "reasons": [],
+     "basis": [],
+     "needs": "the house: the title names none; its vendor on the house shop was not recorded",
+     "sources": [
+      "src-02"
+     ]
+    },
+    {
+     "text": "Maheeb Edp 200ML",
+     "vendor": null,
+     "verdict": "refuse",
+     "reasons": [
+      "other_line"
+     ],
+     "basis": [],
+     "needs": "",
+     "sources": [
+      "src-01",
+      "src-05"
+     ]
+    },
+    {
+     "text": "Al Qasayed Edp 100 ml",
+     "vendor": null,
+     "verdict": "refuse",
+     "reasons": [
+      "other_line"
+     ],
+     "basis": [],
+     "needs": "",
+     "sources": [
+      "src-03"
+     ]
+    }
+   ],
+   "open": [
+    "gender",
+    "every size and concentration the house shop offers"
+   ],
+   "status": "partial"
+  },
+  {
+   "id": "probe-04",
+   "kind": "probe",
+   "origin": "probe_list_2026_11_21",
+   "category": "fragrances",
+   "typed": "Rasasi Hawas",
+   "identity": {
+    "house": "Rasasi",
+    "line": "Hawas",
+    "concentration": null,
+    "size_ml": null,
+    "gender": null
+   },
+   "identity_sources": {
+    "house": [
+     "typed"
+    ],
+    "line": [
+     "typed"
+    ],
+    "concentration": "open",
+    "size_ml": "unstated",
+    "gender": "open"
+   },
+   "house_page": null,
+   "same_identity_as": [],
+   "titles": [
+    {
+     "text": "HAWAS ICE GIFT BOX (FOR HIM / 100ML)",
+     "vendor": null,
+     "verdict": "refuse",
+     "reasons": [
+      "other_line",
+      "set_or_kit"
+     ],
+     "basis": [],
+     "needs": "",
+     "sources": [
+      "src-14"
+     ]
+    },
+    {
+     "text": "Hawas Sapphire",
+     "vendor": "Rasasi Perfumes 1979 - UAE",
+     "verdict": "refuse",
+     "reasons": [
+      "other_line"
+     ],
+     "basis": [],
+     "needs": "",
+     "sources": [
+      "src-16"
+     ]
+    }
+   ],
+   "open": [
+    "a match title for plain Hawas",
+    "the house page"
+   ],
+   "status": "partial"
+  },
+  {
+   "id": "probe-05",
+   "kind": "probe",
+   "origin": "probe_list_2026_11_21",
+   "category": "fragrances",
+   "typed": "Al Haramain Amber Oud Gold Edition",
+   "identity": {
+    "house": "Al Haramain",
+    "line": "Amber Oud Gold Edition",
+    "concentration": null,
+    "size_ml": null,
+    "gender": null
+   },
+   "identity_sources": {
+    "house": [
+     "typed"
+    ],
+    "line": [
+     "typed"
+    ],
+    "concentration": "open",
+    "size_ml": "unstated",
+    "gender": "open"
+   },
+   "house_page": null,
+   "same_identity_as": [],
+   "titles": [
+    {
+     "text": "Amber Oud for Men and Women (Unisex), edP 100ml by Ministry Of Oud",
+     "vendor": "Ministry of Oud",
+     "verdict": "refuse",
+     "reasons": [
+      "other_house",
+      "other_line"
+     ],
+     "basis": [],
+     "needs": "",
+     "sources": [
+      "src-08"
+     ]
+    },
+    {
+     "text": "Amber Oud Eau De Perfume - 100 ml - F80P003N",
+     "vendor": "Trussardi",
+     "verdict": "refuse",
+     "reasons": [
+      "other_line"
+     ],
+     "basis": [],
+     "needs": "",
+     "sources": [
+      "src-10"
+     ]
+    }
+   ],
+   "open": [
+    "a match title",
+    "the house page"
+   ],
+   "status": "partial"
+  },
+  {
+   "id": "probe-06",
+   "kind": "probe",
+   "origin": "probe_list_2026_11_21",
+   "category": "fragrances",
+   "typed": "Ajmal Evoke",
+   "identity": {
+    "house": "Ajmal",
+    "line": "Evoke",
+    "concentration": null,
+    "size_ml": null,
+    "gender": null
+   },
+   "identity_sources": {
+    "house": [
+     "typed"
+    ],
+    "line": [
+     "typed"
+    ],
+    "concentration": "open",
+    "size_ml": "unstated",
+    "gender": "open"
+   },
+   "house_page": null,
+   "same_identity_as": [],
+   "titles": [],
+   "open": [
+    "any allowed title",
+    "the house page"
+   ],
+   "status": "open"
+  },
+  {
+   "id": "probe-07",
+   "kind": "probe",
+   "origin": "probe_list_2026_11_21",
+   "category": "fragrances",
+   "typed": "Swiss Arabian Shaghaf Oud",
+   "identity": {
+    "house": "Swiss Arabian",
+    "line": "Shaghaf Oud",
+    "concentration": null,
+    "size_ml": null,
+    "gender": null
+   },
+   "identity_sources": {
+    "house": [
+     "typed"
+    ],
+    "line": [
+     "typed"
+    ],
+    "concentration": "open",
+    "size_ml": "unstated",
+    "gender": "open"
+   },
+   "house_page": null,
+   "same_identity_as": [],
+   "titles": [
+    {
+     "text": "SHAGHAF OUD AHMAR - GIFT SET",
+     "vendor": "Swiss Arabian Global",
+     "verdict": "refuse",
+     "reasons": [
+      "other_line",
+      "set_or_kit"
+     ],
+     "basis": [],
+     "needs": "",
+     "sources": [
+      "src-17"
+     ]
+    }
+   ],
+   "open": [
+    "a match title",
+    "the house page"
+   ],
+   "status": "partial"
+  },
+  {
+   "id": "probe-08",
+   "kind": "probe",
+   "origin": "probe_list_2026_11_21",
+   "category": "fragrances",
+   "typed": "Arabian Oud Kalemat",
+   "identity": {
+    "house": "Arabian Oud",
+    "line": "Kalemat",
+    "concentration": null,
+    "size_ml": null,
+    "gender": null
+   },
+   "identity_sources": {
+    "house": [
+     "typed"
+    ],
+    "line": [
+     "typed"
+    ],
+    "concentration": "open",
+    "size_ml": "unstated",
+    "gender": "open"
+   },
+   "house_page": null,
+   "same_identity_as": [],
+   "titles": [
+    {
+     "text": "Diwan 50 ml",
+     "vendor": null,
+     "verdict": "refuse",
+     "reasons": [
+      "other_line"
+     ],
+     "basis": [],
+     "needs": "",
+     "sources": [
+      "src-15"
+     ]
+    }
+   ],
+   "open": [
+    "a match title",
+    "the house page"
+   ],
+   "status": "partial"
+  },
+  {
+   "id": "probe-09",
+   "kind": "probe",
+   "origin": "probe_list_2026_11_21",
+   "category": "fragrances",
+   "typed": null,
+   "identity": {
+    "house": null,
+    "line": null,
+    "concentration": null,
+    "size_ml": null,
+    "gender": null
+   },
+   "identity_sources": {
+    "house": "open",
+    "line": "open",
+    "concentration": "open",
+    "size_ml": "unstated",
+    "gender": "open"
+   },
+   "house_page": null,
+   "same_identity_as": [],
+   "titles": [],
+   "open": [
+    "the house Junaid: one perfume name and its house page"
+   ],
+   "status": "open"
+  },
+  {
+   "id": "probe-10",
+   "kind": "probe",
+   "origin": "probe_list_2026_11_21",
+   "category": "fragrances",
+   "typed": "Ahmed Al Maghribi Muzn",
+   "identity": {
+    "house": "Ahmed Al Maghribi",
+    "line": "Muzn",
+    "concentration": null,
+    "size_ml": null,
+    "gender": null
+   },
+   "identity_sources": {
+    "house": [
+     "typed"
+    ],
+    "line": [
+     "typed"
+    ],
+    "concentration": "open",
+    "size_ml": "unstated",
+    "gender": "open"
+   },
+   "house_page": null,
+   "same_identity_as": [],
+   "titles": [],
+   "open": [
+    "any allowed title: the house page read did not show Muzn",
+    "the house page"
+   ],
+   "status": "open"
+  },
+  {
+   "id": "probe-11",
+   "kind": "probe",
+   "origin": "probe_list_2026_11_21",
+   "category": "fragrances",
+   "typed": "Afnan 9PM",
+   "identity": {
+    "house": "Afnan",
+    "line": "9PM",
+    "concentration": null,
+    "size_ml": null,
+    "gender": null
+   },
+   "identity_sources": {
+    "house": [
+     "typed"
+    ],
+    "line": [
+     "typed"
+    ],
+    "concentration": "open",
+    "size_ml": "unstated",
+    "gender": "open"
+   },
+   "house_page": null,
+   "same_identity_as": [],
+   "titles": [
+    {
+     "text": "9PM for Men, edP 100ml by Afnan",
+     "vendor": "Afnan",
+     "verdict": "open",
+     "reasons": [],
+     "basis": [],
+     "needs": "house page: the concentration and gender of 9PM",
+     "sources": [
+      "src-08",
+      "src-09"
+     ]
+    },
+    {
+     "text": "9 PM Rebel",
+     "vendor": "AFNAN PERFUMES",
+     "verdict": "refuse",
+     "reasons": [
+      "other_line"
+     ],
+     "basis": [],
+     "needs": "",
+     "sources": [
+      "src-11"
+     ]
+    },
+    {
+     "text": "9 PM Elixir",
+     "vendor": "Afnan Perfumes",
+     "verdict": "refuse",
+     "reasons": [
+      "other_line"
+     ],
+     "basis": [],
+     "needs": "",
+     "sources": [
+      "src-11"
+     ]
+    },
+    {
+     "text": "9 PM Night Out",
+     "vendor": "Afnan Perfumes",
+     "verdict": "refuse",
+     "reasons": [
+      "other_line"
+     ],
+     "basis": [],
+     "needs": "",
+     "sources": [
+      "src-11"
+     ]
+    },
+    {
+     "text": "GIFT SET 9PM REBEL",
+     "vendor": "Afnan Perfumes",
+     "verdict": "refuse",
+     "reasons": [
+      "other_line",
+      "set_or_kit"
+     ],
+     "basis": [],
+     "needs": "",
+     "sources": [
+      "src-11"
+     ]
+    },
+    {
+     "text": "9 AM Dive",
+     "vendor": "AFNAN PERFUMES",
+     "verdict": "refuse",
+     "reasons": [
+      "other_line"
+     ],
+     "basis": [],
+     "needs": "",
+     "sources": [
+      "src-11"
+     ]
+    },
+    {
+     "text": "9PM Rebel for Men and Women (Unisex), edP 100ml by Afnan",
+     "vendor": "Afnan",
+     "verdict": "refuse",
+     "reasons": [
+      "other_line"
+     ],
+     "basis": [],
+     "needs": "",
+     "sources": [
+      "src-08",
+      "src-09"
+     ]
+    },
+    {
+     "text": "9PM Elixir for Men and Women (Unisex), Parfum Intense 100ml by Afnan",
+     "vendor": "Afnan",
+     "verdict": "refuse",
+     "reasons": [
+      "other_line"
+     ],
+     "basis": [],
+     "needs": "",
+     "sources": [
+      "src-08",
+      "src-09"
+     ]
+    },
+    {
+     "text": "9PM Night Out for Men, edP 100ml by Afnan",
+     "vendor": "Afnan",
+     "verdict": "refuse",
+     "reasons": [
+      "other_line"
+     ],
+     "basis": [],
+     "needs": "",
+     "sources": [
+      "src-08",
+      "src-09"
+     ]
+    }
+   ],
+   "open": [
+    "the house page of the plain 9 PM: its stored row carries another title"
+   ],
+   "status": "partial"
+  },
+  {
+   "id": "probe-12",
+   "kind": "probe",
+   "origin": "probe_list_2026_11_21",
+   "category": "fragrances",
+   "typed": "Armaf Club de Nuit Intense Man",
+   "identity": {
+    "house": "Armaf",
+    "line": "Club de Nuit Intense Man",
+    "concentration": null,
+    "size_ml": null,
+    "gender": null
+   },
+   "identity_sources": {
+    "house": [
+     "typed"
+    ],
+    "line": [
+     "typed"
+    ],
+    "concentration": "open",
+    "size_ml": "unstated",
+    "gender": "open"
+   },
+   "house_page": null,
+   "same_identity_as": [],
+   "titles": [
+    {
+     "text": "Club De Nuit Intense Man for Men, edP 200ml by Armaf",
+     "vendor": "Armaf",
+     "verdict": "open",
+     "reasons": [],
+     "basis": [],
+     "needs": "house page: the concentration of Club de Nuit Intense Man",
+     "sources": [
+      "src-09"
+     ]
+    },
+    {
+     "text": "Club De Nuit Intense for Men, edT 105ml by Armaf",
+     "vendor": "Armaf",
+     "verdict": "open",
+     "reasons": [],
+     "basis": [],
+     "needs": "house page: whether this name is the Intense Man line, and its concentration",
+     "sources": [
+      "src-08"
+     ]
+    },
+    {
+     "text": "Club de Nuit Intense for Men, Parfum 150ml by Armaf",
+     "vendor": "Armaf",
+     "verdict": "open",
+     "reasons": [],
+     "basis": [],
+     "needs": "house page: whether this name is the Intense Man line, and its concentration",
+     "sources": [
+      "src-08"
+     ]
+    },
+    {
+     "text": "Club De Nuit Intense Man 2024 Limited Edition for Men, Parfum 105ml with Cufflinks by Armaf",
+     "vendor": "Armaf",
+     "verdict": "refuse",
+     "reasons": [
+      "set_or_kit"
+     ],
+     "basis": [],
+     "needs": "",
+     "sources": [
+      "src-08",
+      "src-09"
+     ]
+    },
+    {
+     "text": "Club De Nuit Iconic for Men, edP 105ml by Armaf",
+     "vendor": "Armaf",
+     "verdict": "refuse",
+     "reasons": [
+      "other_line"
+     ],
+     "basis": [],
+     "needs": "",
+     "sources": [
+      "src-08"
+     ]
+    },
+    {
+     "text": "Club De Nuit Imperiale for Women, edP 105ml by Armaf",
+     "vendor": "Armaf",
+     "verdict": "refuse",
+     "reasons": [
+      "other_line"
+     ],
+     "basis": [],
+     "needs": "",
+     "sources": [
+      "src-08"
+     ]
+    },
+    {
+     "text": "Club De Nuit Urban Man Elixir for Men, edP 105ml by Armaf",
+     "vendor": "Armaf",
+     "verdict": "refuse",
+     "reasons": [
+      "other_line"
+     ],
+     "basis": [],
+     "needs": "",
+     "sources": [
+      "src-09"
+     ]
+    },
+    {
+     "text": "Club De Nuit Lionheart Man for Men, edP 100ml by Armaf",
+     "vendor": "Armaf",
+     "verdict": "refuse",
+     "reasons": [
+      "other_line"
+     ],
+     "basis": [],
+     "needs": "",
+     "sources": [
+      "src-08"
+     ]
+    }
+   ],
+   "open": [
+    "the house page: concentration of Club de Nuit Intense Man",
+    "the women's listing stored under the same product has no title of its own"
+   ],
+   "status": "partial"
+  },
+  {
+   "id": "probe-13",
+   "kind": "probe",
+   "origin": "probe_list_2026_11_21",
+   "category": "fragrances",
+   "typed": "Dior Sauvage Eau de Parfum",
+   "identity": {
+    "house": "Dior",
+    "line": "Sauvage",
+    "concentration": "EDP",
+    "size_ml": null,
+    "gender": null
+   },
+   "identity_sources": {
+    "house": [
+     "typed"
+    ],
+    "line": [
+     "typed"
+    ],
+    "concentration": [
+     "typed"
+    ],
+    "size_ml": "unstated",
+    "gender": "open"
+   },
+   "house_page": null,
+   "same_identity_as": [],
+   "titles": [
+    {
+     "text": "Sauvage for Men, edP 100ml by Christian Dior",
+     "vendor": "Christian Dior",
+     "verdict": "open",
+     "reasons": [],
+     "basis": [],
+     "needs": "house page: Sauvage Eau de Parfum is sold for men only",
+     "sources": [
+      "src-08",
+      "src-09"
+     ]
+    },
+    {
+     "text": "Sauvage for Men, edT 100ml by Christian Dior",
+     "vendor": "Christian Dior",
+     "verdict": "refuse",
+     "reasons": [
+      "other_concentration"
+     ],
+     "basis": [],
+     "needs": "",
+     "sources": [
+      "src-08",
+      "src-09"
+     ]
+    },
+    {
+     "text": "Sauvage for Men, Parfum 100ml by Christian Dior",
+     "vendor": "Christian Dior",
+     "verdict": "refuse",
+     "reasons": [
+      "other_concentration"
+     ],
+     "basis": [],
+     "needs": "",
+     "sources": [
+      "src-08",
+      "src-09"
+     ]
+    },
+    {
+     "text": "Sauvage Elixir for Men, Pure Parfum 100ml by Christian Dior",
+     "vendor": "Christian Dior",
+     "verdict": "refuse",
+     "reasons": [
+      "other_line"
+     ],
+     "basis": [],
+     "needs": "",
+     "sources": [
+      "src-08",
+      "src-09"
+     ]
+    },
+    {
+     "text": "Dior Sauvage Perfume Oil (Premium) 10ml Roll-On for Men &#8211; by NICHE Perfumes (Oil Number 02)",
+     "vendor": "Christian Dior",
+     "verdict": "refuse",
+     "reasons": [
+      "oil_or_clone"
+     ],
+     "basis": [],
+     "needs": "",
+     "sources": [
+      "src-09"
+     ]
+    }
+   ],
+   "open": [
+    "the house page: gender of Sauvage Eau de Parfum"
+   ],
+   "status": "partial"
+  },
+  {
+   "id": "probe-14",
+   "kind": "probe",
+   "origin": "probe_list_2026_11_21",
+   "category": "fragrances",
+   "typed": "Maison Francis Kurkdjian Baccarat Rouge 540",
+   "identity": {
+    "house": "Maison Francis Kurkdjian",
+    "line": "Baccarat Rouge 540",
+    "concentration": null,
+    "size_ml": null,
+    "gender": null
+   },
+   "identity_sources": {
+    "house": [
+     "typed"
+    ],
+    "line": [
+     "typed"
+    ],
+    "concentration": "open",
+    "size_ml": "unstated",
+    "gender": "open"
+   },
+   "house_page": null,
+   "same_identity_as": [],
+   "titles": [
+    {
+     "text": "Maison Francis Kurkdjian Baccarat Rouge 540 Perfume Oil (Premium) 10ml Roll-On for Men and Women (Unisex) &#8211; by NICHE Perfumes (Oil Number 03)",
+     "vendor": "Maison Francis Kurkdjian",
+     "verdict": "refuse",
+     "reasons": [
+      "oil_or_clone"
+     ],
+     "basis": [],
+     "needs": "",
+     "sources": [
+      "src-09"
+     ]
+    },
+    {
+     "text": "Maison Francis Kurkdjian Baccarat Rouge 540 Perfume Oil (Premium) 100ml Refill for Men and Women (Unisex) &#8211; by NICHE Perfumes (Oil Number 03)",
+     "vendor": "Maison Francis Kurkdjian",
+     "verdict": "refuse",
+     "reasons": [
+      "oil_or_clone"
+     ],
+     "basis": [],
+     "needs": "",
+     "sources": [
+      "src-09"
+     ]
+    }
+   ],
+   "open": [
+    "a genuine title: none in our stored rows",
+    "the house page"
+   ],
+   "status": "partial"
+  }
+ ]
+}

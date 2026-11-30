@@ -248,7 +248,8 @@ _LITERAL_ROWS: List[Source] = [
     #    follow-on A1: prod fetch_shopify_price → WH-1000XM5 145.0 BHD across 176
     #    products, /products.json (shopify_json) — fills the audio-gadget gap.
     Source(
-        "bh.asgharali.com", "bahrain", ("fragrances",), 3.0, is_shopify=True
+        "bh.asgharali.com", "bahrain", ("fragrances",), 3.0, is_shopify=True,
+        mechanism="shopify", currency="BHD",
     ),  # Asgharali Perfumes BH (Shopify). S3 L1.3: /products.json verified —
     #    93 products, static BHD prices.
     # S3-reopen T4 (research brief §1, Decision-F re-verified 2026-06-14):
@@ -257,10 +258,12 @@ _LITERAL_ROWS: List[Source] = [
     # alhajisbahrain.com /meta.json=BHD ("Meraki Amber 5.000"). (ajmal.com apex
     # is NOT Shopify — the BH store is the en-bh subdomain.)
     Source(
-        "en-bh.ajmal.com", "bahrain", ("fragrances",), 3.0, is_shopify=True
+        "en-bh.ajmal.com", "bahrain", ("fragrances",), 3.0, is_shopify=True,
+        mechanism="shopify", currency="BHD",
     ),  # Ajmal Perfumes BH (Shopify /products.json, BHD)
     Source(
-        "alhajisbahrain.com", "bahrain", ("fragrances",), 3.0, is_shopify=True
+        "alhajisbahrain.com", "bahrain", ("fragrances",), 3.0, is_shopify=True,
+        mechanism="shopify", currency="BHD",
     ),  # Al Hajis BH (Shopify /products.json, designer fragrances, BHD)
     # S3 #21/#1 — 6thStreet (Apparel Group), Magento+Algolia. The PUBLIC search
     # index exposes genuine BHD via algolia_service.fetch_algolia_price (free,
