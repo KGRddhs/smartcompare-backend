@@ -33,7 +33,11 @@ kb_offers row. Stored only: our own read of a shop's page or platform API in thi
 BHD, on a product page of a host with Bahrain evidence, with the listing's own one bottle
 size, not a copy, not a marketplace seller, and a price the display would show. A shop's
 own name as the brand writes no row of that product at all. Refusal only; the job line
-counts every refusal by its reason (STORE_REASONS, ints only).
+counts every refusal by its reason (STORE_REASONS, ints only). FIX1 B1 (ruling
+ORCH-P4A-E): at the two exits the cache marks are read before build_comparison_response
+swaps each price for its public view, which drops every ``_`` key (:func:`cache_marks`,
+only with ``ENABLE_KB_INGEST``), and :func:`build_job` puts them back into the projected
+price only.
 
 Test seams (module attributes read at call time): ``_now`` (aware datetime) and
 ``_admin_client`` (called to obtain the service-role client).
@@ -470,27 +474,52 @@ _PRICE_KEYS: Tuple[str, ...] = (
     "title", "retailer", "seller", "original_currency", "_seen_at",
 )
 
+#: INC-P4a B1 (ruling ORCH-P4A-E): the cache marks the response builder's public view drops
+#: (every ``_`` key goes) before the tail runs; the gate and the S81-18 C4 guard read them.
+_MARK_KEYS: Tuple[str, ...] = ("_cached", "_cache_source", "_seen_at")
+
+
+def cache_marks(product_data: Any) -> Optional[List[Dict[str, Any]]]:
+    """INC-P4a B1: the cache marks of the first two prices, read at a compare exit BEFORE
+    build_comparison_response swaps each price for its public view. ENABLE_KB_INGEST is
+    read first: off -> None and nothing else is read. A pure read (deep copies, no write,
+    no I/O); never raises (a fault -> None: the projection keeps what it finds)."""
+    if not kb_ingest_enabled():
+        return None
+    try:
+        return [{key: copy.deepcopy(_dict(_dict(product).get("price")).get(key)) for key in _MARK_KEYS}
+                for product in list(product_data or [])[:2]]
+    except Exception:  # noqa: BLE001 - the response never depends on it
+        return None
+
 
 def build_job(result: Any, product_data: Any, *, product_categories: Any, region: Any,
-              vision: Any, captured_at: Any) -> Dict[str, Any]:
+              vision: Any, captured_at: Any, marks: Any = None) -> Dict[str, Any]:
     """The plain-data, deep-copied projection the worker thread writes from. Runs on
     the loop: pure, no I/O. ``identity_confidence`` is the PAIR value of
-    result_gate.assess_result (flag-free)."""
+    result_gate.assess_result (flag-free). INC-P4a B1: ``marks`` (:func:`cache_marks`,
+    taken at the exit before the build) puts the cache marks the public view dropped back
+    into the projected price only (field_status and the body never read them); None
+    keeps the price as found."""
     assessment = _rg.assess_result(result, product_categories=product_categories)
     statuses = field_status(product_data, result, captured_at=captured_at, vision=bool(vision))
     products = []
-    for product, status in zip(list(product_data or [])[:2], statuses):
+    for index, (product, status) in enumerate(zip(list(product_data or [])[:2], statuses)):
         product = product if isinstance(product, dict) else {}
         price = _dict(product.get("price"))
         facts = price.get("_jsonld_facts")
         rating = product.get("jsonld_rating")
+        projected = {key: copy.deepcopy(price.get(key)) for key in _PRICE_KEYS}
+        mark = marks[index] if isinstance(marks, list) and index < len(marks) else None
+        if isinstance(mark, dict):  # INC-P4a B1: the marks taken before the public view
+            projected.update({key: copy.deepcopy(mark.get(key)) for key in _MARK_KEYS})
         products.append({
             "brand": product.get("brand"),
             "name": product.get("name"),
             "full_name": product.get("full_name"),  # INC-P4a: the display check's name
             "variant": product.get("variant"),
             "category": product.get("category"),
-            "price": {key: copy.deepcopy(price.get(key)) for key in _PRICE_KEYS},
+            "price": projected,
             "jsonld_facts": copy.deepcopy(facts) if isinstance(facts, dict) else None,
             "jsonld_rating": copy.deepcopy(rating) if isinstance(rating, dict) else None,
             "field_status": copy.deepcopy(status),
