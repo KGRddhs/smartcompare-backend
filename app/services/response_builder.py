@@ -784,6 +784,20 @@ _SPEC_INTERNAL_FIELDS = {
 # wins the comparison.
 _SPEC_NA_TOKENS = {"n/a", "na", "none", "unknown", "-", ""}
 
+# INC-RT1 B-c (ENABLE_SPEC_SIZE_NO_WINNER, default OFF, read per call as the FIRST
+# statement of _spec_row_winner): a bottle, pack or serving count is a fact of the
+# listing, never a win, so a row of one of these fields carries no winner (a one-sided
+# N/A included). weight, weight_g, dimensions and serving_size keep today's rule.
+_SPEC_SIZE_FIELDS = frozenset({
+    "volume", "size", "count", "size_options", "volume_ml", "vol_ml", "vol_g",
+    "container_size", "servings", "bags_count", "size_ml",
+})
+
+
+def spec_size_no_winner_enabled() -> bool:
+    """INC-RT1 S3: ENABLE_SPEC_SIZE_NO_WINNER, read per call (the house idiom)."""
+    return os.getenv("ENABLE_SPEC_SIZE_NO_WINNER", "false").strip().lower() in ("true", "1", "yes", "on")
+
 
 import re as _re_specs
 
@@ -831,7 +845,12 @@ def _spec_row_winner(
     wins otherwise. String specs: 'tie' on equality; the populated side
     wins when the other side is N/A / null; None otherwise (FE renders
     a neutral row).
+
+    INC-RT1 B-c: with ENABLE_SPEC_SIZE_NO_WINNER ON a field of `_SPEC_SIZE_FIELDS`
+    (any case) returns None, a one-sided N/A included.
     """
+    if spec_size_no_winner_enabled() and str(field).lower() in _SPEC_SIZE_FIELDS:
+        return None
     p0_str = str(p0_value).strip() if p0_value is not None else ""
     p1_str = str(p1_value).strip() if p1_value is not None else ""
     p0_na = p0_str.lower() in _SPEC_NA_TOKENS or p0_value is None
