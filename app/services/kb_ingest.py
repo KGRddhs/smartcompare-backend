@@ -33,7 +33,8 @@ kb_offers row. Stored only: our own read of a shop's page or platform API in thi
 BHD, on a product page of a host with Bahrain evidence, with one bottle size of its own
 (its title's, else its label's; FIX1 M1: the variant and the offer stay keyed by the size
 label, as before), not a copy, not a marketplace seller, and a price the display would
-show. A shop's
+show (stock is not judged there: an out-of-stock read is stored with in_stock false, as
+before; FIX1 M3). A shop's
 own name as the brand writes no row of that product at all. Refusal only; the job line
 counts every refusal by its reason (STORE_REASONS, ints only). FIX1 B1 (ruling
 ORCH-P4A-E): at the two exits the cache marks are read before build_comparison_response
@@ -327,7 +328,10 @@ def _check_display(product: Dict[str, Any], price: Dict[str, Any]) -> Optional[s
     from app.services.price_service import is_price_showable
 
     name = product.get("full_name") or product.get("name") or ""
-    shown = is_price_showable(str(name), copy.deepcopy(price), product.get("category"),
+    shown_price = copy.deepcopy(price)
+    if shown_price.get("in_stock") is False:  # FIX1 M3: stock is stored, never refused here
+        shown_price.pop("in_stock")
+    shown = is_price_showable(str(name), shown_price, product.get("category"),
                               enforce_correctness=True)
     return None if shown else "display"
 
