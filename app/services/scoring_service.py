@@ -3818,6 +3818,157 @@ def _extract_hours(value) -> float | None:
     return None
 
 
+# --------------------------------------------------------------------------- INC-RT1
+# B-b server half (ENABLE_DIM_WINNER_TRUTH, default OFF; read per call by
+# build_dimensions_v2 unless the caller hands its one read in). ON, on the DISPLAYED dims
+# only (the overall scores, the crown and dimension_winners keep the composite):
+#   (i)   a longevity or projection dim with two real scores and equal shown facts ships
+#         the mean of the two scores on both sides, so _dim_winner returns None;
+#   (i-c) longevity, two real scores, facts not equal: when one side is longer (the
+#         truncated ranges order strictly, or the truncated first hours differ by a float
+#         gap under 1 h) and the scores order the other way, the two scores swap;
+#   (i-b) a longevity caption "Nh vs Nh" whose truncated ranges differ shows both ranges;
+#   FIX1  (i), (i-c) and (i-b) read a longevity fact only in a canonical spelling: a fact
+#         holding a second number ("8h-10h", "between 8 and 10 hours") leaves the dim as today;
+#   (iii) a non-core dim with exactly one side's signal missing ships caption_key
+#         limited_data (the winner loop of build_dimensions_v2).
+# The facts are read exactly as _compose_delta_text reads them; a non-text fact is never
+# equal. ONE try per dim: a fault leaves that dim as today and logs ONE WARNING (the
+# exception type only). _DIM_TRUTH_RANGE_RE is a module global read at call time and
+# called only through .search.
+def dim_winner_truth_enabled() -> bool:
+    """INC-RT1 S2: ENABLE_DIM_WINNER_TRUTH, read per call (the house idiom)."""
+    return os.getenv("ENABLE_DIM_WINNER_TRUTH", "false").strip().lower() in ("true", "1", "yes", "on")
+
+
+# The first number of a longevity fact, then optionally a hyphen, an en dash, an em dash,
+# "to" or "~" and a second number (the dashes are built with chr(): ASCII source).
+_DIM_TRUTH_RANGE_RE = re.compile(
+    r"(\d+(?:\.\d+)?)(?:\s*(?:[" + "-" + chr(0x2013) + chr(0x2014) + r"]|to|~)\s*(\d+(?:\.\d+)?))?",
+    re.I,
+)
+
+
+def _dim_truth_range(value) -> tuple | None:
+    """(low, high) hours of a longevity fact: the range pattern's numbers (a bare number
+    n is (n, n)), else the phrase map's value; None for a non-text value or no parse."""
+    if not isinstance(value, str):
+        return None
+    match = _DIM_TRUTH_RANGE_RE.search(value)
+    if match:
+        low = float(match.group(1))
+        return (low, float(match.group(2)) if match.group(2) else low)
+    lowered = value.lower()
+    for phrase, hours in _LONGEVITY_PHRASE_HOURS:
+        if phrase in lowered:
+            return (hours, hours)
+    return None
+
+
+def _dim_truth_canonical(value) -> bool:
+    """FIX1 (M-C, narrow only): a longevity fact the range reader reads whole: not text (no
+    rule reads it), no number (the phrase map), or a first range that holds every number of
+    the text. A second number ("8h-10h", "8 hrs - 10 hrs", "between 8 and 10 hours", "8 hours
+    to 10 hours", "8/10") is not canonical: (i), (i-c) and (i-b) then leave the dim as today."""
+    if not isinstance(value, str):
+        return True
+    match = _DIM_TRUTH_RANGE_RE.search(value)
+    return match is None or _DIM_TRUTH_RANGE_RE.search(value, match.end()) is None
+
+
+def _dim_truth_trunc(hours: tuple) -> tuple:
+    """A parsed range after int() at both ends (the caption's truncation)."""
+    return (int(hours[0]), int(hours[1]))
+
+
+def _dim_truth_hours_equal(a, b) -> bool:
+    """(i) longevity: both first hours parse and both range ends are equal after int()."""
+    range_a, range_b = _dim_truth_range(a), _dim_truth_range(b)
+    if range_a is None or range_b is None or not _extract_hours(a) or not _extract_hours(b):
+        return False
+    return _dim_truth_trunc(range_a) == _dim_truth_trunc(range_b)
+
+
+def _dim_truth_longer_side(a, b) -> int | None:
+    """(i-c) the longer side, 0 or 1. Rule a: the truncated ranges order strictly (equal
+    low ends and the larger high end, or equal high ends and the larger low end). Rule b:
+    the truncated first hours differ and their float gap is under 1 h (the larger first
+    hours). None when neither rule decides."""
+    range_a, range_b = _dim_truth_range(a), _dim_truth_range(b)
+    hours_a, hours_b = _extract_hours(a), _extract_hours(b)
+    if range_a is None or range_b is None or not hours_a or not hours_b:
+        return None
+    (low_a, high_a), (low_b, high_b) = _dim_truth_trunc(range_a), _dim_truth_trunc(range_b)
+    if low_a == low_b and high_a != high_b:
+        return 0 if high_a > high_b else 1
+    if high_a == high_b and low_a != low_b:
+        return 0 if low_a > low_b else 1
+    if int(hours_a) != int(hours_b) and abs(hours_a - hours_b) < 1.0:
+        return 0 if hours_a > hours_b else 1
+    return None
+
+
+def _dim_truth_caption(a, b, caption):
+    """(i-b) the longevity caption to ship: when `caption` is today's "Nh vs Nh" of two
+    first hours equal after int() while the truncated ranges differ, both ranges, the
+    larger (high, low) first, each "lo-hih" or "loh"; else `caption` unchanged."""
+    range_a, range_b = _dim_truth_range(a), _dim_truth_range(b)
+    hours_a, hours_b = _extract_hours(a), _extract_hours(b)
+    if range_a is None or range_b is None or not hours_a or not hours_b:
+        return caption
+    if int(hours_a) != int(hours_b) or caption != "%dh vs %dh" % (int(hours_a), int(hours_b)):
+        return caption
+    trunc_a, trunc_b = _dim_truth_trunc(range_a), _dim_truth_trunc(range_b)
+    if trunc_a == trunc_b:
+        return caption
+    first, second = sorted((trunc_a, trunc_b), key=lambda r: (r[1], r[0]), reverse=True)
+    return " vs ".join(("%d-%dh" % r) if r[1] != r[0] else ("%dh" % r[0]) for r in (first, second))
+
+
+def _dim_truth_sillage_equal(a, b) -> bool:
+    """(i) projection: both sillage facts are text and equal after collapsing spaces and
+    casefold (a blank text is no fact)."""
+    if not (isinstance(a, str) and isinstance(b, str)):
+        return False
+    fold_a, fold_b = " ".join(a.split()).casefold(), " ".join(b.split()).casefold()
+    return bool(fold_a) and fold_a == fold_b
+
+
+def _dim_truth_dim(dim: dict, products_data: list) -> tuple:
+    """(i), (i-c) and (i-b) on ONE longevity or projection dim of the category loop.
+    Computes locals and writes them to the dim only at the end, so a fault (the caller's
+    try) leaves the dim exactly as today. Returns (equalised, aligned), each 0 or 1."""
+    if len(products_data) < 2:
+        return 0, 0
+    specs_a = (products_data[0] or {}).get("specs") or {}
+    specs_b = (products_data[1] or {}).get("specs") or {}
+    score_a, score_b, caption = dim.get("score_a"), dim.get("score_b"), dim.get("delta_text")
+    both_real = not dim.get("was_missing_a") and not dim.get("was_missing_b")
+    equalised = aligned = 0
+    if dim.get("key") == "longevity":
+        fact_a = specs_a.get("longevity") or specs_a.get("longevity_hours")
+        fact_b = specs_b.get("longevity") or specs_b.get("longevity_hours")
+        # FIX1 (M-C): a non-canonical spelling on either side leaves the dim as today.
+        canonical = _dim_truth_canonical(fact_a) and _dim_truth_canonical(fact_b)
+        if canonical and both_real and _dim_truth_hours_equal(fact_a, fact_b):
+            score_a = score_b = round((score_a + score_b) / 2, 1)
+            equalised = 1
+        elif canonical:
+            side = _dim_truth_longer_side(fact_a, fact_b) if both_real else None
+            if (side == 0 and score_a < score_b) or (side == 1 and score_b < score_a):
+                score_a, score_b = score_b, score_a
+                aligned = 1
+            caption = _dim_truth_caption(fact_a, fact_b, caption)
+    else:
+        fact_a = specs_a.get("sillage") or specs_a.get("projection")
+        fact_b = specs_b.get("sillage") or specs_b.get("projection")
+        if both_real and _dim_truth_sillage_equal(fact_a, fact_b):
+            score_a = score_b = round((score_a + score_b) / 2, 1)
+            equalised = 1
+    dim["score_a"], dim["score_b"], dim["delta_text"] = score_a, score_b, caption
+    return equalised, aligned
+
+
 def _extract_dose(value) -> float | None:
     """Pull the first numeric dose value (IU, mg, mcg) out of a label like
     `'Vitamin D3 1000 IU'`. Falls back to plain numeric. Returns None on
@@ -3849,6 +4000,8 @@ def build_dimensions_v2(
     products_data: list[dict],
     scoring_result: dict,
     category: str,
+    *,
+    dim_truth: bool | None = None,
 ) -> list[dict]:
     """Build the v2 dimensions tab — 3 core dims (price/reviews/value) +
     up to 3 category-specific dims sourced from CATEGORY_DIMENSIONS.
@@ -3860,7 +4013,15 @@ def build_dimensions_v2(
     (2026-06-03): every category emitted only `['price','reviews','value']`
     or `['price','reviews','value','popularity']` because
     `_dim_from_category_lookup` read the wrong path inside `scoring_result`.
+
+    INC-RT1 (ENABLE_DIM_WINNER_TRUTH, default OFF): `dim_truth` None reads the switch
+    here, per call (_build_scoring_v2 hands in its one read). ON: (i), (i-c) and (i-b)
+    in the category loop (_dim_truth_dim) and (iii) in the winner loop; ONE INFO line
+    DIM_TRUTH per call that equalised, limited or aligned a dim.
     """
+    if dim_truth is None:
+        dim_truth = dim_winner_truth_enabled()
+    truth_counts = {"equalised": 0, "limited": 0, "aligned": 0}
     # Bundle D A.6.3 — pass is_cross_tier so _dim_value can prefix its
     # delta_text with cross-tier framing when products span price tiers.
     is_cross_tier = bool(scoring_result.get("is_cross_tier", False))
@@ -3899,6 +4060,14 @@ def build_dimensions_v2(
                 continue
             dim = _dim_from_category_lookup(dim_key, scoring_result, products_data)
             if dim is not None:
+                if dim_truth and dim.get("key") in ("longevity", "projection"):
+                    # INC-RT1 (i), (i-c), (i-b): ONE try per dim; a fault leaves it as today.
+                    try:
+                        equalised, aligned = _dim_truth_dim(dim, products_data)
+                        truth_counts["equalised"] += equalised
+                        truth_counts["aligned"] += aligned
+                    except Exception as exc:  # noqa: BLE001 -- the dim ships as today
+                        logger.warning("DIM_TRUTH dim skipped: %s", type(exc).__name__)
                 dims.append(dim)
                 added += 1
     # Bundle C § 2h A.4.9 — silent dim omission. Any dim that escapes
@@ -3925,11 +4094,26 @@ def build_dimensions_v2(
             was_missing_a=bool(d.get("was_missing_a", False)),
             was_missing_b=bool(d.get("was_missing_b", False)),
         )
+        if dim_truth:
+            # INC-RT1 (iii): a non-core dim with exactly one side's signal missing is
+            # limited data (its scores and its None winner unchanged); its own try.
+            try:
+                if not d.get("is_core") and (
+                        bool(d.get("was_missing_a", False)) != bool(d.get("was_missing_b", False))):
+                    d["caption_key"] = "limited_data"
+                    truth_counts["limited"] += 1
+            except Exception as exc:  # noqa: BLE001 -- the dim ships as today
+                logger.warning("DIM_TRUTH dim skipped: %s", type(exc).__name__)
         # Internal-only markers — strip before the dict ships in the response
         # so the frontend Dimension contract stays clean (winner already
         # encodes the suppression decision).
         d.pop("was_missing_a", None)
         d.pop("was_missing_b", None)
+    if dim_truth and any(truth_counts.values()):
+        logger.info(
+            "DIM_TRUTH equalised=%d limited=%d aligned=%d",
+            truth_counts["equalised"], truth_counts["limited"], truth_counts["aligned"],
+        )
     return dims[:8]
 
 

@@ -3,8 +3,10 @@
 Extracted from duplicated response assembly code in compare_from_text()
 and compare_from_text_streaming().
 """
+import copy
 import logging
 import os
+import unicodedata
 from datetime import datetime
 from typing import Optional, List, Dict, Any
 
@@ -15,8 +17,11 @@ from app.services.scoring_service import (
     compute_confidence,
     confidence_single_computation_enabled,
     count_missing_dim_cells,
+    dim_winner_truth_enabled,
 )
 from app.services.text_sanitize import has_score_internals, strip_score_internals, scrub_review_summary
+# INC-RT1 (ENABLE_RESULT_TEXT_TRUTH): the shared display-name builder gives the masking forms.
+from app.services.text_sanitize import dedup_brand_name
 # B1 (S80, ENABLE_RESULT_STATUS_METADATA): the pure predicates; the flag is read per call.
 from app.services.result_gate import STATUS_SUPPORTED, assess_result, result_status_metadata_enabled, result_gate_enabled
 # S81-03 (ENABLE_LLM_LEDGER_V2): the leaf by module attribute (ruling BL4); the flag is read per call.
@@ -784,6 +789,20 @@ _SPEC_INTERNAL_FIELDS = {
 # wins the comparison.
 _SPEC_NA_TOKENS = {"n/a", "na", "none", "unknown", "-", ""}
 
+# INC-RT1 B-c (ENABLE_SPEC_SIZE_NO_WINNER, default OFF, read per call as the FIRST
+# statement of _spec_row_winner): a bottle, pack or serving count is a fact of the
+# listing, never a win, so a row of one of these fields carries no winner (a one-sided
+# N/A included). weight, weight_g, dimensions and serving_size keep today's rule.
+_SPEC_SIZE_FIELDS = frozenset({
+    "volume", "size", "count", "size_options", "volume_ml", "vol_ml", "vol_g",
+    "container_size", "servings", "bags_count", "size_ml",
+})
+
+
+def spec_size_no_winner_enabled() -> bool:
+    """INC-RT1 S3: ENABLE_SPEC_SIZE_NO_WINNER, read per call (the house idiom)."""
+    return os.getenv("ENABLE_SPEC_SIZE_NO_WINNER", "false").strip().lower() in ("true", "1", "yes", "on")
+
 
 import re as _re_specs
 
@@ -805,6 +824,647 @@ def _leaks_price_adjective(text) -> bool:
     affordable, cheaper, great value, ...). Used to fail-closed drop such
     strings for a product whose price is pending."""
     return bool(text) and isinstance(text, str) and bool(_PRICE_ADJECTIVE_RE.search(text))
+
+
+# --------------------------------------------------------------------------- INC-RT1
+# RESULT-TRUTH (ENABLE_RESULT_TEXT_TRUTH, default OFF; read ONCE per build by
+# build_comparison_response right after the C3 drop, the first statement of the path:
+# OFF nothing below runs and the body is byte-identical). ON, three rules over the
+# model's result text, PLANNED ON COPIES (_rt_plan) and written at once (_rt_apply) only
+# after the scoring pass and its step 6 (_rt_scoring_step) succeeded; any fault ships the
+# flag-OFF body with ONE WARNING naming the exception type only.
+#   B-a  a side whose price is not shown (the INC-P2 wire view when present): with both
+#        names, full names, dedup forms and brands masked, the price-claim pattern drops
+#        a matching pair-level unit and a matching unit of that side, and that side's
+#        value_context ships empty; a priced side's own unit drops only when it matches
+#        AND names the unpriced side by a distinctive word.
+#   T3   a side with no shown price, no picture the app would load and no real rating or
+#        review count: its own fields and every pair-level text ship empty (the reason
+#        falls back to the qualitative sentence), the other side's units naming it are
+#        dropped (FIX1: by a distinctive word that is no common English word, or by a whole
+#        name form), and step 6 marks every non-core dim limited_data with no winner, ranks
+#        no dim in the factual verdict (line2 empty when it is the runner-up) and empties
+#        winner_evidence.
+#   W2   fragrances only and DROP-ONLY (a unit is dropped whole, never rewritten): a unit
+#        stating a bottle size other than the priced size of a shown side is dropped.
+# Units: a list item is one unit; a string splits into sentences and its survivors are
+# joined by one space; a non-text unit is kept as is. The patterns are module globals,
+# read at call time and called only through .search.
+def result_text_truth_enabled() -> bool:
+    """INC-RT1 S1: ENABLE_RESULT_TEXT_TRUTH, read once per build (the house idiom)."""
+    return os.getenv("ENABLE_RESULT_TEXT_TRUTH", "false").strip().lower() in ("true", "1", "yes", "on")
+
+
+# B-a: the C3 pattern's own text (read from its object, so C3's rows keep guarding that
+# part) widened by price-shaped phrases and currency amount shapes. English only.
+# FIX1: "at all costs", "the learning curve is steep" and a time investment are no claims;
+# the Gulf short codes KD, QR, SR, Dh and Dhs and the riyal, rial, dirham, dollar and euro
+# words count ONLY beside an amount (either order; never "QR code", "SR-71" or "SR44"); a
+# few more price idioms (bang for buck, for the same money, kinder on the wallet, half the
+# cost, a better buy, worth every penny, ...).
+_RT_PRICE_CLAIM_RE = _re_specs.compile(
+    "(?:" + _PRICE_ADJECTIVE_RE.pattern + ")" + (
+        r"|\b(?:better|best|greater|superior|stronger|solid|excellent|strong|exceptional|outstanding"
+        r"|unbeatable|top|smart|smarter|more|less|higher|lower)\s+value\b"
+        r"|(?<!nutritional\s)(?<!nutrition\s)(?<!energy\s)(?<!caloric\s)(?<!calorific\s)"
+        r"\bvalue[\s-]+(?:per|pick|proposition|play|option|choice|buy)\b"
+        r"|\bvalue[\s-]+for[\s-]+(?:the\s+|your\s+)?money\b|\bon\s+value\b"
+        r"|(?<!\ball\s)\bcosts\b|\bcostlier\b|\bcost[\s-]?effective\b"
+        r"|\b(?:lower|higher|less|more|extra|added|low|high)[\s-]+cost\b"
+        r"|\bfraction\s+of\s+the\s+cost\b|\bcost[\s-]+per[\s-]+\w+"
+        r"|\bpriced\b|\bpricing\b|\bprice[\s-]?tag\b|\boutlay\b|\bresale\b|\bmsrp\b|\brrp\b"
+        r"|\bretails?\s+(?:for|at|around|about|under|below)\b|\bfull\s+retail\b"
+        r"|\b(?:below|under|off)\s+(?:list|retail|rrp|msrp)\b"
+        r"|\b(?:for|of|your|the|extra|less|more)\s+money\b"
+        r"|\bmoney[\s-]+(?:saver|saving|well\s+spent)\b"
+        r"|\bpa(?:y|ys|id)\s+(?:extra|more|less|double|twice|a\s+premium|for)\b|\bpaying\b"
+        r"|\bsaves?\s+(?:you\s+)?(?:money|(?:around|about|up\s+to|nearly|over|roughly)\s+)?"
+        r"(?:money|bhd|bd|usd|\$|dinars?|fils|\d+(?:[.,]\d+)?\s*(?:bhd|bd|usd|dinars?|fils)\b)"
+        r"|\bsavings?\s+of\s+(?:about\s+|around\s+|up\s+to\s+|nearly\s+)?"
+        r"(?:bhd|bd|\$|\d+(?:[.,]\d+)?\s*(?:bhd|bd|dinars?|fils|usd))"
+        r"|\b(?:easy|easier|light|lighter|gentle|gentler|hard|harder|heavy|heavier|kind|kinder)"
+        r"\s+(?:on|to)\s+(?:the|your)\s+(?:wallet|pocket|budget)\b"
+        r"|\bwallet[\s-]+friendly\b"
+        r"|\bon\s+a\s+(?:tight\s+|limited\s+|strict\s+)?budget\b"
+        r"|\bbudget[\s-]+(?:option|pick|alternative|buy|choice|conscious|price|tier)\b"
+        r"|\bbreak\s+the\s+bank\b|\bbang[\s-]+for[\s-]+(?:the\s+|your\s+)?buck\b"
+        r"|\b(?:good|great|better|best)\s+deal\b(?!\s+(?:of|more|less|[a-z]+er)\b)"
+        r"|\bbargain\b|\bpocket[\s-]?friendly\b|\bdiscount(?:s|ed)?\b|\bon\s+sale\b"
+        r"|\b(?:often|usually|frequently|regularly|currently|sometimes|commonly)"
+        r"\s+on\s+(?:offer|promotion)\b"
+        r"|\bpromotions?\b|\bsplurge\b|(?<!time\s)\binvestment\b(?!\s+of\s+(?:time|effort))"
+        r"|\ba\s+steal\b"
+        r"|\bfor\s+less\b(?!\s+than\s+(?:\d|an?\b|one\b))"
+        r"|\beconomical\b|\bdearer\b|\bsmarter\s+buy\b|\bentry[\s-]+level\b"
+        r"|\bpremium\s+(?:over|for)\b|\bcommands?\s+a\s+premium\b"
+        r"|\bundercuts?\b|\bthrifty\b|\bmarked\s+down\b|\bmarkdowns?\b"
+        r"|\bsells?\s+for\s+(?:more|less|about|around|under|over|roughly|nearly|\d)"
+        r"|\b(?:multi[\s-]?pack|bundle|bulk|promo|promotional|special|seasonal)"
+        r"\s+(?:deals?|offers?|pricing|prices?)\b"
+        r"|\basks?\s+(?:a\s+lot|too\s+much)\b|\basking\s+price\b"
+        r"|\b(?:flagship|premium|mid[\s-]?range|mid[\s-]?tier|budget|designer|luxury|niche)"
+        r"[\s-]+(?:money|cost|prices|pricing)\b"
+        r"|\b(?:effective|upfront|running|total|initial)\s+(?:cost|spend)\b|\bcost\s+of\s+ownership\b"
+        r"|\b(?:smart|smarter|sensible|wise|wiser)\s+(?:buy|purchase|spend)\b|\bwallet[\s-]+kind\b"
+        r"|\bsteep\s+for\b|(?<!curve\s)\b(?:is|are|looks|feels|seems)\s+steep\b"
+        r"|\bsteep(?:ly)?[\s-]+priced\b"
+        r"|\bspend(?:ing)?\s+(?:less|more)\b"
+        r"(?!\s+(?:time|hours?|minutes?|days?|nights?|effort|energy|evenings?|mornings?))"
+        r"|\b(?:extra|lower|higher|sensible|small|smaller|bigger|big)\s+spend\b|\bfor\s+the\s+spend\b"
+        r"|\bdinars?\b|\bfils\b"
+        r"|\b(?:bhd|bd|aed|qar|kwd|omr|usd)\s?\d|\bsar\s?\d(?![\d.,]*\s*w/kg)"
+        r"|\d(?:[.,]\d+)?\s?(?:bhd|bd|aed|sar|qar|kwd|omr|usd)\b|\$\s?\d"
+        r"|\bprices\b|\bpriciest\b|\bafford\b|\bcostly\b"
+        r"|\bcost\s+(?:you|less|more|twice|double|half|about|around|nearly|over|under|\d)"
+        # FIX1 (M-B): a Gulf short code or a currency word beside an amount, either order
+        r"|\b(?:kd|qr|sr|dhs?)(?:\.\s*|\s+)\d+(?:[.,]\d+)?(?!\w)"
+        r"|\d(?:[.,]\d+)?\s?(?:kd|qr|sr|dhs?)\b(?!-)(?!\s*codes?\b)"
+        r"|\d(?:[.,]\d+)?\s*(?:riyals?|rials?|dirhams?|dollars|euros)\b"
+        r"|\b(?:riyals|rials|dirhams|dollars|euros)\s*\d"
+        # FIX1 (MINOR-2): price idioms that matched no known non-claim
+        r"|\bfor\s+the\s+same\s+(?:money|spend|outlay|cash)\b"
+        r"|\bfor\s+(?:much|far|considerably|significantly|substantially|a\s+lot|way)\s+less\b"
+        r"(?!\s+(?:time|hours?|minutes?|days?|effort|energy|than\s+(?:\d|an?\b|one\b)))"
+        r"|\b(?:sells?|retails?)\s+(?:for\s+)?(?:well|far|much|considerably|significantly)"
+        r"\s+(?:less|under|below)\b"
+        r"|\b(?:half|twice|double|triple|a\s+(?:third|quarter|fifth)\s+of)\s+the\s+(?:cost|spend|money)\b"
+        r"|(?<!\bat\s)\b(?:better|best|great|good)\s+buy\b(?!-)"
+        r"|\bsticker\s+shock\b|\b(?:above|below|under|lower|steep|high|hefty)\s+sticker\b"
+        r"|\b(?:low|lower|accessible|affordable|friendlier)\s+entry[\s-]+point\b|\bluxury\s+purchase\b"
+        r"|\boverspend(?:ing)?\b|\bhousehold\s+budget\b|\bbuy[\s-]+one[\s-]+get[\s-]+one\b"
+        r"|\bcharges?\s+(?:extra\s+for|a\s+(?:hefty\s+)?(?:brand\s+)?premium)\b|\bextra\s+cash\b"
+        r"|\basks?\s+(?:nearly|almost|about|around|roughly)\s+(?:twice|double|triple|\w+\s+times)\b"
+        r"|\basks?\s+(?:more|less)\s+for\b"
+        r"|\bthrift(?:ier|iest)\b|\bbudget[\s-]?friendl(?:ier|iest)\b|\bworth\s+every\s+(?:penny|cent)\b"
+    ),
+    _re_specs.I,
+)
+# Sentence units: the text_sanitize rule with no break after fl. / oz. / vs. / no. / st. /
+# approx., so "1.7 fl. oz." stays inside one unit.
+_RT_SENT_SPLIT = _re_specs.compile(
+    r"(?<=[.!?])(?<!\bfl\.)(?<!\boz\.)(?<!\bvs\.)(?<!\bno\.)(?<!\bst\.)(?<!\bapprox\.)\s+",
+    _re_specs.I,
+)
+# W2 bottle-size tokens: a number ("d,ddd" thousands, a decimal point, or a decimal comma
+# with one or two digits) then ml / millilitre(s) / fl oz / oz / ounce(s). FIX1: the separator
+# (spaces, an optional dash, spaces) is written so a run of spaces has one reading.
+_RT_SIZE_RE = _re_specs.compile(
+    r"(?<![\d.,])(\d{1,3}(?:,\d{3})+|\d{1,4}(?:\.\d+)?|\d{1,4},\d{1,2}(?!\d))\s*(?:-\s*)?"
+    r"(ml|mls|millilit(?:er|re)s?|fl\.?\s*oz\.?|oz\.?|ounces?)(?![a-z])",
+    _re_specs.I,
+)
+# A size token followed by per / a day / daily / each day states no bottle size.
+_RT_SIZE_AFTER_RE = _re_specs.compile(r"^\s*(?:per\b|a\s+day\b|daily\b|each\s+day\b)", _re_specs.I)
+_RT_OZ_ML = 29.5735
+_RT_SIZE_TOLERANCE = 0.03
+_RT_INF = float("inf")
+# T3 name rule: the grammar and concentration words, and the generic note, colour and
+# edition words, are never a distinctive name token.
+_RT_NAME_STOP = frozenset({
+    "edp", "edt", "edc", "eau", "de", "parfum", "perfume", "toilette", "cologne", "for",
+    "men", "women", "man", "woman", "him", "her", "unisex", "the", "and", "intense",
+    "extrait", "spray", "pour", "homme", "femme", "new", "with", "of",
+})
+_RT_NAME_DESCRIPTORS = frozenset({
+    "absolu", "absolute", "amber", "aqua", "attar", "black", "blue", "body", "citrus",
+    "classic", "collection", "dark", "dream", "edition", "elixir", "extreme", "floral",
+    "fresh", "gift", "gold", "golden", "king", "leather", "light", "limited", "mist",
+    "mood", "musk", "night", "nights", "noir", "ocean", "oil", "original", "oud", "pink",
+    "pure", "queen", "red", "rose", "royal", "saffron", "sea", "set", "silver", "sky",
+    "spicy", "sport", "sun", "sweet", "tobacco", "vanilla", "white", "wood", "woods", "woody",
+})
+# FIX1 (M-A): more note, colour, material and edition words, never a distinctive token.
+_RT_NAME_NOTES = frozenset({
+    "acqua", "agarwood", "almond", "ambergris", "ambrette", "ambroxan", "anise", "apple", "apricot",
+    "argento", "azure", "basil", "beige", "benzoin", "bergamot", "berries", "berry", "bianco", "birch",
+    "blackberry", "blackcurrant", "blanc", "bleu", "blossom", "blush", "boise", "bronze", "brown",
+    "cacao", "cafe", "caramel", "cardamom", "cashmere", "cassis", "cedar", "cedarwood", "cedrat",
+    "chamomile", "cherry", "chestnut", "choco", "chocolate", "cinnamon", "citron", "clove", "cobalt",
+    "cocoa", "coconut", "coffee", "cognac", "copper", "coral", "coriander", "cotton", "cream",
+    "creamy", "crimson", "crystal", "cuir", "cumin", "cypress", "denim", "diamond", "ebony", "elemi",
+    "emerald", "essence", "exclusive", "fig", "fir", "frangipani", "frankincense", "freesia", "fruity",
+    "galbanum", "gardenia", "geranium", "ginger", "grape", "grapefruit", "green", "grey", "gray",
+    "guaiac", "hazelnut", "heliotrope", "honey", "honeysuckle", "incense", "indigo", "iris", "ivory",
+    "jade", "jasmine", "juniper", "labdanum", "lavender", "lemon", "lilac", "lily", "lime", "linen",
+    "lotus", "lychee", "magnolia", "mandarin", "mango", "marine", "melon", "mimosa", "mint", "moss",
+    "myrrh", "narcissus", "navy", "neroli", "nero", "nutmeg", "oakmoss", "olibanum", "olive", "onyx",
+    "orange", "orchid", "oro", "orris", "osmanthus", "patchouli", "peach", "pear", "pearl", "peony",
+    "pepper", "pine", "pineapple", "pistachio", "platinum", "plum", "pomegranate", "powder",
+    "powdery", "praline", "prive", "privee", "purple", "raspberry", "resin", "rhubarb", "rosemary",
+    "rosso", "rouge", "ruby", "rum", "sage", "salt", "sandalwood", "santal", "sapphire", "satin",
+    "scarlet", "signature", "silk", "smoke", "smoky", "spice", "spices", "strawberry", "styrax",
+    "suede", "sugar", "tangerine", "tea", "teal", "thyme", "tonka", "tuberose", "turquoise", "vanille",
+    "velvet", "verde", "vetiver", "violet", "whisky", "wine", "yellow", "ylang", "yuzu",
+})
+# FIX1 (M-A): common English words. A side's distinctive token that is one of these names
+# that side only when the unit also holds one of its name forms as a whole phrase
+# (_rt_name_phrases): "Good Girl", "Stronger With You", "The One" and "Legend" no longer
+# make an item that says "good", "you", "one" or "legend" about its own side name them.
+_RT_NAME_COMMON = frozenset({
+    "about", "above", "across", "after", "again", "against", "air", "all", "almost", "alone",
+    "along", "already", "also", "always", "among", "angel", "another", "any", "anyone", "anything",
+    "are", "around", "art", "ask", "away", "baby", "back", "bad", "base", "beautiful", "beauty",
+    "because", "been", "before", "behind", "being", "believe", "below", "best", "better", "between",
+    "beyond", "big", "bit", "bliss", "bloom", "bold", "born", "boss", "both", "bottle", "bottled",
+    "boy", "boys", "bright", "brighter", "brother", "but", "buy", "call", "came", "can", "care",
+    "case", "chance", "change", "charm", "city", "class", "clean", "clear", "close", "cloud", "club",
+    "code", "cold", "come", "comes", "cool", "could", "couldn", "country", "cut", "daily", "dare",
+    "day", "days", "dear", "deep", "did", "didn", "different", "does", "doesn", "doing", "don",
+    "done", "door", "down", "during", "each", "early", "easy", "either", "else", "end", "energy",
+    "enough", "eternity", "even", "ever", "every", "eye", "eyes", "face", "fact", "fall", "family",
+    "fantasy", "far", "fast", "father", "feel", "feeling", "feels", "felt", "few", "fine", "fire",
+    "first", "five", "flower", "flowers", "force", "form", "found", "four", "free", "friend",
+    "friends", "from", "full", "fun", "game", "gave", "gentle", "gentleman", "get", "gets", "girl",
+    "girls", "give", "given", "gives", "glory", "goes", "going", "gone", "good", "got", "great",
+    "greatness", "group", "guilty", "guy", "had", "hadn", "half", "hand", "happy", "hard", "has",
+    "hasn", "have", "haven", "having", "head", "hear", "heart", "heat", "heavy", "held", "help",
+    "here", "hero", "high", "his", "hold", "home", "hope", "hot", "hour", "hours", "house", "how",
+    "human", "ice", "idea", "inside", "into", "isn", "its", "joy", "just", "keep", "kept", "kind",
+    "kiss", "knew", "know", "known", "lady", "land", "large", "last", "late", "later", "lead",
+    "least", "leave", "left", "legend", "less", "let", "life", "like", "line", "little", "live",
+    "lives", "long", "look", "looks", "lost", "lot", "lots", "love", "loved", "lover", "lovers",
+    "lucky", "made", "magic", "main", "make", "makes", "male", "many", "may", "maybe", "mean",
+    "might", "million", "mind", "mine", "miss", "mister", "moment", "money", "moon", "more",
+    "morning", "most", "mother", "move", "much", "must", "myself", "name", "near", "need", "needs",
+    "never", "next", "nice", "nine", "none", "nor", "not", "nothing", "now", "number", "off",
+    "often", "old", "once", "one", "ones", "only", "onto", "open", "other", "others", "our", "out",
+    "over", "own", "paradise", "part", "party", "past", "people", "perfect", "person", "place",
+    "play", "point", "power", "pretty", "prince", "princess", "private", "put", "quite", "rain",
+    "rare", "rather", "ready", "real", "really", "reason", "rest", "rich", "right", "road", "room",
+    "run", "said", "same", "saw", "say", "says", "second", "secret", "see", "seem", "seen", "sense",
+    "seven", "several", "sexy", "shall", "share", "she", "short", "should", "shouldn", "show",
+    "side", "simple", "since", "six", "small", "smile", "smooth", "soft", "some", "someone",
+    "something", "soon", "soul", "special", "spirit", "star", "stars", "start", "still", "stop",
+    "story", "strong", "stronger", "strongest", "such", "summer", "sure", "take", "taken", "takes",
+    "talk", "ten", "than", "that", "their", "them", "then", "there", "these", "they", "thing",
+    "things", "think", "third", "this", "those", "though", "thought", "three", "through", "time",
+    "times", "today", "together", "told", "too", "took", "top", "touch", "toward", "true", "truth",
+    "try", "turn", "twelve", "twenty", "two", "under", "until", "upon", "use", "used", "very",
+    "view", "voice", "walk", "want", "wanted", "wants", "warm", "was", "wasn", "watch", "water",
+    "way", "ways", "well", "went", "were", "weren", "what", "when", "where", "whether", "which",
+    "while", "who", "whole", "whom", "whose", "why", "wild", "will", "win", "winter", "wish",
+    "within", "without", "won", "wonder", "word", "work", "works", "world", "would", "wouldn",
+    "yes", "yet", "you", "young", "your", "yours", "yourself",
+})
+# Runs of [0-9a-z] and Arabic letters (the Arabic block is built with chr(): ASCII source).
+_RT_NAME_WORD_RE = _re_specs.compile("[0-9a-z" + chr(0x0600) + "-" + chr(0x06FF) + "]+")
+
+
+def _rt_shown(view: Any) -> bool:
+    """A shown price: a dict, not pended, a finite amount above 0 (bool excluded)."""
+    if not isinstance(view, dict) or view.get("unavailable") is True:
+        return False
+    amount = view.get("amount")
+    return (isinstance(amount, (int, float)) and not isinstance(amount, bool)
+            and amount > 0 and amount != _RT_INF)
+
+
+def _rt_usable_image(url: Any) -> bool:
+    """A picture the app would load: the client's own test, a non-empty string after trim."""
+    return isinstance(url, str) and bool(url.strip())
+
+
+def _rt_real_review(pd: Dict[str, Any]) -> bool:
+    """A real rating (a number, bool excluded, not derived) or a real review count above 0."""
+    rating, count = pd.get("rating"), pd.get("review_count")
+    real_rating = (isinstance(rating, (int, float)) and not isinstance(rating, bool)
+                   and pd.get("rating_derived") is not True)
+    return real_rating or (isinstance(count, int) and not isinstance(count, bool) and count > 0)
+
+
+def _rt_fold(text: Any) -> str:
+    """NFKD with the combining marks dropped, then casefold (a non-text value reads "")."""
+    decomposed = unicodedata.normalize("NFKD", text if isinstance(text, str) else "")
+    return "".join(c for c in decomposed if not unicodedata.combining(c)).casefold()
+
+
+def _rt_words(text: Any) -> set:
+    """The folded word runs of a text."""
+    return set(_RT_NAME_WORD_RE.findall(_rt_fold(text)))
+
+
+def _rt_name_tokens(pd: Dict[str, Any]) -> set:
+    """A side's name tokens from brand, name and full_name: runs of 3 or more with no
+    digit, minus the stop and descriptor words (FIX1: and the note, colour and edition words)."""
+    text = " ".join(v for v in (pd.get("brand"), pd.get("name"), pd.get("full_name")) if isinstance(v, str))
+    return {t for t in _rt_words(text)
+            if len(t) >= 3 and t not in _RT_NAME_STOP and t not in _RT_NAME_DESCRIPTORS
+            and t not in _RT_NAME_NOTES and not any(c.isdigit() for c in t)}
+
+
+def _rt_name_phrases(pd: Dict[str, Any], distinct: set) -> List[Any]:
+    """FIX1 (M-A): a side's name forms as whole phrases over a folded text: name, full_name,
+    the dedup form, the brand and the name without a leading brand. A form counts only when
+    it holds a distinctive token of the side that is no common word, or two distinctive
+    tokens ("Good Girl"): a brand both sides share and a one-word common name ("Code") never
+    count. A form joined to a hyphenated word ("the one-step") is not that form."""
+    brand, name, full_name = (pd.get(k) if isinstance(pd.get(k), str) else ""
+                              for k in ("brand", "name", "full_name"))
+    folded_brand, folded_name = " ".join(_rt_fold(brand).split()), " ".join(_rt_fold(name).split())
+    line = ""
+    if folded_brand and folded_name.startswith(folded_brand + " "):
+        line = folded_name[len(folded_brand):]
+    forms = set()
+    for form in (name, full_name, dedup_brand_name(brand, name), brand, line):
+        words = tuple(_rt_fold(form).split())
+        held = distinct & _rt_words(" ".join(words))
+        if len(held) >= 2 or held - _RT_NAME_COMMON:
+            forms.add(words)
+    return [_re_specs.compile(r"(?<![\w-])" + r"\s+".join(_re_specs.escape(w) for w in words) + r"(?![\w-])")
+            for words in sorted(forms)]
+
+
+def _rt_mask_forms(product_data: List[Dict[str, Any]]) -> List[Any]:
+    """The masking patterns of both sides: name, full_name, the dedup form and the
+    non-empty brand; longest first, case-insensitive, whole phrase."""
+    forms = set()
+    for pd in product_data:
+        brand, name, full_name = (pd.get(k) if isinstance(pd.get(k), str) else ""
+                                  for k in ("brand", "name", "full_name"))
+        for form in (name, full_name, dedup_brand_name(brand, name), brand):
+            if form.strip():
+                forms.add(form.strip())
+    return [_re_specs.compile(r"(?<!\w)" + _re_specs.escape(form) + r"(?!\w)", _re_specs.I)
+            for form in sorted(forms, key=lambda form: (-len(form), form))]
+
+
+def _rt_mask(text: str, masks: List[Any]) -> str:
+    """The text with every masking form replaced by a space."""
+    for mask in masks:
+        text = mask.sub(" ", text)
+    return text
+
+
+def _rt_units(text: str) -> List[str]:
+    """A string's sentence units (_RT_SENT_SPLIT through .search; empty units dropped)."""
+    units, start, pos = [], 0, 0
+    while True:
+        match = _RT_SENT_SPLIT.search(text, pos)
+        if match is None:
+            break
+        units.append(text[start:match.start()])
+        start = pos = match.end()
+    units.append(text[start:])
+    return [unit for unit in units if unit]
+
+
+def _rt_sizes(text: str) -> List[float]:
+    """W2: the bottle sizes a text states, in ml (oz and fl oz x 29.5735, to 0.1 ml); a
+    token followed by per / a day / daily / each day is no bottle size."""
+    sizes, pos = [], 0
+    while True:
+        match = _RT_SIZE_RE.search(text, pos)
+        if match is None:
+            break
+        pos = match.end()
+        if _RT_SIZE_AFTER_RE.search(text[pos:]):
+            continue
+        raw = match.group(1)
+        parts = raw.split(",")
+        if len(parts) > 1 and all(len(part) == 3 for part in parts[1:]):
+            number = float("".join(parts))  # "1,000": a thousands separator
+        else:
+            number = float(raw.replace(",", "."))  # "1,5": a decimal comma
+        unit = match.group(2).lower()
+        sizes.append(round(number * _RT_OZ_ML, 1) if ("oz" in unit or "ounce" in unit) else number)
+    return sizes
+
+
+def _rt_same_size(size: float, priced: float) -> bool:
+    """W2: two sizes are the same within 3 percent of the priced size."""
+    return abs(size - priced) <= _RT_SIZE_TOLERANCE * priced
+
+
+def _rt_priced_size_ml(source: Any, view: Any) -> Optional[int]:
+    """W2: the priced bottle size of a shown side: the source price's own size_ml, then
+    the shown view's (the INC-P2 stamp), then the listing's own size (title, then
+    price['size']); an int of 1..9999 only (bool excluded); None when unknown."""
+    for price in (source, view):
+        size = price.get("size_ml") if isinstance(price, dict) else None
+        if isinstance(size, int) and not isinstance(size, bool) and 1 <= size <= 9999:
+            return size
+    from app.services import price_service as _ps
+    return _ps.listing_size_ml(source)
+
+
+def _rt_drop_units(text: str, rule: Any, counts: Dict[str, int]) -> Optional[str]:
+    """One text field: its sentence units, a unit dropped when `rule` names a rule for it;
+    the survivors joined by one space, or None when nothing dropped (the field then keeps
+    its exact text). Each dropped unit counts once."""
+    kept, dropped = [], []
+    for unit in _rt_units(text):
+        why = rule(unit)
+        if why is None:
+            kept.append(unit)
+        else:
+            dropped.append(why)
+    for why in dropped:
+        counts[why] += 1
+    return " ".join(kept) if dropped else None
+
+
+def _rt_drop_items(items: List[Any], rule: Any, counts: Dict[str, int]) -> Optional[List[Any]]:
+    """One list field: each item is a unit (a non-text item is kept); a copy of the kept
+    items, or None when nothing dropped. Each dropped item counts once."""
+    kept, dropped = [], []
+    for item in items:
+        why = rule(item) if isinstance(item, str) else None
+        if why is None:
+            kept.append(item)
+        else:
+            dropped.append(why)
+    for why in dropped:
+        counts[why] += 1
+    return copy.deepcopy(kept) if dropped else None
+
+
+def _rt_plan(product_data: Any, comparison: Any, wire: Optional[List[Any]],
+             category_used: str) -> Dict[str, Any]:
+    """INC-RT1 S1 (spec V3 2.1-2.3): the text plan of one build, computed on COPIES.
+    Nothing here writes a caller object, so a fault (the caller's try) leaves the body
+    exactly as with the switch OFF. Returns {"rt": the unidentified and unpriced sides
+    and the masking patterns (handed to step 6), "comparison": the new value of each
+    changed comparison key, "pros_cons": {side: its new pros / cons lists}, "counts": the
+    RESULT_TRUTH counters}. A pair of two product dicts only; anything else plans nothing.
+    Counting: T3's whole-field wipes (a field whose value changes), then each dropped unit
+    once under the first rule that drops it: price (B-a, A-1 included), else size (W2),
+    else name (T3 step 5)."""
+    counts = {"price": 0, "size": 0, "name": 0, "wiped": 0}
+    plan = {"rt": {"unidentified": frozenset(), "unpriced": frozenset(), "masks": []},
+            "comparison": {}, "pros_cons": {}, "counts": counts}
+    if not (isinstance(product_data, list) and len(product_data) == 2 and isinstance(comparison, dict)
+            and all(isinstance(pd, dict) for pd in product_data)):
+        return plan
+    from app.services import price_service as _ps
+    # B-a / T3: the price each side SHOWS (the INC-P2 wire view when the copies exist).
+    views = [wire[i][0] if wire else product_data[i].get("price") for i in (0, 1)]
+    shown = [_rt_shown(view) for view in views]
+    unpriced = frozenset(i for i in (0, 1) if not shown[i])
+    unidentified = frozenset(
+        i for i in unpriced
+        if not _rt_usable_image(product_data[i].get("image_url")) and not _rt_real_review(product_data[i]))
+    masks = _rt_mask_forms(product_data)
+    plan["rt"] = {"unidentified": unidentified, "unpriced": unpriced, "masks": masks}
+    # W2: the priced size of each shown side, fragrances only (the source price is the
+    # restored INC-P2 stash when the wire shows it).
+    sizes = [None, None]
+    if _ps._p2_is_fragrance(category_used):
+        for i in (0, 1):
+            if shown[i]:
+                stash = product_data[i].get("_p2_shown_price")
+                restored = bool(wire) and wire[i][3] == "both_shown" and isinstance(stash, dict)
+                sizes[i] = _rt_priced_size_ml(stash if restored else product_data[i].get("price"), views[i])
+    known = [size for size in sizes if size is not None]
+    tokens = [_rt_name_tokens(pd) for pd in product_data]
+    distinct = (tokens[0] - tokens[1], tokens[1] - tokens[0])
+    phrases = (_rt_name_phrases(product_data[0], distinct[0]), _rt_name_phrases(product_data[1], distinct[1]))
+
+    def names(unit, side):
+        # T3 name rule: a positive hit of one of that side's distinctive tokens. FIX1 (narrow
+        # only): a hit made of common English words alone counts only when the unit also holds
+        # one of that side's name forms whole.
+        hits = distinct[side] & _rt_words(unit)
+        if not hits or hits - _RT_NAME_COMMON:
+            return bool(hits)
+        folded = _rt_fold(unit)
+        return any(form.search(folded) for form in phrases[side])
+
+    def pair_rule(unit):
+        masked = _rt_mask(unit, masks)
+        if unpriced and _RT_PRICE_CLAIM_RE.search(masked):
+            return "price"
+        if known and any(not any(_rt_same_size(size, k) for k in known) for size in _rt_sizes(masked)):
+            return "size"
+        return None
+
+    def side_rule(i):
+        other = 1 - i
+
+        def rule(unit):
+            masked = _rt_mask(unit, masks)
+            if (unpriced and _RT_PRICE_CLAIM_RE.search(masked)
+                    and (i in unpriced or (other in unpriced and names(unit, other)))):
+                return "price"
+            if sizes[i] is not None:
+                found = _rt_sizes(masked)
+                if found and not any(_rt_same_size(size, sizes[i]) for size in found):
+                    return "size"
+            if other in unidentified and names(unit, other):
+                return "name"
+            return None
+        return rule
+
+    new = plan["comparison"]
+    # S3 pros / cons: T3 wipes an unidentified side's lists; the unit rules run on the rest.
+    for i in (0, 1):
+        pros_cons = product_data[i].get("pros_cons")
+        if not isinstance(pros_cons, dict):
+            continue
+        lists = {}
+        for key in ("pros", "cons"):
+            if key not in pros_cons:
+                continue
+            if i in unidentified:
+                if pros_cons[key] != []:
+                    counts["wiped"] += 1
+                    lists[key] = []
+            elif isinstance(pros_cons[key], list):
+                kept = _rt_drop_items(pros_cons[key], side_rule(i), counts)
+                if kept is not None:
+                    lists[key] = kept
+        if lists:
+            plan["pros_cons"][i] = lists
+    # S4 value_context: per side (a dict; A-1 empties an unpriced side's text) or a legacy
+    # shared string (pair-level).
+    value_context = comparison.get("value_context")
+    if isinstance(value_context, dict):
+        updated, changed = copy.deepcopy(value_context), False
+        for i in (0, 1):
+            key = "product_%d" % i
+            if key not in value_context:
+                continue
+            old = value_context[key]
+            if i in unidentified:
+                if old != "":
+                    counts["wiped"] += 1
+                    updated[key], changed = "", True
+            elif i in unpriced:
+                if isinstance(old, str) and old != "":
+                    counts["price"] += 1
+                    updated[key], changed = "", True
+            elif isinstance(old, str):
+                text = _rt_drop_units(old, side_rule(i), counts)
+                if text is not None:
+                    updated[key], changed = text, True
+        if changed:
+            new["value_context"] = updated
+    elif isinstance(value_context, str):
+        if unidentified:
+            if value_context != "":
+                counts["wiped"] += 1
+                new["value_context"] = ""
+        else:
+            text = _rt_drop_units(value_context, pair_rule, counts)
+            if text is not None:
+                new["value_context"] = text
+    # S5 best_for (per side).
+    best_for = comparison.get("best_for")
+    if isinstance(best_for, dict):
+        updated, changed = copy.deepcopy(best_for), False
+        for i in (0, 1):
+            key = "product_%d" % i
+            if key not in best_for:
+                continue
+            if i in unidentified:
+                if best_for[key] != "":
+                    counts["wiped"] += 1
+                    updated[key], changed = "", True
+            elif isinstance(best_for[key], str):
+                text = _rt_drop_units(best_for[key], side_rule(i), counts)
+                if text is not None:
+                    updated[key], changed = text, True
+        if changed:
+            new["best_for"] = updated
+    # S6 spec advantages (per side) and similar (pair-level).
+    specs_comparison = comparison.get("specs_comparison")
+    if isinstance(specs_comparison, dict):
+        updated, changed = copy.deepcopy(specs_comparison), False
+        for i, key in ((0, "product_0_advantages"), (1, "product_1_advantages"), (None, "similar")):
+            if key not in specs_comparison:
+                continue
+            old = specs_comparison[key]
+            wipe = bool(unidentified) if i is None else i in unidentified
+            if wipe:
+                if old != []:
+                    counts["wiped"] += 1
+                    updated[key], changed = [], True
+            elif isinstance(old, list):
+                kept = _rt_drop_items(old, pair_rule if i is None else side_rule(i), counts)
+                if kept is not None:
+                    updated[key], changed = kept, True
+        if changed:
+            new["specs_comparison"] = updated
+    # S7 personalized_insights: an item with a valid product_index is that side's unit,
+    # any other item is pair-level; T3 drops the unidentified side's items and every item
+    # without a valid index, whatever the item is.
+    insights = comparison.get("personalized_insights")
+    if isinstance(insights, list):
+        kept, removed, dropped = [], False, []
+        for item in insights:
+            index = item.get("product_index") if isinstance(item, dict) else None
+            indexed = isinstance(index, int) and not isinstance(index, bool) and index in (0, 1)
+            if unidentified and (not indexed or index in unidentified):
+                removed = True
+                continue
+            text = item.get("insight") if isinstance(item, dict) else None
+            why = None
+            if isinstance(text, str):
+                why = side_rule(index)(text) if indexed else pair_rule(text)
+            if why is None:
+                kept.append(item)
+            else:
+                dropped.append(why)
+        if removed:
+            counts["wiped"] += 1
+        for why in dropped:
+            counts[why] += 1
+        if removed or dropped:
+            new["personalized_insights"] = copy.deepcopy(kept)
+    # S7b independent_winner_basis, S2 key_tradeoff, S1 winner_reason (pair-level; T3 steps
+    # 2-4 empty them; an empty reason ships the qualitative fallback).
+    for key in ("independent_winner_basis", "key_tradeoff", "winner_reason"):
+        if key not in comparison:
+            continue
+        old = comparison[key]
+        if unidentified:
+            if old != "":
+                counts["wiped"] += 1
+                new[key] = ""
+        elif isinstance(old, str):
+            text = _rt_drop_units(old, pair_rule, counts)
+            if text is not None:
+                new[key] = text
+    return plan
+
+
+def _rt_apply(plan: Dict[str, Any], comparison: Dict[str, Any], product_data: List[Dict[str, Any]]) -> bool:
+    """INC-RT1 S1: write the plan's new values (comparison keys, and the pros / cons lists
+    of the pros_cons dicts the plan read). Key assignments only, so it cannot stop
+    half-way. True when any field changed (the RESULT_TRUTH line)."""
+    for key, value in plan["comparison"].items():
+        comparison[key] = value
+    for i, lists in plan["pros_cons"].items():
+        product_data[i]["pros_cons"].update(lists)
+    return bool(plan["comparison"] or plan["pros_cons"])
+
+
+def _rt_scoring_step(dimensions: Any, factual_verdict: Any, winner_evidence: Any, rt: Dict[str, Any],
+                     product_data: List[Dict[str, Any]], winner_index: int) -> tuple:
+    """INC-RT1 S1 step 6 (spec V3 2.2), the scoring_v2 half of the plan, on copies. With an
+    unidentified side: every non-core dim ships caption_key limited_data and winner None,
+    the factual verdict is rebuilt with no dims (line1 falls to the price / rating /
+    overall sentence; line2 is empty when the runner-up is unidentified) and
+    winner_evidence is empty. With an unpriced side only: the winner_evidence items the
+    price-claim pattern matches (names masked) are dropped. Returns (dimensions,
+    factual_verdict, winner_evidence)."""
+    unidentified = rt.get("unidentified") or frozenset()
+    if unidentified:
+        dims = copy.deepcopy(dimensions)
+        for dim in dims:
+            if isinstance(dim, dict) and not dim.get("is_core"):
+                dim["caption_key"] = "limited_data"
+                dim["winner"] = None
+        # The verdict reads no scoring_result field; the rebuild ranks no dim.
+        verdict = _build_factual_verdict(product_data, {}, winner_index, [], dim_truth=False)
+        if isinstance(verdict, dict) and (1 - winner_index) in unidentified:
+            verdict["line2"] = ""
+        return dims, verdict, []
+    if rt.get("unpriced"):
+        masks = rt.get("masks") or []
+        kept = [item for item in winner_evidence
+                if not (isinstance(item, str) and _RT_PRICE_CLAIM_RE.search(_rt_mask(item, masks)))]
+        return dimensions, factual_verdict, kept
+    return dimensions, factual_verdict, winner_evidence
 
 
 def _extract_numeric(value) -> float | None:
@@ -831,7 +1491,12 @@ def _spec_row_winner(
     wins otherwise. String specs: 'tie' on equality; the populated side
     wins when the other side is N/A / null; None otherwise (FE renders
     a neutral row).
+
+    INC-RT1 B-c: with ENABLE_SPEC_SIZE_NO_WINNER ON a field of `_SPEC_SIZE_FIELDS`
+    (any case) returns None, a one-sided N/A included.
     """
+    if spec_size_no_winner_enabled() and str(field).lower() in _SPEC_SIZE_FIELDS:
+        return None
     p0_str = str(p0_value).strip() if p0_value is not None else ""
     p1_str = str(p1_value).strip() if p1_value is not None else ""
     p0_na = p0_str.lower() in _SPEC_NA_TOKENS or p0_value is None
@@ -1070,10 +1735,15 @@ def _rating_candidate(products: List[Dict[str, Any]], winner_index: int) -> Opti
 def _top_dim_candidate(
     dimensions: List[Dict[str, Any]],
     winner_index: int,
+    *,
+    skip_null_winner: bool = False,
 ) -> Optional[Dict[str, Any]]:
     """Build the dim-margin candidate fact for the WINNER's strongest dim.
     Skips price + reviews (they're already covered by dedicated candidates)
-    so this fires for category-specific dims like build_quality / performance."""
+    so this fires for category-specific dims like build_quality / performance.
+
+    INC-RT1 (ENABLE_DIM_WINNER_TRUTH): `skip_null_winner` also skips a dim whose
+    `winner` key is present and None (a dim without the key ranks as today)."""
     if not dimensions:
         return None
     best = None
@@ -1081,6 +1751,8 @@ def _top_dim_candidate(
     for d in dimensions:
         key = d.get("key", "")
         if key in ("price", "reviews", "value"):
+            continue
+        if skip_null_winner and "winner" in d and d["winner"] is None:
             continue
         sa = d.get("score_a")
         sb = d.get("score_b")
@@ -1103,15 +1775,22 @@ def _top_dim_candidate(
 def _runner_up_dim_candidate(
     dimensions: List[Dict[str, Any]],
     winner_index: int,
+    *,
+    skip_null_winner: bool = False,
 ) -> Optional[Dict[str, Any]]:
     """Find the dim where the RUNNER-UP beats the winner by the largest
-    margin. Used by line2."""
+    margin. Used by line2.
+
+    INC-RT1 (ENABLE_DIM_WINNER_TRUTH): `skip_null_winner` skips a dim whose
+    `winner` key is present and None (a dim without the key ranks as today)."""
     if not dimensions:
         return None
     runner_index = 1 - winner_index
     best = None
     best_margin = 0.0
     for d in dimensions:
+        if skip_null_winner and "winner" in d and d["winner"] is None:
+            continue
         sa = d.get("score_a")
         sb = d.get("score_b")
         if sa is None or sb is None:
@@ -1286,6 +1965,8 @@ def _build_factual_verdict(
     scoring_result: Dict[str, Any],
     winner_index: int,
     dimensions: Optional[List[Dict[str, Any]]] = None,
+    *,
+    dim_truth: Optional[bool] = None,
 ) -> Optional[Dict[str, Any]]:
     """Bundle C § 1b — compose factual_verdict.line1 + .line2 from existing
     fields. Pure template, zero GPT cost.
@@ -1296,10 +1977,15 @@ def _build_factual_verdict(
             dim (or a price/rating fallback if no dim margin found).
 
     Returns None when fewer than 2 products are supplied (defensive — the
-    caller already short-circuits this case in _build_scoring_v2)."""
+    caller already short-circuits this case in _build_scoring_v2).
+
+    INC-RT1 (ENABLE_DIM_WINNER_TRUTH, default OFF): `dim_truth` None reads the
+    switch here, per call; ON, line1 and line2 skip a dim whose `winner` key is
+    present and None (a dim without the key ranks as today)."""
     if len(products) < 2:
         return None
     dimensions = dimensions or []
+    skip_null_winner = bool(dim_winner_truth_enabled() if dim_truth is None else dim_truth)
 
     winner_name = _product_name(products[winner_index])
     runner_name = _product_name(products[1 - winner_index])
@@ -1312,7 +1998,7 @@ def _build_factual_verdict(
     candidates = [c for c in (
         _price_candidate(products, winner_index),
         _rating_candidate(products, winner_index),
-        _top_dim_candidate(dimensions, winner_index),
+        _top_dim_candidate(dimensions, winner_index, skip_null_winner=skip_null_winner),
         _review_density_candidate(products, winner_index),
     ) if c is not None]
 
@@ -1325,7 +2011,7 @@ def _build_factual_verdict(
         line1 = f"{winner_name} edges ahead on the overall picture."
 
     # line2 — runner-up's strongest counter-fact.
-    runner_dim = _runner_up_dim_candidate(dimensions, winner_index)
+    runner_dim = _runner_up_dim_candidate(dimensions, winner_index, skip_null_winner=skip_null_winner)
     line2 = _format_line2(runner_name, runner_dim, products, winner_index)
 
     return {"line1": line1, "line2": line2}
@@ -1399,6 +2085,7 @@ def _build_scoring_v2(
     honest_null: bool = True,
     single_margin: bool = False,
     precomputed_confidence: Optional[Dict[str, Any]] = None,
+    _rt: Optional[Dict[str, Any]] = None,
 ) -> Optional[Dict[str, Any]]:
     """Bundle E § Decision 2 — emit calibrated overall_score + dimensions[].
     Backward-compatible: lives alongside legacy `scoring` key for one release.
@@ -1411,7 +2098,12 @@ def _build_scoring_v2(
     W4-12 — `single_margin` (default False, so direct callers keep today's
     value; the builder passes the ENABLE_SINGLE_VERDICT_MARGIN state) makes
     `win_margin` the PRE-nudge calibrated gap (ties -> 0). The nudged
-    `overall_score` pair is unchanged (the phones crown from it)."""
+    `overall_score` pair is unchanged (the phones crown from it).
+
+    INC-RT1 -- `_rt` (private; only the ENABLE_RESULT_TEXT_TRUTH site of the builder passes
+    it) runs step 6 through the module global `_rt_scoring_step` on the dims, the factual
+    verdict and winner_evidence; a fault keeps the flag-OFF values, marks
+    `_rt["scoring_fault"]` (the builder then writes no text) and logs ONE WARNING."""
     if len(product_data) < 2:
         return {}
     if honest_null and _honest_partial_scoring_enabled() and _scoring_overall_absent(scoring_result):
@@ -1456,11 +2148,14 @@ def _build_scoring_v2(
                 score_a, score_b = new_win, new_los
             else:
                 score_b, score_a = new_win, new_los
-    dimensions = build_dimensions_v2(product_data, scoring_result, category)
+    # INC-RT1 (ENABLE_DIM_WINNER_TRUTH, default OFF): read ONCE per scoring_v2 build and
+    # handed to the dims and to the factual verdict, so both see the same value.
+    dim_truth = dim_winner_truth_enabled()
+    dimensions = build_dimensions_v2(product_data, scoring_result, category, dim_truth=dim_truth)
     # Bundle C § 1b A.3.2 — compose factual_verdict from existing fields.
     # Pure template, zero GPT cost. qa-bundle-c D.1.3 confirmed missing.
     factual_verdict = _build_factual_verdict(
-        product_data, scoring_result, winner_index, dimensions
+        product_data, scoring_result, winner_index, dimensions, dim_truth=dim_truth
     )
     # Lane 1 L1.6 — surface the existing per-leg confidence on scoring_v2
     # so the design Screen 1 confidence pills + tap-to-reveal sheet can
@@ -1479,6 +2174,15 @@ def _build_scoring_v2(
     winner_evidence = (
         [str(e) for e in raw_evidence] if isinstance(raw_evidence, list) else []
     )
+    if _rt is not None:
+        # INC-RT1 step 6 (spec V3 2.2): through the module global, on copies; a fault keeps
+        # the flag-OFF dims, verdict and evidence and marks _rt for the builder.
+        try:
+            dimensions, factual_verdict, winner_evidence = _rt_scoring_step(
+                dimensions, factual_verdict, winner_evidence, _rt, product_data, winner_index)
+        except Exception as _rt_exc:  # noqa: BLE001 -- the flag-OFF scoring_v2 ships
+            logger.warning("RESULT_TRUTH scoring skipped: %s", type(_rt_exc).__name__)
+            _rt["scoring_fault"] = True
     scoring_v2 = {
         "overall_score": {
             "product_a": score_a,
@@ -2027,6 +2731,47 @@ def build_comparison_response(
             if isinstance(_cons, list):
                 _pc["cons"] = [c for c in _cons if not _leaks_price_adjective(c)]
 
+    # W4-4 (FABLE RED-GATE ruling 1) — the honest-partial null and blanks are
+    # SCOPED to partial responses; a non-partial build keeps today's behaviour.
+    _w44_is_partial = isinstance(metadata, dict) and metadata.get("partial") is True
+    # W4-12 (K12) — the margin flag is read ONCE per build, or routed in by scs.
+    _margin_on = single_verdict_margin_enabled() if _single_margin is None else bool(_single_margin)
+
+    # INC-RT1 RESULT-TRUTH (ENABLE_RESULT_TEXT_TRUTH; default OFF, read ONCE per build as the
+    # FIRST statement of this path: OFF nothing below runs and the literal's scoring_v2 call
+    # is today's). ON: the text plan on COPIES; then scoring_v2 WITH step 6 (it reads no
+    # text field, so building it before the write equals building it after); the plan is
+    # written only when both succeeded, so a fault on either ships the flag-OFF body with
+    # ONE WARNING (the exception type only). The two locals above moved here unchanged.
+    _rt_on = result_text_truth_enabled()
+    _rt_text_plan = None
+    _rt_scored = False
+    _rt_scoring_v2 = None
+    if _rt_on:
+        try:
+            _rt_text_plan = _rt_plan(product_data, comparison, _p2_wire, category_used)
+        except Exception as _rt_exc:  # noqa: BLE001 -- the flag-OFF body ships instead
+            logger.warning("RESULT_TRUTH skipped: %s", type(_rt_exc).__name__)
+            _rt_text_plan = None
+        if _rt_text_plan is not None:
+            _rt_scoring_v2 = _build_scoring_v2(
+                product_data, scoring_result, category_used, winner_index, honest_null=_w44_is_partial,
+                single_margin=_margin_on, precomputed_confidence=_single_conf, _rt=_rt_text_plan["rt"],
+            )
+            _rt_scored = True
+            if not _rt_text_plan["rt"].get("scoring_fault"):
+                try:
+                    if _rt_apply(_rt_text_plan, comparison, product_data):
+                        _rt_counts = _rt_text_plan["counts"]
+                        logger.info(
+                            "RESULT_TRUTH price_claims=%d unidentified=%s size_claims=%d name_claims=%d wiped=%d",
+                            _rt_counts["price"],
+                            ",".join(str(i) for i in sorted(_rt_text_plan["rt"]["unidentified"])) or "none",
+                            _rt_counts["size"], _rt_counts["name"], _rt_counts["wiped"],
+                        )
+                except Exception as _rt_exc:  # noqa: BLE001 -- the body never breaks on it
+                    logger.warning("RESULT_TRUTH skipped: %s", type(_rt_exc).__name__)
+
     # Verdict text scrub — strip any score-leaking sentence from the winner
     # narrative and supply a qualitative fallback when scrubbing empties it.
     # This one source field (`winner_reason`) fans out to overview.winner.reason
@@ -2074,12 +2819,6 @@ def build_comparison_response(
     # PUBLIC price projection. Returns a fresh dict, so the orchestrator's cache-hit
     # metadata that reads `_cached` off the pre-projection price is unaffected.
     from app.services.price_service import public_price_view
-
-    # W4-4 (FABLE RED-GATE ruling 1) — the honest-partial null and blanks are
-    # SCOPED to partial responses; a non-partial build keeps today's behaviour.
-    _w44_is_partial = isinstance(metadata, dict) and metadata.get("partial") is True
-    # W4-12 (K12) — the margin flag is read ONCE per build, or routed in by scs.
-    _margin_on = single_verdict_margin_enabled() if _single_margin is None else bool(_single_margin)
 
     result = {
         "success": True,
@@ -2233,7 +2972,9 @@ def build_comparison_response(
             "category_weights": scoring_result.get("category_weights", {}),
         },
 
-        "scoring_v2": _build_scoring_v2(
+        # INC-RT1: the ENABLE_RESULT_TEXT_TRUTH site built it first (with step 6); with the
+        # switch OFF this is today's call, unchanged.
+        "scoring_v2": _rt_scoring_v2 if _rt_scored else _build_scoring_v2(
             product_data, scoring_result, category_used, winner_index, honest_null=_w44_is_partial,
             single_margin=_margin_on, precomputed_confidence=_single_conf,
         ),
