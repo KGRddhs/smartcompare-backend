@@ -8321,7 +8321,9 @@ def _m1d2_brand_holds_form(form: Tuple[str, ...], brand_words: FrozenSet[str]) -
     """INC-M1d2 G1: the brand holds the house form whole, or, for a form of two or more
     words, all its words but one exactly and the remaining one (five or more letters) one
     edit from a brand word of five or more letters ("Yves Saint Lauren", "Giorgio Armnai").
-    A one-word form takes no typo."""
+    A one-word form takes no typo, and neither bound bends: "Christian Diorr" (a form word
+    of four letters) and "Yves Sant Laurent" (a brand word of four letters) hold no form
+    (a stated limit, ruling ORCH-M1D2-B)."""
     if all(w in brand_words for w in form):
         return True
     if len(form) < 2:
@@ -8353,7 +8355,13 @@ def _m1d_brand_names_other_house(query_name: str, candidate_brand: str,
     Laurent" and "Yves Saint Lauren" are the house; and a one-word brand that is a word of
     the group but no form ("Yves", "Paris", "Christian") is not refused when the title,
     read wide, names the house. The query is read as before (_m1d_words): a wider query
-    read could add refusals."""
+    read could add refusals.
+    Stated limits (the second adversary's m1 and m2, ruling ORCH-M1D2-B): the one-word
+    rule folds the whole title, not its first _MATCH_INPUT_CAP characters (with the switch
+    ON a title of 24,000 spaces cost about 6 s); a typo that leaves a word under five
+    letters ("Yves Sant Laurent", "Christian Diorr"), a two-word brand naming part of the
+    house ("Yves Saint") and a "Store | House" field ("Paris Gallery | Lancome": the
+    identity fold keeps the text before the bar) are still refused."""
     if not match_base_guards_enabled():
         return False
     if (category or "").lower() != "fragrances":
@@ -8387,10 +8395,13 @@ def _m1d_brand_names_other_house(query_name: str, candidate_brand: str,
 
 
 # INC-M1d2 G3: the cologne-native lines (the lines the INC-M1d adversary measured,
-# MAJOR-1). A query naming one (every house word and every line word among its raw
-# words) against an Eau de Cologne title of that line asks for the line itself, not for
-# a flanker. Read only by _m1d_concentration_phrase_differs; a new line is a data-only
-# follow-up with its own rows.
+# MAJOR-1). A query naming one (every house word and every line word among its fold
+# words, q.fold_tokens) against an Eau de Cologne title of that line asks for the line
+# itself, not for a flanker. _fold_identity drops an ASCII apostrophe between letters, so
+# "Eau d'Orange Verte" reads "dorange" and is listed in both spellings (FIX1, ruling
+# ORCH-M1D2-B); a query that misses a word ("Acqua Parma Colonia") names no line. Read
+# only by _m1d_concentration_phrase_differs; a new line is a data-only follow-up with its
+# own rows.
 _M1D2_COLOGNE_NATIVE: Tuple[Tuple[FrozenSet[str], FrozenSet[str]], ...] = (
     (frozenset({"acqua", "di", "parma"}), frozenset({"colonia"})),
     (frozenset({"4711"}), frozenset()),
@@ -8427,7 +8438,7 @@ def _m1d2_phrases_in_order(d: VariantDescriptor, text: str) -> FrozenSet[str]:
 
 def _m1d2_cologne_native(q: VariantDescriptor) -> bool:
     """INC-M1d2 G3: the query names a line of _M1D2_COLOGNE_NATIVE (all its house words
-    and all its line words among the query's raw words)."""
+    and all its line words among the query's fold words, q.fold_tokens)."""
     words = q.fold_tokens
     return any(house <= words and line <= words for house, line in _M1D2_COLOGNE_NATIVE)
 
@@ -8451,7 +8462,15 @@ def _m1d_concentration_phrase_differs(q: VariantDescriptor, c: VariantDescriptor
     is not refused when the query names a cologne-native line (_m1d2_cologne_native:
     "Acqua di Parma Colonia" against its Eau de Cologne title). A Le Parfum flanker named
     in word order, an Eau de Cologne flanker of any other line (Spicebomb, Light Blue,
-    Aventus) and every Eau Fraiche or bare-Parfum flanker are refused as before."""
+    Aventus) and every Eau Fraiche or bare-Parfum flanker are refused as before.
+    Stated limits (the second adversary's m3, ruling ORCH-M1D2-B): right pairs still
+    refused are a line named with Le Parfum in word order under a query without "Le"
+    ("Frederic Malle Parfum de Therese"), FX4-1 (iii)'s bare Parfum when the word belongs
+    to a house name or to a title's wording ("Parfum d'Empire Corsica Furiosa EDP" against
+    its Eau de Parfum title; "Dior Sauvage EDT" against "Parfum Homme Dior Sauvage Eau de
+    Toilette 100ml"), a listed line whose query misses a word ("Acqua Parma Colonia") and
+    every cologne-native line not on the list (Bvlgari Eau Parfumee, Mugler Cologne,
+    Farina, the other Hermes colognes)."""
     if not match_base_guards_enabled():
         return False
     if (category or "").lower() != "fragrances":

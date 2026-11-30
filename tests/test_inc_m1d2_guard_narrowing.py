@@ -14,9 +14,10 @@ Row classes:
   test_red_*    RED: the switch ON ("true"), the wanted ACCEPT of a right pair that the base
                 accepts. At main cb995c65 INC-M1d refuses each, so each fails on an
                 AssertionError only.
-  test_pin_*    PIN: green at cb995c65 and after INC-M1d2. The three pins the ruling requires
-                are table checks over every row of TABLE (RED, PB, SUB, the INC-M1d D1 and D3
-                pairs, MA, BR, MULTI and the limits):
+  test_pin_*    PIN: green at cb995c65 and after INC-M1d2 (but for FIX1's two spelling pins
+                below). The three pins the ruling requires are table checks over every row of
+                TABLE (RED, FIX1, PB, SUB, the INC-M1d D1 and D3 pairs, MA, BR, MULTI and the
+                limits):
                   (a) test_pin_a_switch_off_identity: with the switch OFF (eight spellings)
                       every verdict is today's;
                   (b) test_pin_b_refusals_subset_of_inc_m1d: with the switch ON every pair
@@ -24,6 +25,9 @@ Row classes:
                   (c) test_pin_c_no_accept_beyond_switch_off: every accept with the switch ON
                       is an accept with the switch OFF.
   test_limit_*  the six stated limits L-2 to L-7: strict xfail, raises=AssertionError.
+  FIX1 (ruling ORCH-M1D2-B, after the second adversary): test_red_cologne_native_ascii_apostrophe
+                fails before FIX1 only; test_pin_cologne_native_other_spellings passes before
+                FIX1 and after it. At cb995c65 INC-M1d refuses all three rows.
 Every RED and PIN row runs in both ENABLE_LISTING_MATCH_GUARD cells (unset, "true"; it is ON in
 production). An autouse fixture deletes every ENABLE_* name and WARMER_CONTEXT and clears the
 descriptor memo before and after each test (monkeypatch restores the environment), so
@@ -34,6 +38,17 @@ INC-M1d head (its price_service.py equals cb995c65's). READ walk: its saved stor
 INC-M1d file: rows copied from tests/test_inc_m1d_base_guards.py with their test ids (that module
 is not imported). INFERRED_BASE_IDS: rows whose base verdict is reasoned, not measured; a small
 probe confirms them before the RED run.
+
+Pin gaps (the second adversary's m4; stated, ruling ORCH-M1D2-B): twelve mutants survive this
+file and the INC-M1d file. B06 moves G1's first reads (the brand fold, the group test) before
+the switch read: no verdict changes, but OFF runs them, and the call recorder spies neither
+normalize_words nor _fold_identity. B11 (two substitutions as one typo), B14 and B15 (a
+four-letter form or brand word), B16 (two missing words), B17 (the one-word rule for any word
+count), B18 and B19 (the title read narrow, or by any one form word), B30 (the cologne list
+read from the title), B35 (word order read uncapped: it differs only above 512 characters) and
+B37 (the side whose "le" stands apart drops "parfum") change bounds of the narrowing that no
+row pins. B44: since the wide brand read, P-HYPH no longer pins the INC-M1d adversary's A06
+(the hyphen split of _m1d_words, still live on the query side).
 
 Contract for the build (spec section 2): the guard entry points stay
 _m1d_brand_names_other_house and _m1d_concentration_phrase_differs, each reading the switch
@@ -269,7 +284,10 @@ MULTI_ROWS = (
     ("multi_yves_paris_houseless_title", LVEB, "La Vie Est Belle EDP 100ml", "Yves Paris", "READ adversary p05"),
 )
 
-# P-HYPH (the adversary's A06 survivor): the ASCII hyphen read as a space.
+# P-HYPH (the INC-M1d adversary's A06 survivor): the ASCII hyphen read as a space. Since
+# INC-M1d2 reads the brand wide (_m1d2_wide_words), this row no longer pins A06: the hyphen
+# split of _m1d_words still runs on the query side, and no row pins it there (the second
+# adversary's B44; stated, ruling ORCH-M1D2-B).
 HYPH_ROWS = (
     ("hyph_yves_saint_dash_laurent", Y + " Libre EDP", Y + " Libre EDP 90ml", "Yves Saint-Laurent", "READ p02 g1r04"),
 )
@@ -554,7 +572,7 @@ def test_pin_multi_group(monkeypatch, row, lmg):
 @pytest.mark.parametrize("row", HYPH_ROWS, ids=[r[0] for r in HYPH_ROWS])
 def test_pin_hyphen_split(monkeypatch, row, lmg):
     """Spec P-HYPH (PIN; mutant A06). The house's brand with an ASCII hyphen stays accepted with
-    the switch ON."""
+    the switch ON. Since INC-M1d2's wide brand read it no longer pins A06 (B44 survives; stated)."""
     _pin_verdict(monkeypatch, row, lmg, True)
 
 
