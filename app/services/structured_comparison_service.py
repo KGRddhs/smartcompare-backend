@@ -7705,6 +7705,13 @@ class StructuredComparisonService:
         # later-correct PDP isn't suppressed for 30 days. _finalize_fan_winner (a
         # nested closure) flips it via `nonlocal`.
         _guard_rejected_this_request = False
+        # PC2 (ORCH-PC2-D (c)): a request-scoped record of bare-number refusals
+        # at the front door (Tier-1 and the broader search pass it in). It is
+        # non-empty only with ENABLE_SHOPPING_BARE_NUMBER_REFUSAL on and a refusal
+        # fired; then the Tier-3 terminal writes NO sentinel, so the next request
+        # reruns the cascade as it does today (a refused bare row must never
+        # become a frozen no-price).
+        _pc2_bare_refusals: List[int] = []
         # R4 (KPI Wave A, recon_cascade) — Serper-OUTAGE signal. True when EVERY
         # Tier-1.5 discovery result errored (a depleted/dead key makes search_web
         # return {"organic": [], "error": ...} on every tier), so "no genuine
@@ -8379,7 +8386,7 @@ class StructuredComparisonService:
 
             price = extract_price_from_shopping(
                 full_name, shopping_items, currency, shopping_region=shopping_region,
-                category=category,
+                category=category, bare_refusals=_pc2_bare_refusals,
             )
             if price and price.get("amount"):
                 if price.get("retailer_score", 0) >= 1.0:
@@ -9454,7 +9461,7 @@ class StructuredComparisonService:
                     price = extract_price_from_shopping(
                         broader_name, broader_shopping, currency,
                         shopping_region=broader_results.get("shopping_region"),
-                        category=category,
+                        category=category, bare_refusals=_pc2_bare_refusals,
                     )
                     if price and price.get("amount"):
                         price.pop("retailer_score", None)
@@ -9557,7 +9564,13 @@ class StructuredComparisonService:
                 # Flag OFF -> `_persist_tier3_estimate` always returns True, so this
                 # is the same unconditional call with the same arguments in the same
                 # order: byte-identical.
-                if _tier3_persisted:
+                # PC2 (ORCH-PC2-D (c)), switch read first: after a bare-number
+                # refusal in this request, write NO sentinel (the next request
+                # reruns the cascade, as today). Flag OFF: unchanged.
+                _pc2_no_sentinel = (
+                    shopping_bare_number_refusal_enabled() and bool(_pc2_bare_refusals)
+                )
+                if _tier3_persisted and not _pc2_no_sentinel:
                     self._record_negative_price_cache(
                         cache_key, price,
                         guard_rejected=_guard_rejected_this_request,
