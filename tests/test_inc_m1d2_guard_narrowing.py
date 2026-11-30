@@ -67,6 +67,7 @@ PARK_URL = "https://gcc-shop.example.ae/products/item-9"
 CONSUMER_KEYS = ("should_cache_price", "select_best", "park_conv")
 # The unicode hyphen family of price_service._UNICODE_HYPHENS, written with chr() (ASCII file).
 HY, NBH, NDASH = chr(0x2010), chr(0x2011), chr(0x2013)
+RSQ = chr(0x2019)  # RIGHT SINGLE QUOTATION MARK, the typographic apostrophe
 J = "Jean Paul Gaultier"
 Y = "Yves Saint Laurent"
 LVEB = "Lancome La Vie Est Belle EDP"
@@ -214,6 +215,18 @@ RED_G1_ROWS = (
     ("g1_o04_one_word_giorgio", ADGP, ADGP_TITLE, "Giorgio", "READ p02 g1r15"),
     ("g1_o05_one_word_paris", LVEB, LVEB_TITLE, "Paris", "READ p03 g1_lancome"),
     ("g1_o06_one_word_gianni", "Versace Eros EDT", "Versace Eros EDT 100ml", "Gianni", "READ p02 g1r18"),
+)
+
+# FIX1 (ruling ORCH-M1D2-B, the second adversary's MAJOR-1): the listed line Hermes Eau d'Orange
+# Verte in its ordinary spelling, an ASCII apostrophe. _fold_identity drops an ASCII apostrophe
+# between letters ("d'orange" reads "dorange"), so before FIX1 such a query named no listed line.
+RED_EDC_APOSTROPHE_ROWS = (
+    ("edc16_hermes_orange_verte_ascii_apostrophe", "Hermes Eau d'Orange Verte", "Hermes Eau d'Orange Verte Eau de Cologne 100ml", "", "READ second adversary ed00a"),
+)
+# The line's two other spellings, read as listed before FIX1 and after it (pins).
+PIN_EDC_SPELLING_ROWS = (
+    ("edc17_hermes_orange_verte_typographic_apostrophe", "Hermes Eau d" + RSQ + "Orange Verte", "Hermes Eau d" + RSQ + "Orange Verte Eau de Cologne 100ml", "", "READ second adversary ed02a"),
+    ("edc18_hermes_orange_verte_space_edc_title", "Hermes Eau d Orange Verte", "Hermes Eau d Orange Verte EDC 100ml", "", "READ second adversary ed03b"),
 )
 
 RED_ROWS = RED_LE_ROWS + RED_EDC_ROWS + RED_G1_ROWS
@@ -391,7 +404,8 @@ def _table():
     """TABLE rows (rid, query, title, brand, base_off, m1d_on): base_off = today's verdict with
     the switch OFF (main); m1d_on = INC-M1d's verdict with the switch ON (cb995c65)."""
     rows = []
-    for rid, q, t, b, _src in RED_ROWS + PB_G3_ROWS + PB_G1_ROWS + MULTI_ROWS:
+    for rid, q, t, b, _src in (RED_ROWS + RED_EDC_APOSTROPHE_ROWS + PIN_EDC_SPELLING_ROWS + PB_G3_ROWS
+                               + PB_G1_ROWS + MULTI_ROWS):
         rows.append((rid, q, t, b, True, False))
     for rid, q, t, b, _src in SUB_ROWS + MA_ROWS + HYPH_ROWS:
         rows.append((rid, q, t, b, True, True))
@@ -452,6 +466,24 @@ def test_red_g1_own_brand_spelling(monkeypatch, row, lmg):
     group word on a title naming the house. Wanted with the switch ON: accepted. At cb995c65:
     G1 finds no whole house form and refuses, an AssertionError."""
     _red_accept(monkeypatch, row, lmg)
+
+
+@pytest.mark.parametrize("lmg", LMG_CELLS, ids=LMG_IDS)
+@pytest.mark.parametrize("row", RED_EDC_APOSTROPHE_ROWS, ids=[r[0] for r in RED_EDC_APOSTROPHE_ROWS])
+def test_red_cologne_native_ascii_apostrophe(monkeypatch, row, lmg):
+    """FIX1 (RED; ruling ORCH-M1D2-B). "Hermes Eau d'Orange Verte" with an ASCII apostrophe names the
+    listed line. Wanted with the switch ON: accepted. Before FIX1: refused (the fold reads "dorange",
+    and the list held only "orange"), an AssertionError."""
+    _red_accept(monkeypatch, row, lmg)
+
+
+@pytest.mark.parametrize("lmg", LMG_CELLS, ids=LMG_IDS)
+@pytest.mark.parametrize("row", PIN_EDC_SPELLING_ROWS, ids=[r[0] for r in PIN_EDC_SPELLING_ROWS])
+def test_pin_cologne_native_other_spellings(monkeypatch, row, lmg):
+    """FIX1 (PIN; ruling ORCH-M1D2-B). The typographic apostrophe and the spelling with a space name
+    the listed line: accepted with the switch ON before FIX1 and after it (at main, INC-M1d alone
+    refuses them, like every RED EDC row)."""
+    _pin_verdict(monkeypatch, row, lmg, True)
 
 
 @pytest.mark.parametrize("lmg", LMG_CELLS, ids=LMG_IDS)
