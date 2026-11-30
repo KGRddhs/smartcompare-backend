@@ -169,14 +169,15 @@ def _fragrance(host, slug, amount):
 def test_g3_gr1_offer_reobservation_amount_normalised(monkeypatch, mode, want_updates):
     from app.services import kb_ingest, live_robots
 
-    products = [_fragrance(HOST, "noir", 42.5), _fragrance(HOST_B, "dusk", 37.0)]
+    bh = "store-a.example.bh"  # INC-P4a: the store gate stores only a Bahrain shop's read
+    products = [_fragrance(bh, "noir", 42.5), _fragrance(HOST_B, "dusk", 37.0)]
     result = {"success": True, "category_used": "fragrances",
               "products": copy.deepcopy(products), "metadata": {}}
     client = _OfferClient(mode)
     monkeypatch.setenv("ENABLE_KB_INGEST", "true")
     monkeypatch.setattr(kb_ingest, "_admin_client", client)
-    monkeypatch.setattr(live_robots, "records_snapshot", lambda: {HOST: _view(HOST)})
-    monkeypatch.setattr(live_robots, "load_records_sync", lambda *_a, **_k: {HOST: _view(HOST)})
+    monkeypatch.setattr(live_robots, "records_snapshot", lambda: {bh: _view(bh)})
+    monkeypatch.setattr(live_robots, "load_records_sync", lambda *_a, **_k: {bh: _view(bh)})
     snap = kb_ingest.build_job(result, copy.deepcopy(products),
                                product_categories=["fragrances", "fragrances"],
                                region="bahrain", vision=False, captured_at=NOW)

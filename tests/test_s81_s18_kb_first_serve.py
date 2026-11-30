@@ -964,18 +964,22 @@ def _record(origin):
             "source": "robots_txt", "rules": {"qarenbot": rules, "star": rules}, "probed": "/"}
 
 
-def _g3_job(mp, price_extra):
+HOST_A_BH = "store-a.example.bh"  # INC-P4a: the Bahrain-evidenced twin for the P4 pin
+PDP_A_BH = "https://" + HOST_A_BH + "/products/nimbus-noir"
+
+
+def _g3_job(mp, price_extra, host=HOST_A):
     from app.services import kb_ingest as ki
     from app.services import live_robots as lr
-    records = {HOST_A: {"host": HOST_A, "status": "live", "deny": False, "robots": _record("https://" + HOST_A),
-                        "challenge": None}}
+    records = {host: {"host": host, "status": "live", "deny": False, "robots": _record("https://" + host),
+                      "challenge": None}}
     mp.setenv("ENABLE_KB_INGEST", "true")
     mp.setattr(ki, "_now", lambda: NOW)
     client = _KbClient()
     mp.setattr(ki, "_admin_client", lambda: client)
     mp.setattr(lr, "records_snapshot", lambda: copy.deepcopy(records))
     mp.setattr(lr, "load_records_sync", lambda *_a, **_k: copy.deepcopy(records))
-    price = {"amount": 42.5, "currency": "BHD", "url": PDP_A + "?ref=cmp", "retailer": HOST_A,
+    price = {"amount": 42.5, "currency": "BHD", "url": PDP_A.replace(HOST_A, host) + "?ref=cmp", "retailer": host,
              "source_method": "page_scrape", "estimated": False, "size": "100ml", "in_stock": True,
              "_cached": False}
     price.update(price_extra)
@@ -1005,9 +1009,9 @@ def test_r19_kb_served_price_never_reobserved(monkeypatch):
 def test_p4_g3_offer_written_for_live_price(monkeypatch):
     """P4 (PIN): G3 run_job on a live genuine price writes one offer (the C4 guard does not
     over-reach)."""
-    client = _g3_job(monkeypatch, {})
+    client = _g3_job(monkeypatch, {}, host=HOST_A_BH)  # INC-P4a: on a .com host the gate says foreign_market
     rows = [r for o in client.writes("kb_offers") if o["op"] == "upsert" for r in o["payload"]]
-    assert len(rows) == 1 and rows[0]["canonical_url"] == PDP_A and rows[0]["merchant_id"] == HOST_A, rows
+    assert len(rows) == 1 and rows[0]["canonical_url"] == PDP_A_BH and rows[0]["merchant_id"] == HOST_A_BH, rows
 
 
 # ---------------------------------------------------------------------------
