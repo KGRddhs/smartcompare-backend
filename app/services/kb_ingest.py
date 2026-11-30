@@ -27,6 +27,14 @@ demand_count). Never kb_specs, kb_feedback or the merchant registry; no LLM call
 Serper call, no fetch; no request-context read. One INFO count line per job,
 ints only.
 
+INC-P4a STORE GATE (ruling ORCH-P4A-A; no new switch: it rides ``ENABLE_KB_INGEST``):
+before any row of a product, :func:`store_refusal` decides whether its price may become a
+kb_offers row. Stored only: our own read of a shop's page or platform API in this run, in
+BHD, on a product page of a host with Bahrain evidence, with the listing's own one bottle
+size, not a copy, not a marketplace seller, and a price the display would show. A shop's
+own name as the brand writes no row of that product at all. Refusal only; the job line
+counts every refusal by its reason (STORE_REASONS, ints only).
+
 Test seams (module attributes read at call time): ``_now`` (aware datetime) and
 ``_admin_client`` (called to obtain the service-role client).
 """
@@ -75,6 +83,25 @@ _COUNT_KEYS: Tuple[str, ...] = (
     "products", "variants", "offers", "offer_updates", "images", "reviews", "gaps",
     "gap_increments", "gap_cas_lost", "not_built",
 )
+#: INC-P4a: our own read of the shop's page or of its platform API, returned in this run.
+#: local_bhd is refused (the label also marks shopping rows and a model's reading of search
+#: snippets) and shopify_json is refused (its catalogue is a Redis copy with no read time)
+#: until each carries a mark (ORCH-P4A-A).
+_OWN_READ_METHODS = frozenset({
+    "page_scrape", "page_scrape_jsonld", "woo_store_api", "salla_api", "occ_rest_bhd",
+    "magento_graphql_bhd", "rest_json_bhd",
+})
+#: INC-P4a: the closed refusal vocabulary, in check order (shared_listing is job level).
+STORE_REASONS: Tuple[str, ...] = (
+    "vendor_brand", "cached", "not_own_read", "estimate", "not_bhd", "converted",
+    "listing_url", "foreign_market", "marketplace", "copy", "size", "display",
+    "shared_listing",
+)
+_REFUSAL_COUNTS: Tuple[str, ...] = ("refused", "refused_base") + tuple(
+    "refused_" + reason for reason in STORE_REASONS)
+#: Host labels that never name a shop (the vendor and seller tests).
+_NOT_SHOP_LABELS = frozenset({"www", "bh", "bahrain", "en-bh", "ar-bh"})
+_STORE_CURRENCY = "BHD"
 
 
 # --------------------------------------------------------------------------- flags
@@ -159,6 +186,181 @@ def _item(state: str, source: Optional[str] = None, reason: Optional[str] = None
 
 def _is_fragrance(category: Any, kb: Any) -> bool:
     return isinstance(category, str) and category.strip().lower() == kb.KB_CATEGORY
+
+
+# --------------------------------------------------------------------------- INC-P4a store gate
+def _fold(text: Any) -> str:
+    """Lower-case ASCII letters and digits only ("Store A" -> "storea")."""
+    return "".join(ch for ch in str(text or "").lower() if ch.isascii() and ch.isalnum())
+
+
+def _shop_labels(url: Any) -> frozenset:
+    """The folded labels of the link's host that may name the shop: every label but the
+    last, minus www and the Bahrain labels (store-a.example.bh -> storea, example)."""
+    host = _url_host(url)
+    labels = host.split(".")[:-1] if host else []
+    return frozenset(f for f in (_fold(label) for label in labels
+                                 if label not in _NOT_SHOP_LABELS) if f)
+
+
+def _offer_candidate(price: Dict[str, Any]) -> bool:
+    """A price that could become an offer row: a positive number amount."""
+    amount = price.get("amount")
+    return isinstance(amount, (int, float)) and not isinstance(amount, bool) and amount > 0
+
+
+def _own_size_ml(price: Any) -> Optional[int]:
+    """The listing's OWN bottle size: the one strict ml token of its title, else of
+    ``price.size`` (the reader of price_service.listing_size_ml); None when there is none,
+    when either holds two, or when the two disagree. Never raises."""
+    try:
+        from app.services.price_service import _p2_strict_tokens
+
+        item = _dict(price)
+        in_title = _p2_strict_tokens(item.get("title"))
+        in_label = _p2_strict_tokens(item.get("size"))
+        if len(in_title) > 1 or len(in_label) > 1 or (in_title and in_label
+                                                       and in_title != in_label):
+            return None
+        found = in_title or in_label
+        return next(iter(found)) if found else None
+    except Exception:  # noqa: BLE001 - no size is the fail-closed answer
+        return None
+
+
+def _check_vendor(product: Dict[str, Any], price: Dict[str, Any]) -> Optional[str]:
+    brand = _fold(product.get("brand"))
+    if not brand or brand not in _shop_labels(price.get("url")):
+        return None
+    from app.services.price_service import FRAGRANCE_BRAND_KEYWORDS
+
+    houses = {_fold(house) for house in FRAGRANCE_BRAND_KEYWORDS}
+    return None if brand in houses else "vendor_brand"
+
+
+def _check_cached(product: Dict[str, Any], price: Dict[str, Any]) -> Optional[str]:
+    copied = (price.get("_cached") is not False or price.get("_cache_source") is not None
+              or price.get("_seen_at") is not None
+              or price.get("source_method") == "shopify_json")
+    return "cached" if copied else None
+
+
+def _check_own_read(product: Dict[str, Any], price: Dict[str, Any]) -> Optional[str]:
+    return None if price.get("source_method") in _OWN_READ_METHODS else "not_own_read"
+
+
+def _check_estimate(product: Dict[str, Any], price: Dict[str, Any]) -> Optional[str]:
+    from app.services.price_service import _is_estimate_price
+
+    return "estimate" if _is_estimate_price(price) else None
+
+
+def _check_currency(product: Dict[str, Any], price: Dict[str, Any]) -> Optional[str]:
+    return None if price.get("currency") == _STORE_CURRENCY else "not_bhd"
+
+
+def _check_converted(product: Dict[str, Any], price: Dict[str, Any]) -> Optional[str]:
+    original = price.get("original_currency")
+    if original is None or original == "" or str(original).strip().upper() == _STORE_CURRENCY:
+        return None
+    return "converted"
+
+
+def _check_shelf(product: Dict[str, Any], price: Dict[str, Any]) -> Optional[str]:
+    from app.services.price_service import _shopping_bh_host_evidence
+
+    why: List[str] = []
+    if _shopping_bh_host_evidence(price.get("url"), ask_currency=_STORE_CURRENCY,
+                                  reason_out=why):
+        return None
+    return "listing_url" if why[:1] in (["no_link"], ["listing_url"]) else "foreign_market"
+
+
+def _check_marketplace(product: Dict[str, Any], price: Dict[str, Any]) -> Optional[str]:
+    from app.services.price_service import is_auction_marketplace_seller, is_marketplace_reseller
+
+    retailer, url, seller = price.get("retailer"), price.get("url"), price.get("seller")
+    if is_auction_marketplace_seller(retailer, url):
+        return "marketplace"
+    if isinstance(retailer, str) and is_marketplace_reseller(retailer):
+        return "marketplace"
+    if isinstance(seller, str) and seller.strip() and _fold(seller) not in _shop_labels(url):
+        return "marketplace"
+    return None
+
+
+def _check_copy(product: Dict[str, Any], price: Dict[str, Any]) -> Optional[str]:
+    from app.services.price_service import is_counterfeit_listing
+
+    return "copy" if is_counterfeit_listing(price.get("title")) else None
+
+
+def _check_size(product: Dict[str, Any], price: Dict[str, Any]) -> Optional[str]:
+    return "size" if _own_size_ml(price) is None else None
+
+
+def _check_display(product: Dict[str, Any], price: Dict[str, Any]) -> Optional[str]:
+    from app.services.price_service import is_price_showable
+
+    name = product.get("full_name") or product.get("name") or ""
+    shown = is_price_showable(str(name), copy.deepcopy(price), product.get("category"),
+                              enforce_correctness=True)
+    return None if shown else "display"
+
+
+#: (the reason a faulting check refuses with, the check), in check order (steps 1 to 11).
+_STORE_STEPS = (
+    ("vendor_brand", _check_vendor), ("cached", _check_cached),
+    ("not_own_read", _check_own_read), ("estimate", _check_estimate),
+    ("not_bhd", _check_currency), ("converted", _check_converted),
+    ("foreign_market", _check_shelf), ("marketplace", _check_marketplace),
+    ("copy", _check_copy), ("size", _check_size), ("display", _check_display),
+)
+
+
+def store_refusal(product: Any) -> Optional[str]:
+    """INC-P4a STORE GATE: None when the snapshot product's price may be stored as an
+    offer row, else the FIRST refusing reason of STORE_REASONS. Pure, no I/O, never
+    raises: a check that faults refuses with its own reason (fail-closed). The job-level
+    reason ``shared_listing`` is decided by :func:`_store_verdicts`."""
+    item = _dict(product)
+    price = _dict(item.get("price"))
+    for fault_reason, check in _STORE_STEPS:
+        try:
+            reason = check(item, price)
+        except Exception:  # noqa: BLE001 - a faulting check refuses (fail-closed)
+            return fault_reason
+        if reason is not None:
+            return reason
+    return None
+
+
+def _store_verdicts(products: List[Any], confidence: Any, kb: Any) -> List[Optional[str]]:
+    """store_refusal per product; then, at identity high, two offer candidates of ONE job
+    that passed every check and carry the same canonical link and amount are both refused
+    ``shared_listing`` (one listing price never lands on two variants)."""
+    verdicts: List[Optional[str]] = [
+        store_refusal(product) if isinstance(product, dict) else None for product in products]
+    if confidence != "high":
+        return verdicts
+    groups: Dict[Tuple[str, str], List[int]] = {}
+    for index, product in enumerate(products):
+        if verdicts[index] is not None or not isinstance(product, dict):
+            continue
+        if not _is_fragrance(product.get("category"), kb) or kb.kb_product_id(
+                product.get("brand"), product.get("name"), product.get("variant")) is None:
+            continue
+        price = _dict(product.get("price"))
+        canonical = kb.canonical_offer_url(price.get("url"))
+        if not _offer_candidate(price) or canonical is None:
+            continue
+        key = (canonical, _norm_key_value("amount", price.get("amount")))
+        groups.setdefault(key, []).append(index)
+    for indexes in groups.values():
+        if len(indexes) > 1:
+            for index in indexes:
+                verdicts[index] = "shared_listing"
+    return verdicts
 
 
 # --------------------------------------------------------------------------- D05
@@ -264,6 +466,8 @@ def field_status(product_data: Any, result: Any, *, captured_at: Any, vision: bo
 _PRICE_KEYS: Tuple[str, ...] = (
     "amount", "currency", "url", "source_method", "estimated", "_cached", "size", "image_url",
     "in_stock", "_cache_source",
+    # INC-P4a: what store_refusal reads besides the keys above
+    "title", "retailer", "seller", "original_currency", "_seen_at",
 )
 
 
@@ -283,6 +487,7 @@ def build_job(result: Any, product_data: Any, *, product_categories: Any, region
         products.append({
             "brand": product.get("brand"),
             "name": product.get("name"),
+            "full_name": product.get("full_name"),  # INC-P4a: the display check's name
             "variant": product.get("variant"),
             "category": product.get("category"),
             "price": {key: copy.deepcopy(price.get(key)) for key in _PRICE_KEYS},
