@@ -552,13 +552,14 @@ def test_hra_r08_meta_currency_disagrees(monkeypatch, tmp_path):
 def test_hra_r09_meta_country_disagrees(monkeypatch, tmp_path):
     o = "https://" + SHOP_A
     rig, rep = _walk(monkeypatch, tmp_path, [d09._merchant(SHOP_A)], _one_shop(meta=_meta(country="AE")))
-    assert _host(rep, SHOP_A)["reason"] == "country_disagrees"
-    assert rig.urls() == [o + "/meta.json"]
-    assert _kb_writes(rig) == []
+    h = _host(rep, SHOP_A)
+    assert h["reason"] == "ok" and h["counts"].get("country_disagrees") == 1
+    assert rig.urls() == [o + "/meta.json", o + "/products.json?limit=250&page=1"]
+    assert {x["market"] for x in rig.client.rows("kb_offers")} == {"BH"}
     # the answer is compared after strip + upper: a padded lower-case answer agrees
     rig, rep = _walk(monkeypatch, tmp_path, [d09._merchant(SHOP_A)], _one_shop(meta=_meta("bhd", " bh ")),
                      name="r09b.json")
-    assert _host(rep, SHOP_A)["reason"] == "ok"
+    assert _host(rep, SHOP_A)["reason"] == "ok" and "country_disagrees" not in _host(rep, SHOP_A)["counts"]
     assert rig.urls()[0] == o + "/meta.json" and rig.client.rows("kb_offers")
 
 
@@ -701,7 +702,7 @@ def test_hra_r16_per_host_strict_line(monkeypatch, tmp_path, caplog):
         assert word not in msg and price not in msg, "a title word or a price reached the log"
     counts = _host(rep, SHOP_A)["counts"]
     assert counts.get("size_collision") == 1 and counts.get("size_collision_variants") == 2
-    assert _host(rep, SHOP_B)["reason"] == "country_disagrees"
+    assert _host(rep, SHOP_B)["reason"] == "ok" and _host(rep, SHOP_B)["counts"].get("country_disagrees") == 1
     calls = _logger_calls()
     assert all(isinstance(f, ast.Constant) and isinstance(f.value, str) for f, _ in calls)
     lines = [c for f, c in calls if "size_collision" in f.value]

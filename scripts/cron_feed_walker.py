@@ -20,9 +20,11 @@ the walk above, request for request; true / 1 / yes / on -> after the base
 gates a Shopify host needs an ISO-2 row country (else ``country_unknown``, no
 request), and ONE read of the shop's ``/meta.json`` before page 1 replaces the
 per-handle probe: an answer naming no ISO currency or no ISO-2 country ends the
-host ``meta_unreadable``, a currency or a country other than the row's
-``currency_disagrees`` / ``country_disagrees``, a refused or failed read the
-walker's own reason, with nothing built. Each variant's size comes from its own
+host ``meta_unreadable``, a currency other than the row's ``currency_disagrees``,
+a refused or failed read the walker's own reason, with nothing built; a country
+other than the row's never ends the host: it is counted ``country_disagrees``
+and named in the per-host line, and the offers keep the row's market. Each
+variant's size comes from its own
 text (the product title only for a one-variant product), and every variant
 whose size another variant of the same product shares is refused
 (``size_collision`` once per product, ``size_collision_variants`` per variant).
@@ -452,11 +454,12 @@ def _shopify_delay(row: Dict[str, Any]) -> float:
 async def _check_meta(walk: HostWalk, fetcher: Any, origin: str, row_cur: str, now: Any,
                       delay: float) -> Optional[str]:
     """Strict mode: ONE read of the shop's ``/meta.json`` before page 1, under the
-    gates, agent, hops and wait of every feed request. None when its currency and
-    its country equal the row's, else the reason that ends the host: the walker's
-    own reason for a refused or failed read, ``meta_unreadable`` for an answer that
-    names no ISO currency or no ISO-2 country, ``currency_disagrees`` or
-    ``country_disagrees``. Never a second request."""
+    gates, agent, hops and wait of every feed request. None when its currency
+    equals the row's: ``walk.meta`` is then "ok", or "country_disagrees" (counted,
+    never a stop) when its country is another than the row's. Else the reason
+    that ends the host: the walker's own reason for a refused or failed read,
+    ``meta_unreadable`` for an answer that names no ISO currency or no ISO-2
+    country, ``currency_disagrees``. Never a second request."""
     from app.services import price_service as ps
 
     res = await fetcher.get(origin + "/meta.json", walk.row, now, timeout=FEED_TIMEOUT, delay=delay)
@@ -473,8 +476,10 @@ async def _check_meta(walk: HostWalk, fetcher: Any, origin: str, row_cur: str, n
         return "meta_unreadable"
     if code != row_cur:
         return "currency_disagrees"
+    walk.meta = "ok"
     if country != walk.row.get("country"):
-        return "country_disagrees"
+        walk.meta = "country_disagrees"
+        walk.bump("country_disagrees")
     return None
 
 
@@ -487,9 +492,9 @@ def _feed_url(mech: str, origin: str, page: int) -> str:
 async def walk_host(walk: HostWalk, fetcher: Any, now: Any) -> None:
     """The host-level gates (reader, ToS, a known currency, a robots record),
     then at most FEED_WALKER_MAX_PAGES pages on the record's origin. With the
-    strict switch ON a Shopify host also needs an ISO-2 row country and an
-    agreeing ``/meta.json`` answer before page 1, and every request to it waits
-    the Shopify floor."""
+    strict switch ON a Shopify host also needs an ISO-2 row country and a
+    ``/meta.json`` answer naming the row's currency before page 1, and every
+    request to it waits the Shopify floor."""
     mech = walk.entry.get("mechanism")
     walk.strict = mech == "shopify" and shopify_strict_enabled()
     if mech not in READERS:
@@ -516,9 +521,8 @@ async def walk_host(walk: HostWalk, fetcher: Any, now: Any) -> None:
             return
         delay = _shopify_delay(walk.row)
         meta = await _check_meta(walk, fetcher, origin, row_cur, now, delay)
-        walk.meta = meta or "ok"
         if meta is not None:
-            walk.reason = meta
+            walk.meta = walk.reason = meta
             return
     page_size = SHOPIFY_PAGE if mech == "shopify" else WOO_PAGE
     probed = mech != "shopify" or walk.strict
