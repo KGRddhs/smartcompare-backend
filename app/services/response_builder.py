@@ -841,7 +841,8 @@ def _leaks_price_adjective(text) -> bool:
 #   T3   a side with no shown price, no picture the app would load and no real rating or
 #        review count: its own fields and every pair-level text ship empty (the reason
 #        falls back to the qualitative sentence), the other side's units naming it are
-#        dropped, and step 6 marks every non-core dim limited_data with no winner, ranks
+#        dropped (FIX1: by a distinctive word that is no common English word, or by a whole
+#        name form), and step 6 marks every non-core dim limited_data with no winner, ranks
 #        no dim in the factual verdict (line2 empty when it is the runner-up) and empties
 #        winner_evidence.
 #   W2   fragrances only and DROP-ONLY (a unit is dropped whole, never rewritten): a unit
@@ -856,6 +857,11 @@ def result_text_truth_enabled() -> bool:
 
 # B-a: the C3 pattern's own text (read from its object, so C3's rows keep guarding that
 # part) widened by price-shaped phrases and currency amount shapes. English only.
+# FIX1: "at all costs", "the learning curve is steep" and a time investment are no claims;
+# the Gulf short codes KD, QR, SR, Dh and Dhs and the riyal, rial, dirham, dollar and euro
+# words count ONLY beside an amount (either order; never "QR code", "SR-71" or "SR44"); a
+# few more price idioms (bang for buck, for the same money, kinder on the wallet, half the
+# cost, a better buy, worth every penny, ...).
 _RT_PRICE_CLAIM_RE = _re_specs.compile(
     "(?:" + _PRICE_ADJECTIVE_RE.pattern + ")" + (
         r"|\b(?:better|best|greater|superior|stronger|solid|excellent|strong|exceptional|outstanding"
@@ -863,7 +869,7 @@ _RT_PRICE_CLAIM_RE = _re_specs.compile(
         r"|(?<!nutritional\s)(?<!nutrition\s)(?<!energy\s)(?<!caloric\s)(?<!calorific\s)"
         r"\bvalue[\s-]+(?:per|pick|proposition|play|option|choice|buy)\b"
         r"|\bvalue[\s-]+for[\s-]+(?:the\s+|your\s+)?money\b|\bon\s+value\b"
-        r"|\bcosts\b|\bcostlier\b|\bcost[\s-]?effective\b"
+        r"|(?<!\ball\s)\bcosts\b|\bcostlier\b|\bcost[\s-]?effective\b"
         r"|\b(?:lower|higher|less|more|extra|added|low|high)[\s-]+cost\b"
         r"|\bfraction\s+of\s+the\s+cost\b|\bcost[\s-]+per[\s-]+\w+"
         r"|\bpriced\b|\bpricing\b|\bprice[\s-]?tag\b|\boutlay\b|\bresale\b|\bmsrp\b|\brrp\b"
@@ -876,17 +882,18 @@ _RT_PRICE_CLAIM_RE = _re_specs.compile(
         r"(?:money|bhd|bd|usd|\$|dinars?|fils|\d+(?:[.,]\d+)?\s*(?:bhd|bd|usd|dinars?|fils)\b)"
         r"|\bsavings?\s+of\s+(?:about\s+|around\s+|up\s+to\s+|nearly\s+)?"
         r"(?:bhd|bd|\$|\d+(?:[.,]\d+)?\s*(?:bhd|bd|dinars?|fils|usd))"
-        r"|\b(?:easy|easier|light|lighter|gentle|gentler|hard|harder|heavy|heavier)"
-        r"\s+on\s+(?:the|your)\s+(?:wallet|pocket)\b"
+        r"|\b(?:easy|easier|light|lighter|gentle|gentler|hard|harder|heavy|heavier|kind|kinder)"
+        r"\s+(?:on|to)\s+(?:the|your)\s+(?:wallet|pocket|budget)\b"
         r"|\bwallet[\s-]+friendly\b"
         r"|\bon\s+a\s+(?:tight\s+|limited\s+|strict\s+)?budget\b"
         r"|\bbudget[\s-]+(?:option|pick|alternative|buy|choice|conscious|price|tier)\b"
-        r"|\bbreak\s+the\s+bank\b|\bbang\s+for\s+(?:the|your)\s+buck\b"
+        r"|\bbreak\s+the\s+bank\b|\bbang[\s-]+for[\s-]+(?:the\s+|your\s+)?buck\b"
         r"|\b(?:good|great|better|best)\s+deal\b(?!\s+(?:of|more|less|[a-z]+er)\b)"
         r"|\bbargain\b|\bpocket[\s-]?friendly\b|\bdiscount(?:s|ed)?\b|\bon\s+sale\b"
         r"|\b(?:often|usually|frequently|regularly|currently|sometimes|commonly)"
         r"\s+on\s+(?:offer|promotion)\b"
-        r"|\bpromotions?\b|\bsplurge\b|\binvestment\b|\ba\s+steal\b"
+        r"|\bpromotions?\b|\bsplurge\b|(?<!time\s)\binvestment\b(?!\s+of\s+(?:time|effort))"
+        r"|\ba\s+steal\b"
         r"|\bfor\s+less\b(?!\s+than\s+(?:\d|an?\b|one\b))"
         r"|\beconomical\b|\bdearer\b|\bsmarter\s+buy\b|\bentry[\s-]+level\b"
         r"|\bpremium\s+(?:over|for)\b|\bcommands?\s+a\s+premium\b"
@@ -898,8 +905,9 @@ _RT_PRICE_CLAIM_RE = _re_specs.compile(
         r"|\b(?:flagship|premium|mid[\s-]?range|mid[\s-]?tier|budget|designer|luxury|niche)"
         r"[\s-]+(?:money|cost|prices|pricing)\b"
         r"|\b(?:effective|upfront|running|total|initial)\s+(?:cost|spend)\b|\bcost\s+of\s+ownership\b"
-        r"|\b(?:smart|sensible|wise|wiser)\s+(?:buy|purchase|spend)\b|\bwallet[\s-]+kind\b"
-        r"|\bsteep\s+for\b|\b(?:is|are|looks|feels|seems)\s+steep\b|\bsteep(?:ly)?[\s-]+priced\b"
+        r"|\b(?:smart|smarter|sensible|wise|wiser)\s+(?:buy|purchase|spend)\b|\bwallet[\s-]+kind\b"
+        r"|\bsteep\s+for\b|(?<!curve\s)\b(?:is|are|looks|feels|seems)\s+steep\b"
+        r"|\bsteep(?:ly)?[\s-]+priced\b"
         r"|\bspend(?:ing)?\s+(?:less|more)\b"
         r"(?!\s+(?:time|hours?|minutes?|days?|nights?|effort|energy|evenings?|mornings?))"
         r"|\b(?:extra|lower|higher|sensible|small|smaller|bigger|big)\s+spend\b|\bfor\s+the\s+spend\b"
@@ -908,6 +916,26 @@ _RT_PRICE_CLAIM_RE = _re_specs.compile(
         r"|\d(?:[.,]\d+)?\s?(?:bhd|bd|aed|sar|qar|kwd|omr|usd)\b|\$\s?\d"
         r"|\bprices\b|\bpriciest\b|\bafford\b|\bcostly\b"
         r"|\bcost\s+(?:you|less|more|twice|double|half|about|around|nearly|over|under|\d)"
+        # FIX1 (M-B): a Gulf short code or a currency word beside an amount, either order
+        r"|\b(?:kd|qr|sr|dhs?)(?:\.\s*|\s+)\d+(?:[.,]\d+)?(?!\w)"
+        r"|\d(?:[.,]\d+)?\s?(?:kd|qr|sr|dhs?)\b(?!-)(?!\s*codes?\b)"
+        r"|\d(?:[.,]\d+)?\s*(?:riyals?|rials?|dirhams?|dollars|euros)\b"
+        r"|\b(?:riyals|rials|dirhams|dollars|euros)\s*\d"
+        # FIX1 (MINOR-2): price idioms that matched no known non-claim
+        r"|\bfor\s+the\s+same\s+(?:money|spend|outlay|cash)\b"
+        r"|\bfor\s+(?:much|far|considerably|significantly|substantially|a\s+lot|way)\s+less\b"
+        r"(?!\s+(?:time|hours?|minutes?|days?|effort|energy|than\s+(?:\d|an?\b|one\b)))"
+        r"|\b(?:sells?|retails?)\s+(?:for\s+)?(?:well|far|much|considerably|significantly)"
+        r"\s+(?:less|under|below)\b"
+        r"|\b(?:half|twice|double|triple|a\s+(?:third|quarter|fifth)\s+of)\s+the\s+(?:cost|spend|money)\b"
+        r"|(?<!\bat\s)\b(?:better|best|great|good)\s+buy\b(?!-)"
+        r"|\bsticker\s+shock\b|\b(?:above|below|under|lower|steep|high|hefty)\s+sticker\b"
+        r"|\b(?:low|lower|accessible|affordable|friendlier)\s+entry[\s-]+point\b|\bluxury\s+purchase\b"
+        r"|\boverspend(?:ing)?\b|\bhousehold\s+budget\b|\bbuy[\s-]+one[\s-]+get[\s-]+one\b"
+        r"|\bcharges?\s+(?:extra\s+for|a\s+(?:hefty\s+)?(?:brand\s+)?premium)\b|\bextra\s+cash\b"
+        r"|\basks?\s+(?:nearly|almost|about|around|roughly)\s+(?:twice|double|triple|\w+\s+times)\b"
+        r"|\basks?\s+(?:more|less)\s+for\b"
+        r"|\bthrift(?:ier|iest)\b|\bbudget[\s-]?friendl(?:ier|iest)\b|\bworth\s+every\s+(?:penny|cent)\b"
     ),
     _re_specs.I,
 )
@@ -918,9 +946,10 @@ _RT_SENT_SPLIT = _re_specs.compile(
     _re_specs.I,
 )
 # W2 bottle-size tokens: a number ("d,ddd" thousands, a decimal point, or a decimal comma
-# with one or two digits) then ml / millilitre(s) / fl oz / oz / ounce(s).
+# with one or two digits) then ml / millilitre(s) / fl oz / oz / ounce(s). FIX1: the separator
+# (spaces, an optional dash, spaces) is written so a run of spaces has one reading.
 _RT_SIZE_RE = _re_specs.compile(
-    r"(?<![\d.,])(\d{1,3}(?:,\d{3})+|\d{1,4}(?:\.\d+)?|\d{1,4},\d{1,2}(?!\d))\s*-?\s*"
+    r"(?<![\d.,])(\d{1,3}(?:,\d{3})+|\d{1,4}(?:\.\d+)?|\d{1,4},\d{1,2}(?!\d))\s*(?:-\s*)?"
     r"(ml|mls|millilit(?:er|re)s?|fl\.?\s*oz\.?|oz\.?|ounces?)(?![a-z])",
     _re_specs.I,
 )
@@ -943,6 +972,79 @@ _RT_NAME_DESCRIPTORS = frozenset({
     "mood", "musk", "night", "nights", "noir", "ocean", "oil", "original", "oud", "pink",
     "pure", "queen", "red", "rose", "royal", "saffron", "sea", "set", "silver", "sky",
     "spicy", "sport", "sun", "sweet", "tobacco", "vanilla", "white", "wood", "woods", "woody",
+})
+# FIX1 (M-A): more note, colour, material and edition words, never a distinctive token.
+_RT_NAME_NOTES = frozenset({
+    "acqua", "agarwood", "almond", "ambergris", "ambrette", "ambroxan", "anise", "apple", "apricot",
+    "argento", "azure", "basil", "beige", "benzoin", "bergamot", "berries", "berry", "bianco", "birch",
+    "blackberry", "blackcurrant", "blanc", "bleu", "blossom", "blush", "boise", "bronze", "brown",
+    "cacao", "cafe", "caramel", "cardamom", "cashmere", "cassis", "cedar", "cedarwood", "cedrat",
+    "chamomile", "cherry", "chestnut", "choco", "chocolate", "cinnamon", "citron", "clove", "cobalt",
+    "cocoa", "coconut", "coffee", "cognac", "copper", "coral", "coriander", "cotton", "cream",
+    "creamy", "crimson", "crystal", "cuir", "cumin", "cypress", "denim", "diamond", "ebony", "elemi",
+    "emerald", "essence", "exclusive", "fig", "fir", "frangipani", "frankincense", "freesia", "fruity",
+    "galbanum", "gardenia", "geranium", "ginger", "grape", "grapefruit", "green", "grey", "gray",
+    "guaiac", "hazelnut", "heliotrope", "honey", "honeysuckle", "incense", "indigo", "iris", "ivory",
+    "jade", "jasmine", "juniper", "labdanum", "lavender", "lemon", "lilac", "lily", "lime", "linen",
+    "lotus", "lychee", "magnolia", "mandarin", "mango", "marine", "melon", "mimosa", "mint", "moss",
+    "myrrh", "narcissus", "navy", "neroli", "nero", "nutmeg", "oakmoss", "olibanum", "olive", "onyx",
+    "orange", "orchid", "oro", "orris", "osmanthus", "patchouli", "peach", "pear", "pearl", "peony",
+    "pepper", "pine", "pineapple", "pistachio", "platinum", "plum", "pomegranate", "powder",
+    "powdery", "praline", "prive", "privee", "purple", "raspberry", "resin", "rhubarb", "rosemary",
+    "rosso", "rouge", "ruby", "rum", "sage", "salt", "sandalwood", "santal", "sapphire", "satin",
+    "scarlet", "signature", "silk", "smoke", "smoky", "spice", "spices", "strawberry", "styrax",
+    "suede", "sugar", "tangerine", "tea", "teal", "thyme", "tonka", "tuberose", "turquoise", "vanille",
+    "velvet", "verde", "vetiver", "violet", "whisky", "wine", "yellow", "ylang", "yuzu",
+})
+# FIX1 (M-A): common English words. A side's distinctive token that is one of these names
+# that side only when the unit also holds one of its name forms as a whole phrase
+# (_rt_name_phrases): "Good Girl", "Stronger With You", "The One" and "Legend" no longer
+# make an item that says "good", "you", "one" or "legend" about its own side name them.
+_RT_NAME_COMMON = frozenset({
+    "about", "above", "across", "after", "again", "against", "air", "all", "almost", "alone",
+    "along", "already", "also", "always", "among", "angel", "another", "any", "anyone", "anything",
+    "are", "around", "art", "ask", "away", "baby", "back", "bad", "base", "beautiful", "beauty",
+    "because", "been", "before", "behind", "being", "believe", "below", "best", "better", "between",
+    "beyond", "big", "bit", "bliss", "bloom", "bold", "born", "boss", "both", "bottle", "bottled",
+    "boy", "boys", "bright", "brighter", "brother", "but", "buy", "call", "came", "can", "care",
+    "case", "chance", "change", "charm", "city", "class", "clean", "clear", "close", "cloud", "club",
+    "code", "cold", "come", "comes", "cool", "could", "couldn", "country", "cut", "daily", "dare",
+    "day", "days", "dear", "deep", "did", "didn", "different", "does", "doesn", "doing", "don",
+    "done", "door", "down", "during", "each", "early", "easy", "either", "else", "end", "energy",
+    "enough", "eternity", "even", "ever", "every", "eye", "eyes", "face", "fact", "fall", "family",
+    "fantasy", "far", "fast", "father", "feel", "feeling", "feels", "felt", "few", "fine", "fire",
+    "first", "five", "flower", "flowers", "force", "form", "found", "four", "free", "friend",
+    "friends", "from", "full", "fun", "game", "gave", "gentle", "gentleman", "get", "gets", "girl",
+    "girls", "give", "given", "gives", "glory", "goes", "going", "gone", "good", "got", "great",
+    "greatness", "group", "guilty", "guy", "had", "hadn", "half", "hand", "happy", "hard", "has",
+    "hasn", "have", "haven", "having", "head", "hear", "heart", "heat", "heavy", "held", "help",
+    "here", "hero", "high", "his", "hold", "home", "hope", "hot", "hour", "hours", "house", "how",
+    "human", "ice", "idea", "inside", "into", "isn", "its", "joy", "just", "keep", "kept", "kind",
+    "kiss", "knew", "know", "known", "lady", "land", "large", "last", "late", "later", "lead",
+    "least", "leave", "left", "legend", "less", "let", "life", "like", "line", "little", "live",
+    "lives", "long", "look", "looks", "lost", "lot", "lots", "love", "loved", "lover", "lovers",
+    "lucky", "made", "magic", "main", "make", "makes", "male", "many", "may", "maybe", "mean",
+    "might", "million", "mind", "mine", "miss", "mister", "moment", "money", "moon", "more",
+    "morning", "most", "mother", "move", "much", "must", "myself", "name", "near", "need", "needs",
+    "never", "next", "nice", "nine", "none", "nor", "not", "nothing", "now", "number", "off",
+    "often", "old", "once", "one", "ones", "only", "onto", "open", "other", "others", "our", "out",
+    "over", "own", "paradise", "part", "party", "past", "people", "perfect", "person", "place",
+    "play", "point", "power", "pretty", "prince", "princess", "private", "put", "quite", "rain",
+    "rare", "rather", "ready", "real", "really", "reason", "rest", "rich", "right", "road", "room",
+    "run", "said", "same", "saw", "say", "says", "second", "secret", "see", "seem", "seen", "sense",
+    "seven", "several", "sexy", "shall", "share", "she", "short", "should", "shouldn", "show",
+    "side", "simple", "since", "six", "small", "smile", "smooth", "soft", "some", "someone",
+    "something", "soon", "soul", "special", "spirit", "star", "stars", "start", "still", "stop",
+    "story", "strong", "stronger", "strongest", "such", "summer", "sure", "take", "taken", "takes",
+    "talk", "ten", "than", "that", "their", "them", "then", "there", "these", "they", "thing",
+    "things", "think", "third", "this", "those", "though", "thought", "three", "through", "time",
+    "times", "today", "together", "told", "too", "took", "top", "touch", "toward", "true", "truth",
+    "try", "turn", "twelve", "twenty", "two", "under", "until", "upon", "use", "used", "very",
+    "view", "voice", "walk", "want", "wanted", "wants", "warm", "was", "wasn", "watch", "water",
+    "way", "ways", "well", "went", "were", "weren", "what", "when", "where", "whether", "which",
+    "while", "who", "whole", "whom", "whose", "why", "wild", "will", "win", "winter", "wish",
+    "within", "without", "won", "wonder", "word", "work", "works", "world", "would", "wouldn",
+    "yes", "yet", "you", "young", "your", "yours", "yourself",
 })
 # Runs of [0-9a-z] and Arabic letters (the Arabic block is built with chr(): ASCII source).
 _RT_NAME_WORD_RE = _re_specs.compile("[0-9a-z" + chr(0x0600) + "-" + chr(0x06FF) + "]+")
@@ -983,11 +1085,33 @@ def _rt_words(text: Any) -> set:
 
 def _rt_name_tokens(pd: Dict[str, Any]) -> set:
     """A side's name tokens from brand, name and full_name: runs of 3 or more with no
-    digit, minus the stop and descriptor words."""
+    digit, minus the stop and descriptor words (FIX1: and the note, colour and edition words)."""
     text = " ".join(v for v in (pd.get("brand"), pd.get("name"), pd.get("full_name")) if isinstance(v, str))
     return {t for t in _rt_words(text)
             if len(t) >= 3 and t not in _RT_NAME_STOP and t not in _RT_NAME_DESCRIPTORS
-            and not any(c.isdigit() for c in t)}
+            and t not in _RT_NAME_NOTES and not any(c.isdigit() for c in t)}
+
+
+def _rt_name_phrases(pd: Dict[str, Any], distinct: set) -> List[Any]:
+    """FIX1 (M-A): a side's name forms as whole phrases over a folded text: name, full_name,
+    the dedup form, the brand and the name without a leading brand. A form counts only when
+    it holds a distinctive token of the side that is no common word, or two distinctive
+    tokens ("Good Girl"): a brand both sides share and a one-word common name ("Code") never
+    count. A form joined to a hyphenated word ("the one-step") is not that form."""
+    brand, name, full_name = (pd.get(k) if isinstance(pd.get(k), str) else ""
+                              for k in ("brand", "name", "full_name"))
+    folded_brand, folded_name = " ".join(_rt_fold(brand).split()), " ".join(_rt_fold(name).split())
+    line = ""
+    if folded_brand and folded_name.startswith(folded_brand + " "):
+        line = folded_name[len(folded_brand):]
+    forms = set()
+    for form in (name, full_name, dedup_brand_name(brand, name), brand, line):
+        words = tuple(_rt_fold(form).split())
+        held = distinct & _rt_words(" ".join(words))
+        if len(held) >= 2 or held - _RT_NAME_COMMON:
+            forms.add(words)
+    return [_re_specs.compile(r"(?<![\w-])" + r"\s+".join(_re_specs.escape(w) for w in words) + r"(?![\w-])")
+            for words in sorted(forms)]
 
 
 def _rt_mask_forms(product_data: List[Dict[str, Any]]) -> List[Any]:
@@ -1133,10 +1257,17 @@ def _rt_plan(product_data: Any, comparison: Any, wire: Optional[List[Any]],
     known = [size for size in sizes if size is not None]
     tokens = [_rt_name_tokens(pd) for pd in product_data]
     distinct = (tokens[0] - tokens[1], tokens[1] - tokens[0])
+    phrases = (_rt_name_phrases(product_data[0], distinct[0]), _rt_name_phrases(product_data[1], distinct[1]))
 
     def names(unit, side):
-        # T3 name rule: a positive hit of one of that side's distinctive tokens.
-        return bool(distinct[side] & _rt_words(unit))
+        # T3 name rule: a positive hit of one of that side's distinctive tokens. FIX1 (narrow
+        # only): a hit made of common English words alone counts only when the unit also holds
+        # one of that side's name forms whole.
+        hits = distinct[side] & _rt_words(unit)
+        if not hits or hits - _RT_NAME_COMMON:
+            return bool(hits)
+        folded = _rt_fold(unit)
+        return any(form.search(folded) for form in phrases[side])
 
     def pair_rule(unit):
         masked = _rt_mask(unit, masks)

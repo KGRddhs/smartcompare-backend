@@ -3828,6 +3828,8 @@ def _extract_hours(value) -> float | None:
 #         truncated ranges order strictly, or the truncated first hours differ by a float
 #         gap under 1 h) and the scores order the other way, the two scores swap;
 #   (i-b) a longevity caption "Nh vs Nh" whose truncated ranges differ shows both ranges;
+#   FIX1  (i), (i-c) and (i-b) read a longevity fact only in a canonical spelling: a fact
+#         holding a second number ("8h-10h", "between 8 and 10 hours") leaves the dim as today;
 #   (iii) a non-core dim with exactly one side's signal missing ships caption_key
 #         limited_data (the winner loop of build_dimensions_v2).
 # The facts are read exactly as _compose_delta_text reads them; a non-text fact is never
@@ -3861,6 +3863,17 @@ def _dim_truth_range(value) -> tuple | None:
         if phrase in lowered:
             return (hours, hours)
     return None
+
+
+def _dim_truth_canonical(value) -> bool:
+    """FIX1 (M-C, narrow only): a longevity fact the range reader reads whole: not text (no
+    rule reads it), no number (the phrase map), or a first range that holds every number of
+    the text. A second number ("8h-10h", "8 hrs - 10 hrs", "between 8 and 10 hours", "8 hours
+    to 10 hours", "8/10") is not canonical: (i), (i-c) and (i-b) then leave the dim as today."""
+    if not isinstance(value, str):
+        return True
+    match = _DIM_TRUTH_RANGE_RE.search(value)
+    return match is None or _DIM_TRUTH_RANGE_RE.search(value, match.end()) is None
 
 
 def _dim_truth_trunc(hours: tuple) -> tuple:
@@ -3935,10 +3948,12 @@ def _dim_truth_dim(dim: dict, products_data: list) -> tuple:
     if dim.get("key") == "longevity":
         fact_a = specs_a.get("longevity") or specs_a.get("longevity_hours")
         fact_b = specs_b.get("longevity") or specs_b.get("longevity_hours")
-        if both_real and _dim_truth_hours_equal(fact_a, fact_b):
+        # FIX1 (M-C): a non-canonical spelling on either side leaves the dim as today.
+        canonical = _dim_truth_canonical(fact_a) and _dim_truth_canonical(fact_b)
+        if canonical and both_real and _dim_truth_hours_equal(fact_a, fact_b):
             score_a = score_b = round((score_a + score_b) / 2, 1)
             equalised = 1
-        else:
+        elif canonical:
             side = _dim_truth_longer_side(fact_a, fact_b) if both_real else None
             if (side == 0 and score_a < score_b) or (side == 1 and score_b < score_a):
                 score_a, score_b = score_b, score_a

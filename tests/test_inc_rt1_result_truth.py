@@ -176,9 +176,9 @@ OFF_BODY_DIGESTS = {
 # sha256(pattern + "\n" + str(int(flags))) of spec V3 Appendix C, compiled with re.IGNORECASE
 # (flags 34 on Python 3.12: IGNORECASE | UNICODE); computed by the spec's pattern probe.
 PATTERN_DIGESTS = {
-    "_RT_PRICE_CLAIM_RE": "a6d2a2ec0412bc053fae83115fbd814a41480a23a0f14538840245472c41470b",
+    "_RT_PRICE_CLAIM_RE": "7633b3d966322faf2e3183cdabf4b768e82ae1c916c645474584d574f18cf3a9",
     "_RT_SENT_SPLIT": "630d65af2409b605db2cdf8cfdaaed21a3953eee2f098338b9ec7768b8217b5f",
-    "_RT_SIZE_RE": "7c6b724649fbf55cb7d1594c94047a69ca2e039d89ca42743738b505f736bac0",
+    "_RT_SIZE_RE": "a1ea7c5429a8568c669a7b13f52097c9470eeed3e490bac816d5ac7a5ecd7318",
     "_DIM_TRUTH_RANGE_RE": "22d89d01aa27ca5af1f93ce8a40f35ac9d4602b096d2d113f816635d06df82da",
 }
 
