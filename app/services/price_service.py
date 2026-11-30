@@ -11234,19 +11234,6 @@ def extract_price_from_shopping(
             price_str, detected_cur, currency
         ):
             continue
-        # PC2 (ENABLE_SHOPPING_BARE_NUMBER_REFUSAL, default OFF, read FIRST): a
-        # US-leg item with no readable currency is REFUSED, never stamped with the
-        # ask currency (ORCH-PC2-B). The house miss note records it; a caller that
-        # passes ``bare_refusals`` learns that a refusal fired (ORCH-PC2-D: no
-        # sentinel after it). Flag OFF: skipped, byte-identical.
-        if shopping_bare_number_refusal_enabled() and shopping_bare_number_refused(
-            price_str, shopping_region
-        ):
-            price_miss_note(None, "rejected", family="shopping", rule="bare_number",
-                            title=item.get("title", ""))
-            if bare_refusals is not None:
-                bare_refusals.append(1)
-            continue
         amount = parse_price_string(price_str, detected_cur, display_text=True)
         if amount is None or amount <= 0:
             continue
@@ -11369,6 +11356,22 @@ def extract_price_from_shopping(
                     product_name,
                 )
                 source_method = "converted_usd"
+        # PC2 (ENABLE_SHOPPING_BARE_NUMBER_REFUSAL, default OFF, read FIRST): a
+        # US-leg item with no readable currency is REFUSED here, AFTER every
+        # filter, so only a row that would otherwise have become a candidate is
+        # refused, never stamped with the ask currency (ORCH-PC2-B; the
+        # adversary's m1: a row the filters drop anyway is no refusal). The house
+        # miss note records it; a caller that passes ``bare_refusals`` learns
+        # that a refusal fired (ORCH-PC2-D: no sentinel after it). Flag OFF:
+        # skipped, byte-identical.
+        if shopping_bare_number_refusal_enabled() and shopping_bare_number_refused(
+            price_str, shopping_region
+        ):
+            price_miss_note(None, "rejected", family="shopping", rule="bare_number",
+                            title=title)
+            if bare_refusals is not None:
+                bare_refusals.append(1)
+            continue
         # W4-2 (ENABLE_SHOPPING_DISCOVERY_URL_SPLIT, coupled to W4-1) — a
         # SEARCH link (a listing ``link`` or the synthesized no-link fallback)
         # never enters ``url``; it rides in the private ``_discovery_url``.
