@@ -1442,9 +1442,13 @@ def test_r23_seed_platform_and_ops_columns(kb):
             assert r["robots"] == {}, host
     assert blank_live == 199
     lit_domains = [x.domain for x in sr._LITERAL_ROWS]
+    # country "BH" for exactly the literal Shopify rows of the Bahrain tier that carry fragrances, else None
+    bh_shops = {x.domain for x in sr._LITERAL_ROWS
+                if x.is_shopify and x.tier == "bahrain" and "fragrances" in x.categories}
+    assert len(bh_shops) == 3
     for i, s in enumerate(sr._LITERAL_ROWS):
         r = rows[s.domain]
-        assert r["country"] is None and r["adapter"] is None, s.domain
+        assert r["country"] == ("BH" if s.domain in bh_shops else None) and r["adapter"] is None, s.domain
         if lit_domains.count(s.domain) == 1:
             assert r["currency_hint"] == (s.currency or None), s.domain
         assert ("literal", i) in [(e["origin"], e["order"]) for e in r["registry"]], s.domain
