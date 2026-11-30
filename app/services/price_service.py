@@ -11134,6 +11134,8 @@ def extract_price_from_shopping(
     currency: str,
     shopping_region: Optional[str] = None,
     category: Optional[str] = None,
+    *,
+    bare_refusals: Optional[List[int]] = None,
 ) -> Optional[Dict[str, Any]]:
     """Extract best matching price from Serper Shopping results.
 
@@ -11149,6 +11151,10 @@ def extract_price_from_shopping(
     stamped ``converted_usd`` — NEVER ``local_bhd``. Only genuinely native-BHD
     prices get ``local_bhd``. Ahmed's directive: US-converted is an HONEST
     last-resort label, not a fake local price.
+
+    PC2: ``bare_refusals`` (keyword-only, optional) is a list the caller owns.
+    One entry is appended per item the bare-number rule refuses (only with
+    ENABLE_SHOPPING_BARE_NUMBER_REFUSAL on); it never changes the result.
     """
     if not shopping_items:
         return None
@@ -11227,6 +11233,19 @@ def extract_price_from_shopping(
         if shopping_strict_currency_enabled() and shopping_strict_currency_pend(
             price_str, detected_cur, currency
         ):
+            continue
+        # PC2 (ENABLE_SHOPPING_BARE_NUMBER_REFUSAL, default OFF, read FIRST): a
+        # US-leg item with no readable currency is REFUSED, never stamped with the
+        # ask currency (ORCH-PC2-B). The house miss note records it; a caller that
+        # passes ``bare_refusals`` learns that a refusal fired (ORCH-PC2-D: no
+        # sentinel after it). Flag OFF: skipped, byte-identical.
+        if shopping_bare_number_refusal_enabled() and shopping_bare_number_refused(
+            price_str, shopping_region
+        ):
+            price_miss_note(None, "rejected", family="shopping", rule="bare_number",
+                            title=item.get("title", ""))
+            if bare_refusals is not None:
+                bare_refusals.append(1)
             continue
         amount = parse_price_string(price_str, detected_cur, display_text=True)
         if amount is None or amount <= 0:
