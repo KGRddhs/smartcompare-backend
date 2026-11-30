@@ -8252,8 +8252,12 @@ def _m1b_concentration_default(q: VariantDescriptor, c: VariantDescriptor) -> bo
 #      none of that house's whole alias forms (another house: "Christian Lacroix"
 #      for Dior), so the base strip of the group and of the brand's own words
 #      would pass its listing.
-#   G3 (_m1d_concentration_phrase_differs, beside the concentration axis):
-#      INC-M1b's FX4-1 CONCPH test on the base path, symmetric.
+#   G3 (_m1d_concentration_phrase_differs, read in _selection_match after the two
+#      descriptors): INC-M1b's FX4-1 CONCPH test on the base path, symmetric,
+#      narrowed by INC-M1d2 (ruling ORCH-M1D2-A; it refuses a subset of what it
+#      refused): Le Parfum is read in word order ("le" directly before "parfum"),
+#      and the Eau de Cologne title of a line in _M1D2_COLOGNE_NATIVE that the
+#      query names is left to the base verdict.
 # ---------------------------------------------------------------------------
 def match_base_guards_enabled() -> bool:
     """INC-M1d: ENABLE_MATCH_BASE_GUARDS, read per call (house idiom)."""
@@ -8325,8 +8329,54 @@ def _m1d_brand_names_other_house(query_name: str, candidate_brand: str,
     return False
 
 
+# INC-M1d2 G3: the cologne-native lines (the lines the INC-M1d adversary measured,
+# MAJOR-1). A query naming one (every house word and every line word among its raw
+# words) against an Eau de Cologne title of that line asks for the line itself, not for
+# a flanker. Read only by _m1d_concentration_phrase_differs; a new line is a data-only
+# follow-up with its own rows.
+_M1D2_COLOGNE_NATIVE: Tuple[Tuple[FrozenSet[str], FrozenSet[str]], ...] = (
+    (frozenset({"acqua", "di", "parma"}), frozenset({"colonia"})),
+    (frozenset({"4711"}), frozenset()),
+    (frozenset({"jo", "malone"}), frozenset()),
+    (frozenset({"atelier", "cologne"}), frozenset()),
+    (frozenset({"roger", "gallet"}), frozenset()),
+    (frozenset({"hermes"}), frozenset({"orange", "verte"})),
+    (frozenset({"hermes"}), frozenset({"rhubarbe", "ecarlate"})),
+    (frozenset({"guerlain"}), frozenset({"imperiale"})),
+)
+
+
+def _m1d2_le_parfum_in_order(text: str) -> bool:
+    """INC-M1d2 G3: the side's text holds the word "le" directly followed by the word
+    "parfum" (the [a-z0-9]+ words of _fold_identity over the first _MATCH_INPUT_CAP
+    characters, in order), so it names Le Parfum in word order ("Le Male Le Parfum EDT",
+    "Scandal EDP Le Parfum")."""
+    words = re.findall(r"[a-z0-9]+", _fold_identity((text or "")[:_MATCH_INPUT_CAP]))
+    return any(a == "le" and b == "parfum" for a, b in zip(words, words[1:]))
+
+
+def _m1d2_phrases_in_order(d: VariantDescriptor, text: str) -> FrozenSet[str]:
+    """INC-M1d2 G3: FX4-1's phrases (_m1b_concentration_phrases, unchanged: the INC-M1b
+    fold reads it too) with (ii) read in word order. Only (ii) reads the word "le", so a
+    side whose "le" and "parfum" are apart is read without "le": "Le Labo Santal 33 Eau de
+    Parfum" names no Le Parfum, while (i), (iii) and (iv) stand."""
+    if "le" not in d.fold_tokens or _m1d2_le_parfum_in_order(text):
+        return _m1b_concentration_phrases(d)
+    from dataclasses import replace  # local: read only on this rare path
+
+    return _m1b_concentration_phrases(replace(d, fold_tokens=d.fold_tokens - {"le"}))
+
+
+def _m1d2_cologne_native(q: VariantDescriptor) -> bool:
+    """INC-M1d2 G3: the query names a line of _M1D2_COLOGNE_NATIVE (all its house words
+    and all its line words among the query's raw words)."""
+    words = q.fold_tokens
+    return any(house <= words and line <= words for house, line in _M1D2_COLOGNE_NATIVE)
+
+
 def _m1d_concentration_phrase_differs(q: VariantDescriptor, c: VariantDescriptor,
-                                      cat: str, mode: Optional[str]) -> bool:
+                                      category: Optional[str], query_text: str,
+                                      title_text: str) -> bool:
     """G3 (D3): INC-M1b's FX4-1 CONCPH test on the base path, symmetric: the query and
     the candidate differ in a concentration-phrase flanker (_m1b_concentration_phrases:
     Eau Fraiche, Le Parfum, a bare Parfum beside another label, Eau de Cologne), whichever
@@ -8334,13 +8384,29 @@ def _m1d_concentration_phrase_differs(q: VariantDescriptor, c: VariantDescriptor
     extract_concentration keeps the first label, so the base took "Jean Paul Gaultier
     Scandal Le Parfum EDP 100ml" for "Jean Paul Gaultier Scandal EDP" and "Yves Saint
     Laurent Y Eau Fraiche Eau de Toilette 100ml" for "Yves Saint Laurent Y EDT".
-    SELECTION mode, fragrances. FX4-1's stated limits stand (a line name holding "le"
-    beside a spelled-out Eau de Parfum reads as Le Parfum)."""
+    Fragrances only (the category after the _selection_match "other" re-inference); read
+    in _selection_match after the two descriptors, so SELECTION mode only.
+    INC-M1d2 (ruling ORCH-M1D2-A) narrows it; it refuses only pairs it refused before. The
+    phrases must differ as FX4-1 reads them AND as read with Le Parfum in word order
+    (_m1d2_phrases_in_order), so "Le Labo Santal 33" against "Le Labo Santal 33 Eau de
+    Parfum 50ml" is no longer refused; and a difference in the Eau de Cologne phrase alone
+    is not refused when the query names a cologne-native line (_m1d2_cologne_native:
+    "Acqua di Parma Colonia" against its Eau de Cologne title). A Le Parfum flanker named
+    in word order, an Eau de Cologne flanker of any other line (Spicebomb, Light Blue,
+    Aventus) and every Eau Fraiche or bare-Parfum flanker are refused as before."""
     if not match_base_guards_enabled():
         return False
-    if cat != "fragrances" or mode != DESCRIPTOR_MODE_SELECTION:
+    if (category or "").lower() != "fragrances":
         return False
-    return _m1b_concentration_phrases(q) != _m1b_concentration_phrases(c)
+    if _m1b_concentration_phrases(q) == _m1b_concentration_phrases(c):
+        return False
+    q_phrases = _m1d2_phrases_in_order(q, query_text)
+    c_phrases = _m1d2_phrases_in_order(c, title_text)
+    if q_phrases == c_phrases:
+        return False  # INC-M1d2: a "le" apart from "parfum" names no Le Parfum
+    if (q_phrases ^ c_phrases) == {"cologne"} and _m1d2_cologne_native(q):
+        return False  # INC-M1d2: the Eau de Cologne title of a cologne-native line the query names
+    return True
 
 
 def _vd_candidate_missing_query_axis(q: VariantDescriptor, c: VariantDescriptor,
@@ -8540,8 +8606,6 @@ def _descriptor_axis_mismatch(q: VariantDescriptor, c: VariantDescriptor,
         return "variant_qualifier"
     # Universal numeric axes (any category, both-stated-different).
     if _vd_scalar_differs(q.concentration, c.concentration):
-        return "concentration"
-    if _m1d_concentration_phrase_differs(q, c, cat, mode):  # INC-M1d G3 (switch read first)
         return "concentration"
     if _vd_size_ml_mismatch(q, c, cat):
         return "size_ml"
@@ -9053,6 +9117,11 @@ def _selection_match(
         return False
     q_vd = extract_variant_descriptor(query_name, category, candidate_brand)
     c_vd = extract_variant_descriptor(candidate_title, category, candidate_brand)
+    # INC-M1d G3, narrowed by INC-M1d2 (ENABLE_MATCH_BASE_GUARDS, read first; fragrances
+    # only): read here, after the two descriptors, because Le Parfum is read in word order
+    # from the two texts (_m1d_concentration_phrase_differs).
+    if _m1d_concentration_phrase_differs(q_vd, c_vd, category, query_name, candidate_title):
+        return False
     return descriptor_verdict(q_vd, c_vd, category, DESCRIPTOR_MODE_SELECTION).match
 
 
