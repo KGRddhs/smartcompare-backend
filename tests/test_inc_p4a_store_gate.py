@@ -1,15 +1,18 @@
 """INC-P4a STORE GATE: RED rows and PINS (spec INC_P4a_SPEC.md section 4; ruling ORCH-P4A-A).
 
-Base: main cb995c65 (kb_ingest.py, kb_service.py and the s81 kb tests equal to 3046c652).
+Base: main db212b9a (kb_ingest.py, kb_service.py and the s81 kb tests equal to 3046c652).
 
 RED rows fail at base on an AssertionError ONLY. Every row drives EXISTING entry
 points: kb_ingest.build_job / kb_ingest.run_job (S81-17) and, for the OFF pins,
-StructuredComparisonService._kb_ingest_tail and the FY25 compare driver. A name
-the unit adds is never touched directly; need() asserts that a name exists before
-it is read. PIN rows pass at base and must keep passing after GREEN.
+StructuredComparisonService._kb_ingest_tail and the FY25 compare driver; the FIX1
+B1 row and the FIX1 pin drive the real REST and stream compare exits. A name the
+unit adds is never touched directly; need() asserts that a name exists before it is
+read. PIN rows pass at base and must keep passing after GREEN.
 
-Expected at base: 53 RED nodes fail (AssertionError only), 41 PIN nodes pass. The L3
-row was added after GREEN (ruling ORCH-P4A-D).
+Expected at base: 53 nodes fail (AssertionError only), 45 pass. FIX1 (ruling
+ORCH-P4A-E) replaced the L3 row with M1 and added B1, M2, M3 and one pin: at base
+B1, M1, M3 and the pin pass (they hold base's own behaviour) and M2 fails; at the
+GREEN head ccd8d31c exactly the four FIX1 rows fail.
 
 Harness: the S81-17 job harness of tests/test_s81_s17_kb_ingest.py, copied here,
 never imported: an in-memory service-role client recorder with insert-ignore
@@ -24,18 +27,20 @@ Contract this file fixes (stated in the RED report):
   S81-17 conditions refuse (robots, region, link, variant id, base method);
   refused_<reason> counts the ones store_refusal refuses, one reason per
   product, the first in the spec's order;
-* the gate reads the price keys title, retailer, seller, original_currency and
-  _seen_at and the product key full_name (build_job projects them);
+* the gate reads the price keys title, name (when title is absent), retailer,
+  seller, original_currency and _seen_at and the product key full_name (build_job
+  projects them), and at a compare exit the cache marks taken before the build;
 * p1 of a pair sits on a Bahrain host with no robots record: it passes the gate
   and is refused by the S81-17 conditions only (refused_base).
 
 Environment: every ENABLE_* and the S81-17 knobs are removed per test (autouse).
 Job rows set ENABLE_KB_INGEST and ENABLE_EXACT_PRICE_GATE to "true" and run with
-ENABLE_LISTING_MATCH_GUARD unset and "true". The live_robots memo is saved and
-restored around every test.
+ENABLE_LISTING_MATCH_GUARD unset and "true" (the FIX1 B1 row and pin leave the exact
+gate at its default). The live_robots memo is saved and restored around every test.
 
 Hygiene: pure ASCII, LF; synthetic identities and hosts (.example.bh /
-.example.com), two public house names and the three O2 listing titles as logged
+.example.com), four public house names (two in the FIX1 compare, the adversary's
+probe shape) and the three O2 listing titles as logged
 (CASE_2026-11-22_imagination_vs_aventus.md row O2); no key-shaped literal; no
 network (netguard on; the client is in memory).
 """
@@ -82,6 +87,7 @@ HOST_O2 = "shop-c.example.bh"       # the O2 rows' shop
 HOST_COM = "store-a.example.com"    # F2: a live record, no Bahrain evidence
 HOST_US = "shop-us.example.com"     # P-O2: the US-leg rows' host, a live record
 HOST_HOUSE = "lattafa.example.bh"   # G3: a house on its own shop
+HOST_C = "store-c.example.bh"       # FIX1 B1: the second own-read shop, a live allow record
 
 REASONS = ("vendor_brand", "cached", "not_own_read", "estimate", "not_bhd", "converted",
            "listing_url", "foreign_market", "marketplace", "copy", "size", "display",
@@ -518,26 +524,85 @@ def test_red_L1_job_line_counts(monkeypatch, caplog, lmg):
                 assert token not in msg, msg
 
 
-def test_red_L3_title_only_size_keys_the_variant(monkeypatch):
-    """L3 of the GREEN report (ruling ORCH-P4A-D): a passing own read whose ONLY size is in
-    its title (no size label) is stored under that size's variant at the price of the same
-    listing with a label (spec 3.2: the variant row and the offer use the listing's own
-    size). Base keys the variant by the label alone: the price lands on the sizeless one."""
+# ---------------------------------------------------------------------------
+# FIX1 rows (ruling ORCH-P4A-E, the adversary's B1, M1, M2 and M3): each failed at the
+# GREEN head ccd8d31c; B1 is with the compare driver further down.
+# ---------------------------------------------------------------------------
+
+def test_red_FIX1_M1_variant_key_unchanged_from_base(monkeypatch):
+    """M1 (ruling ORCH-P4A-E; it replaces the L3 row): the variant key is unchanged from
+    base, the size label alone keys it. A passing own read whose ONLY size is in its title
+    (no size label) is stored on the sizeless variant at its price, as base stores it, and
+    a listing refused for two title sizes keeps its label's variant row. The title still
+    takes part in the size check."""
     for lmg in LMG_CELLS:
-        labelled = _run_job(monkeypatch, [_product(), _p1()], lmg=lmg)
         data = [_product(size=_DROP), _p1()]
         pid0 = _pid(data[0])
-        want = _offers_for(labelled, pid0)
-        assert len(want) == 1 and want[0]["variant_id"] == pid0 + "|100", ("control", lmg, want)
         client = _run_job(monkeypatch, data, lmg=lmg)
         rows = _offers_for(client, pid0)
         assert len(rows) == 1, (lmg, client.rows("kb_offers"))
-        row = rows[0]
-        assert row["variant_id"] == want[0]["variant_id"] and row["size_ml"] == 100, (lmg, row)
-        assert Decimal(row["amount"]) == Decimal(want[0]["amount"]) == Decimal("42.5"), (lmg, row)
-        sizes = {v.get("size_ml") for v in client.rows("kb_variants")
-                 if str(v.get("id", "")).startswith(pid0 + "|")}
-        assert sizes == {100}, (lmg, sizes)
+        assert rows[0]["variant_id"] == pid0 + "|-" and rows[0]["size_ml"] is None, (lmg, rows[0])
+        assert Decimal(rows[0]["amount"]) == Decimal("42.5"), (lmg, rows[0])
+        two = [_product(title="Acme Nimbus Noir Eau de Parfum 30ml / 100ml"), _p1()]
+        client = _run_job(monkeypatch, two, lmg=lmg)
+        keys = sorted(str(v.get("id")) for v in client.rows("kb_variants")
+                      if str(v.get("id", "")).startswith(pid0 + "|"))
+        assert keys == [pid0 + "|100"], (lmg, keys)
+
+
+def _named(listing_name, **price_over):
+    """A generic page_scrape read: the listing's identity sits under the price's `name`
+    (the generic HTML extractor never writes `title`)."""
+    product = _product(source_method="page_scrape", title=_DROP, **price_over)
+    product["price"]["name"] = listing_name
+    return product
+
+
+FIX1_M2_CASES = [
+    ("copy", _named("Inspired By Acme Nimbus Noir Eau de Parfum 100ml")),
+    ("size", _named("Acme Nimbus Noir Eau de Parfum 50ml / 100ml", size="50ml")),
+    ("display", _named("Acme Nimbus Noir Eau de Toilette 100ml")),
+]
+
+
+def test_red_FIX1_M2_name_only_identity_is_read(monkeypatch, caplog):
+    """M2 (ruling ORCH-P4A-E): a generic page_scrape row carries its listing identity under
+    `name`, never `title`; the gate reads `name` when `title` is absent, so a copy title,
+    two sizes and the wrong concentration are refused, each with its own reason."""
+    caplog.set_level(logging.DEBUG)
+    for lmg in LMG_CELLS:
+        for reason, p0 in FIX1_M2_CASES:
+            caplog.clear()
+            data = [copy.deepcopy(p0), _p1()]
+            client = _run_job(monkeypatch, data, lmg=lmg)
+            assert _offers_for(client, _pid(data[0])) == [], (lmg, reason, client.rows("kb_offers"))
+            counts = {r: n for r, n in _reason_counts(_job_pairs(caplog)).items() if n}
+            assert counts == {reason: 1}, (lmg, reason, counts)
+
+
+def test_red_FIX1_M3_out_of_stock_reread_is_stored_as_base(monkeypatch):
+    """M3 (ruling ORCH-P4A-E): an out-of-stock re-read of a stored own read is stored as base
+    stores it: the re-observation moves the row to in_stock false and the later last_seen,
+    so a stale in-stock price is never kept (stock is stored, never a display refusal)."""
+    ki, ks = need_module(KI), need_module(KS)
+    later = NOW + timedelta(days=1)
+    for lmg in LMG_CELLS:
+        client = _KbClient()
+        first = [_product(), _p1()]
+        pid0 = _pid(first[0])
+        _run_job(monkeypatch, first, lmg=lmg, client=client)
+        assert [r.get("in_stock") for r in _offers_for(client, pid0)] == [True], "control: stored in stock"
+        monkeypatch.setattr(ki, "_now", lambda: later, raising=False)
+        oos = [_product(in_stock=False), _p1()]
+        snap = need(ki, "build_job")(
+            _result(oos), copy.deepcopy(oos), product_categories=["fragrances", "fragrances"],
+            region="bahrain", vision=False, captured_at=later)
+        need(ki, "run_job")(snap)
+        stored = [r for r in client.store["kb_offers"].values()
+                  if str(r.get("variant_id", "")).startswith(pid0 + "|")]
+        assert len(stored) == 1, (lmg, stored)
+        assert stored[0].get("in_stock") is False, (lmg, stored[0])
+        assert stored[0].get("last_seen") == need(ks, "_ts_iso")(later), (lmg, stored[0])
 
 
 # ===========================================================================
@@ -837,6 +902,139 @@ def test_pin_off_compare_output_identical(monkeypatch, name):
         assert _digest(payload) == want, (name, spelling)
         assert "kb_ingest" not in state["labels"], (name, spelling, state["labels"])
     assert builds == [], "both switches off: no projection is built"
+
+
+# --- FIX1 (ruling ORCH-P4A-E): the real compare exits with two fresh own reads -------------
+
+OWN_QUERY = "Dior Sauvage Eau de Parfum vs Chanel Bleu de Chanel Eau de Parfum"
+OWN_PARSED = {"products": [
+    {"brand": "Dior", "name": "Sauvage Eau de Parfum", "variant": None, "category": "fragrances",
+     "search_query": "Dior Sauvage Eau de Parfum"},
+    {"brand": "Chanel", "name": "Bleu de Chanel Eau de Parfum", "variant": None,
+     "category": "fragrances", "search_query": "Chanel Bleu de Chanel Eau de Parfum"}],
+    "comparison_type": "value"}
+OWN_LIVE = {
+    "Dior": _price(url="https://" + HOST_BH + "/products/sauvage-edp-100", retailer=HOST_BH,
+                   amount=52.0, title="Dior Sauvage Eau de Parfum 100ml"),
+    "Chanel": _price(url="https://" + HOST_C + "/products/bleu-de-chanel-edp-100", retailer=HOST_C,
+                     amount=55.0, title="Chanel Bleu de Chanel Eau de Parfum 100ml"),
+}
+
+
+def _install_own(mp, svc, state):
+    """The FY25 install, then the fragrance parse, category, search, specs and the two
+    own-read prices; every fire-and-forget coroutine is recorded by label and closed, so
+    no job thread runs (a row runs the captured projection itself)."""
+    import app.services.structured_comparison_service as scs
+
+    _install(mp, svc, state)
+
+    async def _parse(query):
+        return json.loads(json.dumps(OWN_PARSED)), dict(USAGE)
+
+    async def _cat_llm(*_a, **_k):
+        return "fragrances"
+
+    async def _search(query, num_results=10, **kwargs):
+        return {"organic": [{"title": "T " + query[:20], "link": "https://example.com/a",
+                             "snippet": "eau de parfum woody longevity 8 hours"}]}
+
+    async def _specs(*_a, **_k):
+        return {"concentration": "Eau de Parfum", "scent_family": "amber", "longevity": "8 hours"}
+
+    async def _price_own(*a, **_k):
+        found = OWN_LIVE.get(str(a[0]) if a else "")
+        return copy.deepcopy(found) if found else {"amount": None, "currency": "BHD", "_cached": False}
+
+    async def _none(*_a, **_k):
+        return None
+
+    def _ff(coro, label, *_a, **_k):
+        state["labels"].append(label)
+        close = getattr(coro, "close", None)
+        if callable(close):
+            close()
+
+    mp.setattr(scs, "parse_product_query", _parse)
+    mp.setattr(scs, "classify_category_llm", _cat_llm)
+    mp.setattr(scs, "search_web", _search)
+    mp.setattr(scs, "get_user_demographics", _none, raising=False)
+    mp.setattr(scs, "_fire_and_forget", _ff)
+    svc._get_specs = _specs
+    svc._get_price = _price_own
+    svc._fetch_behavior_profile = _none
+
+
+async def _compare_own(mp, kind, state):
+    import app.services.structured_comparison_service as scs
+
+    state.setdefault("events", [])
+    state.setdefault("labels", [])
+    mp.setattr(scs, "STREAM_HARD_CAP_SECONDS", 30.0)
+    svc = scs.StructuredComparisonService()
+    _install_own(mp, svc, state)
+    if kind == "rest":
+        return await asyncio.wait_for(
+            svc.compare_from_text(OWN_QUERY, region="bahrain", nocache=True), 60)
+    payload = []
+
+    async def _drain():
+        async for event in svc.compare_from_text_streaming(OWN_QUERY, region="bahrain",
+                                                           nocache=True):
+            payload.append(list(event))
+    await asyncio.wait_for(_drain(), 60)
+    return payload
+
+
+def test_red_FIX1_B1_compare_exit_stores_the_own_read(monkeypatch):
+    """B1 (ruling ORCH-P4A-E): through the REAL compare exits, REST and stream, with
+    ENABLE_EXACT_PRICE_GATE at its default, the job's projection keeps the cache marks the
+    response builder's public view drops, so both fresh own reads are stored. (At the GREEN
+    head every live price reached the gate without its marks and was refused as cached.)"""
+    ki, lr = need_module(KI), need_module(LR)
+    monkeypatch.setenv(INGEST, "true")
+    monkeypatch.setattr(ki, "_now", lambda: NOW, raising=False)
+    recs = _records(HOST_BH, HOST_C)
+    monkeypatch.setattr(lr, "records_snapshot", lambda: copy.deepcopy(recs), raising=False)
+    monkeypatch.setattr(lr, "load_records_sync", lambda *_a, **_k: copy.deepcopy(recs), raising=False)
+    snaps = []
+    real_build = need(ki, "build_job")
+
+    def _build(*args, **kwargs):
+        snaps.append(real_build(*args, **kwargs))
+        return snaps[-1]
+
+    monkeypatch.setattr(ki, "build_job", _build)
+    for lmg in LMG_CELLS:
+        _set_flag(monkeypatch, LMG, lmg)
+        for kind in ("rest", "stream"):
+            del snaps[:]
+            state = {}
+            asyncio.run(_compare_own(monkeypatch, kind, state))
+            assert len(snaps) == 1 and state["labels"].count("kb_ingest") == 1, (lmg, kind, state["labels"])
+            client = _KbClient()
+            monkeypatch.setattr(ki, "_admin_client", client, raising=False)
+            need(ki, "run_job")(snaps[0])
+            hosts = sorted(str(r.get("merchant_id")) for r in client.rows("kb_offers"))
+            marks = [(p.get("price") or {}).get("_cached") for p in snaps[0].get("products") or []]
+            assert hosts == sorted([HOST_BH, HOST_C]), (lmg, kind, hosts, marks)
+
+
+def test_pin_FIX1_body_identical_ingest_unset_and_set(monkeypatch):
+    """FIX1 (ruling ORCH-P4A-E): the compare body, REST and stream, is byte-identical with
+    ENABLE_KB_INGEST unset and set: the cache marks are read before the build and kept
+    local, the projection never writes into the body, and the job is only scheduled."""
+    ki = need_module(KI)
+    monkeypatch.setattr(ki, "_now", lambda: NOW, raising=False)
+    for kind in ("rest", "stream"):
+        digests, scheduled = {}, {}
+        for spelling in (None, "true"):
+            _set_flag(monkeypatch, INGEST, spelling)
+            state = {}
+            digests[spelling] = _digest(asyncio.run(_compare_own(monkeypatch, kind, state)))
+            scheduled[spelling] = state["labels"].count("kb_ingest")
+        assert scheduled == {None: 0, "true": 1}, (kind, scheduled)
+        assert digests[None] == digests["true"], kind
 
 
 # ---------------------------------------------------------------------------
