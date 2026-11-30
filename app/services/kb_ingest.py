@@ -27,6 +27,22 @@ demand_count). Never kb_specs, kb_feedback or the merchant registry; no LLM call
 Serper call, no fetch; no request-context read. One INFO count line per job,
 ints only.
 
+INC-P4a STORE GATE (ruling ORCH-P4A-A; no new switch: it rides ``ENABLE_KB_INGEST``):
+before any row of a product, :func:`store_refusal` decides whether its price may become a
+kb_offers row. Stored only: our own read of a shop's page or platform API in this run, in
+BHD, on a product page of a host with Bahrain evidence, with one bottle size of its own
+(its title's, else its label's; FIX1 M1: the variant and the offer stay keyed by the size
+label, as before), not a copy, not a marketplace seller, and a price the display would
+show (stock is not judged there: an out-of-stock read is stored with in_stock false, as
+before; FIX1 M3). A shop's
+own name as the brand writes no row of that product at all. Refusal only; the job line
+counts every refusal by its reason (STORE_REASONS, ints only). FIX1 B1 (ruling
+ORCH-P4A-E): at the two exits the cache marks are read before build_comparison_response
+swaps each price for its public view, which drops every ``_`` key (:func:`cache_marks`,
+only with ``ENABLE_KB_INGEST``), and :func:`build_job` puts them back into the projected
+price only. FIX1 M2: the listing's identity is its ``title``, else its ``name`` (the generic
+HTML extractor never writes ``title``), for the copy, size and display checks.
+
 Test seams (module attributes read at call time): ``_now`` (aware datetime) and
 ``_admin_client`` (called to obtain the service-role client).
 """
@@ -75,6 +91,25 @@ _COUNT_KEYS: Tuple[str, ...] = (
     "products", "variants", "offers", "offer_updates", "images", "reviews", "gaps",
     "gap_increments", "gap_cas_lost", "not_built",
 )
+#: INC-P4a: our own read of the shop's page or of its platform API, returned in this run.
+#: local_bhd is refused (the label also marks shopping rows and a model's reading of search
+#: snippets) and shopify_json is refused (its catalogue is a Redis copy with no read time)
+#: until each carries a mark (ORCH-P4A-A).
+_OWN_READ_METHODS = frozenset({
+    "page_scrape", "page_scrape_jsonld", "woo_store_api", "salla_api", "occ_rest_bhd",
+    "magento_graphql_bhd", "rest_json_bhd",
+})
+#: INC-P4a: the closed refusal vocabulary, in check order (shared_listing is job level).
+STORE_REASONS: Tuple[str, ...] = (
+    "vendor_brand", "cached", "not_own_read", "estimate", "not_bhd", "converted",
+    "listing_url", "foreign_market", "marketplace", "copy", "size", "display",
+    "shared_listing",
+)
+_REFUSAL_COUNTS: Tuple[str, ...] = ("refused", "refused_base") + tuple(
+    "refused_" + reason for reason in STORE_REASONS)
+#: Host labels that never name a shop (the vendor and seller tests).
+_NOT_SHOP_LABELS = frozenset({"www", "bh", "bahrain", "en-bh", "ar-bh"})
+_STORE_CURRENCY = "BHD"
 
 
 # --------------------------------------------------------------------------- flags
@@ -159,6 +194,201 @@ def _item(state: str, source: Optional[str] = None, reason: Optional[str] = None
 
 def _is_fragrance(category: Any, kb: Any) -> bool:
     return isinstance(category, str) and category.strip().lower() == kb.KB_CATEGORY
+
+
+# --------------------------------------------------------------------------- INC-P4a store gate
+def _fold(text: Any) -> str:
+    """Lower-case ASCII letters and digits only ("Store A" -> "storea")."""
+    return "".join(ch for ch in str(text or "").lower() if ch.isascii() and ch.isalnum())
+
+
+def _shop_labels(url: Any) -> frozenset:
+    """The folded labels of the link's host that may name the shop: every label but the
+    last, minus www and the Bahrain labels (store-a.example.bh -> storea, example)."""
+    host = _url_host(url)
+    labels = host.split(".")[:-1] if host else []
+    return frozenset(f for f in (_fold(label) for label in labels
+                                 if label not in _NOT_SHOP_LABELS) if f)
+
+
+def _offer_candidate(price: Dict[str, Any]) -> bool:
+    """A price that could become an offer row: a positive number amount."""
+    amount = price.get("amount")
+    return isinstance(amount, (int, float)) and not isinstance(amount, bool) and amount > 0
+
+
+def _listing_title(price: Any) -> Optional[str]:
+    """FIX1 M2 (ruling ORCH-P4A-E): the listing's own title: ``price.title``, else
+    ``price.name`` (the generic HTML extractor stamps the identity as name and never writes
+    title); a list is joined, as is_price_showable joins it. None when neither holds text.
+    Never raises."""
+    item = _dict(price)
+    for key in ("title", "name"):
+        value = item.get(key)
+        if isinstance(value, (list, tuple)):
+            value = " ".join(str(part) for part in value)
+        if isinstance(value, str) and value.strip():
+            return value
+    return None
+
+
+def _own_size_ml(price: Any) -> Optional[int]:
+    """The listing's OWN bottle size: the one strict ml token of its title (its name when
+    the title is absent, FIX1 M2), else of ``price.size`` (the reader of
+    price_service.listing_size_ml); None when there is none, when either holds two, or
+    when the two disagree. Never raises. Only the size check reads it: the variant is
+    keyed by the size label, as before (FIX1 M1)."""
+    try:
+        from app.services.price_service import _p2_strict_tokens
+
+        item = _dict(price)
+        in_title = _p2_strict_tokens(_listing_title(item))
+        in_label = _p2_strict_tokens(item.get("size"))
+        if len(in_title) > 1 or len(in_label) > 1 or (in_title and in_label
+                                                       and in_title != in_label):
+            return None
+        found = in_title or in_label
+        return next(iter(found)) if found else None
+    except Exception:  # noqa: BLE001 - no size is the fail-closed answer
+        return None
+
+
+def _check_vendor(product: Dict[str, Any], price: Dict[str, Any]) -> Optional[str]:
+    brand = _fold(product.get("brand"))
+    if not brand or brand not in _shop_labels(price.get("url")):
+        return None
+    from app.services.price_service import FRAGRANCE_BRAND_KEYWORDS
+
+    houses = {_fold(house) for house in FRAGRANCE_BRAND_KEYWORDS}
+    return None if brand in houses else "vendor_brand"
+
+
+def _check_cached(product: Dict[str, Any], price: Dict[str, Any]) -> Optional[str]:
+    copied = (price.get("_cached") is not False or price.get("_cache_source") is not None
+              or price.get("_seen_at") is not None
+              or price.get("source_method") == "shopify_json")
+    return "cached" if copied else None
+
+
+def _check_own_read(product: Dict[str, Any], price: Dict[str, Any]) -> Optional[str]:
+    return None if price.get("source_method") in _OWN_READ_METHODS else "not_own_read"
+
+
+def _check_estimate(product: Dict[str, Any], price: Dict[str, Any]) -> Optional[str]:
+    from app.services.price_service import _is_estimate_price
+
+    return "estimate" if _is_estimate_price(price) else None
+
+
+def _check_currency(product: Dict[str, Any], price: Dict[str, Any]) -> Optional[str]:
+    return None if price.get("currency") == _STORE_CURRENCY else "not_bhd"
+
+
+def _check_converted(product: Dict[str, Any], price: Dict[str, Any]) -> Optional[str]:
+    original = price.get("original_currency")
+    if original is None or original == "" or str(original).strip().upper() == _STORE_CURRENCY:
+        return None
+    return "converted"
+
+
+def _check_shelf(product: Dict[str, Any], price: Dict[str, Any]) -> Optional[str]:
+    from app.services.price_service import _shopping_bh_host_evidence
+
+    why: List[str] = []
+    if _shopping_bh_host_evidence(price.get("url"), ask_currency=_STORE_CURRENCY,
+                                  reason_out=why):
+        return None
+    return "listing_url" if why[:1] in (["no_link"], ["listing_url"]) else "foreign_market"
+
+
+def _check_marketplace(product: Dict[str, Any], price: Dict[str, Any]) -> Optional[str]:
+    from app.services.price_service import is_auction_marketplace_seller, is_marketplace_reseller
+
+    retailer, url, seller = price.get("retailer"), price.get("url"), price.get("seller")
+    if is_auction_marketplace_seller(retailer, url):
+        return "marketplace"
+    if isinstance(retailer, str) and is_marketplace_reseller(retailer):
+        return "marketplace"
+    if isinstance(seller, str) and seller.strip() and _fold(seller) not in _shop_labels(url):
+        return "marketplace"
+    return None
+
+
+def _check_copy(product: Dict[str, Any], price: Dict[str, Any]) -> Optional[str]:
+    from app.services.price_service import is_counterfeit_listing
+
+    return "copy" if is_counterfeit_listing(_listing_title(price)) else None
+
+
+def _check_size(product: Dict[str, Any], price: Dict[str, Any]) -> Optional[str]:
+    return "size" if _own_size_ml(price) is None else None
+
+
+def _check_display(product: Dict[str, Any], price: Dict[str, Any]) -> Optional[str]:
+    from app.services.price_service import is_price_showable
+
+    name = product.get("full_name") or product.get("name") or ""
+    shown_price = copy.deepcopy(price)
+    if shown_price.get("in_stock") is False:  # FIX1 M3: stock is stored, never refused here
+        shown_price.pop("in_stock")
+    shown = is_price_showable(str(name), shown_price, product.get("category"),
+                              enforce_correctness=True)
+    return None if shown else "display"
+
+
+#: (the reason a faulting check refuses with, the check), in check order (steps 1 to 11).
+_STORE_STEPS = (
+    ("vendor_brand", _check_vendor), ("cached", _check_cached),
+    ("not_own_read", _check_own_read), ("estimate", _check_estimate),
+    ("not_bhd", _check_currency), ("converted", _check_converted),
+    ("foreign_market", _check_shelf), ("marketplace", _check_marketplace),
+    ("copy", _check_copy), ("size", _check_size), ("display", _check_display),
+)
+
+
+def store_refusal(product: Any) -> Optional[str]:
+    """INC-P4a STORE GATE: None when the snapshot product's price may be stored as an
+    offer row, else the FIRST refusing reason of STORE_REASONS. Pure, no I/O, never
+    raises: a check that faults refuses with its own reason (fail-closed). The job-level
+    reason ``shared_listing`` is decided by :func:`_store_verdicts`."""
+    item = _dict(product)
+    price = _dict(item.get("price"))
+    for fault_reason, check in _STORE_STEPS:
+        try:
+            reason = check(item, price)
+        except Exception:  # noqa: BLE001 - a faulting check refuses (fail-closed)
+            return fault_reason
+        if reason is not None:
+            return reason
+    return None
+
+
+def _store_verdicts(products: List[Any], confidence: Any, kb: Any) -> List[Optional[str]]:
+    """store_refusal per product; then, at identity high, two offer candidates of ONE job
+    that passed every check and carry the same canonical link and amount are both refused
+    ``shared_listing`` (one listing price never lands on two variants)."""
+    verdicts: List[Optional[str]] = [
+        store_refusal(product) if isinstance(product, dict) else None for product in products]
+    if confidence != "high":
+        return verdicts
+    groups: Dict[Tuple[str, str], List[int]] = {}
+    for index, product in enumerate(products):
+        if verdicts[index] is not None or not isinstance(product, dict):
+            continue
+        if not _is_fragrance(product.get("category"), kb) or kb.kb_product_id(
+                product.get("brand"), product.get("name"), product.get("variant")) is None:
+            continue
+        price = _dict(product.get("price"))
+        canonical = kb.canonical_offer_url(price.get("url"))
+        if not _offer_candidate(price) or canonical is None:
+            continue
+        key = (canonical, _norm_key_value("amount", price.get("amount")))
+        groups.setdefault(key, []).append(index)
+    for indexes in groups.values():
+        if len(indexes) > 1:
+            for index in indexes:
+                verdicts[index] = "shared_listing"
+    return verdicts
 
 
 # --------------------------------------------------------------------------- D05
@@ -264,28 +494,57 @@ def field_status(product_data: Any, result: Any, *, captured_at: Any, vision: bo
 _PRICE_KEYS: Tuple[str, ...] = (
     "amount", "currency", "url", "source_method", "estimated", "_cached", "size", "image_url",
     "in_stock", "_cache_source",
+    # INC-P4a: what store_refusal reads besides the keys above (FIX1 M2: name, the generic
+    # HTML extractor's listing identity, read when title is absent)
+    "title", "name", "retailer", "seller", "original_currency", "_seen_at",
 )
+
+#: INC-P4a B1 (ruling ORCH-P4A-E): the cache marks the response builder's public view drops
+#: (every ``_`` key goes) before the tail runs; the gate and the S81-18 C4 guard read them.
+_MARK_KEYS: Tuple[str, ...] = ("_cached", "_cache_source", "_seen_at")
+
+
+def cache_marks(product_data: Any) -> Optional[List[Dict[str, Any]]]:
+    """INC-P4a B1: the cache marks of the first two prices, read at a compare exit BEFORE
+    build_comparison_response swaps each price for its public view. ENABLE_KB_INGEST is
+    read first: off -> None and nothing else is read. A pure read (deep copies, no write,
+    no I/O); never raises (a fault -> None: the projection keeps what it finds)."""
+    if not kb_ingest_enabled():
+        return None
+    try:
+        return [{key: copy.deepcopy(_dict(_dict(product).get("price")).get(key)) for key in _MARK_KEYS}
+                for product in list(product_data or [])[:2]]
+    except Exception:  # noqa: BLE001 - the response never depends on it
+        return None
 
 
 def build_job(result: Any, product_data: Any, *, product_categories: Any, region: Any,
-              vision: Any, captured_at: Any) -> Dict[str, Any]:
+              vision: Any, captured_at: Any, marks: Any = None) -> Dict[str, Any]:
     """The plain-data, deep-copied projection the worker thread writes from. Runs on
     the loop: pure, no I/O. ``identity_confidence`` is the PAIR value of
-    result_gate.assess_result (flag-free)."""
+    result_gate.assess_result (flag-free). INC-P4a B1: ``marks`` (:func:`cache_marks`,
+    taken at the exit before the build) puts the cache marks the public view dropped back
+    into the projected price only (field_status and the body never read them); None
+    keeps the price as found."""
     assessment = _rg.assess_result(result, product_categories=product_categories)
     statuses = field_status(product_data, result, captured_at=captured_at, vision=bool(vision))
     products = []
-    for product, status in zip(list(product_data or [])[:2], statuses):
+    for index, (product, status) in enumerate(zip(list(product_data or [])[:2], statuses)):
         product = product if isinstance(product, dict) else {}
         price = _dict(product.get("price"))
         facts = price.get("_jsonld_facts")
         rating = product.get("jsonld_rating")
+        projected = {key: copy.deepcopy(price.get(key)) for key in _PRICE_KEYS}
+        mark = marks[index] if isinstance(marks, list) and index < len(marks) else None
+        if isinstance(mark, dict):  # INC-P4a B1: the marks taken before the public view
+            projected.update({key: copy.deepcopy(mark.get(key)) for key in _MARK_KEYS})
         products.append({
             "brand": product.get("brand"),
             "name": product.get("name"),
+            "full_name": product.get("full_name"),  # INC-P4a: the display check's name
             "variant": product.get("variant"),
             "category": product.get("category"),
-            "price": {key: copy.deepcopy(price.get(key)) for key in _PRICE_KEYS},
+            "price": projected,
             "jsonld_facts": copy.deepcopy(facts) if isinstance(facts, dict) else None,
             "jsonld_rating": copy.deepcopy(rating) if isinstance(rating, dict) else None,
             "field_status": copy.deepcopy(status),
@@ -380,11 +639,18 @@ def _bump_gaps(client: Any, gaps: List[Dict[str, Any]], returned: List[Dict[str,
             counts["gap_cas_lost"] += 1
 
 
+def _count_refusal(counts: Dict[str, int], reason: Optional[str]) -> None:
+    """INC-P4a: one offer candidate the job did not write, by its reason (None: the S81-17
+    conditions refused it, refused_base)."""
+    counts["refused"] += 1
+    counts["refused_" + (reason or "base")] += 1
+
+
 def run_job(snap: Dict[str, Any]) -> None:
     """The worker-thread job (never on the loop). Raises only what the client raises
     (the fire-and-forget done-callback logs it as one WARNING)."""
     started = time.monotonic()
-    counts = dict.fromkeys(_COUNT_KEYS, 0)
+    counts = dict.fromkeys(_COUNT_KEYS + _REFUSAL_COUNTS, 0)
     client = _admin_client()
     if client is None:
         logger.warning("[KB_INGEST] no service-role client")
@@ -410,7 +676,9 @@ def run_job(snap: Dict[str, Any]) -> None:
             rows[table].append(row)
 
     if confidence in ("high", "medium"):
-        for product in snap.get("products") or []:
+        listed = list(snap.get("products") or [])
+        verdicts = _store_verdicts(listed, confidence, kb)  # INC-P4a: the store gate first
+        for index, product in enumerate(listed):
             if not isinstance(product, dict) or not _is_fragrance(product.get("category"), kb):
                 continue
             pid = kb.kb_product_id(product.get("brand"), product.get("name"),
@@ -418,6 +686,12 @@ def run_job(snap: Dict[str, Any]) -> None:
             if pid is None:
                 continue
             price = _dict(product.get("price"))
+            refusal = verdicts[index]
+            candidate = confidence == "high" and _offer_candidate(price)
+            if refusal == "vendor_brand":  # INC-P4a: a shop's own name as the brand: no row
+                if candidate:
+                    _count_refusal(counts, refusal)
+                continue
             url = price.get("url")
             host = _url_host(url)
             row = live_robots.match_row(records, host) if host else None
@@ -430,7 +704,7 @@ def run_job(snap: Dict[str, Any]) -> None:
                 _add(KB_PRODUCTS_TABLE, kb.build_product_row(
                     id=pid, brand=product.get("brand"), name=product.get("name"),
                     identity_confidence="high", updated_at=captured, concentration=conc))
-                size_ml = _size_ml(price)
+                size_ml = _size_ml(price)  # INC-P4a M1: keyed as base keys it (the size label)
                 vid = kb.kb_variant_key(pid, conc, size_ml)
                 facts = _dict(product.get("jsonld_facts"))
                 gtin = facts.get("gtin") if kb.gtin_check_digit_ok(facts.get("gtin")) else None
@@ -442,7 +716,7 @@ def run_job(snap: Dict[str, Any]) -> None:
                 method = price.get("source_method")
                 rung = rung_for(method)
                 canonical = kb.canonical_offer_url(url)
-                if (method in _GENUINE_BH_SOURCE_METHODS and rung is not None
+                if (refusal is None and method in _GENUINE_BH_SOURCE_METHODS and rung is not None
                         and price.get("estimated") is not True and canonical is not None
                         and allowed and snap.get("region") == "bahrain" and vid is not None
                         and price.get("_cache_source") != "kb"):  # S81-18 C4: never re-observe a KB price
@@ -452,6 +726,8 @@ def run_job(snap: Dict[str, Any]) -> None:
                         amount=price.get("amount"), observed_currency=price.get("currency"),
                         evidence_rung=rung, canonical_url=canonical, captured_at=captured,
                         size_ml=size_ml, in_stock=stock if isinstance(stock, bool) else None))
+                elif candidate:  # INC-P4a: counted by its reason, else refused_base
+                    _count_refusal(counts, refusal)
 
                 image = price.get("image_url")
                 if (isinstance(image, str) and allowed and jsonld_widen.allowed_image_url(
@@ -502,9 +778,10 @@ def run_job(snap: Dict[str, Any]) -> None:
     _bump_gaps(client, rows[KB_GAPS_TABLE], gaps, kb._ts_iso(captured), counts)
     logger.info(
         "[KB_INGEST] job products=%d variants=%d offers=%d offer_updates=%d images=%d "
-        "reviews=%d gaps=%d gap_increments=%d gap_cas_lost=%d not_built=%d elapsed_ms=%d",
+        "reviews=%d gaps=%d gap_increments=%d gap_cas_lost=%d not_built=%d elapsed_ms=%d %s",
         counts["products"], counts["variants"], counts["offers"], counts["offer_updates"],
         counts["images"], counts["reviews"], counts["gaps"], counts["gap_increments"],
         counts["gap_cas_lost"], counts["not_built"],
         int((time.monotonic() - started) * 1000),
+        " ".join("%s=%d" % (key, counts[key]) for key in _REFUSAL_COUNTS),  # INC-P4a: ints
     )

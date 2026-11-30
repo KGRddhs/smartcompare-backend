@@ -4083,6 +4083,7 @@ class StructuredComparisonService:
         product_categories: Any,
         region: Any,
         vision: bool,
+        marks: Any = None,
     ) -> None:
         """S81-17 KB-INGEST + D05 FIELD-STATUS, called at the two success exits
         only (REST after the L3 moderation pass, before `return result`; stream
@@ -4092,7 +4093,9 @@ class StructuredComparisonService:
         body untouched); ENABLE_FIELD_STATUS_METADATA stamps the additive
         `metadata.field_status`; ENABLE_KB_INGEST hands kb_ingest.run_job to ONE
         asyncio.to_thread inside ONE fire-and-forget task (label `kb_ingest`),
-        never awaited: the response never waits for, or sees, the job."""
+        never awaited: the response never waits for, or sees, the job. INC-P4a B1
+        (ruling ORCH-P4A-E): ``marks`` are the cache marks the exit read before the
+        build (kb_ingest.cache_marks); they reach the projected price only."""
         ingest = kb_ingest.kb_ingest_enabled()
         expose = kb_ingest.field_status_metadata_enabled()
         if not (ingest or expose):
@@ -4100,7 +4103,7 @@ class StructuredComparisonService:
         try:
             snap = kb_ingest.build_job(
                 result, product_data, product_categories=product_categories,
-                region=region, vision=vision, captured_at=kb_ingest._now(),
+                region=region, vision=vision, captured_at=kb_ingest._now(), marks=marks,
             )
         except Exception as exc:  # noqa: BLE001 - the response never depends on it
             logger.warning("[KB_INGEST] build failed: %s", type(exc).__name__)
@@ -4993,6 +4996,11 @@ class StructuredComparisonService:
             if getattr(self, "_verdict_model_downgraded", False):
                 _metadata_override["model_downgraded"] = True
 
+            # INC-P4a B1 (ruling ORCH-P4A-E): the cache marks, read BEFORE the build swaps
+            # each price for its public view (every `_` key dropped); ENABLE_KB_INGEST is
+            # read first (off: None, nothing else read). Local only, never in a response.
+            _kb_marks = kb_ingest.cache_marks(product_data)
+
             result = build_comparison_response(
                 product_data=product_data,
                 comparison=comparison,
@@ -5087,10 +5095,10 @@ class StructuredComparisonService:
                 }
 
             # S81-17 / D05: the field_status exposure and the ONE ingest job (both
-            # flags OFF: two env reads, nothing else).
+            # flags OFF: two env reads here and the one for the marks, nothing else).
             self._kb_ingest_tail(
                 result, product_data, product_categories=product_categories,
-                region=region, vision=bool(vision_products),
+                region=region, vision=bool(vision_products), marks=_kb_marks,
             )
 
             # Fire-and-forget: update behavioral profile (M6: tracked so
@@ -5916,6 +5924,11 @@ class StructuredComparisonService:
             if getattr(self, "_verdict_model_downgraded", False):
                 _metadata_override["model_downgraded"] = True
 
+            # INC-P4a B1 (ruling ORCH-P4A-E): the cache marks, read BEFORE the build swaps
+            # each price for its public view (every `_` key dropped); ENABLE_KB_INGEST is
+            # read first (off: None, nothing else read). Local only, never in a response.
+            _kb_marks = kb_ingest.cache_marks(product_data)
+
             complete_response = build_comparison_response(
                 product_data=product_data,
                 comparison=comparison,
@@ -6036,10 +6049,11 @@ class StructuredComparisonService:
             # immediately after for backward-compat with current EAS
             # builds that listen on `complete`.
             # S81-17 / D05: the field_status exposure and the ONE ingest job,
-            # before the settle_complete yield (both flags OFF: two env reads).
+            # before the settle_complete yield (both flags OFF: two env reads, and
+            # the one for the marks).
             self._kb_ingest_tail(
                 complete_response, product_data, product_categories=product_categories,
-                region=region, vision=bool(vision_products),
+                region=region, vision=bool(vision_products), marks=_kb_marks,
             )
             yield ("settle_complete", complete_response)
             yield ("complete", complete_response)
