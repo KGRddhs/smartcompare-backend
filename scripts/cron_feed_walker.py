@@ -13,6 +13,22 @@ persisted robots record's origin and passes the per-URL gate (ToS required)
 before and on every hop. Shopify feeds are currency-blind: the row's registry
 currency labels them with the rung ``expected_missing``, and a per-handle probe
 of ``/products/<handle>.json`` that disagrees skips the host with no row.
+
+ENABLE_FEED_WALKER_SHOPIFY_STRICT (read once at the top of each Shopify host
+walk, never memoised; Woo hosts never read it): unset / false / garbage -> OFF,
+the walk above, request for request; true / 1 / yes / on -> after the base
+gates a Shopify host needs an ISO-2 row country (else ``country_unknown``, no
+request), and ONE read of the shop's ``/meta.json`` before page 1 replaces the
+per-handle probe: an answer naming no ISO currency or no ISO-2 country ends the
+host ``meta_unreadable``, a currency or a country other than the row's
+``currency_disagrees`` / ``country_disagrees``, a refused or failed read the
+walker's own reason, with nothing built. Each variant's size comes from its own
+text (the product title only for a one-variant product), and every variant
+whose size another variant of the same product shares is refused
+(``size_collision`` once per product, ``size_collision_variants`` per variant).
+Every request to the host waits at least FEED_WALKER_SHOPIFY_DELAY_SECONDS
+(default 10, clamped 2..60; a larger stored crawl delay wins), and one INFO line
+per Shopify host carries the meta outcome and the two counts.
 """
 from __future__ import annotations
 
@@ -20,6 +36,7 @@ import argparse
 import asyncio
 import json
 import logging
+import re
 import sys
 from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import urlsplit
@@ -39,6 +56,9 @@ RANK_TOP = 500
 FEED_TIMEOUT = 20.0
 ML_MIN, ML_MAX = 1, 5000
 SKU_MAX = 128
+STRICT_FLAG = "ENABLE_FEED_WALKER_SHOPIFY_STRICT"
+SHOPIFY_DELAY_KNOB = "FEED_WALKER_SHOPIFY_DELAY_SECONDS"
+_ISO2 = re.compile(r"[A-Z]{2}")
 
 
 def feed_walker_mode() -> str:
@@ -51,6 +71,16 @@ def max_pages() -> int:
 
 def currency_probes() -> int:
     return common.int_knob("FEED_WALKER_CURRENCY_PROBES", 3, 0, 10)
+
+
+def shopify_strict_enabled() -> bool:
+    """ENABLE_FEED_WALKER_SHOPIFY_STRICT with the house idiom, read per call."""
+    return common.house_flag(STRICT_FLAG)
+
+
+def shopify_delay_seconds() -> float:
+    """FEED_WALKER_SHOPIFY_DELAY_SECONDS: unset, garbage or <= 0 -> 10; else clamped 2..60."""
+    return common.float_knob(SHOPIFY_DELAY_KNOB, 10.0, 2.0, 60.0)
 
 
 def _fragrance_entry(entry: Dict[str, Any]) -> bool:
@@ -135,6 +165,8 @@ class HostWalk:
         self.samples: List[Dict[str, Any]] = []
         self.pids: set = set()
         self.notes: List[str] = []
+        self.strict = False
+        self.meta = "skipped"
 
     def bump(self, key: str) -> None:
         common.bump(self.counts, key)
@@ -233,6 +265,48 @@ def _offers(walk: HostWalk, vid: str, ml: Any, amount: Any, list_amount: Any, cu
         walk.offer_rows.append(row)
 
 
+def _strict_sizes(title: str, variants: List[Dict[str, Any]]) -> List[Optional[int]]:
+    """Strict mode: each variant's size from its own title, the product title only
+    for a one-variant product; the values the variant ids are built from."""
+    from app.services import price_service as ps
+
+    sizes: List[Optional[int]] = []
+    for v in variants:
+        vtitle = v.get("title") if isinstance(v.get("title"), str) else ""
+        ml = ps.extract_size_ml_any(vtitle)
+        if ml is None and len(variants) == 1:
+            ml = ps.extract_size_ml_any(title)
+        sizes.append(_ml(ml))
+    return sizes
+
+
+def _map_variants_strict(walk: HostWalk, pid: str, title: str, variants: List[Dict[str, Any]],
+                         gtins: List[Optional[str]], currency: str, url: Optional[str], observed: Any) -> None:
+    """Strict mode: a variant whose size another variant of the same product shares
+    (no size counts as one value) is refused with no row; the product counts
+    ``size_collision`` once and ``size_collision_variants`` once per refused variant."""
+    from app.services import price_service as ps
+
+    sizes = _strict_sizes(title, variants)
+    shared = {ml for ml in sizes if sizes.count(ml) > 1}
+    if shared:
+        walk.bump("size_collision")
+    for v, gtin, ml in zip(variants, gtins, sizes, strict=True):
+        if ml in shared:
+            walk.bump("size_collision_variants")
+            continue
+        vid = _variant(walk, pid, ml, gtin, v.get("sku"), observed)
+        if vid is None:
+            continue
+        amount = ps.parse_money(v.get("price"), currency)
+        compare = ps.parse_money(v.get("compare_at_price"), currency) if v.get("compare_at_price") else None
+        if amount is None:
+            walk.bump("no_price")
+            continue
+        # The rung stays expected_missing: the meta check names the shop's currency, not each price's.
+        _offers(walk, vid, ml, amount, compare, currency, "expected_missing", url, v.get("available"), observed)
+
+
 def map_shopify(walk: HostWalk, origin: str, product: Any, currency: str, observed: Any) -> None:
     from app.services import price_service as ps
 
@@ -256,6 +330,9 @@ def map_shopify(walk: HostWalk, origin: str, product: Any, currency: str, observ
     walk.sample(title, product.get("vendor"))
     handle = product.get("handle") if isinstance(product.get("handle"), str) else ""
     url = kb.canonical_offer_url(origin + "/products/" + handle) if handle else None
+    if walk.strict:
+        _map_variants_strict(walk, pid, title, variants, gtins, currency, url, observed)
+        return
     for v, gtin in zip(variants, gtins, strict=True):
         vtitle = v.get("title") if isinstance(v.get("title"), str) else ""
         ml = ps.extract_size_ml_any(title + " " + vtitle)
@@ -364,6 +441,43 @@ async def _probe_currency(walk: HostWalk, fetcher: Any, origin: str, handles: Li
     return True
 
 
+def _shopify_delay(row: Dict[str, Any]) -> float:
+    """Strict mode: the wait before each request to a Shopify host, the stored
+    crawl delay when it is larger than FEED_WALKER_SHOPIFY_DELAY_SECONDS."""
+    from app.services import robots_registry as rr
+
+    return max(rr._stored_crawl_delay(row) or 0.0, shopify_delay_seconds())
+
+
+async def _check_meta(walk: HostWalk, fetcher: Any, origin: str, row_cur: str, now: Any,
+                      delay: float) -> Optional[str]:
+    """Strict mode: ONE read of the shop's ``/meta.json`` before page 1, under the
+    gates, agent, hops and wait of every feed request. None when its currency and
+    its country equal the row's, else the reason that ends the host: the walker's
+    own reason for a refused or failed read, ``meta_unreadable`` for an answer that
+    names no ISO currency or no ISO-2 country, ``currency_disagrees`` or
+    ``country_disagrees``. Never a second request."""
+    from app.services import price_service as ps
+
+    res = await fetcher.get(origin + "/meta.json", walk.row, now, timeout=FEED_TIMEOUT, delay=delay)
+    reason = _end_reason(res)
+    if reason is not None:
+        return reason
+    data = _json(res.body)
+    if not isinstance(data, dict):
+        return "meta_unreadable"
+    code = ps._resolve_iso_currency(data.get("currency"))
+    raw = data.get("country")
+    country = raw.strip().upper() if isinstance(raw, str) else ""
+    if code is None or not _ISO2.fullmatch(country):
+        return "meta_unreadable"
+    if code != row_cur:
+        return "currency_disagrees"
+    if country != walk.row.get("country"):
+        return "country_disagrees"
+    return None
+
+
 def _feed_url(mech: str, origin: str, page: int) -> str:
     if mech == "shopify":
         return "%s/products.json?limit=%d&page=%d" % (origin, SHOPIFY_PAGE, page)
@@ -372,8 +486,12 @@ def _feed_url(mech: str, origin: str, page: int) -> str:
 
 async def walk_host(walk: HostWalk, fetcher: Any, now: Any) -> None:
     """The host-level gates (reader, ToS, a known currency, a robots record),
-    then at most FEED_WALKER_MAX_PAGES pages on the record's origin."""
+    then at most FEED_WALKER_MAX_PAGES pages on the record's origin. With the
+    strict switch ON a Shopify host also needs an ISO-2 row country and an
+    agreeing ``/meta.json`` answer before page 1, and every request to it waits
+    the Shopify floor."""
     mech = walk.entry.get("mechanism")
+    walk.strict = mech == "shopify" and shopify_strict_enabled()
     if mech not in READERS:
         walk.reason = "no_reader"
         return
@@ -390,10 +508,23 @@ async def walk_host(walk: HostWalk, fetcher: Any, now: Any) -> None:
     if not isinstance(origin, str) or not origin:
         walk.reason = "no_record"
         return
+    delay = None
+    if walk.strict:
+        country = walk.row.get("country")
+        if not isinstance(country, str) or not _ISO2.fullmatch(country):
+            walk.reason = "country_unknown"
+            return
+        delay = _shopify_delay(walk.row)
+        meta = await _check_meta(walk, fetcher, origin, row_cur, now, delay)
+        walk.meta = meta or "ok"
+        if meta is not None:
+            walk.reason = meta
+            return
     page_size = SHOPIFY_PAGE if mech == "shopify" else WOO_PAGE
-    probed = mech != "shopify"
+    probed = mech != "shopify" or walk.strict
     for page in range(1, max_pages() + 1):
-        res = await fetcher.get(_feed_url(mech, origin, page), walk.row, now, timeout=FEED_TIMEOUT)
+        res = await fetcher.get(_feed_url(mech, origin, page), walk.row, now, timeout=FEED_TIMEOUT,
+                                delay=delay)
         reason = _end_reason(res)
         if reason is not None:
             walk.reason = reason
@@ -463,6 +594,10 @@ async def _run(args: argparse.Namespace, mode: str, client: Any) -> int:
         logger.info("%s host=%s reason=%s pages=%d products=%d kept=%d offers=%d no_brand=%d", PREFIX,
                     walk.host, walk.reason, walk.pages, walk.products, walk.kept, len(walk.offer_rows),
                     walk.counts.get("no_brand", 0))
+        if walk.strict:
+            logger.info("%s strict host=%s meta=%s size_collision=%d size_collision_variants=%d", PREFIX,
+                        walk.host, walk.meta, walk.counts.get("size_collision", 0),
+                        walk.counts.get("size_collision_variants", 0))
         common.bump(totals, walk.reason)
         report["hosts"].append({"host": walk.host, "reason": walk.reason, "pages": walk.pages,
                                 "products": walk.products, "kept": walk.kept, "offers": len(walk.offer_rows),

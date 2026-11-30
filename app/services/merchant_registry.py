@@ -550,6 +550,15 @@ def _platform_for(entries: Sequence[Dict[str, Any]]) -> Tuple[Optional[str], Opt
     return None, None
 
 
+def _literal_country(source: Any) -> Optional[str]:
+    """The country of a literal row: "BH" for a literal Shopify Source labelled BHD
+    (the nightly feed reader needs the row's market), None for every other literal
+    (a json row keeps its own country)."""
+    if getattr(source, "mechanism", "") == "shopify" and getattr(source, "currency", "") == "BHD":
+        return "BH"
+    return None
+
+
 def build_seed_rows(literal_rows: Sequence[Any], catalog_json_rows: Sequence[Any], now: datetime) -> List[Dict[str, Any]]:
     """The 410 kb_merchants rows of the off-clock seed (spec 2.7 as amended).
 
@@ -560,7 +569,8 @@ def build_seed_rows(literal_rows: Sequence[Any], catalog_json_rows: Sequence[Any
     builder emits no created_at). A banned host is stored deny true, status blocked,
     blocked_reason "deny" (the owner's blocked list). Json status live -> live, any
     other json status -> candidate (the cron's gates decide). Raises ValueError when
-    the builder refuses a row (a seed must never silently drop a merchant)."""
+    the builder refuses a row (a seed must never silently drop a merchant). A literal
+    row's country is ``_literal_country`` of the host's first literal Source."""
     from app.services import kb_service as _kb
     from app.services import source_router as _sr
 
@@ -571,7 +581,7 @@ def build_seed_rows(literal_rows: Sequence[Any], catalog_json_rows: Sequence[Any
         host = deny_hosts.normalize_host(src.domain)
         spec = specs.get(host)
         if spec is None:
-            spec = {"host": host, "registry": [], "country": None,
+            spec = {"host": host, "registry": [], "country": _literal_country(src),
                     "currency_hint": (src.currency or None), "adapter": None,
                     "search_template": None, "status": "live"}
             specs[host] = spec
