@@ -1559,6 +1559,8 @@ from app.services.price_service import (
     shopping_listing_matches,
     shopping_strict_currency_enabled,
     shopping_strict_currency_pend,
+    shopping_bare_number_refusal_enabled,
+    shopping_bare_number_refused,
     shopping_currency_truth_enabled,
     _shopping_display_currency,
     _shopping_unconvertible_foreign_iso,
@@ -7703,6 +7705,13 @@ class StructuredComparisonService:
         # later-correct PDP isn't suppressed for 30 days. _finalize_fan_winner (a
         # nested closure) flips it via `nonlocal`.
         _guard_rejected_this_request = False
+        # PC2 (ORCH-PC2-D (c)): a request-scoped record of bare-number refusals
+        # at the front door (Tier-1 and the broader search pass it in). It is
+        # non-empty only with ENABLE_SHOPPING_BARE_NUMBER_REFUSAL on and a refusal
+        # fired; then the Tier-3 terminal writes NO sentinel, so the next request
+        # reruns the cascade as it does today (a refused bare row must never
+        # become a frozen no-price).
+        _pc2_bare_refusals: List[int] = []
         # R4 (KPI Wave A, recon_cascade) — Serper-OUTAGE signal. True when EVERY
         # Tier-1.5 discovery result errored (a depleted/dead key makes search_web
         # return {"organic": [], "error": ...} on every tier), so "no genuine
@@ -8377,7 +8386,7 @@ class StructuredComparisonService:
 
             price = extract_price_from_shopping(
                 full_name, shopping_items, currency, shopping_region=shopping_region,
-                category=category,
+                category=category, bare_refusals=_pc2_bare_refusals,
             )
             if price and price.get("amount"):
                 if price.get("retailer_score", 0) >= 1.0:
@@ -9452,7 +9461,7 @@ class StructuredComparisonService:
                     price = extract_price_from_shopping(
                         broader_name, broader_shopping, currency,
                         shopping_region=broader_results.get("shopping_region"),
-                        category=category,
+                        category=category, bare_refusals=_pc2_bare_refusals,
                     )
                     if price and price.get("amount"):
                         price.pop("retailer_score", None)
@@ -9555,27 +9564,34 @@ class StructuredComparisonService:
                 # Flag OFF -> `_persist_tier3_estimate` always returns True, so this
                 # is the same unconditional call with the same arguments in the same
                 # order: byte-identical.
-                if _tier3_persisted:
-                    self._record_negative_price_cache(
-                        cache_key, price,
-                        guard_rejected=_guard_rejected_this_request,
-                        transient_discovery=sitemap_discovery_is_cold(category),
-                        # R4 — a Serper-outage estimate is TRANSIENT too: the discovery
-                        # tiers all errored, so the cascade ran blind; cap to 24h so the
-                        # outage never freezes the estimate for 30 days.
-                        discovery_degraded=_discovery_degraded,
-                        # Codex re-review HIGH-3 — stamp the RAW cold sitemap domains
-                        # (NOT cron-gated) so a 30d-negcached estimate written while the
-                        # cron was OFF gets read-side-invalidated the moment the index warms.
-                        category=category,
-                    )
-                else:
-                    logger.info(
-                        "[PRICE] nogenuine sentinel NOT planted for %s: the clobber "
-                        "guard kept a genuine L1 price, so this Tier-3 estimate is "
-                        "the OPPOSITE of a structural dead-end (#54 x #53)",
-                        cache_key,
-                    )
+                # PC2 (ORCH-PC2-D (c)), switch read first: after a bare-number
+                # refusal in this request, write NO sentinel (the next request
+                # reruns the cascade, as today). Flag OFF: unchanged.
+                _pc2_no_sentinel = (
+                    shopping_bare_number_refusal_enabled() and bool(_pc2_bare_refusals)
+                )
+                if not _pc2_no_sentinel:
+                    if _tier3_persisted:
+                        self._record_negative_price_cache(
+                            cache_key, price,
+                            guard_rejected=_guard_rejected_this_request,
+                            transient_discovery=sitemap_discovery_is_cold(category),
+                            # R4 — a Serper-outage estimate is TRANSIENT too: the discovery
+                            # tiers all errored, so the cascade ran blind; cap to 24h so the
+                            # outage never freezes the estimate for 30 days.
+                            discovery_degraded=_discovery_degraded,
+                            # Codex re-review HIGH-3 — stamp the RAW cold sitemap domains
+                            # (NOT cron-gated) so a 30d-negcached estimate written while the
+                            # cron was OFF gets read-side-invalidated the moment the index warms.
+                            category=category,
+                        )
+                    else:
+                        logger.info(
+                            "[PRICE] nogenuine sentinel NOT planted for %s: the clobber "
+                            "guard kept a genuine L1 price, so this Tier-3 estimate is "
+                            "the OPPOSITE of a structural dead-end (#54 x #53)",
+                            cache_key,
+                        )
                 price["_cached"] = False
                 return price
 
@@ -10245,6 +10261,16 @@ class StructuredComparisonService:
                     # OFF: skipped, byte-identical to the M13-10 parse parity.
                     if shopping_strict_currency_enabled() and (
                         shopping_strict_currency_pend(price_str, detected, currency)
+                    ):
+                        continue
+                    # PC2 (ENABLE_SHOPPING_BARE_NUMBER_REFUSAL, read FIRST): the SAME
+                    # shared bare-number rule as the front door (the CD-wave-diffs-03
+                    # lesson). The tier1_shopping branch runs only after a GENUINE
+                    # Tier-1 win, which a US-leg list cannot produce, so this is
+                    # unreachable from a US-leg list today; kept for parity
+                    # (ORCH-PC2-C (iii)). Silent, like D03 and STRICT here.
+                    if shopping_bare_number_refusal_enabled() and (
+                        shopping_bare_number_refused(price_str, shopping_region)
                     ):
                         continue
                     amount = parse_price_string(
