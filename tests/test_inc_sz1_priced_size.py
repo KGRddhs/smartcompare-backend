@@ -452,3 +452,60 @@ class TestPricedSizeGreenRows:
             ps._p2_stamp_size(stamped, source)
             observed[carried] = (stamped.get("size_ml"), stamped.get("per_ml"))
         assert observed == {0: (100, 0.5), 10000: (100, 0.5)}, observed
+
+
+# ================================================================== the adversary's pins (lifted; each kills a mutant)
+STASH50 = dict(AV_PRICE, amount=120.0, title="Creed Aventus Eau de Parfum 50ml",
+               url="https://store.bh/p/creed-aventus-50")
+PEND50 = {"amount": None, "currency": "BHD", "unavailable": True, "reason": "size_mismatch", "size": "50ml"}
+
+
+def _per(body, where):
+    return [_get(body, *where(i), "per_ml") for i in (0, 1)]
+
+
+class TestPricedSizeAdversaryPins:
+    def test_pin_a01_stamp_without_a_title_size_adds_no_per_ml(self, monkeypatch):
+        """S-4: the stamp runs only when the listing has a size and a url; a carried size_ml with no
+        size in the title or the label stays as carried and no per_ml is added (A01)."""
+        set_env(monkeypatch, {SWITCH: "true", PRICE_NOT_LOST: "true"})
+        source = {"amount": 50.0, "currency": "BHD", "size_ml": 50, "title": "Creed Aventus Eau de Parfum",
+                  "url": "https://store.bh/p/creed-aventus"}
+        stamped = dict(source)
+        ps._p2_stamp_size(stamped, source)
+        assert stamped == source, stamped
+
+    def test_pin_a02_the_pass_adds_no_per_ml(self, monkeypatch):
+        """S-2: per_ml is not added (ENABLE_PRICE_NOT_LOST off: no price carries per_ml) (A02)."""
+        set_env(monkeypatch, {SWITCH: "true"})
+        body = build_w1()
+        observed = {"ov_size": view(body)["ov_size"], "alias_size": view(body)["alias_size"],
+                    "ov_per": _per(body, lambda i: ("overview", "products", i, "price")),
+                    "alias_per": _per(body, lambda i: ("products", i, "price"))}
+        assert observed == {"ov_size": [100, 100], "alias_size": [100, 100],
+                            "ov_per": [None, None], "alias_per": [None, None]}, observed
+
+    def test_pin_a04_a_restored_stash_is_sized_and_its_volume_agrees(self, monkeypatch):
+        """ENABLE_PRICE_NOT_LOST on, a projected side restored (_p2_open): the shown stash (the 50 ml
+        listing) sizes the side and VOLUME "100 ml" reads "50 ml" on every copy (A04)."""
+        set_env(monkeypatch, {SWITCH: "true", PRICE_NOT_LOST: "true"})
+        side = av(price=PEND50, volume="100 ml", _p2_shown_price=STASH50, _p2_open=True)
+        body = build(mk(EROS_W1), side, SCORE_W, COMP_W)
+        v = view(body)
+        observed = {"ov_size": v["ov_size"], "alias_size": v["alias_size"], "spec": v["spec"],
+                    "alias_spec": v["alias_spec"], "row": v["row"],
+                    "ov_per": _per(body, lambda i: ("overview", "products", i, "price")),
+                    "amount1": _get(body, "overview", "products", 1, "price", "amount")}
+        assert observed == {"ov_size": [100, 50], "alias_size": [100, 50], "spec": ["100 ml", "50 ml"],
+                            "alias_spec": ["100 ml", "50 ml"], "row": ("100 ml", "50 ml"),
+                            "ov_per": [0.25, 2.4], "amount1": 120.0}, observed
+
+    def test_pin_a06_a_price_only_change_reaches_the_alias(self, monkeypatch):
+        """A side whose VOLUME already names the priced size: only the price changes, on BOTH the
+        overview and the legacy alias (A06)."""
+        set_env(monkeypatch, {SWITCH: "true"})
+        body = build(mk(EROS_W1, specs=_specs("100 ml", "6-8 hours")), av(volume="100 ml"), SCORE_W, COMP_W)
+        v = view(body)
+        observed = {k: v[k] for k in ("ov_size", "alias_size", "spec", "alias_spec")}
+        assert observed == {"ov_size": [100, 100], "alias_size": [100, 100], "spec": ["100 ml", "100 ml"],
+                            "alias_spec": ["100 ml", "100 ml"]}, observed
