@@ -8251,9 +8251,16 @@ def _m1b_concentration_default(q: VariantDescriptor, c: VariantDescriptor) -> bo
 #      alias group of _BRAND_ALIAS_GROUPS whose house the query names, but holds
 #      none of that house's whole alias forms (another house: "Christian Lacroix"
 #      for Dior), so the base strip of the group and of the brand's own words
-#      would pass its listing.
-#   G3 (_m1d_concentration_phrase_differs, beside the concentration axis):
-#      INC-M1b's FX4-1 CONCPH test on the base path, symmetric.
+#      would pass its listing. INC-M1d2 narrows it (it refuses a subset): the
+#      brand is read wide (unicode hyphens, "St" for "Saint", one typo in a form
+#      of two or more words), and a one-word brand that is a group word ("Paris",
+#      "Yves") is not refused when the title names the house.
+#   G3 (_m1d_concentration_phrase_differs, read in _selection_match after the two
+#      descriptors): INC-M1b's FX4-1 CONCPH test on the base path, symmetric,
+#      narrowed by INC-M1d2 (ruling ORCH-M1D2-A; it refuses a subset of what it
+#      refused): Le Parfum is read in word order ("le" directly before "parfum"),
+#      and the Eau de Cologne title of a line in _M1D2_COLOGNE_NATIVE that the
+#      query names is left to the base verdict.
 # ---------------------------------------------------------------------------
 def match_base_guards_enabled() -> bool:
     """INC-M1d: ENABLE_MATCH_BASE_GUARDS, read per call (house idiom)."""
@@ -8286,8 +8293,49 @@ def _m1d_house_forms(group: FrozenSet[str], profiles: Tuple[Any, ...]) -> List[T
     return forms
 
 
+def _m1d2_wide_words(text: str) -> FrozenSet[str]:
+    """INC-M1d2 G1: a brand field (or a title) read wide: _m1d_words, plus the [a-z0-9]+
+    words of _fold_identity (every _UNICODE_HYPHENS character, the ASCII hyphen and a full
+    stop read as a space, as in "Yves Saint" U+2010 "Laurent" and "Yves St. Laurent"),
+    plus "saint" when "st" is a word ("St Laurent")."""
+    words = set(_m1d_words(text)) | set(re.findall(r"[a-z0-9]+", _fold_identity(text or "")))
+    if "st" in words:
+        words.add("saint")
+    return frozenset(words)
+
+
+def _m1d2_one_edit(a: str, b: str) -> bool:
+    """INC-M1d2 G1: a and b differ by exactly one edit: one letter inserted, deleted or
+    substituted, or two neighbouring letters swapped."""
+    if a == b or abs(len(a) - len(b)) > 1:
+        return False
+    if len(a) == len(b):
+        diff = [i for i in range(len(a)) if a[i] != b[i]]
+        return len(diff) == 1 or (len(diff) == 2 and diff[1] == diff[0] + 1
+                                  and a[diff[0]] == b[diff[1]] and a[diff[1]] == b[diff[0]])
+    short, longer = (a, b) if len(a) < len(b) else (b, a)
+    return any(longer[:i] + longer[i + 1:] == short for i in range(len(longer)))
+
+
+def _m1d2_brand_holds_form(form: Tuple[str, ...], brand_words: FrozenSet[str]) -> bool:
+    """INC-M1d2 G1: the brand holds the house form whole, or, for a form of two or more
+    words, all its words but one exactly and the remaining one (five or more letters) one
+    edit from a brand word of five or more letters ("Yves Saint Lauren", "Giorgio Armnai").
+    A one-word form takes no typo, and neither bound bends: "Christian Diorr" (a form word
+    of four letters) and "Yves Sant Laurent" (a brand word of four letters) hold no form
+    (a stated limit, ruling ORCH-M1D2-B)."""
+    if all(w in brand_words for w in form):
+        return True
+    if len(form) < 2:
+        return False
+    missing = [w for w in form if w not in brand_words]
+    if len(missing) != 1 or len(missing[0]) < 5:
+        return False
+    return any(len(b) >= 5 and _m1d2_one_edit(missing[0], b) for b in brand_words)
+
+
 def _m1d_brand_names_other_house(query_name: str, candidate_brand: str,
-                                 category: Optional[str]) -> bool:
+                                 category: Optional[str], candidate_title: str = "") -> bool:
     """G1 (D1): True when the listing's brand field names another house that shares a
     word with the house the query names; _selection_match then refuses the pair. The base
     strips the brand's own words from both sides, and with them every alias group one of
@@ -8300,33 +8348,104 @@ def _m1d_brand_names_other_house(query_name: str, candidate_brand: str,
     "Dior Paris", "Lancome Paris", "Giorgio Armani", "YSL" and "Saint Laurent" are the
     house; "Christian Lacroix", "Paris Corner", "Giorgio Beverly Hills", "Yves Rocher"
     and "Laurent Mazzone" are not. A store name that shares no word with such a group
-    ("Perfume Palace") and an empty brand field never fire."""
+    ("Perfume Palace") and an empty brand field never fire.
+    INC-M1d2 (ruling ORCH-M1D2-A) narrows it; it refuses only pairs it refused before. The
+    brand is read wide (_m1d2_wide_words) and holds a form with one typo too
+    (_m1d2_brand_holds_form), so the house's own "Yves Saint" U+2010 "Laurent", "St
+    Laurent" and "Yves Saint Lauren" are the house; and a one-word brand that is a word of
+    the group but no form ("Yves", "Paris", "Christian") is not refused when the title,
+    read wide, names the house. The query is read as before (_m1d_words): a wider query
+    read could add refusals.
+    Stated limits (the second adversary's m1 and m2, ruling ORCH-M1D2-B): the one-word
+    rule folds the whole title, not its first _MATCH_INPUT_CAP characters (with the switch
+    ON a title of 24,000 spaces cost about 6 s); a typo that leaves a word under five
+    letters ("Yves Sant Laurent", "Christian Diorr"), a two-word brand naming part of the
+    house ("Yves Saint") and a "Store | House" field ("Paris Gallery | Lancome": the
+    identity fold keeps the text before the bar) are still refused."""
     if not match_base_guards_enabled():
         return False
     if (category or "").lower() != "fragrances":
         return False
     if not isinstance(candidate_brand, str) or not candidate_brand.strip():
         return False
-    stripped = normalize_words(_fold_identity(candidate_brand))
+    own = normalize_words(_fold_identity(candidate_brand))
+    stripped = own
     if " " in candidate_brand.strip():
         stripped = stripped | {re.sub(r"\s+", "", _fold_identity(candidate_brand))}
     groups = [g for g in _BRAND_ALIAS_GROUPS if stripped & g]
     if not groups:
         return False  # no alias group shares a word with the brand: no group strip
     query_words = _m1d_words(query_name)
-    brand_words = _m1d_words(candidate_brand)
+    brand_words = _m1d2_wide_words(candidate_brand)
     profiles = _m1b_profiles()
+    title_words: Optional[FrozenSet[str]] = None
     for group in groups:
         forms = _m1d_house_forms(group, profiles)
         if not any(all(w in query_words for w in f) for f in forms):
             continue  # the query names no house of this group
-        if not any(all(w in brand_words for w in f) for f in forms):
-            return True  # the brand field names another house
+        if any(_m1d2_brand_holds_form(f, brand_words) for f in forms):
+            continue  # the brand field names this house
+        if len(own) == 1 and own <= group:
+            if title_words is None:
+                title_words = _m1d2_wide_words(candidate_title)
+            if any(all(w in title_words for w in f) for f in forms):
+                continue  # INC-M1d2: one group word, and the title names the house
+        return True  # the brand field names another house
     return False
 
 
+# INC-M1d2 G3: the cologne-native lines (the lines the INC-M1d adversary measured,
+# MAJOR-1). A query naming one (every house word and every line word among its fold
+# words, q.fold_tokens) against an Eau de Cologne title of that line asks for the line
+# itself, not for a flanker. _fold_identity drops an ASCII apostrophe between letters, so
+# "Eau d'Orange Verte" reads "dorange" and is listed in both spellings (FIX1, ruling
+# ORCH-M1D2-B); a query that misses a word ("Acqua Parma Colonia") names no line. Read
+# only by _m1d_concentration_phrase_differs; a new line is a data-only follow-up with its
+# own rows.
+_M1D2_COLOGNE_NATIVE: Tuple[Tuple[FrozenSet[str], FrozenSet[str]], ...] = (
+    (frozenset({"acqua", "di", "parma"}), frozenset({"colonia"})),
+    (frozenset({"4711"}), frozenset()),
+    (frozenset({"jo", "malone"}), frozenset()),
+    (frozenset({"atelier", "cologne"}), frozenset()),
+    (frozenset({"roger", "gallet"}), frozenset()),
+    (frozenset({"hermes"}), frozenset({"orange", "verte"})),
+    (frozenset({"hermes"}), frozenset({"dorange", "verte"})),  # "d'Orange" with an ASCII apostrophe
+    (frozenset({"hermes"}), frozenset({"rhubarbe", "ecarlate"})),
+    (frozenset({"guerlain"}), frozenset({"imperiale"})),
+)
+
+
+def _m1d2_le_parfum_in_order(text: str) -> bool:
+    """INC-M1d2 G3: the side's text holds the word "le" directly followed by the word
+    "parfum" (the [a-z0-9]+ words of _fold_identity over the first _MATCH_INPUT_CAP
+    characters, in order), so it names Le Parfum in word order ("Le Male Le Parfum EDT",
+    "Scandal EDP Le Parfum")."""
+    words = re.findall(r"[a-z0-9]+", _fold_identity((text or "")[:_MATCH_INPUT_CAP]))
+    return any(a == "le" and b == "parfum" for a, b in zip(words, words[1:]))
+
+
+def _m1d2_phrases_in_order(d: VariantDescriptor, text: str) -> FrozenSet[str]:
+    """INC-M1d2 G3: FX4-1's phrases (_m1b_concentration_phrases, unchanged: the INC-M1b
+    fold reads it too) with (ii) read in word order. Only (ii) reads the word "le", so a
+    side whose "le" and "parfum" are apart is read without "le": "Le Labo Santal 33 Eau de
+    Parfum" names no Le Parfum, while (i), (iii) and (iv) stand."""
+    if "le" not in d.fold_tokens or _m1d2_le_parfum_in_order(text):
+        return _m1b_concentration_phrases(d)
+    from dataclasses import replace  # local: read only on this rare path
+
+    return _m1b_concentration_phrases(replace(d, fold_tokens=d.fold_tokens - {"le"}))
+
+
+def _m1d2_cologne_native(q: VariantDescriptor) -> bool:
+    """INC-M1d2 G3: the query names a line of _M1D2_COLOGNE_NATIVE (all its house words
+    and all its line words among the query's fold words, q.fold_tokens)."""
+    words = q.fold_tokens
+    return any(house <= words and line <= words for house, line in _M1D2_COLOGNE_NATIVE)
+
+
 def _m1d_concentration_phrase_differs(q: VariantDescriptor, c: VariantDescriptor,
-                                      cat: str, mode: Optional[str]) -> bool:
+                                      category: Optional[str], query_text: str,
+                                      title_text: str) -> bool:
     """G3 (D3): INC-M1b's FX4-1 CONCPH test on the base path, symmetric: the query and
     the candidate differ in a concentration-phrase flanker (_m1b_concentration_phrases:
     Eau Fraiche, Le Parfum, a bare Parfum beside another label, Eau de Cologne), whichever
@@ -8334,13 +8453,37 @@ def _m1d_concentration_phrase_differs(q: VariantDescriptor, c: VariantDescriptor
     extract_concentration keeps the first label, so the base took "Jean Paul Gaultier
     Scandal Le Parfum EDP 100ml" for "Jean Paul Gaultier Scandal EDP" and "Yves Saint
     Laurent Y Eau Fraiche Eau de Toilette 100ml" for "Yves Saint Laurent Y EDT".
-    SELECTION mode, fragrances. FX4-1's stated limits stand (a line name holding "le"
-    beside a spelled-out Eau de Parfum reads as Le Parfum)."""
+    Fragrances only (the category after the _selection_match "other" re-inference); read
+    in _selection_match after the two descriptors, so SELECTION mode only.
+    INC-M1d2 (ruling ORCH-M1D2-A) narrows it; it refuses only pairs it refused before. The
+    phrases must differ as FX4-1 reads them AND as read with Le Parfum in word order
+    (_m1d2_phrases_in_order), so "Le Labo Santal 33" against "Le Labo Santal 33 Eau de
+    Parfum 50ml" is no longer refused; and a difference in the Eau de Cologne phrase alone
+    is not refused when the query names a cologne-native line (_m1d2_cologne_native:
+    "Acqua di Parma Colonia" against its Eau de Cologne title). A Le Parfum flanker named
+    in word order, an Eau de Cologne flanker of any other line (Spicebomb, Light Blue,
+    Aventus) and every Eau Fraiche or bare-Parfum flanker are refused as before.
+    Stated limits (the second adversary's m3, ruling ORCH-M1D2-B): right pairs still
+    refused are a line named with Le Parfum in word order under a query without "Le"
+    ("Frederic Malle Parfum de Therese"), FX4-1 (iii)'s bare Parfum when the word belongs
+    to a house name or to a title's wording ("Parfum d'Empire Corsica Furiosa EDP" against
+    its Eau de Parfum title; "Dior Sauvage EDT" against "Parfum Homme Dior Sauvage Eau de
+    Toilette 100ml"), a listed line whose query misses a word ("Acqua Parma Colonia") and
+    every cologne-native line not on the list (Bvlgari Eau Parfumee, Mugler Cologne,
+    Farina, the other Hermes colognes)."""
     if not match_base_guards_enabled():
         return False
-    if cat != "fragrances" or mode != DESCRIPTOR_MODE_SELECTION:
+    if (category or "").lower() != "fragrances":
         return False
-    return _m1b_concentration_phrases(q) != _m1b_concentration_phrases(c)
+    if _m1b_concentration_phrases(q) == _m1b_concentration_phrases(c):
+        return False
+    q_phrases = _m1d2_phrases_in_order(q, query_text)
+    c_phrases = _m1d2_phrases_in_order(c, title_text)
+    if q_phrases == c_phrases:
+        return False  # INC-M1d2: a "le" apart from "parfum" names no Le Parfum
+    if (q_phrases ^ c_phrases) == {"cologne"} and _m1d2_cologne_native(q):
+        return False  # INC-M1d2: the Eau de Cologne title of a cologne-native line the query names
+    return True
 
 
 def _vd_candidate_missing_query_axis(q: VariantDescriptor, c: VariantDescriptor,
@@ -8540,8 +8683,6 @@ def _descriptor_axis_mismatch(q: VariantDescriptor, c: VariantDescriptor,
         return "variant_qualifier"
     # Universal numeric axes (any category, both-stated-different).
     if _vd_scalar_differs(q.concentration, c.concentration):
-        return "concentration"
-    if _m1d_concentration_phrase_differs(q, c, cat, mode):  # INC-M1d G3 (switch read first)
         return "concentration"
     if _vd_size_ml_mismatch(q, c, cat):
         return "size_ml"
@@ -9048,11 +9189,17 @@ def _selection_match(
         category = _infer_category_from_query(query_name) or category
     # INC-M1d G1 (ENABLE_MATCH_BASE_GUARDS, read first; fragrances only): a listing whose
     # brand field names another house sharing a word with the query's house is refused
-    # before the base brand strip can pass it (_m1d_brand_names_other_house).
-    if _m1d_brand_names_other_house(query_name, candidate_brand, category):
+    # before the base brand strip can pass it (_m1d_brand_names_other_house; INC-M1d2
+    # reads the title for a one-word brand).
+    if _m1d_brand_names_other_house(query_name, candidate_brand, category, candidate_title):
         return False
     q_vd = extract_variant_descriptor(query_name, category, candidate_brand)
     c_vd = extract_variant_descriptor(candidate_title, category, candidate_brand)
+    # INC-M1d G3, narrowed by INC-M1d2 (ENABLE_MATCH_BASE_GUARDS, read first; fragrances
+    # only): read here, after the two descriptors, because Le Parfum is read in word order
+    # from the two texts (_m1d_concentration_phrase_differs).
+    if _m1d_concentration_phrase_differs(q_vd, c_vd, category, query_name, candidate_title):
+        return False
     return descriptor_verdict(q_vd, c_vd, category, DESCRIPTOR_MODE_SELECTION).match
 
 
