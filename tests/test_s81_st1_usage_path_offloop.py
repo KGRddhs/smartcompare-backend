@@ -1041,8 +1041,9 @@ BASE_CHAINS = {'db:referral_redemptions:select': [['select', 'loop2_comparisons_
 # INC-SEC-2 USAGE-GATE (E-row, deliberate, 2026-12-01): _get_user_tier_info and
 # consume_comparison_credit re-recorded on the INC-SEC-2 bytes (the account read gains a
 # checked .limit(1) form behind ENABLE_STRICT_ENTITLEMENT_READ; the consume reads that
-# switch first and its credit gate moves unchanged into _consume_credit_body); with the
-# switch OFF their behaviour stays pinned by BASE_CONSUME_SEQ / BASE_USAGE_SEQ /
+# switch first, its credit gate moves unchanged into _consume_credit_body, and an
+# admitted compare then counts one attempt behind ENABLE_COMPARE_ATTEMPT_CAP); with both
+# switches OFF their behaviour stays pinned by BASE_CONSUME_SEQ / BASE_USAGE_SEQ /
 # BASE_CHAINS here and by tests/fixtures/s81_s09_flag_off_golden.json.
 BASE_DIGESTS = {('app/services/usage_service.py', 'TIER_LIMITS'): 'fc81-9562-9a71-7bc3-a6d3-d2a1-0298-d7ac',
  ('app/services/usage_service.py', '_atomic_consume'): '7469-c961-24b0-ce4e-174f-291a-5dda-e334',
@@ -1061,7 +1062,7 @@ BASE_DIGESTS = {('app/services/usage_service.py', 'TIER_LIMITS'): 'fc81-9562-9a7
  ('app/services/usage_service.py', '_refund_credit_sync'): '2c8f-a576-0fcd-214b-f597-6333-6bef-7041',
  ('app/services/usage_service.py', '_refund_one_window'): '7eec-f1d0-72cc-e151-d097-ecc3-4e58-b286',
  ('app/services/usage_service.py', 'check_anon_usage_allowed'): '839e-d955-09d4-647b-23ec-e2ce-5a84-d5f0',
- ('app/services/usage_service.py', 'consume_comparison_credit'): 'bc25-3b22-12f6-211b-2f07-a57e-ef72-46bd',
+ ('app/services/usage_service.py', 'consume_comparison_credit'): 'adbc-53bb-a70b-5dc5-d701-acbb-88e1-5667',
  ('app/services/usage_service.py', 'record_lifetime_comparison'): '8470-4bc7-2ba2-c507-5851-f3dd-c590-09d1',
  ('app/services/usage_service.py', 'refund_comparison_credit'): '67a6-7f8d-c18b-bde6-e2cf-49b4-8d30-81be',
  ('app/utils/db_offload.py', 'run_db'): 'a193-babb-9590-f520-dc2c-86c2-f38e-39b0',

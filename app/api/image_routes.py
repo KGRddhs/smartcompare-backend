@@ -64,6 +64,7 @@ from app.services.usage_service import (
     record_lifetime_comparison,
     device_quota_kwargs,  # S81-09: {} with ENABLE_DEVICE_DAILY_QUOTA OFF
     usage_limit_extras,  # S81-09: {} for every base consume result
+    compare_attempt_check,  # INC-SEC-2: None with ENABLE_COMPARE_ATTEMPT_CAP OFF
 )
 # W2-1: ONE definition of the flag for the whole unit (see the helper's
 # docstring). image_routes/url_routes deliberately do not re-parse the env.
@@ -369,6 +370,21 @@ async def identify_and_compare(
             )
         usage_consumed = usage_check.get("consumed", False)
         usage_consumed_keys = usage_check.get("consumed_keys")
+    elif usage_user_id:
+        # INC-SEC-2 (ENABLE_COMPARE_ATTEMPT_CAP, read first inside the check): with metering
+        # OFF one attempt per signed-in camera compare, before the vision call (no credit
+        # is taken here); at the cap the same 429 USAGE_LIMIT envelope answers.
+        attempt_refusal = await compare_attempt_check(usage_user_id)
+        if attempt_refusal is not None:
+            raise HTTPException(
+                status_code=429,
+                detail={
+                    "error": f"Comparison limit reached ({attempt_refusal['reason']})",
+                    "code": "USAGE_LIMIT",
+                    "tier": attempt_refusal["tier"],
+                    "remaining": attempt_refusal["remaining"],
+                },
+            )
 
     # Step 1: Vision identification (single GPT call for all images)
     # COST-METER (#66) CM9: identify runs BEFORE the compare binds its own

@@ -61,6 +61,7 @@ from app.services.usage_service import (
     record_lifetime_comparison,
     device_quota_kwargs,  # S81-09: {} with ENABLE_DEVICE_DAILY_QUOTA OFF
     usage_limit_extras,  # S81-09: {} for every base consume result
+    compare_attempt_check,  # INC-SEC-2: None with ENABLE_COMPARE_ATTEMPT_CAP OFF
 )
 from app.utils.async_utils import fire_and_forget
 # S81-06 ANTHROPIC-ROUTER: the consent entry gate (R-S06-3) and its copy.
@@ -89,9 +90,27 @@ async def _reserve_comparison_credit(user: Optional[Dict], keys_out: Optional[Di
 
     Returns True when a credit was actually reserved (and therefore must be
     refunded if the work then fails). Flag OFF, or an anonymous caller: no
-    call is made at all and the answer is False.
+    credit call is made and the answer is False.
+
+    INC-SEC-2 (ENABLE_COMPARE_ATTEMPT_CAP): with the flag OFF a signed-in link
+    compare counts one attempt here through compare_attempt_check (switch OFF:
+    nothing beyond the switch read); at the cap the same 429 USAGE_LIMIT
+    envelope answers.
     """
     if not paid_route_metering_enabled():
+        # INC-SEC-2 (ENABLE_COMPARE_ATTEMPT_CAP, read first inside the check): one attempt
+        # per signed-in link compare, before any paid work (no credit is taken here).
+        refusal = await compare_attempt_check(user.get("id") if user else None)
+        if refusal is not None:
+            raise HTTPException(
+                status_code=429,
+                detail={
+                    "error": f"Comparison limit reached ({refusal['reason']})",
+                    "code": "USAGE_LIMIT",
+                    "tier": refusal["tier"],
+                    "remaining": refusal["remaining"],
+                },
+            )
         return False
     user_id = user.get("id") if user else None
     if not user_id:

@@ -699,12 +699,16 @@ async def consume_comparison_credit(
     premium, a NULL or any other tier, the allow-list and flag OFF run the base
     body (_consume_credit_body) unchanged.
 
-    INC-SEC-2 (ENABLE_STRICT_ENTITLEMENT_READ, default OFF, read per call and
-    first): ON, the account row comes from the checked read
-    _get_user_tier_info(strict=True) and the credit gate decides as before; while
-    that read fails, a request the credit gate refuses answers the 503 TIMEOUT
-    envelope of _entitlement_unavailable() instead of the route's 429 (the credit
-    gate took nothing). OFF: the base calls and results.
+    INC-SEC-2 (two switches, default OFF, read per call):
+    ENABLE_STRICT_ENTITLEMENT_READ is read first; ON, the account row comes from
+    the checked read _get_user_tier_info(strict=True) and the credit gate decides
+    as before; while that read fails, a request the credit gate or the attempt
+    count refuses answers the 503 TIMEOUT envelope of _entitlement_unavailable()
+    instead of the route's 429, its credit given back and no attempt counted.
+    ENABLE_COMPARE_ATTEMPT_CAP is read only after the credit gate admits: ON, the
+    compare counts one attempt (_take_compare_attempt); at the cap the credit
+    just taken is refunded (awaited) and the attempt_limit refusal is returned for
+    the route's 429. Both OFF: the base calls and results.
     """
     # INC-SEC-2 (ENABLE_STRICT_ENTITLEMENT_READ, read per call, first): one .limit(1) read;
     # an empty read raises the 503 TIMEOUT envelope before any credit is taken; a failed
@@ -718,9 +722,22 @@ async def consume_comparison_credit(
     )
     unread = strict and user_info.pop(_TIER_UNREAD, None) is True
     result = await _consume_credit_body(user_id, user_info, bonus, device_fp=device_fp)
-    if unread and not result.get("allowed"):
+    if not result.get("allowed"):
+        if unread:
+            raise _entitlement_unavailable()
+        return result
+    # INC-SEC-2 (ENABLE_COMPARE_ATTEMPT_CAP): one attempt per compare admitted by the credit
+    # gate, before any paid work; a refund does not lower it.
+    if not compare_attempt_cap_enabled():
+        return result
+    refusal = await _take_compare_attempt(user_id, result.get("tier"))
+    if refusal is None:
+        return result
+    if result.get("consumed"):
+        await refund_comparison_credit(user_id, result.get("consumed_keys"))
+    if unread:
         raise _entitlement_unavailable()
-    return result
+    return refusal
 
 
 async def _consume_credit_body(
@@ -810,6 +827,202 @@ async def _consume_credit_body(
             "lifetime_free": 0,
         },
     }
+
+
+# ---------------------------------------------------------------------------
+# INC-SEC-2 USAGE-GATE, part B: ENABLE_COMPARE_ATTEMPT_CAP (default OFF, read
+# PER CALL with the house idiom) and the knob COMPARE_ATTEMPT_FACTOR (3, read per
+# call, clamped 1..10). ON, every compare admitted by the credit gate (and, with
+# ENABLE_PAID_ROUTE_METERING OFF, every signed-in link or camera compare at the
+# same point, compare_attempt_check) counts ONE attempt on
+# usage:attempts:<user_id>:<day> (the _usage_window calendar, EXPIREAT the next
+# reset + 1 h) in one Lua EVAL before any paid work; a refund never lowers it.
+# The cap is the tier's daily allowance times the factor (a NULL or unknown tier
+# as free; an account in DEVICE_QUOTA_EXEMPT_USER_IDS at the tester size). At
+# the cap the existing 429 USAGE_LIMIT answers (reason attempt_limit, the base
+# wire keys). A store that cannot be read uses an in-memory count with the same
+# cap. No log line carries an id, a key or a count. OFF: nothing is read beyond
+# the switch.
+# ---------------------------------------------------------------------------
+_COMPARE_ATTEMPT_FACTOR_DEFAULT = 3
+_COMPARE_ATTEMPT_FACTOR_MAX = 10
+# KEYS = [the attempt key]; ARGV = [cap, expireat]. Reply {0, n}: counted (n is the
+# count after); {1, n}: refused, nothing written. LF-joined, no trailing LF (the
+# S81-09 script-literal form, pinned byte for byte by the INC-SEC-2 rows).
+COMPARE_ATTEMPT_SCRIPT = (
+    "local n = tonumber(redis.call('GET', KEYS[1]) or '0')\n"
+    "if n >= tonumber(ARGV[1]) then return {1, n} end\n"
+    "n = redis.call('INCR', KEYS[1])\n"
+    "redis.call('EXPIREAT', KEYS[1], ARGV[2])\n"
+    "return {0, n}"
+)
+_ATTEMPT_FALLBACK_MAX_ENTRIES = 10000  # read at call time by _attempt_fallback_take
+_ATTEMPT_WARN_INTERVAL_SECONDS = 60.0
+_ATTEMPT_FALLBACK: dict = {}
+_ATTEMPT_WARN_AT: dict = {}
+_ATTEMPT_LOCK = threading.Lock()
+
+
+def compare_attempt_cap_enabled() -> bool:
+    """ENABLE_COMPARE_ATTEMPT_CAP (INC-SEC-2, default OFF), read PER CALL."""
+    return os.getenv("ENABLE_COMPARE_ATTEMPT_CAP", "false").strip().lower() in _S09_TRUTHY
+
+
+def compare_attempt_factor() -> int:
+    """COMPARE_ATTEMPT_FACTOR, read per call (the refusal_daily_budget rule): a
+    finite number >= 1 is truncated and clamped to 10; unset, blank, garbage,
+    inf, nan and anything below 1 fall back to 3."""
+    raw = os.getenv("COMPARE_ATTEMPT_FACTOR")
+    if raw is None:
+        return _COMPARE_ATTEMPT_FACTOR_DEFAULT
+    try:
+        value = float(raw.strip())
+    except (TypeError, ValueError):
+        return _COMPARE_ATTEMPT_FACTOR_DEFAULT
+    if not math.isfinite(value) or value < 1:
+        return _COMPARE_ATTEMPT_FACTOR_DEFAULT
+    return min(int(value), _COMPARE_ATTEMPT_FACTOR_MAX)
+
+
+def compare_attempt_daily_cap(tier) -> int:
+    """The attempt cap of ``tier``: its daily allowance times the factor (a NULL
+    or unknown tier counts as free)."""
+    return TIER_LIMITS.get(tier, TIER_LIMITS["free"])["daily"] * compare_attempt_factor()
+
+
+def _compare_attempt_key(user_id: str, day) -> str:
+    """The attempt counter key of a usage day (the _usage_window calendar)."""
+    return f"usage:attempts:{user_id}:{day.strftime('%Y-%m-%d')}"
+
+
+def _compare_attempt_sync(keys: list, args: list):
+    """ONE EVAL of COMPARE_ATTEMPT_SCRIPT on the module Redis client (read per
+    call) through llm_spend_breaker._eval (the upstash-redis and redis-py call
+    shapes), imported inside so the switch OFF never imports it."""
+    from app.services import llm_spend_breaker as _spend_breaker
+
+    return _spend_breaker._eval(redis_client, COMPARE_ATTEMPT_SCRIPT, keys, args)
+
+
+def _parse_attempt_reply(reply):
+    """(code, count), or None = BadReply: exactly two ints (a bool is refused)
+    and a code in {0, 1}. A reply of any other shape is never read as a count."""
+    if not isinstance(reply, (list, tuple)) or len(reply) != 2:
+        return None
+    if any(isinstance(v, bool) or not isinstance(v, int) for v in reply):
+        return None
+    code, count = reply
+    if code not in (0, 1):
+        return None
+    return code, count
+
+
+def _attempt_warn_limited(kind: str, message: str, *args) -> None:
+    """At most one WARNING per ``kind`` per minute of time.monotonic() (read
+    through the module attribute ``time`` at call time); the window starts at
+    the emitted line (the spend breaker's _warn_limited shape)."""
+    now = time.monotonic()
+    with _ATTEMPT_LOCK:
+        last = _ATTEMPT_WARN_AT.get(kind)
+        if last is not None and 0 <= now - last < _ATTEMPT_WARN_INTERVAL_SECONDS:
+            return
+        _ATTEMPT_WARN_AT[kind] = now
+    logger.warning(message, *args)
+
+
+def _attempt_fallback_take(key: str, day, cap: int, reason: str):
+    """The store fallback: the script's check-then-increment on an in-memory
+    count keyed like the store, holding at most _ATTEMPT_FALLBACK_MAX_ENTRIES keys
+    (read at call time). A full map first drops the keys of other days; still
+    full, a key it does not hold is refused. Returns (code, count) as the
+    script does; one rate-limited WARNING names the reason type."""
+    _attempt_warn_limited("store", "[USAGE-ATTEMPTS] store fallback type=%s", reason)
+    bound = _ATTEMPT_FALLBACK_MAX_ENTRIES
+    suffix = ":" + day.strftime("%Y-%m-%d")
+    full = False
+    with _ATTEMPT_LOCK:
+        count = _ATTEMPT_FALLBACK.get(key)
+        if count is None and len(_ATTEMPT_FALLBACK) >= bound:
+            for stale in [k for k in _ATTEMPT_FALLBACK if not k.endswith(suffix)]:
+                del _ATTEMPT_FALLBACK[stale]
+            full = len(_ATTEMPT_FALLBACK) >= bound
+        if full:
+            outcome = (1, 0)
+        elif (count or 0) >= cap:
+            outcome = (1, count or 0)
+        else:
+            _ATTEMPT_FALLBACK[key] = (count or 0) + 1
+            outcome = (0, _ATTEMPT_FALLBACK[key])
+    if full:
+        _attempt_warn_limited("full", "[USAGE-ATTEMPTS] store fallback full")
+    return outcome
+
+
+def _reset_attempt_fallback() -> None:
+    """Test seam: clear the store fallback and both of its WARNING windows."""
+    with _ATTEMPT_LOCK:
+        _ATTEMPT_FALLBACK.clear()
+        _ATTEMPT_WARN_AT.clear()
+
+
+async def _take_compare_attempt(user_id: str, tier) -> Optional[dict]:
+    """Count ONE attempt of ``user_id`` on its usage day: None when counted, else
+    the attempt_limit refusal (nothing counted). The cap is the tier's (the
+    tester size for an account in DEVICE_QUOTA_EXEMPT_USER_IDS). One EVAL through
+    the #115 dispatch; no client, an EVAL error or a reply of another shape uses
+    the store fallback. A refusal logs one INFO line naming the tier only."""
+    cap = compare_attempt_daily_cap(TESTER_TIER if _device_quota_exempt(user_id) else tier)
+    now = datetime.now(timezone.utc)
+    day, next_reset, _riyadh = _usage_window_state(now)
+    key = _compare_attempt_key(user_id, day)
+    expireat = int(next_reset.timestamp()) + DEVICE_QUOTA_GRACE_SECONDS
+    parsed = None
+    if not redis_client:
+        reason = "RedisUnconfigured"
+    else:
+        try:
+            reply = await _offload_dispatch_async(_compare_attempt_sync, [key], [str(cap), str(expireat)])
+        except Exception as exc:  # noqa: BLE001 - the store fallback; the type name only
+            reason = type(exc).__name__
+        else:
+            parsed = _parse_attempt_reply(reply)
+            reason = "BadReply"
+    if parsed is None:
+        parsed = _attempt_fallback_take(key, day, cap, reason)
+    if parsed[0] == 0:
+        return None
+    logger.info(
+        "[USAGE-ATTEMPTS] refused tier=%s",
+        tier if tier in ("free", "premium", TESTER_TIER) else "other",
+    )
+    return {
+        "allowed": False,
+        "reason": "attempt_limit",
+        "tier": tier,
+        "consumed": False,
+        "remaining": {"daily": 0, "monthly": 0, "lifetime_free": 0},
+    }
+
+
+async def compare_attempt_check(user_id) -> Optional[dict]:
+    """INC-SEC-2 (ENABLE_COMPARE_ATTEMPT_CAP, read FIRST: OFF reads nothing else):
+    the attempt count of a signed-in link or camera compare while
+    ENABLE_PAID_ROUTE_METERING is OFF (no credit is taken there). One account
+    read (the checked form under ENABLE_STRICT_ENTITLEMENT_READ, whose empty read
+    raises the 503 TIMEOUT envelope to the route), then the count: None when
+    counted, else the attempt_limit refusal for the route's 429. While the
+    account read fails, a refusal is the same 503 (nothing counted)."""
+    if not compare_attempt_cap_enabled():
+        return None
+    if not user_id:
+        return None
+    strict = strict_entitlement_read_enabled()
+    user_info = await _get_user_tier_info(user_id, **({"strict": True} if strict else {}))
+    unread = strict and user_info.pop(_TIER_UNREAD, None) is True
+    refusal = await _take_compare_attempt(user_id, user_info.get("subscription_tier", "free"))
+    if refusal is not None and unread:
+        raise _entitlement_unavailable()
+    return refusal
 
 
 def _refund_one_window(primary_key: Optional[str], fallback_key: Optional[str], ttl: int) -> None:
@@ -1258,12 +1471,51 @@ async def record_comparison(user_id: str, access_token: str) -> None:
         logger.error(f"Failed to record comparison usage for {user_id}: {e}")
 
 
+async def _attempt_status_view(user_id: str, body: dict) -> dict:
+    """INC-SEC-2 (ENABLE_COMPARE_ATTEMPT_CAP, read FIRST: OFF returns the body
+    with no other read): at the attempt cap of the caller's own tier (the body's
+    ``tier``; the tester size for an account in DEVICE_QUOTA_EXEMPT_USER_IDS) the
+    status reports the daily allowance as used: used.daily and used.lifetime are
+    raised to their limits (never lowered) and remaining.daily and
+    remaining.lifetime_free are 0; every other value and the key order are kept.
+    One GET of the count (on the shared pool under ENABLE_USAGE_PATH_OFFLOOP);
+    any failure returns the body."""
+    if not compare_attempt_cap_enabled():
+        return body
+    try:
+        exempt = _device_quota_exempt(user_id)
+        cap = compare_attempt_daily_cap(TESTER_TIER if exempt else body.get("tier"))
+        key = _compare_attempt_key(user_id, _usage_window()[0])
+        if usage_path_offloop_enabled():
+            count = await run_redis_offloop_pool(_get_redis_count, key)
+        else:
+            count = _get_redis_count(key)
+        if count < cap:
+            return body
+        # INC-SEC-2 (ENABLE_COMPARE_ATTEMPT_CAP): at the cap the status reports the daily
+        # allowance as used.
+        view = dict(body)
+        used = dict(body["used"])
+        remaining = dict(body["remaining"])
+        used["daily"] = max(used.get("daily", 0), body["limits"]["daily"])
+        remaining["daily"] = 0
+        remaining["lifetime_free"] = 0
+        used["lifetime"] = max(used.get("lifetime", 0), body["limits"].get("lifetime_free", 0))
+        view["used"], view["remaining"] = used, remaining
+        return view
+    except Exception:  # noqa: BLE001 - the status keeps the base body
+        return body
+
+
 async def get_usage_status(user_id: str, access_token: str) -> dict:
     """Get current usage counts and limits for display.
 
     Reports the EFFECTIVE monthly cap (base + active referral bonus) so the
     frontend's "X / Y" display accurately reflects entitlement.
     Path-(a): bonus is summed from active redemptions, not the INT counter.
+
+    INC-SEC-2 (ENABLE_COMPARE_ATTEMPT_CAP): both returns pass through
+    _attempt_status_view (switch OFF: the body unchanged, no other read).
     """
     if usage_path_offloop_enabled():
         # S81 ST1: the four reads in one gather, then the one compute body. A
@@ -1277,12 +1529,14 @@ async def get_usage_status(user_id: str, access_token: str) -> dict:
                 type(exc).__name__,
             )
         else:
-            return _usage_status_body(*reads)
+            return await _attempt_status_view(user_id, _usage_status_body(*reads))
     user_info = await _get_user_tier_info(user_id)
     bonus = await _get_active_referral_bonus(user_id)
     daily_used = _get_redis_count(_daily_key(user_id))
     monthly_used = _get_redis_count(_monthly_key(user_id))
-    return _usage_status_body(user_info, bonus, daily_used, monthly_used)
+    return await _attempt_status_view(
+        user_id, _usage_status_body(user_info, bonus, daily_used, monthly_used)
+    )
 
 
 def _usage_status_body(
