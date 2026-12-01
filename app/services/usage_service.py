@@ -9,6 +9,8 @@ import logging
 import math
 import os
 import re
+import threading
+import time
 from contextvars import ContextVar
 from datetime import datetime, timedelta, timezone
 from typing import Optional
@@ -695,13 +697,38 @@ async def consume_comparison_credit(
     path: flag ON, the free tier and a user outside the allow-list take
     _consume_device_quota (3 a day per account AND per device, one EVAL);
     premium, a NULL or any other tier, the allow-list and flag OFF run the base
-    body below unchanged.
+    body (_consume_credit_body) unchanged.
+
+    INC-SEC-2 (ENABLE_STRICT_ENTITLEMENT_READ, default OFF, read per call and
+    first): ON, the account row comes from the checked read
+    _get_user_tier_info(strict=True) and the credit gate decides as before; while
+    that read fails, a request the credit gate refuses answers the 503 TIMEOUT
+    envelope of _entitlement_unavailable() instead of the route's 429 (the credit
+    gate took nothing). OFF: the base calls and results.
     """
+    # INC-SEC-2 (ENABLE_STRICT_ENTITLEMENT_READ, read per call, first): one .limit(1) read;
+    # an empty read raises the 503 TIMEOUT envelope before any credit is taken; a failed
+    # read applies the free limits, and a refusal while the read fails is the same 503.
+    strict = strict_entitlement_read_enabled()
     # LS-event-loop-03: the two Supabase reads are independent of each other —
     # fetch them concurrently instead of serially.
     user_info, bonus = await asyncio.gather(
-        _get_user_tier_info(user_id), _get_active_referral_bonus(user_id)
+        _get_user_tier_info(user_id, **({"strict": True} if strict else {})),
+        _get_active_referral_bonus(user_id),
     )
+    unread = strict and user_info.pop(_TIER_UNREAD, None) is True
+    result = await _consume_credit_body(user_id, user_info, bonus, device_fp=device_fp)
+    if unread and not result.get("allowed"):
+        raise _entitlement_unavailable()
+    return result
+
+
+async def _consume_credit_body(
+    user_id: str, user_info: dict, bonus: int, *, device_fp: Optional[str] = None
+) -> dict:
+    """INC-SEC-2: the credit gate of consume_comparison_credit, moved unchanged:
+    the S81-09 quota path, the lifetime-free path and the atomic consume. It
+    never copies ``user_info`` into its result."""
     tier = user_info.get("subscription_tier", "free")
     # S81-09: the flag is read FIRST, so OFF reads no allow-list and no state.
     if device_daily_quota_enabled() and tier == "free" and not _device_quota_exempt(user_id):
@@ -881,32 +908,126 @@ async def record_lifetime_comparison(user_id: str, access_token: str) -> None:
         logger.error(f"Failed to record lifetime comparison for {user_id}: {e}")
 
 
-async def _get_user_tier_info(user_id: str) -> dict:
+# ---------------------------------------------------------------------------
+# INC-SEC-2 USAGE-GATE, part A: ENABLE_STRICT_ENTITLEMENT_READ (default OFF,
+# read PER CALL with the house idiom, first in consume_comparison_credit and in
+# compare_attempt_check). ON, the usage gate reads the account row with one
+# checked .limit(1) read: an empty read answers the 503 TIMEOUT envelope before
+# any credit is taken; a failed read applies the free daily and monthly limits
+# through the existing credit gate, and a request those limits refuse while the
+# read fails answers the same 503 (nothing taken or counted). Each reason logs
+# ONE fixed ENTITLEMENT_READ_FAILED line at ERROR per 60-second window (the rest
+# at WARNING with the same words); no line carries an id, a value or exception
+# text. OFF: byte-identical.
+# ---------------------------------------------------------------------------
+# INC-SEC-2: marks the fallback dict of a checked account read that did not read the
+# row; its callers remove it before use.
+_TIER_UNREAD = "_tier_unread"
+_ENTITLEMENT_LOG_WINDOW_SECONDS = 60.0
+_ENTITLEMENT_LOG_AT: dict = {}
+_ENTITLEMENT_LOG_LOCK = threading.Lock()
+
+
+def strict_entitlement_read_enabled() -> bool:
+    """ENABLE_STRICT_ENTITLEMENT_READ (INC-SEC-2, default OFF), read PER CALL."""
+    return os.getenv("ENABLE_STRICT_ENTITLEMENT_READ", "false").strip().lower() in _S09_TRUTHY
+
+
+def _entitlement_unavailable():
+    """INC-SEC-2: the 503 envelope of the usage gate, the existing TIMEOUT code
+    and friendly text (a 503 needs its code, else the handler answers
+    FEATURE_DISABLED). Imported inside, as the link route's deadline exit does."""
+    from fastapi import HTTPException
+    from app.services.structured_comparison_service import TIMEOUT_FRIENDLY_MESSAGE
+
+    return HTTPException(status_code=503, detail={"code": "TIMEOUT", "error": TIMEOUT_FRIENDLY_MESSAGE})
+
+
+def _note_entitlement_problem(exc: Optional[BaseException] = None) -> None:
+    """INC-SEC-2: the fixed line of an account-read problem of the usage gate:
+    reason=no_row when ``exc`` is None, else reason=read_error with the exception
+    type name only. Each reason has its own 60-second window of time.monotonic()
+    (read through the module attribute ``time`` at call time): the first problem
+    of a window logs at ERROR and starts the window, the rest log WARNING with
+    the same words."""
+    reason = "no_row" if exc is None else "read_error"
+    now = time.monotonic()
+    with _ENTITLEMENT_LOG_LOCK:
+        last = _ENTITLEMENT_LOG_AT.get(reason)
+        first = last is None or not 0 <= now - last < _ENTITLEMENT_LOG_WINDOW_SECONDS
+        if first:
+            _ENTITLEMENT_LOG_AT[reason] = now
+    if exc is None:
+        if first:
+            logger.error("ENTITLEMENT_READ_FAILED site=usage_gate reason=no_row")
+        else:
+            logger.warning("ENTITLEMENT_READ_FAILED site=usage_gate reason=no_row")
+    elif first:
+        logger.error("ENTITLEMENT_READ_FAILED site=usage_gate reason=read_error type=%s", type(exc).__name__)
+    else:
+        logger.warning("ENTITLEMENT_READ_FAILED site=usage_gate reason=read_error type=%s", type(exc).__name__)
+
+
+def _reset_entitlement_log_window() -> None:
+    """Test seam: clear the two log windows."""
+    with _ENTITLEMENT_LOG_LOCK:
+        _ENTITLEMENT_LOG_AT.clear()
+
+
+async def _get_user_tier_info(user_id: str, *, strict: bool = False) -> dict:
     """Get user's subscription tier, lifetime usage, and referral bonus state.
 
     Performs lazy reset of ``referral_bonus_comparisons_this_month`` when
     ``referral_bonus_reset_at`` is in the past — no cron needed.
+
+    INC-SEC-2 ``strict=True`` (the usage gate under ENABLE_STRICT_ENTITLEMENT_READ):
+    the same columns read with ``.limit(1)``; a dict row (whatever its values) is
+    the row and gets the same lazy reset; an empty read logs reason=no_row and
+    raises the 503 TIMEOUT envelope (outside the try); a failed read logs
+    reason=read_error and returns the free tier with the lifetime-free allowance
+    counted as used and no bonus column, marked with _TIER_UNREAD.
+    ``strict=False`` is the base read, unchanged.
     """
+    missing = False
     try:
         client = get_admin_supabase_client()
-        result = await run_db(lambda: client.table("users").select(
+        query = client.table("users").select(
             "subscription_tier, lifetime_comparisons_used, "
             "referral_bonus_comparisons_this_month, referral_bonus_reset_at"
-        ).eq("id", user_id).single().execute())
-        data = result.data or {}
+        ).eq("id", user_id)
+        if strict:
+            rows = (await run_db(lambda: query.limit(1).execute())).data
+            first = rows[0] if isinstance(rows, list) and rows else None
+            missing = not isinstance(first, dict)
+            data = {} if missing else dict(first)
+        else:
+            result = await run_db(lambda: query.single().execute())
+            data = result.data or {}
         # Lazy referral bonus reset. #115 — W3 deferred this site by name: the
         # reset path does a users UPDATE .execute() inline on the loop. The
         # whole call goes through run_db (ENABLE_SYNC_DB_OFFLOAD; inline when
         # OFF); the lambda references the module-level symbol so test patches
         # on usage_service._maybe_reset_referral_bonus intercept both branches.
-        return await run_db(lambda: _maybe_reset_referral_bonus(client, user_id, data))
+        if not missing:
+            return await run_db(lambda: _maybe_reset_referral_bonus(client, user_id, data))
     except Exception as e:
+        if strict:
+            _note_entitlement_problem(e)
+            return {
+                "subscription_tier": "free",
+                "lifetime_comparisons_used": TIER_LIMITS["free"]["lifetime_free"],
+                "referral_bonus_comparisons_this_month": 0,
+                _TIER_UNREAD: True,
+            }
         logger.error(f"Failed to get user tier info: {e}")
         return {
             "subscription_tier": "free",
             "lifetime_comparisons_used": 0,
             "referral_bonus_comparisons_this_month": 0,
         }
+    # Reached only for an empty strict read (outside the try, so the except never sees it).
+    _note_entitlement_problem()
+    raise _entitlement_unavailable()
 
 
 def _maybe_reset_referral_bonus(client, user_id: str, data: dict) -> dict:
