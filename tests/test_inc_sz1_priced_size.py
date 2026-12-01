@@ -423,3 +423,32 @@ class TestPricedSizePins:
         ps._p2_stamp_size(stamped, source)
         observed = {"size_ml": stamped.get("size_ml"), "per_ml": stamped.get("per_ml")}
         assert observed == {"size_ml": 100, "per_ml": 0.5}, observed
+
+
+# ================================================================== GREEN rows (added at GREEN; each kills a named mutant)
+class TestPricedSizeGreenRows:
+    def test_green_g1_a_volume_that_is_not_text_is_kept(self, monkeypatch):
+        """A numeric VOLUME (100, no unit) names no size: kept, and the price is still sized (M07)."""
+        set_env(monkeypatch, {SWITCH: "true"})
+        body = build(mk(IMAG), av(volume=100))
+        observed = {"ov_size": view(body)["ov_size"], "spec": view(body)["spec"]}
+        assert observed == {"ov_size": ["absent", 100], "spec": ["100 ml", 100]}, observed
+
+    def test_green_g2_an_unknown_size_beside_a_known_one(self, monkeypatch):
+        """A shown side whose size is unknown keeps today's row; the other side is still sized (M10)."""
+        set_env(monkeypatch, {SWITCH: "true"})
+        body = build(av(price=AV_NOSIZE_PRICE), mk(EROS_W1), SCORE_W, COMP_W)
+        observed = {"ov_size": view(body)["ov_size"], "spec": view(body)["spec"]}
+        assert observed == {"ov_size": ["absent", 100], "spec": ["50 ml", "100 ml"]}, observed
+
+    def test_green_g3_the_stamp_keeps_only_a_valid_size(self, monkeypatch):
+        """The INC-P2 stamp keeps only a size_ml of 1..9999: 0 and 10000 are re-stamped (M04)."""
+        set_env(monkeypatch, {SWITCH: "true", PRICE_NOT_LOST: "true"})
+        observed = {}
+        for carried in (0, 10000):
+            source = {"amount": 50.0, "currency": "BHD", "size_ml": carried, "title": "Creed Aventus 100ml",
+                      "url": "https://store.bh/p/creed-aventus"}
+            stamped = dict(source)
+            ps._p2_stamp_size(stamped, source)
+            observed[carried] = (stamped.get("size_ml"), stamped.get("per_ml"))
+        assert observed == {0: (100, 0.5), 10000: (100, 0.5)}, observed
