@@ -18451,6 +18451,21 @@ def typed_size_ml(product: Any) -> Optional[int]:
     return extract_size_ml_any(product.get("full_name") or product.get("name") or "")
 
 
+def priced_size_truth_enabled() -> bool:
+    """INC-SZ1 (ENABLE_PRICED_SIZE_TRUTH, default OFF, read per call, the house idiom): a
+    SHOWN fragrance price carries its own bottle size and every wire copy of the side's
+    VOLUME value agrees with it (response_builder's INC-SZ1 pass); the INC-P2 stamp keeps
+    a size_ml the price already carries."""
+    return os.getenv("ENABLE_PRICED_SIZE_TRUTH", "").strip().lower() in ("true", "1", "yes", "on")
+
+
+def _sz_valid_size_ml(value: Any) -> Optional[int]:
+    """INC-SZ1: a size_ml as the wire carries it (an int of 1..9999, bool excluded), else None."""
+    if isinstance(value, int) and not isinstance(value, bool) and 1 <= value <= 9999:
+        return value
+    return None
+
+
 def _p2_comparable_size(product: Dict[str, Any], treat_unsized_as_flagship: bool) -> Optional[float]:
     """P2R-2: ONE comparability reader per side for the decision, the projection and
     the pair marker: the strict listing size, else the typed size, else the
@@ -18953,10 +18968,15 @@ def _p2_is_fragrance(category: Any) -> bool:
 
 def _p2_stamp_size(view: Dict[str, Any], source: Dict[str, Any]) -> None:
     """P2-5 additive price.size_ml / price.per_ml on a SHOWN price whose listing has
-    one strict ml size and a url (X1-R12)."""
+    one strict ml size and a url (X1-R12). INC-SZ1 (ENABLE_PRICED_SIZE_TRUTH, read
+    FIRST): a valid size_ml the price already carries (a stored row's own size) is kept
+    and per_ml follows it (INC-RT1 spec 2.3.1 c); OFF: today's stamp."""
+    kept = _sz_valid_size_ml(view.get("size_ml")) if priced_size_truth_enabled() else None
     size = listing_size_ml(source)
     amount = view.get("amount")
     if size and source.get("url") and isinstance(amount, (int, float)) and amount > 0:
+        if kept is not None:
+            size = kept
         view["size_ml"] = size
         view["per_ml"] = round(float(amount) / size, 4)
 
