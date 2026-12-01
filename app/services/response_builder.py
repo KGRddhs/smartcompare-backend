@@ -1187,6 +1187,111 @@ def _rt_priced_size_ml(source: Any, view: Any) -> Optional[int]:
     return _ps.listing_size_ml(source)
 
 
+# --------------------------------------------------------------------------- INC-SZ1
+# PRICED SIZE (ENABLE_PRICED_SIZE_TRUTH, default OFF, read per call as the FIRST statement of
+# the pass at the end of build_comparison_response): a SHOWN fragrance price carries its own
+# bottle size (price.size_ml, INC-RT1 spec 2.3.1 a, read by INC-RT1's own reader so that the
+# VOLUME value and the W2 text rule never disagree), and every wire copy of a side's VOLUME
+# value reads that size when the extracted value names another size or several sizes. New
+# dicts and lists only: product_data is never written. An unknown priced size, no shown price,
+# a pending price or another category: today's body.
+_SZ_VOLUME_KEY = "volume"
+
+
+def _sz_volume(value: Any, priced: int) -> Optional[str]:
+    """The side's new VOLUME text, or None to keep today's: "P ml" when the extracted value
+    names a bottle size other than the priced one (or several sizes); None when every size it
+    names is the priced one within 3 percent (3.4 oz is 100.5 ml), when it names none, or when
+    it is not text."""
+    if not isinstance(value, str):
+        return None
+    sizes = _rt_sizes(value)
+    if not sizes or all(_rt_same_size(size, priced) for size in sizes):
+        return None
+    return "%d ml" % priced
+
+
+def _sz_plan(product_data: Any, wire: Optional[List[Any]], category_used: str) -> Dict[int, Dict[str, Any]]:
+    """INC-SZ1: {side index: {"size": the priced size, "specs": a corrected specs copy or None}}
+    for each SHOWN fragrance side whose priced size is known. The source and the view are
+    INC-RT1's (the restored INC-P2 stash when the wire shows it). Reads only."""
+    from app.services import price_service as _ps
+    plan: Dict[int, Dict[str, Any]] = {}
+    if not (_ps._p2_is_fragrance(category_used) and isinstance(product_data, list)):
+        return plan
+    for i, pd in enumerate(product_data):
+        if not isinstance(pd, dict):
+            continue
+        view = wire[i][0] if wire else pd.get("price")
+        if not _rt_shown(view):
+            continue
+        stash = pd.get("_p2_shown_price")
+        restored = bool(wire) and wire[i][3] == "both_shown" and isinstance(stash, dict)
+        size = _rt_priced_size_ml(stash if restored else pd.get("price"), view)
+        if size is None:
+            continue
+        specs = pd.get("specs")
+        volume = _sz_volume(specs.get(_SZ_VOLUME_KEY), size) if isinstance(specs, dict) else None
+        plan[i] = {"size": size, "specs": dict(specs, **{_SZ_VOLUME_KEY: volume}) if volume else None}
+    return plan
+
+
+def _sz_writes(result: Dict[str, Any], plan: Dict[int, Dict[str, Any]], product_data: Any,
+               category_used: str) -> List[Any]:
+    """INC-SZ1: every (container, key, value) write of the pass, all computed first so that the
+    caller's loop of plain assignments cannot stop half-way. Each value is NEW: the shown
+    overview and legacy-alias prices with size_ml (only where none is carried; per_ml is not
+    added), the side's specs copy on specs.products, the rebuilt specs_comparison.rows, and the
+    legacy `products` alias as a new list whose changed entries are shallow copies (their
+    category_profile rebuilt from the copy)."""
+    from app.services import price_service as _ps
+    writes: List[Any] = []
+    if not plan:
+        return writes
+
+    def sized(price: Any, size: int) -> Optional[Dict[str, Any]]:
+        if isinstance(price, dict) and _ps._sz_valid_size_ml(price.get("size_ml")) is None:
+            return dict(price, size_ml=size)
+        return None
+
+    overview = (result.get("overview") or {}).get("products")
+    specs_block = result.get("specs") if isinstance(result.get("specs"), dict) else {}
+    spec_products = specs_block.get("products")
+    alias = result.get("products")
+    new_alias = list(alias) if isinstance(alias, list) else None
+    alias_changed = False
+    side_specs = [pd.get("specs") if isinstance(pd, dict) else None for pd in product_data]
+    specs_changed = False
+    for i in sorted(plan):
+        size, new_specs = plan[i]["size"], plan[i]["specs"]
+        if isinstance(overview, list) and i < len(overview) and isinstance(overview[i], dict):
+            price = sized(overview[i].get("price"), size)
+            if price is not None:
+                writes.append((overview[i], "price", price))
+        if new_specs is not None:
+            side_specs[i] = new_specs
+            specs_changed = True
+            if isinstance(spec_products, list) and i < len(spec_products) and isinstance(spec_products[i], dict):
+                writes.append((spec_products[i], "specs", new_specs))
+        if new_alias is not None and i < len(new_alias) and isinstance(new_alias[i], dict):
+            entry = dict(new_alias[i])
+            price = sized(entry.get("price"), size)
+            if price is not None:
+                entry["price"] = price
+            if new_specs is not None:
+                entry["specs"] = new_specs
+                entry["category_profile"] = _safe_category_profile(entry, category_used)
+            if price is not None or new_specs is not None:
+                new_alias[i] = entry
+                alias_changed = True
+    if specs_changed and isinstance(specs_block.get("specs_comparison"), dict):
+        rows = _build_specs_rows([{"specs": specs} for specs in side_specs])
+        writes.append((specs_block["specs_comparison"], "rows", rows))
+    if alias_changed:
+        writes.append((result, "products", new_alias))
+    return writes
+
+
 def _rt_drop_units(text: str, rule: Any, counts: Dict[str, int]) -> Optional[str]:
     """One text field: its sentence units, a unit dropped when `rule` names a rule for it;
     the survivors joined by one space, or None when nothing dropped (the field then keeps
@@ -3292,5 +3397,20 @@ def build_comparison_response(
     # overview, specs block, metadata) is covered. In-place, so all the
     # object identities established above are preserved.
     _strip_inference_markers(result)
+
+    # INC-SZ1 (ENABLE_PRICED_SIZE_TRUTH; default OFF, read per call -- the FIRST statement, so
+    # OFF never computes a plan): the priced bottle size on each SHOWN fragrance price and the
+    # VOLUME value that agrees with it, written as new dicts and lists after the marker walk
+    # (product_data is never written). A failure leaves the body exactly as with the switch OFF.
+    from app.services import price_service as _sz_ps
+    if _sz_ps.priced_size_truth_enabled():
+        try:
+            _sz_list = _sz_writes(result, _sz_plan(product_data, _p2_wire, category_used),
+                                  product_data, category_used)
+        except Exception as _sz_exc:  # noqa: BLE001 -- the pass never breaks a body
+            _sz_list = []
+            logger.warning("INC-SZ1 priced size pass skipped: %s", type(_sz_exc).__name__)
+        for _sz_target, _sz_key, _sz_value in _sz_list:
+            _sz_target[_sz_key] = _sz_value
 
     return result
