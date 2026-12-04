@@ -666,7 +666,10 @@ async def _anthropic_dispatch_admission() -> Tuple[bool, bool]:
             "[CIRCUIT] anthropic breaker read failed (%s) -- failing open",
             type(exc).__name__,
         )
-        return False, False
+        # INC-BRK-1 (ENABLE_ANTHROPIC_PROBE_OUTCOME, default OFF): the step may have taken the
+        # half-open slot before its time ran out, so this call is the probe: its outcome counts.
+        counts = _on("ENABLE_ANTHROPIC_PROBE_OUTCOME")
+        return counts, counts
     finally:
         _memo_reset()
     if not admitted:
