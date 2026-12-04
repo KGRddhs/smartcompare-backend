@@ -7519,6 +7519,9 @@ class StructuredComparisonService:
             _ps_mod.price_trace_product(_shopping_cache_key(brand, name, variant))
         except Exception:  # noqa: BLE001 - a log-only note never fails the price task
             pass
+        # INC-M1c-R (ORCH-M1CR-B, -C): the listings the twin guard refuses in this search, bound before the
+        # first cache read (ENABLE_MATCH_TWIN_GUARDS; None while it is OFF).
+        _m1cr_refusals = _ps_mod.m1cr_refusals_bind()
         # I5.1 — price-only cache-bust probe forces the price reads to miss so
         # the routing escalation re-runs deterministically (specs/reviews stay
         # warm — they gate on `nocache` in _fetch_product_data, not this flag).
@@ -7726,9 +7729,6 @@ class StructuredComparisonService:
         # reruns the cascade as it does today (a refused bare row must never
         # become a frozen no-price).
         _pc2_bare_refusals: List[int] = []
-        # INC-M1c-R (ORCH-M1CR-B): the same rule for a listing the twin guard refused
-        # (ENABLE_MATCH_TWIN_GUARDS; None while it is OFF).
-        _m1cr_refusals = _ps_mod.m1cr_refusals_bind()
         # R4 (KPI Wave A, recon_cascade) — Serper-OUTAGE signal. True when EVERY
         # Tier-1.5 discovery result errored (a depleted/dead key makes search_web
         # return {"organic": [], "error": ...} on every tier), so "no genuine
@@ -9339,6 +9339,10 @@ class StructuredComparisonService:
             self._track_gpt_cost(usage)
             sanitize_gpt_price(price)
             _convert_gpt_price_currency(price, currency)
+            # INC-M1c-R (ORCH-M1CR-C): after a refusal by the twin guard the row that checks this tier's answer
+            # can be missing, and this tier read that row: without a title, or with a refused one, no price.
+            if _m1cr_refusals and price and price.get("title") in (None, "", *_m1cr_refusals):
+                price = None
             if price and price.get("amount"):
                 # WS-2 CDE-2 (genuine-bh bundle) — DETERMINISTIC retailer attribution.
                 # When the Tier-2 GPT extract has an amount but NO retailer AND the
@@ -10312,6 +10316,10 @@ class StructuredComparisonService:
                     # accessory alternate could enter the re-selection pool and be
                     # re-selected to a target size as a wrong-SKU price.
                     if not shopping_listing_matches(full_name, title):
+                        continue
+                    # INC-M1c-R R (ENABLE_MATCH_TWIN_GUARDS, read FIRST; fragrances only): the filter above
+                    # is loose, so another perfume could be re-selected; the matcher decides too.
+                    if _ps_mod.match_twin_guards_enabled() and not _ps_mod.m1cr_pool_row_ok(full_name, title):
                         continue
                     retailer = item.get("source", "") or ""
                     sizes = extract_sizes_ml(title)

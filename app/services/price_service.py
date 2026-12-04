@@ -2172,7 +2172,6 @@ def reselect_to_target_size(
     candidates: Optional[List[Dict[str, Any]]],
     target_ml: float,
     currency: str = "BHD",
-    *, brand: str = "",
 ) -> Optional[Dict[str, Any]]:
     """Re-select a product's price to `target_ml` from the candidates ALREADY
     fetched this request (Part B — NO new network).
@@ -2231,16 +2230,6 @@ def reselect_to_target_size(
                 continue
             _c_title = c.get("title") or price.get("title") or ""
             if _concentration_mismatch(product_name, _c_title):
-                continue
-            # INC-M1c-R R (ENABLE_MATCH_TWIN_GUARDS): the matcher every other category runs in
-            # reselect_to_target_value, the sizes stripped from both sides (the size is the
-            # target). Only fragrance pairs reach this function. A shop's title often omits the
-            # house and most price rows carry no brand field, so the product's own `brand` counts.
-            if match_twin_guards_enabled() and not _selection_match(
-                _IDENTITY_MEASURE_STRIP_RE.sub(" ", product_name or ""),
-                _IDENTITY_MEASURE_STRIP_RE.sub(" ", _c_title), "fragrances",
-                candidate_brand=c.get("brand") or price.get("brand") or brand,
-            ):
                 continue
         # Use the CANONICAL plausibility predicate (genuine/converted source ∪ the
         # is_implausible_* accuracy guards ∪ the sample/decant title check) — the
@@ -2379,7 +2368,6 @@ def reconcile_pair_sizes(
         new_price = reselect_to_target_size(
             name, cands, target,
             currency=(p.get("price") or {}).get("currency") or "BHD",
-            brand=p.get("brand") or "",
         )
         if new_price is None:
             return False
@@ -8677,9 +8665,9 @@ def _vd_color_mismatch(q: VariantDescriptor, c: VariantDescriptor) -> bool:
 
 # INC-M1c-R TWIN GUARDS (ENABLE_MATCH_TWIN_GUARDS, default OFF, read per call; fragrances only).
 # Shops state a perfume's gender by a letter, "(M)", "(W)", "(U)" or a bare capital beside the
-# concentration ("Edt M 100Ml"), which the word axes above never read. S reads the words of the
-# whole title and the letters before its first bar, only on a pair the matcher accepted, so it can
-# only refuse:
+# concentration ("Edt M 100Ml"), which the word axes above never read. S reads the words and letters
+# before the title's first bar, only on a pair the matcher accepted, so it can only refuse. Words after a
+# bar (often the shop's own) and an L before "Eau de ..." may confirm the query's side, never refuse.
 #   S1 the query states one side, the title the other.
 #   S2 the query states the women's side, the title none, and the query names a line below whose
 #      plain bottle is the men's, and nothing more (a flanker keeps the base verdict).
@@ -8703,8 +8691,10 @@ _M1CR_SIZE_RE = re.compile(r"\d+(?:ml|oz)?")
 _M1CR_BAR_RE = re.compile(r"[|»]|::")  # where _fold_identity stops reading
 _M1CR_LABEL = r"(?i:EDP|EDT|EDC|Eau\s+de\s+(?:Parfum|Toilette|Cologne))"
 _M1CR_PAREN_RE = re.compile(r"\(\s*([MWLFHU])\s*\)", re.I)
-_M1CR_BARE_RE = re.compile(r"(?<![\w/.&'-])([MWL])\s+(?=" + _M1CR_LABEL + r")|" + _M1CR_LABEL
-                           + r"\s+([MWL])(?=\s+\d+\s?(?i:ml)|\s*$)")
+_M1CR_BARE_RE = re.compile(
+    r"(?<![\w/.&'-])([MW]|L(?!\s+(?i:eau)))\s+(?=" + _M1CR_LABEL + r")|" + _M1CR_LABEL
+    + r"\s+([MWL])(?=\s+\d+\s?(?i:ml)|\s*$)")
+_M1CR_L_EAU_RE = re.compile(r"(?<![\w/.&'-])L\s+(?i:eau)\b")  # L'Eau, or the ladies' letter
 # The S refusals of one price task (scs._get_price binds a fresh list, its sub-tasks share it).
 _M1CR_REFUSALS: "_contextvars.ContextVar[Optional[list]]" = _contextvars.ContextVar(
     "m1cr_side_refusals", default=None)
@@ -8770,10 +8760,12 @@ def _m1cr_side_refused(query: str, title: str, category: Optional[str], *, state
         return False
     q_words = _m1cr_words((query or "")[:_MATCH_INPUT_CAP])
     parts = _M1CR_BAR_RE.split((title or "")[:_MATCH_INPUT_CAP])
-    t_words = frozenset().union(*(_m1cr_words(part) for part in parts))
+    t_words = _m1cr_words(parts[0])
+    after = _m1cr_side(frozenset().union(*(_m1cr_words(part) for part in parts[1:])),  # may only confirm
+                       frozenset("l" if _M1CR_L_EAU_RE.search(parts[0]) else ""))
     q_side = _m1cr_side(q_words)
     t_side = _m1cr_side(t_words, _m1cr_letters(parts[0]) - q_words)  # a letter the query holds is no mark
-    if "both" in (q_side, t_side):
+    if "both" in (q_side, t_side) or (q_side and after in (q_side, "both")):
         return False
     if q_side and t_side:
         return q_side != t_side  # S1
@@ -8783,9 +8775,35 @@ def _m1cr_side_refused(query: str, title: str, category: Optional[str], *, state
     _house, _line, plain, letter_rule = row
     if q_side:
         return q_side == "women" and plain == "men"  # S2
-    if not t_side or t_words & _M1CR_GENDER_WORDS or not listing_match_guard_enabled():
+    if not t_side or t_words & _M1CR_GENDER_WORDS or after or not listing_match_guard_enabled():
         return False  # S3 reads letters only: a gender word is INC-X10's own test
     return t_side != plain and (letter_rule == "x10" or (letter_rule == "p2" and price_not_lost_enabled()))
+
+
+def _m1cr_one_sided_house(name: str, title: str) -> str:
+    """R: the house only one of the two texts names, for the brand field a Shopping row lacks: the words before
+    the first identity word they share, or after "by" in the title ("Scandal by Night" is a perfume)."""
+    shared = (_m1cr_words(name) & _m1cr_words(title)) - _M1CR_NEUTRAL_WORDS
+
+    def _own(words: List[str]) -> List[str]:
+        return [w for w in words if _m1cr_words(w) - shared - _M1CR_NEUTRAL_WORDS]
+
+    def _lead(text: str) -> List[str]:
+        words = text.split()
+        return _own(words[:next((i for i, w in enumerate(words) if _m1cr_words(w) & shared), 0)])
+
+    by = re.split(r"(?i)\bby\b(?!\s+night\b)", title)[1:]
+    return " ".join(_lead(name) or _lead(title) + _own(" ".join(by[-1:]).split()))
+
+
+def m1cr_pool_row_ok(name: str, title: str) -> bool:
+    """INC-M1c-R R: may a Shopping row join the pair-size re-selection pool of `name`? Fragrances: the matcher's
+    verdict, the sizes stripped from both sides (another size is what the pool is for). The caller reads the
+    switch first."""
+    if _resolve_extractor_category(None, name) != "fragrances":
+        return True
+    name, title = (_IDENTITY_MEASURE_STRIP_RE.sub(" ", text or "") for text in (name, title))
+    return _selection_match(name, title, "fragrances", candidate_brand=_m1cr_one_sided_house(name, title))
 
 
 def _descriptor_axis_mismatch(q: VariantDescriptor, c: VariantDescriptor,
@@ -9502,6 +9520,7 @@ def backstop_identity_verdict(
     if axis is not None:
         return (False, "not_exact:" + axis)
     if _m1cr_side_refused(query_name, candidate_title, category, stated_only=True):  # INC-M1c-R S1
+        _m1cr_note_refusal(candidate_title, None)
         return (False, "not_exact:gender")
     return (True, None)
 
@@ -15218,6 +15237,11 @@ def extract_price_from_html(
             sorted({c.get("amount") for c in _ld_pending[0]}),
         )
 
+    # INC-M1c-R J: S refused a JSON-LD row, so the page gives no price: the refused row may be why the page's
+    # prices were ambiguous, and the fallbacks take the first price on the page, which can be that row's own.
+    if _side_refused:
+        return _finish(None)
+
     if price_data and price_data.get("amount"):
         result = {
             "amount": price_data["amount"],
@@ -15282,11 +15306,6 @@ def extract_price_from_html(
             if jsonld_widen.image_pipeline_v2_enabled() or jsonld_widen.jsonld_rating_enabled():
                 jsonld_widen.stamp_jsonld_facts(result, price_data, url, OFFICIAL_BRAND_DOMAINS)
             return _finish(result)
-
-    # INC-M1c-R J: S refused a JSON-LD row, so the page gives no price: the fallbacks below take the
-    # first price on the page, which can be that row's own.
-    if _side_refused:
-        return _finish(None)
 
     # CORRECTNESS — the JSON-LD path gates identity per-Product; the OG / microdata
     # / WooCommerce-span fallbacks below do NOT (they grab the first price on the
@@ -19042,7 +19061,6 @@ def reconcile_pair_sizes_v2(
     by_name = candidates_by_name or {}
     typed = (typed_size_ml(p0), typed_size_ml(p1))
     names = [p.get("full_name") or p.get("name") or "" for p in sides]
-    brands = [p.get("brand") or "" for p in sides]
     cands = [_p2_usable_candidates(by_name.get(names[i]) or by_name.get(sides[i].get("name") or ""), typed[i])
              for i in (0, 1)]
     currency = [(p.get("price") or {}).get("currency") or "BHD" for p in sides]
@@ -19050,7 +19068,7 @@ def reconcile_pair_sizes_v2(
 
     def _reselect(i: int, target: float) -> bool:
         nonlocal changed
-        new = reselect_to_target_size(names[i], cands[i], float(target), currency=currency[i], brand=brands[i])
+        new = reselect_to_target_size(names[i], cands[i], float(target), currency=currency[i])
         if new is None:
             return False
         was_kb = (sides[i].get("price") or {}).get("_cache_source") == "kb"
@@ -19093,7 +19111,7 @@ def reconcile_pair_sizes_v2(
                 for c in cands[i]:
                     size = _candidate_size_ml(c)
                     if size is not None and reselect_to_target_size(
-                            names[i], [c], size, currency=currency[i], brand=brands[i]) is not None:
+                            names[i], [c], size, currency=currency[i]) is not None:
                         sizes.add(size)
                 reach.append(sizes)
             common = reach[0] & reach[1]

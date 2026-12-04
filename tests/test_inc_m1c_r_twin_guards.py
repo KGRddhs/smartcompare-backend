@@ -529,6 +529,9 @@ DETAILS = [
     ("letter_after_a_bar", DG + " Light Blue EDT", DG + " Light Blue EDT 100ml | Perfumes (M)", "", True, {}),
     ("the_querys_own_letter", "Puredistance M for Her EDP", "Puredistance M EDP 60ml", "", True, {}),
     ("word_after_a_bar_saves", "Creed Aventus for Her EDP", "Creed Aventus (M) EDP 75ml | For Women", "Creed", True, {}),
+    ("l_before_eau_saves", "Creed Aventus for Her EDP", "Creed Aventus L Eau de Parfum 75ml", "Creed", True, {}),
+    ("s3_is_for_letters_only", "Versace Eros EDP", "Versace Eros (W) EDP 100ML | Women's World", "Versace", True, {}),
+    ("s3_a_word_is_x10s_own_test", "DG Light Blue EDT", "DG Light Blue for Men EDT 100ml", "", True, {}),
 ]
 
 
@@ -637,12 +640,14 @@ POOL_KEEPS = [
     ("the_title_omits_the_house", "Versace Eros EDP", "EROS EDP 100ML"),
     ("the_house_is_not_typed", "Good Girl EDP", "Carolina Herrera Good Girl EDP 100ml"),
     ("the_house_after_by", "Good Girl EDP", "Good Girl for Women, EDP 100ml by Carolina Herrera"),
+    ("the_house_spelled_otherwise", YSL + " Libre EDP", "YSL Libre EDP 90ml"),
 ]
 POOL_REFUSES = [
     ("le_male", SCANDAL[0], SCANDAL[4]),
     ("le_male_without_the_house", "Scandal EDT", "Le Male EDT 100ml"),
     ("eros_flame", "Versace Eros EDP", EROS[4]),
     ("eros_flame_without_the_house", "Versace Eros EDP", "EROS FLAME EDP 100ML"),
+    ("a_flanker_by_night", JPG + " Scandal EDP", JPG + " Scandal by Night EDP 80ml"),
     ("another_house", "Montblanc Legend EDP", "Azzaro Legend EDP 100ml"),
     ("no_word_of_the_line", "Versace Eros EDP", "Versace EDP 100ml"),
     ("no_word_of_the_name", "Eros EDP", "Perfume EDP 100ml"),
