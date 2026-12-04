@@ -7407,8 +7407,8 @@ class StructuredComparisonService:
         self, full_name: str, category: str, price_limit: Optional[float], wave_start: float, remaining: float,
     ) -> Dict[str, Any]:
         """US IN-STOCK-FIRST (ENABLE_IN_STOCK_FIRST): the keywords that let the page race wait past an
-        out-of-stock page. Off: {} (the call is today's). The box keeps the held page on the request, so
-        neither the fan-out budget's timeout nor the price limit can lose it."""
+        out-of-stock page. Off: {} (the call is today's). The box keeps the page found so far on the
+        request, so a timeout that cuts the search in the last second still has it."""
         if price_limit is None:
             return {}
         until = min(wave_start + remaining - _ps_mod.IN_STOCK_BUDGET_MARGIN,
@@ -7488,7 +7488,10 @@ class StructuredComparisonService:
             # US IN-STOCK-FIRST: the 15 s limit cut the search while an out-of-stock page was held. Today's
             # answer (that page, which the display gate pends) beats a parked converted price.
             held = (getattr(self, "_held_pages", {}).get(full_name) or {}).get("fan") or {}
-            if held.get("best"):
+            _park = self._parked_price.get(full_name) or {}
+            _park_ok = _park.get("in_stock") is True and _ps_mod._is_genuine_bh_candidate(
+                {"source_method": _park.get("source_method"), "raw_data": _park})
+            if held.get("best") and not _park_ok:  # a genuine in-stock reseller hit is still the better answer
                 _held = dict(held["best"]["raw_data"])
                 _held["_cached"] = False
                 logger.info("[PRICE] race miss with a held page, outcome=%s", held["hold"]["outcome"])
@@ -7538,8 +7541,9 @@ class StructuredComparisonService:
             (time.monotonic() + _PRICE_RACE_TIMEOUT)
             if _genuine_priority_enabled() else None
         )
-        # US IN-STOCK-FIRST (ENABLE_IN_STOCK_FIRST, read once per price search): the clock for the wait
-        # after an out-of-stock page won. Off, or the exact price gate off: None, nothing changes.
+        # US IN-STOCK-FIRST (ENABLE_IN_STOCK_FIRST; each page reader reads the switch too): the clock for
+        # the wait after an out-of-stock page was chosen. Off, or the exact price gate off: None, and
+        # nothing changes.
         _in_stock_limit = (
             (time.monotonic() + _PRICE_RACE_TIMEOUT)
             if _ps_mod.in_stock_first_enabled() else None
@@ -8999,7 +9003,7 @@ class StructuredComparisonService:
                         # place of an out-of-stock page if it says it is in stock and passes the same checks.
                         _reseller_used = False
                         if (_in_stock_limit is not None and winning_price.get("in_stock") is False
-                                and shopify_fallback):
+                                and shopify_fallback and _ps_mod._passes_price_floors(full_name, winning_price)):
                             _hit = {
                                 "value": shopify_fallback.get("amount"),
                                 "source_method": shopify_fallback.get("source_method") or "shopify_json",
@@ -9008,6 +9012,8 @@ class StructuredComparisonService:
                             }
                             if _ps_mod.in_stock_replaces(winning_price, _hit, full_name, category):
                                 best, winning_price, _reseller_used = _hit, _hit["raw_data"], True
+                                if fan_result.get("hold"):
+                                    fan_result["hold"]["outcome"] = "reseller"
                         # #51(a) — flag OFF this IS best.get("source_method",
                         # "page_scrape"); flag ON an honest converted label on
                         # raw_data survives the rank-name clobber, so
@@ -9161,8 +9167,6 @@ class StructuredComparisonService:
                         except Exception as e:  # noqa: BLE001
                             logger.warning(f"[PRICE] Tier 1.5 {_wave}-wave failed: {e}")
                             continue
-                        if _hold_kw:
-                            self._held_pages.pop(full_name, None)  # the race returned: its box is spent
                         _ps_mark(f"fan_out_{_wave}")  # WS2 — per-wave scrape wall
                         # R-W18 (W1-8b) — ONE grep-stable summary per wave. completed =
                         # scrapers that returned (None or a value) before the wave
@@ -9180,14 +9184,6 @@ class StructuredComparisonService:
                             )
                         except Exception:  # noqa: BLE001 — a log line must never fork the cascade
                             pass
-                        if _fan.get("hold"):  # one line per held page: names and numbers only
-                            try:
-                                logger.info(
-                                    "[PRICE] held page: wave=%s finished=%d waited=%.2f outcome=%s",
-                                    _wave, _wave_finished[0], _fan["hold"]["waited"], _fan["hold"]["outcome"],
-                                )
-                            except Exception:  # noqa: BLE001 - a log line must never fork the cascade
-                                pass
                         # Fragrance same-size re-selection — RETAIN this wave's
                         # completed candidates (best + alternates) so a later
                         # pair-level reconcile can re-rank them to the COMMON target
@@ -9204,6 +9200,17 @@ class StructuredComparisonService:
                         except Exception:  # noqa: BLE001 — retention must never block a price
                             pass
                         _winner = await _finalize_fan_winner(_fan)
+                        if _hold_kw:
+                            self._held_pages.pop(full_name, None)  # the winner step is done: its box is spent
+                        if _fan.get("hold"):  # one line per held page: names and numbers only
+                            try:
+                                logger.info(
+                                    "[PRICE] held page: wave=%s finished=%d waited=%.2f outcome=%s", _wave,
+                                    _wave_finished[0], time.monotonic() - _fan["hold"]["began"],
+                                    _fan["hold"]["outcome"],
+                                )
+                            except Exception:  # noqa: BLE001 - a log line must never fork the cascade
+                                pass
                         if _winner is not None:
                             # Curl-wave win → genuine BH price, no render credits burned.
                             return _winner

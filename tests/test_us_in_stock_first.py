@@ -6,13 +6,14 @@ same budgets. A page that says it is in stock replaces it if its size, price and
 passes the price floors; else today's page stays. No new fetch. Switch off, or the exact price gate
 off: nothing changes.
 
-Every row drives the REAL _get_price, the REAL fan_out_price_lookup and the REAL page reader; only
-the page FETCH is stubbed, and it answers after a short delay (the render-wave rows use stand-in
-readers with the real ranks). No fan-out result is written by hand: the race itself decides what a
+Every row drives the REAL _get_price, the REAL fan_out_price_lookup and the real reader wrapper; only
+the page READING is stubbed (price and stock handed in, after a short delay), except in the rows that
+feed real HTML through the extractor; the render-wave rows use stand-in readers with the real ranks. No fan-out result is written by hand: the race itself decides what a
 row returns. The network leaves around it are stubbed; hosts are example.com. ASCII, LF.
 
 RED: fails on main 9cf3b6da on an assertion and passes once the unit is built (RED_IDS below).
-Every other id is a pin: it passes on main and after the unit.
+Every other id is a pin: it passes on main and after the unit, except BUILD_IDS, which were added with
+the build and fail on main too.
 """
 from __future__ import annotations
 
@@ -42,6 +43,8 @@ TYPED_NO_SIZE = "Dior Sauvage EDP"
 TITLE = "Dior Sauvage Eau de Parfum 100ml"
 A, B, C, R = ("shop-a.example.com", "shop-b.example.com", "shop-c.example.com", "shop-r.example.com")
 SLOW = 5.0  # a page reader that would answer far too late: it must be cancelled, never awaited
+BUILD_IDS = ("test_us_b1_a_shop_page_that_says_in_stock_replaces", "test_us_b2_refused_pages_never_become_alternates",
+             "test_us_b3_a_cut_search_returns_the_held_page")
 
 _MIXES = [(e, p, l, f) for e in (1, 0) for p in (0, 1) for l in (0, 1) for f in (0, 1)]
 _MIX_IDS = ["exact%d_pnl%d_lmg%d_fold%d" % m for m in _MIXES]
@@ -123,7 +126,8 @@ class Run:
         return [c for pool in self.svc._price_candidates.values() for c in pool]
 
 
-def drive(mp, pages, *, typed=TYPED, reseller=None, render=None, render_only=False, compare_in=None):
+def drive(mp, pages, *, typed=TYPED, reseller=None, render=None, render_only=False, compare_in=None,
+          category=FRAG):
     """The REAL _get_price with the network leaves stubbed. `pages` = the shops whose pages the curl
     wave reads; `render` = stand-in readers for the paid wave; `reseller` = the Shopify reseller hit."""
     run = Run()
@@ -225,7 +229,7 @@ def drive(mp, pages, *, typed=TYPED, reseller=None, render=None, render_only=Fal
         if compare_in is not None:
             svc._compare_deadline = time.monotonic() + compare_in
         return await asyncio.wait_for(
-            svc._get_price("", typed, None, "bahrain", typed, nocache=True, category=FRAG), timeout=20)
+            svc._get_price("", typed, None, "bahrain", typed, nocache=True, category=category), timeout=20)
     t0 = time.monotonic()
     run.price = asyncio.run(_go())
     run.elapsed = time.monotonic() - t0
@@ -414,6 +418,11 @@ def test_us_p12_every_reader_is_started_exactly_once(monkeypatch):
     assert sorted(run.started) == sorted([A, B, C]), run.started
 
 
+def shop_page(stock_line):
+    """A WooCommerce page in the repo's own shape; only its stock line differs."""
+    return SOLD_OUT_SHOP_PAGE.replace("<p class=\"stock out-of-stock\">Out of stock</p>", stock_line)
+
+
 SOLD_OUT_SHOP_PAGE = (
     "<html><head><title>" + TITLE + "</title>"
     "<meta property=\"og:title\" content=\"" + TITLE + "\"></head><body>"
@@ -430,6 +439,45 @@ def test_us_p13_a_page_that_only_assumes_its_stock_does_not_replace(monkeypatch)
     on(monkeypatch)
     run = drive(monkeypatch, [OOS, Page(B, 40.0, html=SOLD_OUT_SHOP_PAGE, after=0.1)])
     assert_winner(run, 42.0, False)
+
+
+def test_us_b1_a_shop_page_that_says_in_stock_replaces(monkeypatch):
+    """B1 (built): a WooCommerce page that itself says it is in stock replaces the held page."""
+    on(monkeypatch)
+    page = shop_page("<p class=\"stock in-stock\">In stock</p>")
+    run = drive(monkeypatch, [OOS, Page(B, 40.0, html=page, after=0.1)])
+    assert_winner(run, 40.0, True)
+
+
+def test_us_b2_refused_pages_never_become_alternates(monkeypatch):
+    """B2 (built): the pair's same-size step reads the alternates; a page the checks refused must not be
+    there (it could be shown as an available price)."""
+    on(monkeypatch)
+    run = drive(monkeypatch, [OOS, Page(B, 40.0, html=SOLD_OUT_SHOP_PAGE, after=0.1), Page(C, 45.0, True, 0.2)])
+    assert_winner(run, 45.0, True)
+    assert sorted(c["raw_data"]["amount"] for c in run.stash) == [42.0, 45.0], run.stash
+
+
+def test_us_b3_a_cut_search_returns_the_held_page(monkeypatch):
+    """B3 (built): when the price limit cuts the search while a page is held, the search answers with that
+    page (today's result) and not with a parked converted price."""
+    on(monkeypatch)
+    svc = scs.StructuredComparisonService()
+    key = scs._shopping_cache_key("", TYPED, None)
+    svc._parked_price[key] = {"amount": 99.0, "currency": "BHD", "source_method": "converted_usd"}
+    svc._held_pages = {key: {"fan": {"best": {"raw_data": OOS.price()}, "hold": {"outcome": "kept"}}}}
+    price = svc._price_fallback_on_miss("price", key, FRAG)
+    assert (price["amount"], price["in_stock"]) == (42.0, False)
+
+
+def test_us_p20_a_weight_stated_on_one_side_only_does_not_replace(monkeypatch):
+    """P20: a sold-out 454 g cream is not replaced by a page that names no size."""
+    on(monkeypatch)
+    name = "CeraVe Moisturizing Cream"
+    run = drive(monkeypatch, [Page(A, 9.0, False, 0.02, name=name + " 454 g", size=None),
+                              Page(B, 7.0, True, 0.2, name=name, size=None)],
+                typed=name, category="skincare")
+    assert_winner(run, 9.0, False)
 
 
 def test_us_p14_a_held_page_below_the_floor_starts_no_wait(monkeypatch):
@@ -463,8 +511,8 @@ def test_us_p19_a_page_that_states_no_size_does_not_replace_a_sized_one(monkeypa
 def test_us_p16_a_blocked_event_loop_never_loses_the_held_page(monkeypatch):
     """P16: a reader holds the event loop past every limit of the wait; the held page is still returned."""
     on(monkeypatch)
-    monkeypatch.setattr(scs, "_fan_out_budget_seconds", lambda: 0.6)
-    run = drive(monkeypatch, [OOS, Page(B, 43.0, False, 0.05, block=1.2)])
+    monkeypatch.setattr(scs, "_fan_out_budget_seconds", lambda: 1.0)
+    run = drive(monkeypatch, [OOS, Page(B, 43.0, False, 0.3, block=1.2)])
     assert_winner(run, 42.0, False)
 
 

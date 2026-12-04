@@ -18301,7 +18301,7 @@ def _select_best(candidates: List[dict]) -> Optional[dict]:
 
 
 # ============================================================================
-# US IN-STOCK-FIRST (ENABLE_IN_STOCK_FIRST, default OFF, read per price search): an
+# US IN-STOCK-FIRST (ENABLE_IN_STOCK_FIRST, default OFF, read per call): an
 # out-of-stock page does not end the page race. Flag OFF, or the exact price gate off:
 # no caller passes `hold`, and fan_out_price_lookup runs exactly as before. Lane spec:
 # US_A_RACE_SPEC.md (version 3); rows: tests/test_us_in_stock_first.py.
@@ -18321,49 +18321,56 @@ def in_stock_first_enabled() -> bool:
     return exact_gate_enabled()
 
 
-def _jsonld_main_availability(soup) -> Optional[bool]:
-    """The availability the page's FIRST JSON-LD Product states for its offers (in stock when any
-    offer is), or None. A page in several sizes states it per offer."""
+def _offer_states(offers: Any) -> List[Optional[bool]]:
+    states: List[Optional[bool]] = []
+    for offer in (offers if isinstance(offers, list) else [offers]):
+        if isinstance(offer, dict):
+            states.append(is_available_state(offer.get("availability")))
+            if isinstance(offer.get("offers"), (dict, list)):
+                states += _offer_states(offer.get("offers"))
+    return states
+
+
+def _jsonld_own_availability(soup) -> Optional[bool]:
+    """The availability the page's OWN product states in JSON-LD (in stock when any of its offers is), or
+    None. With several products in the page's JSON-LD, only the one the page's title names is read."""
+    title = set(re.findall(r"[a-z0-9]+", (_page_identity_name(soup) or "").lower()))
+    products = []
     for script in soup.find_all("script", type="application/ld+json"):
         try:
-            data = json.loads(script.string or "")
+            stack = [json.loads(script.string or "")]
         except Exception:  # noqa: BLE001 - a broken block says nothing
             continue
-        stack = [data]
         while stack:
             node = stack.pop(0)
             if isinstance(node, list):
                 stack = node + stack
-                continue
-            if not isinstance(node, dict):
-                continue
-            kind = node.get("@type")
-            if "Product" in (kind if isinstance(kind, list) else [kind]):
-                offers = node.get("offers")
-                states = []
-                for offer in (offers if isinstance(offers, list) else [offers]):
-                    if isinstance(offer, dict):
-                        states.append(is_available_state(offer.get("availability")))
-                        states += [is_available_state(o.get("availability"))
-                                   for o in (offer.get("offers") or []) if isinstance(o, dict)]
-                if True in states:
-                    return True
-                return False if False in states else None
-            stack = [v for v in node.values() if isinstance(v, (dict, list))] + stack
-    return None
+            elif isinstance(node, dict):
+                kind = node.get("@type")
+                if "Product" in (kind if isinstance(kind, list) else [kind]):
+                    products.append(node)
+                else:
+                    stack = [v for v in node.values() if isinstance(v, (dict, list))] + stack
+    if len(products) > 1:
+        products = [p for p in products if (words := set(re.findall(
+            r"[a-z0-9]+", str(p.get("name") or "").lower()))) and words <= title][:1]
+    if not products:
+        return None
+    states = _offer_states(products[0].get("offers"))
+    return True if True in states else False if False in states else None
 
 
 def _page_stock_state(soup) -> Optional[bool]:
-    """What a shop page says about its MAIN product's stock: True, False, or None when it says
-    nothing. Read: the JSON-LD Product, the page's availability tags (microdata and OpenGraph), then
-    the WooCommerce stock line. Cards of other products on the page are never read."""
-    state = _jsonld_main_availability(soup)
-    if state is None:
-        state = _microdata_availability(soup, None)
-    if state is None:
+    """What a shop page says about its OWN product's stock: False when any reading says sold out, else
+    True when one says in stock, else None. Read: the shop's stock line (WooCommerce), the page's own
+    JSON-LD product, the OpenGraph availability tag. A fault says nothing."""
+    try:
         line = soup.select_one("p.stock")
-        state = is_available_state(line.get_text(" ", strip=True)) if line is not None else None
-    return state
+        states = [is_available_state(line.get_text(" ", strip=True)) if line is not None else None,
+                  _jsonld_own_availability(soup), _og_availability(soup)]
+    except Exception:  # noqa: BLE001 - a reading must never drop the page
+        return None
+    return False if False in states else True if True in states else None
 
 
 def _passes_price_floors(product_name: str, raw: Dict[str, Any]) -> bool:
@@ -18380,8 +18387,9 @@ def _listing_text(raw: Dict[str, Any]) -> str:
 def in_stock_replaces(held: Dict[str, Any], cand: Dict[str, Any], product_name: str,
                       category: Optional[str]) -> bool:
     """True iff the fan-out candidate `cand` may replace the out-of-stock page `held`: the page says
-    it is in stock, it is a genuine Bahrain price in its own currency, it names the same product of
-    the same size at a close price, and it passes the price floors and the display gate. A fault in
+    it is in stock, it is a genuine Bahrain price in its own currency, its listing agrees with the held
+    one on every axis the two state (the same checks as between a query and its page, so a generic query
+    stays generic), its price is close, and it passes the price floors and the display gate. A fault in
     the checks keeps today's page and leaves one log line."""
     try:
         raw = cand.get("raw_data") or {}
@@ -18402,6 +18410,10 @@ def in_stock_replaces(held: Dict[str, Any], cand: Dict[str, Any], product_name: 
         if not (backstop_identity_verdict(held_text, text, category)[0]
                 and backstop_identity_verdict(text, held_text, category)[0]):
             return False
+        kind = str(category or "").lower()
+        q, c = extract_variant_descriptor(held_text, category, ""), extract_variant_descriptor(text, category, "")
+        if _vd_candidate_missing_query_axis(q, c, kind) or _vd_candidate_missing_query_axis(c, q, kind):
+            return False  # a weight, storage, concentration or size stated on one side only
         sizes = [_p2_strict_tokens(t) for t in (held_text, text)]
         return sizes[0] == sizes[1]
     except Exception as e:  # noqa: BLE001 - the checks must never break the price path
@@ -18463,7 +18475,7 @@ class _InStockHold:
         self.seen = len(completed)
         best, rest = self.result(completed)
         self.box["fan"] = {"best": best, "alternates": rest, "cancelled_count": 0, "failed_count": 0,
-                           "elapsed_seconds": time.monotonic() - self.began, "hold": self.entry()}
+                           "elapsed_seconds": 0.0, "hold": self.entry()}
         return _confirmed(self.pool)
 
     def result(self, completed: List[dict]) -> Tuple[Optional[dict], List[dict]]:
@@ -18473,12 +18485,15 @@ class _InStockHold:
             return best, ([c for c in completed if c is not best] if best else [])
         if self.pool:
             best = _select_best(self.pool)
-            return best, [c for c in completed if c is not best]
+            # Only the pages that were in play become alternates (they feed the pair's same-size step):
+            # the held page, today's own alternates, and the other replacements; never a refused page.
+            kept = {id(c) for c in [self.held, *self.rest, *self.pool]}
+            return best, [c for c in completed if id(c) in kept and c is not best]
         return self.held, self.rest
 
     def entry(self) -> Dict[str, Any]:
         """What one held page leaves in the log: how long it waited and what came of it."""
-        return {"waited": round(time.monotonic() - self.began, 2), "outcome": "replaced" if self.pool else "kept"}
+        return {"began": self.began, "outcome": "replaced" if self.pool else "kept"}
 
 
 async def fan_out_price_lookup(
@@ -18549,6 +18564,7 @@ async def fan_out_price_lookup(
                 cancelled_count += 1
                 continue
             except _HoldOver:
+                cancelled_count += sum(1 for t in tasks if not t.done())  # the log counts the cut readers
                 break  # the held page stays; the `finally` below cancels the rest
             except Exception as e:  # noqa: BLE001
                 # W1-8 (Fable review): do NOT count here. `as_completed` yields
