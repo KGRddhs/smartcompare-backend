@@ -1,4 +1,4 @@
-"""INC-M1c-R TWIN GUARDS (ENABLE_MATCH_TWIN_GUARDS, default OFF, read per call; rulings ORCH-M1CR-A to -E).
+"""INC-M1c-R TWIN GUARDS (ENABLE_MATCH_TWIN_GUARDS, default OFF, read per call; rulings ORCH-M1CR-A to -F).
 
 Shops write a perfume's gender as a letter: "(M)", "(W)", "(U)", or a bare capital beside the
 concentration ("Edt M 100Ml"). The matcher reads words only, so "Versace Eros EDP" accepts
@@ -11,8 +11,8 @@ rows are refused and none is newly accepted:
   S3  the query states no side, the title one side by a letter, and the query names an INC-X10 line
       and nothing more: refused when that is not the plain bottle's side (only while
       ENABLE_LISTING_MATCH_GUARD is on);
-  R   a Shopping row joins the pair-size re-selection pool of a perfume only when S does not refuse it
-      and the app's own display check accepts it (the shops' own rows are not checked again);
+  R   a Shopping row leaves the pair-size re-selection pool of a perfume only when S or the display
+      check's gender verdict refuses it (the shops' own rows are not checked again);
   J   a page with a JSON-LD row S refused gives no price at all;
   and the display check runs S1.
 
@@ -22,6 +22,7 @@ rows are refused and none is newly accepted:
   test_new_*  added with the change: the 30-day mark, and details the rows above leave open.
   test_fix_*  the fix round (ORCH-M1CR-C): each failed on d122bb09 with the switch on.
   test_swap_* the pool's check (ORCH-M1CR-E): each failed on bd8dae14 with the switch on.
+  test_last_* the same check, for gender reasons only (ORCH-M1CR-F): each failed on af2117c2, switch on.
 
 Cells: "b" = only ENABLE_EXACT_PRICE_GATE on; "p" = production (INC-X10's guard and the descriptor
 axes on too). Hermetic: pure functions, synthetic rows of a synthetic shop, no network. Pure ASCII.
@@ -634,7 +635,7 @@ def test_new_switch_off_the_pool_is_as_today(monkeypatch, row):
 
 @pytest.mark.parametrize("row", POOL_KEEPS, ids=[r[0] for r in POOL_KEEPS])
 def test_new_the_pool_keeps_the_right_row(monkeypatch, row):
-    """The sizes are stripped (another size is what the pool is for) and the display check needs no house."""
+    """Another size, or a title without the house, is no gender reason."""
     _set(monkeypatch)
     assert _joins(*row[1:]) is True
 
@@ -655,21 +656,22 @@ def test_fix_the_pool_refuses_the_other_genders_bottle(monkeypatch, row):
 
 
 def test_swap_without_the_descriptor_axes_the_pool_reads_letters_only(monkeypatch):
-    """ENABLE_VARIANT_DESCRIPTOR_AXES off: the display check is the older one and reads no gender, so S alone
-    refuses (the letter), and a title that states the women's side by a word joins, as on main."""
+    """ENABLE_VARIANT_DESCRIPTOR_AXES off: the display check gives no gender verdict, so only the twin guard acts.
+    It refuses the letter; a title that states the women's side by a word joins, as on main."""
     _set(monkeypatch, "b", **{X10: "true"})
     assert _joins("Versace Eros EDP", EROS_W) is False
     assert _joins("Versace Eros EDP", "Versace Eros Pour Femme EDP 100ml") is True
 
 
-def test_swap_the_pool_writes_nothing_into_the_searchs_record(monkeypatch):
+@pytest.mark.parametrize("title", [GUILTY_W, "Gucci Guilty EDT W 3.0 oz"], ids=["ml", "oz"])
+def test_swap_the_pool_writes_nothing_into_the_searchs_record(monkeypatch, title):
     """The 30-day mark and the second tier read that record. S is asked first, so the display check never
-    notes its own refusal."""
+    notes its own refusal (S reads a letter before ounces only when the sizes are cut out)."""
     _set(monkeypatch)
 
     def seed():
         record = ps.m1cr_refusals_bind()
-        return _joins(GUILTY_Q, GUILTY_W), record
+        return _joins(GUILTY_Q, title), record
     assert contextvars.copy_context().run(seed) == (False, [])
 
 
@@ -683,3 +685,24 @@ def test_new_the_pool_of_another_category_is_unchanged(monkeypatch):
         _set(monkeypatch, switch=switch)
         ps.set_resolved_price_category("fashion")
         assert _joins("Adidas Samba Shoes for Men", "Adidas Samba Shoes for Women", 45.0) is True
+
+
+# (id, typed name, Shopping rows, the price the app shows at 100 ml on main)
+AS_ON_MAIN = [
+    ("another_perfume_is_hidden", "Dior Sauvage EDT",
+     [("Dior Sauvage Elixir EDT 100ml", 48.0), ("Christian Dior Eau Sauvage EDT 100ml", 50.0),
+      ("Dior Sauvage EDT 100ml", 55.0)], None),
+    ("a_letter_before_the_size", "Creed Aventus for Her EDP",
+     [("Creed Aventus EDP W 100Ml Spray", 95.0), ("Creed Aventus for Men EDP 100ml", 99.0)], 95.0),
+]
+
+
+@pytest.mark.parametrize("row", AS_ON_MAIN, ids=[r[0] for r in AS_ON_MAIN])
+def test_last_the_app_shows_what_main_shows(monkeypatch, row):
+    """Main picks the Elixir and hides it at the display: were that row taken away, Eau Sauvage would be shown."""
+    _rid, name, rows, amount = row
+    for switch in (None, "true"):
+        _set(monkeypatch, switch=switch)
+        best = ps.reselect_to_target_size(name, _pool(name, rows), 100.0)
+        shown = best and ps.is_price_showable(name, dict(best), CAT, enforce_correctness=True)
+        assert (best["amount"] if shown else None) == amount, switch
