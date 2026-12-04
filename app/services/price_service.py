@@ -8663,6 +8663,124 @@ def _vd_color_mismatch(q: VariantDescriptor, c: VariantDescriptor) -> bool:
     return not q.colors.issubset(c.colors)
 
 
+# INC-M1c-R TWIN GUARDS (ENABLE_MATCH_TWIN_GUARDS, default OFF, read per call; fragrances only).
+# Shops state a perfume's gender by a letter, "(M)", "(W)", "(U)" or a bare capital beside the
+# concentration ("Edt M 100Ml"), which the word axes above never read. S reads the words and letters
+# before the title's first bar. It is asked on a pair the matcher accepted and by the display check (S1
+# only), so it can only refuse. Words after a bar (often the shop's own) and an L before "Eau de ..." may
+# confirm the query's side, never refuse.
+#   S1 the query states one side, the title the other.
+#   S2 the query states the women's side, the title none, and the query names a line below whose
+#      plain bottle is the men's, and nothing more (a flanker keeps the base verdict).
+#   S3 the query states no side, the title one side by a letter, and the query names an INC-X10 line
+#      and nothing more: refused when that is not the plain bottle's side. Only while INC-X10's own
+#      switch is on. Versace Dylan Blue has no row: its EDT is the men's, its EDP the women's.
+# A row: house words (any), line words (all), the plain bottle's side, and S3 ("x10": INC-X10's
+# row; "p2": its Hawas row, under ENABLE_PRICE_NOT_LOST; None: S2 only). Product knowledge.
+_M1CR_LINES: Tuple[Tuple[Any, ...], ...] = (
+    (frozenset({"versace", "gianni"}), frozenset({"eros"}), "men", "x10"),
+    (frozenset({"creed"}), frozenset({"aventus"}), "men", "x10"),
+    (frozenset({"rasasi"}), frozenset({"hawas"}), "men", "p2"),
+    (frozenset({"montblanc", "mont", "blanc"}), frozenset({"legend"}), "men", None),
+    (frozenset({"armani", "giorgio", "emporio"}), frozenset({"acqua", "gio"}), "men", None),
+    (frozenset({"dolce", "gabbana", "dg"}), frozenset({"light", "blue"}), "women", "x10"),
+)
+_M1CR_GENDER_WORDS = _GENDER_LINE_MEN_WORDS | _GENDER_LINE_WOMEN_WORDS
+_M1CR_NEUTRAL_WORDS = _FRAGRANCE_PADDING_TOKENS | _GENDER_IDENTITY_STRIP | _M1CR_GENDER_WORDS | frozenset({
+    "eau", "de", "di", "parfum", "toilette", "cologne", "edp", "edt", "edc", "extrait", "by", "ml", "oz", "fl"})
+_M1CR_SIZE_RE = re.compile(r"\d+(?:ml|oz)?")
+_M1CR_BAR_RE = re.compile(r"[|»]|::")  # where _fold_identity stops reading
+_M1CR_LABEL = r"(?i:EDP|EDT|EDC|Eau\s+de\s+(?:Parfum|Toilette|Cologne))"
+_M1CR_PAREN_RE = re.compile(r"\(\s*([MWLFHU])\s*\)", re.I)
+_M1CR_BARE_RE = re.compile(
+    r"(?<![\w/.&'-])([MW]|L(?!\s+(?i:eau)))\s+(?=" + _M1CR_LABEL + r")|" + _M1CR_LABEL
+    + r"\s+([MWL])(?=\s+\d+\s?(?i:ml)|\s*$)")
+_M1CR_L_EAU_RE = re.compile(r"(?<![\w/.&'-])L\s+(?i:eau)\b")  # L'Eau, or the ladies' letter
+# The S refusals of one price task (scs._get_price binds a fresh list, its sub-tasks share it).
+_M1CR_REFUSALS: "_contextvars.ContextVar[Optional[list]]" = _contextvars.ContextVar(
+    "m1cr_side_refusals", default=None)
+
+
+def match_twin_guards_enabled() -> bool:
+    """INC-M1c-R: ENABLE_MATCH_TWIN_GUARDS, read per call (house idiom)."""
+    return os.getenv("ENABLE_MATCH_TWIN_GUARDS", "false").strip().lower() in ("true", "1", "yes", "on")
+
+
+def m1cr_refusals_bind() -> Optional[List[str]]:
+    """The record of S refusals for this price task: a fresh list, or None with the switch OFF."""
+    if not match_twin_guards_enabled():
+        return None
+    record: List[str] = []
+    _M1CR_REFUSALS.set(record)
+    return record
+
+
+def _m1cr_note_refusal(title: str, out: Any) -> None:
+    """Note an S refusal for the caller's own list (J) and for the price task."""
+    for record in (out, _M1CR_REFUSALS.get()):
+        if isinstance(record, list):
+            record.append(title)
+
+
+def _m1cr_words(text: str) -> FrozenSet[str]:
+    return frozenset(re.findall(r"[a-z0-9]+", _fold_identity(text)))
+
+
+def _m1cr_letters(text: str) -> FrozenSet[str]:
+    """The gender letters of a title: in brackets, or a bare capital beside the concentration."""
+    found = _M1CR_PAREN_RE.findall(text) + [a or b for a, b in _M1CR_BARE_RE.findall(text)]
+    return frozenset(letter.lower() for letter in found)
+
+
+def _m1cr_side(words: FrozenSet[str], letters: FrozenSet[str] = frozenset()) -> Optional[str]:
+    """The side a text states: "men", "women", "both" (or unisex), or None."""
+    men = bool(words & _GENDER_LINE_MEN_WORDS or letters & {"m", "h"})
+    women = bool(words & _GENDER_LINE_WOMEN_WORDS or letters & {"w", "l", "f"})
+    if (men and women) or "unisex" in words or "u" in letters:
+        return "both"
+    return "men" if men else "women" if women else None
+
+
+def _m1cr_line(words: FrozenSet[str]) -> Optional[Tuple[Any, ...]]:
+    """The row of _M1CR_LINES a query names and nothing more: beside the house and the line it holds
+    only gender, concentration, size and padding words."""
+    for row in _M1CR_LINES:
+        house, line = row[0], row[1]
+        if line <= words and house & words and all(
+                _M1CR_SIZE_RE.fullmatch(w) for w in words - house - line - _M1CR_NEUTRAL_WORDS):
+            return row
+    return None
+
+
+def _m1cr_side_refused(query: str, title: str, category: Optional[str], *, stated_only: bool = False) -> bool:
+    """S: the title is the other gender's bottle. `stated_only`: S1 alone (the display check, which
+    reads the product name without its variant)."""
+    if not match_twin_guards_enabled():
+        return False
+    if (category or "").lower() != "fragrances":
+        return False
+    q_words = _m1cr_words((query or "")[:_MATCH_INPUT_CAP])
+    parts = _M1CR_BAR_RE.split((title or "")[:_MATCH_INPUT_CAP])
+    t_words = _m1cr_words(parts[0])
+    after = _m1cr_side(frozenset().union(*(_m1cr_words(part) for part in parts[1:])),  # may only confirm
+                       frozenset("l" if _M1CR_L_EAU_RE.search(parts[0]) else ""))
+    q_side = _m1cr_side(q_words)
+    t_side = _m1cr_side(t_words, _m1cr_letters(parts[0]) - q_words)  # a letter the query holds is no mark
+    if "both" in (q_side, t_side) or (q_side and after in (q_side, "both")):
+        return False
+    if q_side and t_side:
+        return q_side != t_side  # S1
+    row = None if stated_only else _m1cr_line(q_words)
+    if row is None:
+        return False
+    _house, _line, plain, letter_rule = row
+    if q_side:
+        return q_side == "women" and plain == "men"  # S2
+    if not t_side or t_words & _M1CR_GENDER_WORDS or after or not listing_match_guard_enabled():
+        return False  # S3 reads letters only: a gender word is INC-X10's own test
+    return t_side != plain and (letter_rule == "x10" or (letter_rule == "p2" and price_not_lost_enabled()))
+
+
 def _descriptor_axis_mismatch(q: VariantDescriptor, c: VariantDescriptor,
                               category: Optional[str], *,
                               strict_extras: bool = True,
@@ -9151,7 +9269,7 @@ def _eyewear_code_tolerated_for(query_name: str, candidate_title: str) -> frozen
 
 def _selection_match(
     query_name: str, candidate_title: str, category: Optional[str],
-    *, candidate_brand: str = "",
+    *, candidate_brand: str = "", side_refused_out: Optional[List[Any]] = None,
 ) -> bool:
     """The pragmatic SELECTION gate used by the extractors and select_best (real
     retailer titles are DESCRIPTIVE — "Samsung Galaxy S24 256GB Dual SIM Phantom
@@ -9200,7 +9318,13 @@ def _selection_match(
     # from the two texts (_m1d_concentration_phrase_differs).
     if _m1d_concentration_phrase_differs(q_vd, c_vd, category, query_name, candidate_title):
         return False
-    return descriptor_verdict(q_vd, c_vd, category, DESCRIPTOR_MODE_SELECTION).match
+    match = descriptor_verdict(q_vd, c_vd, category, DESCRIPTOR_MODE_SELECTION).match
+    # INC-M1c-R S (ENABLE_MATCH_TWIN_GUARDS, read first; fragrances only): on an accepted pair
+    # only, so it can only refuse. `side_refused_out` takes the refused title (J).
+    if match and _m1cr_side_refused(query_name, candidate_title, category):
+        _m1cr_note_refusal(candidate_title, side_refused_out)
+        return False
+    return match
 
 
 # The 8 KNOWN categories whose PADDING lists are tuned enough to run the variant-add guard.
@@ -9370,6 +9494,9 @@ def backstop_identity_verdict(
     axis = _descriptor_backstop_axes_verdict(q_vd, c_vd, category)
     if axis is not None:
         return (False, "not_exact:" + axis)
+    if _m1cr_side_refused(query_name, candidate_title, category, stated_only=True):  # INC-M1c-R S1
+        _m1cr_note_refusal(candidate_title, None)
+        return (False, "not_exact:gender")
     return (True, None)
 
 
@@ -12517,8 +12644,13 @@ def extract_jsonld_price(
     html: str, brand: str, expected_currency: str, query_name: str = "",
     category: Optional[str] = None, pending_out: Optional[List[Any]] = None,
     accept_any_currency: bool = False, soup: Optional[Any] = None,
+    side_refused_out: Optional[List[Any]] = None,
 ) -> Optional[Dict[str, Any]]:
     """Parse JSON-LD Product schema from HTML for price data.
+
+    `side_refused_out` (INC-M1c-R J, ENABLE_MATCH_TWIN_GUARDS at the caller, optional):
+    an out-list like `pending_out`; it takes the name of each Product the matcher
+    accepted and S refused.
 
     `accept_any_currency` (M13-40, ENABLE_JSONLD_FIRST at the caller, default
     False) — when True the per-Offer currency gate is LIFTED and each candidate
@@ -12755,6 +12887,7 @@ def extract_jsonld_price(
             _cand_brand = str(ld_brand or brand)
             if query_name and not _selection_match(
                 query_name, product_name, _category, candidate_brand=_cand_brand,
+                side_refused_out=side_refused_out,
             ):
                 continue
 
@@ -14998,6 +15131,11 @@ def extract_price_from_html(
     # identical too, not merely the effect: with the flag off this is `{}` and
     # the three calls below are textually and behaviourally what they were.
     _ld_soup_kwargs = {"soup": soup} if _offload else {}
+    # INC-M1c-R J (ENABLE_MATCH_TWIN_GUARDS, one read per call; OFF: the three JSON-LD calls are
+    # unchanged): the JSON-LD names S refused.
+    _side_refused: List[Any] = []
+    if match_twin_guards_enabled():
+        _ld_soup_kwargs["side_refused_out"] = _side_refused
 
     # UNIT F1 — THE NOT-A-PDP FILTER (ENABLE_NOT_A_PDP_FILTER, default OFF).
     # Placed HERE, before the first branch, for three reasons. (1) It is the
@@ -15074,6 +15212,11 @@ def extract_price_from_html(
             domain, len(_ld_pending[0]),
             sorted({c.get("amount") for c in _ld_pending[0]}),
         )
+
+    # INC-M1c-R J: S refused a JSON-LD row, so the page gives no price: the refused row may be why the page's
+    # prices were ambiguous, and the fallbacks take the first price on the page, which can be that row's own.
+    if _side_refused:
+        return _finish(None)
 
     if price_data and price_data.get("amount"):
         result = {
