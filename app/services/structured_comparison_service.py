@@ -1864,6 +1864,7 @@ def _price_parse_offload_enabled() -> bool:
 
 async def _extract_price_from_html_maybe_offloaded(
     html: str, full_name: str, currency: str, retailer_domain: str, url: str,
+    stock_out: Optional[List[Any]] = None,
 ) -> Optional[Dict[str, Any]]:
     """W0-4 / LS-CONCURRENCY-LIMITS-01 — the render legs' price parse.
 
@@ -1888,8 +1889,11 @@ async def _extract_price_from_html_maybe_offloaded(
             html = html[:_w04_ps.PRICE_FETCH_MAX_BYTES]
         return await _w04_ps.run_parse_offloaded(
             extract_price_from_html, html, full_name, currency, retailer_domain, url,
+            **({"stock_out": stock_out} if stock_out is not None else {}),
         )
-    return extract_price_from_html(html, full_name, currency, retailer_domain, url)
+    return extract_price_from_html(
+        html, full_name, currency, retailer_domain, url,
+        **({"stock_out": stock_out} if stock_out is not None else {}))
 
 # I5.7 — the OUTER per-product price-race cap (wraps the whole _get_price path:
 # Tier 1 + escalation + the inner fan_out + Tier 3 estimate). Module-level so it's
@@ -2329,7 +2333,10 @@ async def _curl_scraper(
     untouched.
     """
     try:
-        page_price = await fetch_page_price(url, full_name, currency)
+        # US IN-STOCK-FIRST: two page readers assume 'in stock'; ask what the page itself says.
+        _stock_out = [] if _ps_mod.in_stock_first_enabled() else None
+        page_price = await fetch_page_price(
+            url, full_name, currency, **({"stock_out": _stock_out} if _stock_out is not None else {}))
     except Exception as e:  # noqa: BLE001
         # R-W18 (W1-8b) — INFO, retailer label only, never the URL.
         logger.info(
@@ -2386,6 +2393,7 @@ async def _curl_scraper(
         "source_method": _src_method,
         "rank": _rank,
         "raw_data": page_price,
+        **({"stock_page_says": _stock_out[-1]} if _stock_out else {}),
     }
 
 
@@ -2442,8 +2450,10 @@ async def _firecrawl_scraper(
         )
         return None
     record_success("firecrawl")
+    _stock_out = [] if _ps_mod.in_stock_first_enabled() else None  # US IN-STOCK-FIRST
     price = await _extract_price_from_html_maybe_offloaded(
         html, full_name, currency, retailer_domain, url,
+        **({"stock_out": _stock_out} if _stock_out is not None else {}),
     )
     if not price or not price.get("amount"):
         _record_provider_attempt(
@@ -2480,6 +2490,7 @@ async def _firecrawl_scraper(
         "source_method": _cand_method,
         "rank": _RANK_FIRECRAWL_BRAND_DOMAIN,
         "raw_data": price,
+        **({"stock_page_says": _stock_out[-1]} if _stock_out else {}),
     }
 
 
@@ -2537,8 +2548,10 @@ async def _scrapedo_scraper(
         )
         return None
     record_success("scrapedo")
+    _stock_out = [] if _ps_mod.in_stock_first_enabled() else None  # US IN-STOCK-FIRST
     price = await _extract_price_from_html_maybe_offloaded(
         html, full_name, currency, retailer_domain, url,
+        **({"stock_out": _stock_out} if _stock_out is not None else {}),
     )
     if not price or not price.get("amount"):
         _record_provider_attempt(
@@ -2574,6 +2587,7 @@ async def _scrapedo_scraper(
         "source_method": _cand_method,
         "rank": _RANK_SCRAPEDO_RENDERED,
         "raw_data": price,
+        **({"stock_page_says": _stock_out[-1]} if _stock_out else {}),
     }
 
 
@@ -7389,6 +7403,23 @@ class StructuredComparisonService:
                 return {"retailer": retailer_name, "url": link}
         return None
 
+    def _in_stock_hold_kwargs(
+        self, full_name: str, category: str, price_limit: Optional[float], wave_start: float, remaining: float,
+    ) -> Dict[str, Any]:
+        """US IN-STOCK-FIRST (ENABLE_IN_STOCK_FIRST): the keywords that let the page race wait past an
+        out-of-stock page. Off: {} (the call is today's). The box keeps the page found so far on the
+        request, so a timeout that cuts the search in the last second still has it."""
+        if price_limit is None:
+            return {}
+        until = min(wave_start + remaining - _ps_mod.IN_STOCK_BUDGET_MARGIN,
+                    price_limit - _ps_mod.IN_STOCK_PRICE_MARGIN)
+        deadline = getattr(self, "_compare_deadline", None)
+        if deadline is not None:
+            until = min(until, deadline - _phase2_min_residual_seconds() - _ps_mod.IN_STOCK_COMPARE_MARGIN)
+        box: Dict[str, Any] = {}
+        self.__dict__.setdefault("_held_pages", {})[full_name] = box
+        return {"hold": {"until": until, "category": category, "box": box}}
+
     def _price_fallback_on_miss(self, key: str, full_name: str,
                                 category: Optional[str] = None):
         """S3-genuine prod-hardening (Fix A) — when a Phase-1 race for `key`
@@ -7454,6 +7485,20 @@ class StructuredComparisonService:
                         return best
                 except Exception:  # noqa: BLE001 — recovery must never break the miss path
                     pass
+            # US IN-STOCK-FIRST: the 15 s limit cut the search while an out-of-stock page was held. Today's
+            # answer (that page, which the display gate pends) beats a parked converted price.
+            held = (getattr(self, "_held_pages", {}).get(full_name) or {}).get("fan") or {}
+            _found = (held.get("best") or {}).get("raw_data") or {}
+            _park = (self._parked_price.get(full_name) or {}) if _found else {}
+            # a genuine in-stock reseller hit of the same size (the same checks) beats a sold-out page
+            _park_better = bool(_park) and _found.get("in_stock") is False and _ps_mod.in_stock_replaces(
+                _found, {"source_method": _park.get("source_method"), "rank": 0, "raw_data": _park},
+                full_name, category)
+            if _found and not _park_better:
+                _held = dict(held["best"]["raw_data"])
+                _held["_cached"] = False
+                logger.info("[PRICE] race miss with a held page, outcome=%s", held["hold"]["outcome"])
+                return _held
             parked = self._parked_price.get(full_name)
             if parked and parked.get("amount"):
                 logger.info(
@@ -7498,6 +7543,13 @@ class StructuredComparisonService:
         _race_deadline = (
             (time.monotonic() + _PRICE_RACE_TIMEOUT)
             if _genuine_priority_enabled() else None
+        )
+        # US IN-STOCK-FIRST (ENABLE_IN_STOCK_FIRST; each page reader reads the switch too): the clock for
+        # the wait after an out-of-stock page was chosen. Off, or the exact price gate off: None, and
+        # nothing changes.
+        _in_stock_limit = (
+            (time.monotonic() + _PRICE_RACE_TIMEOUT)
+            if _ps_mod.in_stock_first_enabled() else None
         )
         if not validate_price_query(brand, name, region):
             return {"amount": 0, "currency": "BHD", "estimated": True, "source_method": "validation_rejected"}
@@ -8950,6 +9002,21 @@ class StructuredComparisonService:
                         if not (best and best.get("raw_data") and best["raw_data"].get("amount")):
                             return None
                         winning_price = best["raw_data"]
+                        # US IN-STOCK-FIRST: a Shopify reseller hit this search already found takes the
+                        # place of an out-of-stock page if it says it is in stock and passes the same checks.
+                        _reseller_used = False
+                        if (_in_stock_limit is not None and winning_price.get("in_stock") is False
+                                and shopify_fallback and _ps_mod._passes_price_floors(full_name, winning_price)):
+                            _hit = {
+                                "value": shopify_fallback.get("amount"),
+                                "source_method": shopify_fallback.get("source_method") or "shopify_json",
+                                "rank": 0,
+                                "raw_data": dict(shopify_fallback),
+                            }
+                            if _ps_mod.in_stock_replaces(winning_price, _hit, full_name, category):
+                                best, winning_price, _reseller_used = _hit, _hit["raw_data"], True
+                                if fan_result.get("hold"):
+                                    fan_result["hold"]["outcome"] = "reseller"
                         # #51(a) — flag OFF this IS best.get("source_method",
                         # "page_scrape"); flag ON an honest converted label on
                         # raw_data survives the rank-name clobber, so
@@ -8994,6 +9061,12 @@ class StructuredComparisonService:
                                 "source_weight": score_source(
                                     winning_price.get("url", "") or f"https://{win_domain}", category
                                 ),
+                            }
+                        if _reseller_used:  # recorded as today's reseller fallback is
+                            self._tier15_routes[full_name] = {
+                                "route": "shopify_fallback",
+                                "source_weight": score_source(
+                                    winning_price.get("url", "") or f"https://{win_domain}", category),
                             }
                         record_tier15_hit(category, win_domain or None)
                         await self._persist_genuine_price(
@@ -9062,31 +9135,40 @@ class StructuredComparisonService:
                             continue  # render wave empty when no URL needs render
                         _wave_t0 = time.monotonic()  # R-W18 (W1-8b) — per-wave summary
                         _wave_finished = [0]  # R-W18 fixer — scrapers that returned/raised
+                        # US IN-STOCK-FIRST: {} unless its switch is on, so the call is today's.
+                        _hold_kw = self._in_stock_hold_kwargs(
+                            full_name, category, _in_stock_limit, _wave_t0, _remaining)
                         try:
                             _fan = await asyncio.wait_for(
                                 fan_out_price_lookup(
                                     product={"full_name": full_name, "brand": brand},
                                     scrapers=[_count_finished(_s, _wave_finished) for _s in _scrapers],
                                     scraping_mode=scraping_mode,
+                                    **_hold_kw,
                                 ),
                                 timeout=_remaining,
                             )
                         except asyncio.TimeoutError:
-                            # R-W18 (W1-8b) — fan_out's own counts are lost on
-                            # this branch (it was cancelled); pending = the wave's
-                            # scrapers that had NOT returned or raised when the
-                            # budget fired (counted by _count_finished).
-                            logger.info(
-                                "[FANOUT] wave=%s TIMEOUT pending=%d elapsed=%.2f",
-                                _wave, len(_scrapers) - _wave_finished[0],
-                                time.monotonic() - _wave_t0,
-                            )
-                            logger.info(
-                                "[PRICE] Tier 1.5 %s-wave hit the shared 12s budget for "
-                                "%s; %s", _wave, full_name,
-                                "trying render wave" if _wave == "curl" else "falling through to Tier 2",
-                            )
-                            continue
+                            # US IN-STOCK-FIRST: a held page outlives the budget's timeout.
+                            _fan = (_hold_kw.get("hold") or {}).get("box", {}).get("fan")
+                            if _fan is not None:
+                                _fan["cancelled_count"] = max(0, len(_scrapers) - _wave_finished[0])
+                            if _fan is None:
+                                # R-W18 (W1-8b) — fan_out's own counts are lost on
+                                # this branch (it was cancelled); pending = the wave's
+                                # scrapers that had NOT returned or raised when the
+                                # budget fired (counted by _count_finished).
+                                logger.info(
+                                    "[FANOUT] wave=%s TIMEOUT pending=%d elapsed=%.2f",
+                                    _wave, len(_scrapers) - _wave_finished[0],
+                                    time.monotonic() - _wave_t0,
+                                )
+                                logger.info(
+                                    "[PRICE] Tier 1.5 %s-wave hit the shared 12s budget for "
+                                    "%s; %s", _wave, full_name,
+                                    "trying render wave" if _wave == "curl" else "falling through to Tier 2",
+                                )
+                                continue
                         except Exception as e:  # noqa: BLE001
                             logger.warning(f"[PRICE] Tier 1.5 {_wave}-wave failed: {e}")
                             continue
@@ -9123,6 +9205,17 @@ class StructuredComparisonService:
                         except Exception:  # noqa: BLE001 — retention must never block a price
                             pass
                         _winner = await _finalize_fan_winner(_fan)
+                        if _hold_kw:
+                            self._held_pages.pop(full_name, None)  # the winner step is done: its box is spent
+                        if _fan.get("hold"):  # one line per held page: names and numbers only
+                            try:
+                                logger.info(
+                                    "[PRICE] held page: wave=%s finished=%d waited=%.2f outcome=%s", _wave,
+                                    _wave_finished[0], time.monotonic() - _fan["hold"]["began"],
+                                    _fan["hold"]["outcome"],
+                                )
+                            except Exception:  # noqa: BLE001 - a log line must never fork the cascade
+                                pass
                         if _winner is not None:
                             # Curl-wave win → genuine BH price, no render credits burned.
                             return _winner
