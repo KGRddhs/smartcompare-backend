@@ -174,3 +174,33 @@ def test_pin_the_switch_is_read_in_the_admission_step_only(monkeypatch, slow):
     _router()._reset_router_state()
     assert _calls(1) == ["raised"]
     assert FLAG not in read
+
+
+# ---------------------------------------------------------------------------
+# NEW with the change
+# ---------------------------------------------------------------------------
+def test_new_a_cancelled_call_hands_the_half_open_slot_back(monkeypatch, slow):
+    """The step that ran out of time may hold the slot: a cancelled call gives it back, so the next one can probe."""
+    _switch(monkeypatch, "true")
+    slow.delay = 0.17
+
+    async def _hang(kw):
+        await asyncio.sleep(30)
+
+    async def _answer(kw):
+        return c_msg()
+
+    async def _go():
+        ANTH.default = _hang
+        task = asyncio.ensure_future(_call())
+        for _ in range(300):
+            await asyncio.sleep(0.02)
+            if ANTH.calls:
+                break
+        await asyncio.sleep(1.0)  # the slow admission step ends in its thread
+        task.cancel()
+        first = (await task)[0]
+        ANTH.default = _answer
+        return first, (await _call())[0]
+
+    assert _run(_go()) == ("raised", "ok")
