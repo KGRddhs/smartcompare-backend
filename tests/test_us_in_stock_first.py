@@ -452,6 +452,14 @@ def test_us_p15_without_a_size_the_price_must_be_close(monkeypatch):
     assert_winner(run, 44.0, False)
 
 
+def test_us_p19_a_page_that_states_no_size_does_not_replace_a_sized_one(monkeypatch):
+    """P19: the held page says 100ml and the other says no size: it may be a smaller bottle."""
+    on(monkeypatch)
+    plain = "Dior Sauvage Eau de Parfum"
+    run = drive(monkeypatch, [OOS, Page(B, 40.0, True, 0.2, name=plain, size=None)], typed=TYPED_NO_SIZE)
+    assert_winner(run, 42.0, False)
+
+
 def test_us_p16_a_blocked_event_loop_never_loses_the_held_page(monkeypatch):
     """P16: a reader holds the event loop past every limit of the wait; the held page is still returned."""
     on(monkeypatch)
