@@ -613,6 +613,7 @@ POOL_REFUSES = [
     ("a_letter", "Versace Eros EDP", EROS_W),
     ("a_letter_beside_a_stated_side", GUILTY_Q, GUILTY_W),
     ("a_word", "Versace Eros EDP", "Versace Eros Pour Femme EDP 100ml"),
+    ("a_word_and_a_typed_size", "Versace Eros EDP 50ml", "Versace Eros Pour Femme EDP 100ml"),
 ]
 # (id, typed name, the right row with its house at the end, a dearer row of another perfume)
 HOUSE_AT_THE_END = [
