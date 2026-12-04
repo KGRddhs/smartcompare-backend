@@ -40,10 +40,14 @@ KEY = abs_._circuit_key("anthropic")
 
 
 class _SlowRedis(RedisFake):
-    """The s06 fake cache with a delay on every call, not only on the reads."""
+    """The s06 fake cache with a delay on every call, not only on the reads. `tail` delays the two last calls of
+    an admission step (the expiry and the write) on their own: the first step then takes far longer than its time
+    limit and the second one, which makes neither call, far less, so a busy machine cannot tip the result."""
+
+    tail = None
 
     def set(self, key, value, *a, **k):
-        time.sleep(self.delay)
+        time.sleep(self.delay if self.tail is None else self.tail)
         return super().set(key, value, *a, **k)
 
     def incr(self, key, *a, **k):
@@ -51,7 +55,7 @@ class _SlowRedis(RedisFake):
         return super().incr(key, *a, **k)
 
     def expire(self, *a, **k):
-        time.sleep(self.delay)
+        time.sleep(self.delay if self.tail is None else self.tail)
         return True
 
 
@@ -125,7 +129,7 @@ def test_red_the_breaker_closes_with_an_even_slower_cache(monkeypatch, slow):
 def test_pin_switch_off_is_today(monkeypatch, slow, value):
     """Off: today's behaviour, byte for byte."""
     _switch(monkeypatch, value)
-    slow.delay = 0.17
+    slow.delay, slow.tail = 0.05, 0.6
     assert _calls(2) == ["ok", "raised"]
     assert _state(slow) == abs_.CB_HALF_OPEN
 
