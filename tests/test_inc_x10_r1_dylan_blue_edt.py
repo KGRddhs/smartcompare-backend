@@ -77,6 +77,15 @@ def test_red_edp_listing_is_cached(monkeypatch):
     assert ps.should_cache_price(EDP_QUERY, _price(WOMENS_EDP_TITLES[1][1]), CAT) is True
 
 
+def test_red_cached_edp_price_is_served(monkeypatch):
+    """The real cache-read check, with the concentration in the name. (It builds its query without
+    the variant field, so a price stored under the variant "EDP" is looked up again: a stated limit.)"""
+    from app.services import structured_comparison_service as scs
+
+    _guard(monkeypatch)
+    assert scs._cache_price_identity_ok(_price(WOMENS_EDP_TITLES[1][1]), "", EDP_QUERY, CAT) is True
+
+
 # ---------------------------------------------------------------------------
 # PINS
 # ---------------------------------------------------------------------------
