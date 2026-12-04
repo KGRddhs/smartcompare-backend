@@ -7488,10 +7488,13 @@ class StructuredComparisonService:
             # US IN-STOCK-FIRST: the 15 s limit cut the search while an out-of-stock page was held. Today's
             # answer (that page, which the display gate pends) beats a parked converted price.
             held = (getattr(self, "_held_pages", {}).get(full_name) or {}).get("fan") or {}
-            _park = self._parked_price.get(full_name) or {}
-            _park_ok = _park.get("in_stock") is True and _ps_mod._is_genuine_bh_candidate(
-                {"source_method": _park.get("source_method"), "raw_data": _park})
-            if held.get("best") and not _park_ok:  # a genuine in-stock reseller hit is still the better answer
+            _found = (held.get("best") or {}).get("raw_data") or {}
+            _park = (self._parked_price.get(full_name) or {}) if _found else {}
+            # a genuine in-stock reseller hit of the same size (the same checks) beats a sold-out page
+            _park_better = bool(_park) and _found.get("in_stock") is False and _ps_mod.in_stock_replaces(
+                _found, {"source_method": _park.get("source_method"), "rank": 0, "raw_data": _park},
+                full_name, category)
+            if _found and not _park_better:
                 _held = dict(held["best"]["raw_data"])
                 _held["_cached"] = False
                 logger.info("[PRICE] race miss with a held page, outcome=%s", held["hold"]["outcome"])
@@ -9148,6 +9151,8 @@ class StructuredComparisonService:
                         except asyncio.TimeoutError:
                             # US IN-STOCK-FIRST: a held page outlives the budget's timeout.
                             _fan = (_hold_kw.get("hold") or {}).get("box", {}).get("fan")
+                            if _fan is not None:
+                                _fan["cancelled_count"] = max(0, len(_scrapers) - _wave_finished[0])
                             if _fan is None:
                                 # R-W18 (W1-8b) — fan_out's own counts are lost on
                                 # this branch (it was cancelled); pending = the wave's

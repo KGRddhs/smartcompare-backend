@@ -18333,7 +18333,8 @@ def _offer_states(offers: Any) -> List[Optional[bool]]:
 
 def _jsonld_own_availability(soup) -> Optional[bool]:
     """The availability the page's OWN product states in JSON-LD (in stock when any of its offers is), or
-    None. With several products in the page's JSON-LD, only the one the page's title names is read."""
+    None. A page can list other products too: the one whose name is closest to the page's title counts, and
+    only if at least half of its words are in that title."""
     title = set(re.findall(r"[a-z0-9]+", (_page_identity_name(soup) or "").lower()))
     products = []
     for script in soup.find_all("script", type="application/ld+json"):
@@ -18351,13 +18352,25 @@ def _jsonld_own_availability(soup) -> Optional[bool]:
                     products.append(node)
                 else:
                     stack = [v for v in node.values() if isinstance(v, (dict, list))] + stack
-    if len(products) > 1:
-        products = [p for p in products if (words := set(re.findall(
-            r"[a-z0-9]+", str(p.get("name") or "").lower()))) and words <= title][:1]
-    if not products:
+    own, own_score = None, 0.0
+    for p in products:
+        words = set(re.findall(r"[a-z0-9]+", str(p.get("name") or "").lower()))
+        common = len(words & title)
+        score = common / len(words | title) if words else 0.0
+        if words and common * 2 >= len(words) and score > own_score:
+            own, own_score = p, score
+    if own is None:
         return None
-    states = _offer_states(products[0].get("offers"))
+    states = _offer_states(own.get("offers"))
     return True if True in states else False if False in states else None
+
+
+def _stock_line_state(line) -> Optional[bool]:
+    """The shop's own stock line (WooCommerce): its class and its words together. 'Not in stock' is sold out."""
+    if line is None:
+        return None
+    text = " ".join([*(line.get("class") or []), line.get_text(" ", strip=True)])
+    return False if re.search(r"\bnot\s+in\s*stock", text, re.I) else is_available_state(text)
 
 
 def _page_stock_state(soup) -> Optional[bool]:
@@ -18365,9 +18378,8 @@ def _page_stock_state(soup) -> Optional[bool]:
     True when one says in stock, else None. Read: the shop's stock line (WooCommerce), the page's own
     JSON-LD product, the OpenGraph availability tag. A fault says nothing."""
     try:
-        line = soup.select_one("p.stock")
-        states = [is_available_state(line.get_text(" ", strip=True)) if line is not None else None,
-                  _jsonld_own_availability(soup), _og_availability(soup)]
+        states = [_stock_line_state(soup.select_one("p.stock")), _jsonld_own_availability(soup),
+                  _og_availability(soup)]
     except Exception:  # noqa: BLE001 - a reading must never drop the page
         return None
     return False if False in states else True if True in states else None
@@ -18397,6 +18409,8 @@ def in_stock_replaces(held: Dict[str, Any], cand: Dict[str, Any], product_name: 
         numbers = [isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0 for v in (price, held_price)]
         if raw.get("in_stock") is not True or cand.get("stock_page_says", True) is not True or not all(numbers):
             return False
+        if raw.get("url") and raw.get("url") == held.get("url"):
+            return False  # the same page read by two services that disagree: today's winner stays
         native = raw.get("original_currency") or raw.get("currency")
         if not _is_genuine_bh_candidate(cand) or native != raw.get("currency"):
             return False  # a converted price, whatever its label says
@@ -18411,7 +18425,9 @@ def in_stock_replaces(held: Dict[str, Any], cand: Dict[str, Any], product_name: 
                 and backstop_identity_verdict(text, held_text, category)[0]):
             return False
         kind = str(category or "").lower()
-        q, c = extract_variant_descriptor(held_text, category, ""), extract_variant_descriptor(text, category, "")
+        if kind == "other":
+            kind = str(_infer_category_from_query(product_name) or kind).lower()  # as _selection_match does
+        q, c = extract_variant_descriptor(held_text, kind, ""), extract_variant_descriptor(text, kind, "")
         if _vd_candidate_missing_query_axis(q, c, kind) or _vd_candidate_missing_query_axis(c, q, kind):
             return False  # a weight, storage, concentration or size stated on one side only
         sizes = [_p2_strict_tokens(t) for t in (held_text, text)]

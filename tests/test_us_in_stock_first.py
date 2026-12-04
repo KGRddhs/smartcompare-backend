@@ -9,7 +9,7 @@ off: nothing changes.
 Every row drives the REAL _get_price, the REAL fan_out_price_lookup and the real reader wrapper; only
 the page READING is stubbed (price and stock handed in, after a short delay), except in the rows that
 feed real HTML through the extractor; the render-wave rows use stand-in readers with the real ranks. No fan-out result is written by hand: the race itself decides what a
-row returns. The network leaves around it are stubbed; hosts are example.com. ASCII, LF.
+row returns (B3 sets the held page by hand, B4 calls one reading function). The network leaves around it are stubbed; hosts are example.com. ASCII, LF.
 
 RED: fails on main 9cf3b6da on an assertion and passes once the unit is built (RED_IDS below).
 Every other id is a pin: it passes on main and after the unit, except BUILD_IDS, which were added with
@@ -44,7 +44,7 @@ TITLE = "Dior Sauvage Eau de Parfum 100ml"
 A, B, C, R = ("shop-a.example.com", "shop-b.example.com", "shop-c.example.com", "shop-r.example.com")
 SLOW = 5.0  # a page reader that would answer far too late: it must be cancelled, never awaited
 BUILD_IDS = ("test_us_b1_a_shop_page_that_says_in_stock_replaces", "test_us_b2_refused_pages_never_become_alternates",
-             "test_us_b3_a_cut_search_returns_the_held_page")
+             "test_us_b3_a_cut_search_returns_the_held_page", "test_us_b4_a_page_states_its_own_stock")
 
 _MIXES = [(e, p, l, f) for e in (1, 0) for p in (0, 1) for l in (0, 1) for f in (0, 1)]
 _MIX_IDS = ["exact%d_pnl%d_lmg%d_fold%d" % m for m in _MIXES]
@@ -468,6 +468,27 @@ def test_us_b3_a_cut_search_returns_the_held_page(monkeypatch):
     svc._held_pages = {key: {"fan": {"best": {"raw_data": OOS.price()}, "hold": {"outcome": "kept"}}}}
     price = svc._price_fallback_on_miss("price", key, FRAG)
     assert (price["amount"], price["in_stock"]) == (42.0, False)
+
+
+def test_us_b4_a_page_states_its_own_stock():
+    """B4 (built): only the page's own product says whether it is in stock, and sold out always wins."""
+    from bs4 import BeautifulSoup
+
+    def state(body):
+        page = "<html><head><title>" + TITLE + " - Shop</title>" + body + "</head><body></body></html>"
+        return ps._page_stock_state(BeautifulSoup(page, "html.parser"))
+
+    def product(name, available):
+        return {"@type": "Product", "name": name, "offers": {"availability": "https://schema.org/" + available}}
+
+    def jsonld(*products):
+        import json
+        return '<script type="application/ld+json">' + json.dumps(list(products)) + "</script>"
+
+    assert state(jsonld(product("Dior Sauvage", "InStock"), product(TITLE, "OutOfStock"))) is False
+    assert state(jsonld(product("Dior Sauvage Eau de Parfum 100ml", "InStock"))) is True
+    assert state(jsonld(product("Chanel Bleu Perfume", "InStock"))) is None, "another product says nothing here"
+    assert state('<p class="stock">Not in stock</p>') is False
 
 
 def test_us_p20_a_weight_stated_on_one_side_only_does_not_replace(monkeypatch):
