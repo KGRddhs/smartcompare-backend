@@ -8782,14 +8782,16 @@ def _m1cr_side_refused(query: str, title: str, category: Optional[str], *, state
 
 
 def m1cr_pool_row_ok(name: str, title: str) -> bool:
-    """INC-M1c-R R: may a Shopping row join the pair-size re-selection pool of `name`? Fragrances, the sizes
-    stripped from both sides (another size is what the pool is for): yes when S does not refuse it and the app's
-    own display check accepts it. That check needs no house, so a title without one is kept. S is asked first, so
-    the display check never notes a refusal in the search's record. The caller reads the switch first."""
+    """INC-M1c-R R: may a Shopping row join the pair-size re-selection pool of `name`? A fragrance row leaves for
+    a gender reason only: S refuses it or, with the sizes cut out (another size is what the pool is for), S1 or the
+    display check's gender verdict does. S1 is asked before that check, which would note its own refusal in the
+    search's record. The caller reads the switch first."""
     if not exact_gate_enabled() or _resolve_extractor_category(None, name) != "fragrances":
         return True
-    name, title = (_IDENTITY_MEASURE_STRIP_RE.sub(" ", text or "") for text in (name, title))
-    return not _m1cr_side_refused(name, title, "fragrances") and backstop_identity_verdict(name, title, "fragrances")[0]
+    bare = [_IDENTITY_MEASURE_STRIP_RE.sub(" ", text or "") for text in (name, title)]
+    return not (_m1cr_side_refused(name, title, "fragrances")
+                or _m1cr_side_refused(*bare, "fragrances", stated_only=True)
+                or backstop_identity_verdict(*bare, "fragrances")[1] == "not_exact:gender")
 
 
 def _descriptor_axis_mismatch(q: VariantDescriptor, c: VariantDescriptor,
