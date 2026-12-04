@@ -293,7 +293,7 @@ async def identify_and_compare(
     # Placed AFTER image validation and BEFORE the Vision call: the five 400s
     # above are pre-gate (nothing reserved, nothing to refund), and everything
     # paid is below. Flag OFF: `consume_comparison_credit` is never called and
-    # `_refund_reserved_credit` is a no-op, so the route is byte-identical.
+    # `_refund_reserved_credit` is a no-op, so with the attempt cap off the route is byte-identical.
     usage_user_id = user.get("id") if user else None
     usage_consumed = False
     usage_consumed_keys = None  # S81-20: the consume's keys, exactly as returned

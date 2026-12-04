@@ -203,8 +203,8 @@ def _device_quota_exempt(user_id) -> bool:
     """R-S09-4: is ``user_id`` listed in DEVICE_QUOTA_EXEMPT_USER_IDS? Read per
     call with os.getenv; split on commas and whitespace; only canonical uuid
     tokens count (case-insensitive), at most the first 50 of them; unset or
-    blank = nobody. Read only after the quota flag read ON and the tier is
-    free, so flag OFF never reads it. The value is never logged."""
+    blank = nobody. Read after the quota flag read ON and the tier is free, and for
+    the attempt cap (ENABLE_COMPARE_ATTEMPT_CAP). The value is never logged."""
     raw = os.getenv(DEVICE_QUOTA_EXEMPT_ENV, "")
     if not isinstance(user_id, str) or not raw or not raw.strip():
         return False
@@ -1123,8 +1123,7 @@ async def record_lifetime_comparison(user_id: str, access_token: str) -> None:
 
 # ---------------------------------------------------------------------------
 # INC-SEC-2 USAGE-GATE, part A: ENABLE_STRICT_ENTITLEMENT_READ (default OFF,
-# read PER CALL with the house idiom, first in consume_comparison_credit and in
-# compare_attempt_check). ON, the usage gate reads the account row with one
+# read PER CALL with the house idiom). ON, the usage gate reads the account row with one
 # checked .limit(1) read: an empty read answers the 503 TIMEOUT envelope before
 # any credit is taken; a failed read applies the free daily and monthly limits
 # through the existing credit gate, and a request those limits refuse while the
@@ -1134,7 +1133,7 @@ async def record_lifetime_comparison(user_id: str, access_token: str) -> None:
 # text. OFF: byte-identical.
 # ---------------------------------------------------------------------------
 # INC-SEC-2: marks the fallback dict of a checked account read that did not read the
-# row; its callers remove it before use.
+# row; no answer ever carries it.
 _TIER_UNREAD = "_tier_unread"
 _ENTITLEMENT_LOG_WINDOW_SECONDS = 60.0
 _ENTITLEMENT_LOG_AT: dict = {}
