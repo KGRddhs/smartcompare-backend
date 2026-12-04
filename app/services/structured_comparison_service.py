@@ -7726,6 +7726,9 @@ class StructuredComparisonService:
         # reruns the cascade as it does today (a refused bare row must never
         # become a frozen no-price).
         _pc2_bare_refusals: List[int] = []
+        # INC-M1c-R (ORCH-M1CR-B): the same rule for a listing the twin guard refused
+        # (ENABLE_MATCH_TWIN_GUARDS; None while it is OFF).
+        _m1cr_refusals = _ps_mod.m1cr_refusals_bind()
         # R4 (KPI Wave A, recon_cascade) — Serper-OUTAGE signal. True when EVERY
         # Tier-1.5 discovery result errored (a depleted/dead key makes search_web
         # return {"organic": [], "error": ...} on every tier), so "no genuine
@@ -9584,7 +9587,7 @@ class StructuredComparisonService:
                 _pc2_no_sentinel = (
                     shopping_bare_number_refusal_enabled() and bool(_pc2_bare_refusals)
                 )
-                if not _pc2_no_sentinel:
+                if not (_pc2_no_sentinel or _m1cr_refusals):
                     if _tier3_persisted:
                         self._record_negative_price_cache(
                             cache_key, price,

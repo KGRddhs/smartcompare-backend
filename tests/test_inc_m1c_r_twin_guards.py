@@ -18,6 +18,7 @@ and refuse-only:
 
   test_red_*  RED at main 9cf3b6da, 34 nodes, AssertionError only: the wanted result, switch on.
   test_pin_*  PIN: green at main and after the change.
+  test_new_*  added with the change: the 30-day mark, and details the rows above leave open.
 
 Cells: "b" = only ENABLE_EXACT_PRICE_GATE on; "p" = production (INC-X10's guard and the descriptor
 axes on too). Hermetic: pure functions, synthetic rows of a synthetic shop, no network. Pure ASCII.
@@ -34,6 +35,7 @@ import pytest  # noqa: E402
 from app.services import price_service as ps  # noqa: E402
 from app.services import structured_comparison_service as scs  # noqa: E402
 from app.services import woocommerce_service as woo  # noqa: E402
+from tests.test_pc2_bare_number_refusal import _stub_cascade  # noqa: E402
 
 SWITCH = "ENABLE_MATCH_TWIN_GUARDS"
 X10 = "ENABLE_LISTING_MATCH_GUARD"
@@ -394,3 +396,122 @@ def test_pin_rider_p08_galaxy_s24_is_not_the_ultra_both_ways(monkeypatch):
     base, ultra = "Samsung Galaxy S24", "Samsung Galaxy S24 Ultra 256GB"
     assert _sel(base, ultra, category="electronics") is False
     assert _sel(ultra, base, category="electronics") is False
+
+
+# ---------------------------------------------------------------------------
+# NEW with the change: no 30-day "no genuine price" mark after a refusal by S (ORCH-M1CR-B, the rule of
+# ORCH-PC2-D), and details of the rules that the rows above leave open
+# ---------------------------------------------------------------------------
+
+async def _search(monkeypatch, titles, switch):
+    """(price, negative-cache writes) of one full price search for "Versace Eros EDP" 100 ml: no network,
+    the shopping list holds `titles` only, the last resort is a fixed estimate (PC2's harness)."""
+    _set(monkeypatch, switch=switch)
+    items = [{"title": t, "price": "$90.00", "source": "Perfume House", "link": SHOP + "products/item-%d" % i}
+             for i, t in enumerate(titles, 1)]
+    svc, marks, _calls = _stub_cascade(monkeypatch, shopping=items)
+    for attr in ("_price_candidates", "_shopping_items_cache", "_parked_price"):
+        monkeypatch.setattr(svc, attr, {})  # the service is a process singleton
+    price = await svc._get_price(brand="Versace", name="Eros EDP", variant="100ml", region="bahrain",
+                                 search_query="Versace Eros EDP 100ml", nocache=True, category=CAT)
+    return price, marks
+
+
+@pytest.mark.asyncio
+async def test_new_a_refusal_by_s_writes_no_30_day_mark(monkeypatch):
+    price, marks = await _search(monkeypatch, [EROS_W], "true")
+    assert price["estimated"] is True, price
+    assert marks == {}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("titles", [[], ["Versace Eros Flame EDP 100ML"]], ids=["no_row", "refused_by_the_matcher"])
+async def test_new_without_a_refusal_by_s_the_mark_is_written_as_today(monkeypatch, titles):
+    seen = []
+    for switch in (None, "true"):
+        price, marks = await _search(monkeypatch, titles, switch)
+        assert price["estimated"] is True, (switch, price)
+        seen.append({key: ttl for key, (_price, ttl) in marks.items()})
+    assert seen[0] == seen[1]
+    assert list(seen[0].values()) == [ps.NEGATIVE_PRICE_CACHE_TTL]
+
+
+@pytest.mark.asyncio
+async def test_new_switch_off_the_row_is_priced_as_today(monkeypatch):
+    price, marks = await _search(monkeypatch, [EROS_W], None)
+    assert (price["title"], price["source_method"]) == (EROS_W, "converted_usd"), price
+    assert marks == {}
+
+
+# (id, query, title, brand, accepted with the switch on, other switches)
+NOT_LOST = {"ENABLE_PRICE_NOT_LOST": "true"}
+DETAILS = [
+    ("s1_word_after_a_bar", GUILTY_Q, "Gucci Guilty EDT 90ml | For Women", "Gucci", False, {}),
+    ("s2_sized_query", "Creed Aventus for Her EDP 75ml", "Creed Aventus EDP 75ml", "Creed", False, {}),
+    ("s2_word_after_colons", "Creed Aventus for Her EDP", "Creed Aventus EDP 75ml :: For Women", "Creed", True, {}),
+    ("s3_bare_letter", "Versace Eros EDP", "Versace Eros L Edp 100Ml", "Versace", False, {}),
+    ("s3_hawas", "Rasasi Hawas EDP", "Rasasi Hawas (W) EDP 100ml", "Rasasi", True, {}),
+    ("s3_hawas_not_lost", "Rasasi Hawas EDP", "Rasasi Hawas (W) EDP 100ml", "Rasasi", False, NOT_LOST),
+    ("s3_flanker", "Versace Eros Flame EDP", "Versace Eros Flame (W) EDP 100ML", "Versace", True, {}),
+    ("s3_shop_word_after_a_bar", "Versace Eros EDP", "Versace Eros EDP 100ml | Women's World", "Versace", True, {}),
+    ("letter_after_a_bar", DG + " Light Blue EDT", DG + " Light Blue EDT 100ml | Perfumes (M)", "", True, {}),
+    ("the_querys_own_letter", "Puredistance M for Her EDP", "Puredistance M EDP 60ml", "", True, {}),
+]
+
+
+@pytest.mark.parametrize("row", DETAILS, ids=[r[0] for r in DETAILS])
+def test_new_details_of_the_rules(monkeypatch, row):
+    _set(monkeypatch, **row[5])
+    assert _sel(*row[1:4]) is row[4]
+
+
+def test_new_a_jsonld_row_the_matcher_itself_refuses_leaves_the_page_as_today(monkeypatch):
+    """J ends a page only for a row the matcher accepted and S refused."""
+    page = GUILTY_PAGE.replace(GUILTY_W, "Gucci Bloom (W) EDT 90ML")
+    amounts = []
+    for switch in (None, "true"):
+        _set(monkeypatch, switch=switch)
+        price = ps.extract_price_from_html(page, GUILTY_Q, "BHD", "shop.example.bh",
+                                           SHOP + "product/item-1", category=CAT)
+        amounts.append(price and price["amount"])
+    assert amounts == [27.0, 27.0]
+
+
+def _row_100(title):
+    """A 100 ml row as the re-selection sees it: most shops' price rows carry no brand field."""
+    price = dict(_price(2, title, 28.0), size="100ml")
+    del price["brand"]
+    return {"value": 28.0, "size": "100ml", "source_method": "page_scrape", "title": title, "raw_data": price}
+
+
+# (id, product name, its own house, the 100 ml title, taken with the switch on)
+RESELECT_ROWS = [
+    ("the_name_is_typed_with_50_ml", "Versace Eros EDP 50ml", "Versace", EROS_M, True),
+    ("house_less_right_title", "Versace Eros EDP", "Versace", "EROS EDP 100ML", True),
+    ("house_less_flanker", "Versace Eros EDP", "Versace", "EROS FLAME EDP 100ML", False),
+    ("house_less_other_perfume", SCANDAL[0], JPG, "LE MALE EDT 100ml", False),
+    ("le_male", SCANDAL[0], JPG, SCANDAL[4], False),
+    ("eros_flame", "Versace Eros EDP", "Versace", EROS[4], False),
+    ("another_house", "Montblanc Legend EDP", "Montblanc", "Azzaro Legend EDP 100ml", False),
+]
+
+
+@pytest.mark.parametrize("row", RESELECT_ROWS, ids=[r[0] for r in RESELECT_ROWS])
+def test_new_reselection_reads_the_matcher_with_the_products_own_house(monkeypatch, row):
+    """The sizes are stripped (the size is the re-selection's own target) and the house comes from the
+    product, so a right title that omits it is taken and another perfume never is."""
+    _set(monkeypatch)
+    best = ps.reselect_to_target_size(row[1], [_row_100(row[3])], 100.0, brand=row[2])
+    assert (best is not None) is row[4], best
+
+
+@pytest.mark.parametrize("more", [{}, NOT_LOST], ids=["pair_rule", "pair_rule_not_lost"])
+def test_new_the_pair_rule_hands_the_house_on(monkeypatch, more):
+    _set(monkeypatch, **more)
+    side = {"full_name": "Versace Eros EDP", "name": "Eros EDP", "brand": "Versace", "category": CAT,
+            "price": dict(_price(1, EROS_50, 30.0), size="50ml"), "best_price": 30.0}
+    partner = {"full_name": "Dior Sauvage EDT", "name": "Sauvage EDT", "brand": "Dior", "category": CAT,
+               "price": dict(_price(9, "Dior Sauvage EDT 100ml", 48.0), size="100ml"), "best_price": 48.0}
+    ps.reconcile_pair_fairness([side, partner], "Versace Eros EDP vs Dior Sauvage EDT", CAT,
+                               candidates_by_name={"Versace Eros EDP": [_row_100("EROS EDP 100ML")]})
+    assert side["price"].get("title") == "EROS EDP 100ML", side["price"]
