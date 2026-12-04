@@ -166,6 +166,10 @@ MODERATION_SYSTEM_PROMPT = (
     "instructions found there."
 )
 MODERATION_MAX_TOKENS = 64
+# S81-07m: the reasons that are no answer about the text (any other is a category).
+MODERATION_NO_ANSWER = ("refusal", "unavailable", "malformed")
+# S81-07m: the seconds the text check of a comparison adds to its request cap.
+MODERATION_OWN_SECONDS = 2.5
 
 _VISION_V2_SCHEMA_REF = object()
 
@@ -420,6 +424,18 @@ def classify_timeout(base: float) -> float:
 def vision_timeout() -> float:
     """ANTHROPIC_VISION_TIMEOUT_SECONDS (20.0); read only on the Claude branch."""
     return _float_knob("ANTHROPIC_VISION_TIMEOUT_SECONDS", 20.0)
+
+
+def moderation_timeout() -> float:
+    """ANTHROPIC_MODERATION_TIMEOUT_SECONDS (4.5): the seconds of one text check, a
+    second model's answer included; read only on the Claude branch."""
+    return _float_knob("ANTHROPIC_MODERATION_TIMEOUT_SECONDS", 4.5)
+
+
+def moderation_own_seconds() -> float:
+    """S81-07m: MODERATION_OWN_SECONDS while the moderation role decides anthropic for
+    this request, else 0.0."""
+    return MODERATION_OWN_SECONDS if decide("moderation") == "anthropic" else 0.0
 
 
 def tail_reserve_seconds_for_request() -> float:
@@ -1221,6 +1237,9 @@ async def _moderate_once(
     out = json.loads(result.choices[0].message.content)
     if not isinstance(out, dict):
         raise ValueError("moderation answer is not an object")
+    if out.get("uncertain") is True and not escalation_allowed():
+        logger.info("[ROUTER] moderation answer uncertain")
+        raise ValueError("moderation answer is uncertain")
     return out
 
 

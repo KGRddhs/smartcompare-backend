@@ -9,13 +9,14 @@ Four layers, all returning a uniform `SafetyResult`:
 
 Spec ref: docs/superpowers/specs/2026-05-17-bundle-b-two-input-ux-design.md § 5.2.
 """
+import asyncio
 import json
 import logging
 import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 
 # MON1 LLM-CREDENTIAL-HEALTH: the stdlib-only credential-state leaf (never raises).
 from app.services import llm_credential_health as _cred_health
@@ -112,6 +113,65 @@ class SafetyResult:
     allowed: bool
     reason: Optional[str] = None
     blocklist_match: Optional[str] = None
+    answered: bool = True  # S81-07m: False when the provider gave no answer about the text
+
+
+# S81-07m: the parts of a product's `reviews` that are review text.
+REVIEW_TEXT_KEYS = ("review_summary", "common_praises", "common_complaints")
+# S81-07m: the page quotes that come with the review text.
+REVIEW_QUOTE_KEYS = ("retailer_quotes", "review_source_quotes")
+# S81-07m: under this many seconds the answer is no_time.
+CHECK_MIN_SECONDS = 0.8
+
+
+def _strings(value: Any) -> list[str]:
+    """Every string inside a JSON value, in its own order."""
+    if isinstance(value, dict):
+        value = list(value.values())
+    if isinstance(value, (list, tuple)):
+        return [text for item in value for text in _strings(item)]
+    return [value] if isinstance(value, str) else []
+
+
+def write_up_text(comparison: dict, names: list[str]) -> str:
+    """S81-07m: the write-up: every sentence of a verdict, then the product names."""
+    return "\n".join(_strings([comparison, names]))
+
+
+def review_text(products: list[dict]) -> str:
+    """S81-07m: the review text of the products."""
+    reviews = [p["reviews"] for p in products if isinstance(p.get("reviews"), dict)]
+    return "\n".join(_strings([r.get(key) for r in reviews for key in REVIEW_TEXT_KEYS]))
+
+
+def without_review_text(product: dict) -> dict:
+    """S81-07m: a copy of the product without its review text and page quotes; the given objects stay as they are."""
+    if not isinstance(product.get("reviews"), dict):
+        return dict(product)
+    left_out = REVIEW_TEXT_KEYS + REVIEW_QUOTE_KEYS
+    kept = {key: value for key, value in product["reviews"].items() if key not in left_out}
+    return {**product, "reviews": kept}
+
+
+def _no_answer(reason: str) -> SafetyResult:
+    return SafetyResult(allowed=False, reason=reason, answered=False)
+
+
+async def _claude_answer(text: str) -> SafetyResult:
+    """S81-07m: the moderation role's answer about a text within moderation_timeout() seconds:
+    allowed, flagged (the category) or no answer. Never raises."""
+    from app.services import llm_router as _llm_router
+    try:
+        allowed, reason = await asyncio.wait_for(
+            _llm_router.moderate_with_claude(text), _llm_router.moderation_timeout())
+    except asyncio.TimeoutError:
+        return _no_answer("timeout")
+    except Exception as exc:  # noqa: BLE001 - a stray error is no answer
+        logger.warning("[content_safety] text check failed class=%s", type(exc).__name__)
+        return _no_answer("unavailable")
+    if not allowed and reason in _llm_router.MODERATION_NO_ANSWER:
+        return _no_answer(reason)
+    return SafetyResult(allowed=allowed, reason=reason)
 
 
 class ContentSafetyService:
@@ -253,8 +313,7 @@ class ContentSafetyService:
             # role flag OFF runs exactly the base call below.
             from app.services import llm_router as _llm_router
             if _llm_router.decide_moderation() == "anthropic":
-                allowed, reason = await _llm_router.moderate_with_claude(text)
-                return SafetyResult(allowed=True) if allowed else SafetyResult(allowed=False, reason=reason)
+                return await _claude_answer(text)
             # S81-12d: ON, the OpenAI moderation call is not made; the arm below fails
             # OPEN exactly as on today's 401. The Claude branch above is untouched.
             from app.services import api_budget_service as _abs
@@ -279,6 +338,16 @@ class ContentSafetyService:
             _cred_health.note_failure("openai", e, "moderation")
             logger.warning("[content_safety] L3 moderation API failed (fail-open): %s", e)
         return SafetyResult(allowed=True)
+
+    async def check_text(self, text: str, limit: Optional[float] = None) -> SafetyResult:
+        """S81-07m: `moderate_output` within `limit` seconds (None: no limit). A limit under
+        CHECK_MIN_SECONDS makes no call; it and a timeout are no answer. Never raises."""
+        if limit is not None and limit < CHECK_MIN_SECONDS:
+            return _no_answer("no_time")
+        try:
+            return await asyncio.wait_for(self.moderate_output(text), limit)
+        except asyncio.TimeoutError:
+            return _no_answer("timeout")
 
     async def moderate_vision_output(self, extracted: dict) -> SafetyResult:
         """L4 — L3 wrapper over GPT-4o-mini vision identification output.

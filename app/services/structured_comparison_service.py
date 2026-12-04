@@ -36,6 +36,7 @@ from app.services.extraction_service import (
     get_price_cache_key,
     get_reviews_cache_key,
     was_cohort_block_active,
+    COMPARISON_GENERATION_ERROR,
     GCC_REGIONS
 )
 from app.services.database_service import get_user_demographics
@@ -2052,6 +2053,17 @@ def _tail_reserve_seconds() -> float:
     return _float_knob("TAIL_RESERVE_SECONDS", 6.5)
 
 
+def _text_check_cap(seconds: float) -> float:
+    """S81-07m: the request cap `seconds`, with the text check's own seconds while it acts."""
+    own = _llm_router.moderation_own_seconds()
+    return seconds + own if own else seconds
+
+
+def _frame_reviews(reviews: Dict[str, Any]) -> Dict[str, Any]:
+    """S81-07m: the reviews the `reviews` frame summarises: none while the text check acts."""
+    return {} if _llm_router.decide("moderation") == "anthropic" else reviews
+
+
 def _tier_fill_residual_short(residual: float, wall_seconds: float) -> bool:
     """S78-TG (TG3): True when a fill whose outer wall is `wall_seconds` must be
     skipped -- the residual to the compare deadline is STRICTLY below wall + reserve."""
@@ -3981,6 +3993,10 @@ class StructuredComparisonService:
         # Launch degradation fix (2026-07-06) — fall back to the EARLY buffer when
         # the post-gather stash is still None (cancel DURING the Phase-1 gather).
         product_data = self._partial_product_data or self._early_specs_buffer_list() or []
+        # S81-07m: while the text check acts, the review text is in the result once it is clear.
+        if _llm_router.decide("moderation") == "anthropic" and not ctx.get("reviews_clear"):
+            from app.services.content_safety_service import without_review_text
+            product_data = [without_review_text(p) for p in product_data]
         scoring_result = self._partial_scoring_result or {}
         partial_stage = self._partial_stage()
         # W4-4 R1(i) — flag ON, post-gather stash present and scoring absent:
@@ -4272,6 +4288,66 @@ class StructuredComparisonService:
             "api_calls": self.api_calls,
         }
 
+    def _start_text_check(self, product_data: List[Dict[str, Any]]) -> Optional["asyncio.Task[None]"]:
+        """S81-07m: starts the check of the review text, beside the verdict call; its answer is `reviews_clear`
+        in the run's build context. None, and nothing is started, unless the moderation role decides anthropic."""
+        if _llm_router.decide("moderation") != "anthropic":
+            return None
+        from app.services.content_safety_service import get_content_safety_service, review_text
+        from app.utils.async_utils import fire_and_forget
+        ctx = self._partial_build_ctx
+
+        async def _check() -> None:
+            await asyncio.sleep(0.25)  # the verdict call is sent first
+            out = await get_content_safety_service().check_text(review_text(product_data))
+            ctx["reviews_clear"] = out.allowed
+            if not out.allowed:
+                logger.info("[TEXT_CHECK] reviews left out reason=%s", "flagged" if out.answered else out.reason)
+
+        return fire_and_forget(_check(), "text_check.reviews")
+
+    async def _finish_text_check(
+        self, reviews_check: "asyncio.Task[None]", comparison: Dict[str, Any], product_data: List[Dict[str, Any]],
+        product_names: List[str], winner_index: int, query: str, end: Optional[float],
+    ) -> Tuple[Dict[str, Any], Optional[Dict[str, Any]]]:
+        """S81-07m: checks the write-up (a failed verdict has none), then waits for `reviews_check`; both end by
+        `end` (a monotonic instant, None: their own limits). Returns (verdict, None), or (verdict, refusal) for a
+        flagged write-up. Without an answer the verdict is the failed one with the scorer's winner. The products
+        keep their review text only when its check has cleared it."""
+        from app.services.audit_service import log_content_blocked
+        from app.services.content_safety_service import (
+            SafetyResult, get_content_safety_service, without_review_text, write_up_text,
+        )
+        out = SafetyResult(allowed=True)
+        if comparison != {"winner_index": 0, "error": COMPARISON_GENERATION_ERROR}:
+            out = await get_content_safety_service().check_text(
+                write_up_text(comparison, product_names), None if end is None else end - time.monotonic(),
+            )
+        if out.answered and not out.allowed:
+            logger.info("[TEXT_CHECK] write-up flagged")
+            self._late_image_drain_now()
+            _fire_and_forget(
+                log_content_blocked(
+                    layer="moderation_api",
+                    query_hash=hashlib.sha256(query.encode("utf-8")).hexdigest(),
+                ),
+                "log_content_blocked(moderation_api)",
+            )
+            return comparison, {
+                "success": False,
+                "error": "We don't compare this category",
+                "code": "CONTENT_UNAVAILABLE",
+                "layer": "moderation_api",
+            }
+        await asyncio.wait([reviews_check], timeout=None if end is None else max(0.0, end - time.monotonic()))
+        if not (self._partial_build_ctx or {}).get("reviews_clear"):
+            for product in product_data:
+                product.update(without_review_text(product))
+        if out.allowed:
+            return comparison, None
+        logger.info("[TEXT_CHECK] no answer reason=%s", out.reason)
+        return {"winner_index": winner_index, "error": COMPARISON_GENERATION_ERROR}, None
+
     async def _resolve_explicit_pair(self, products, selected_category, start_time):
         """INC-R1 RESOLVE-OR-ASK: the body of the explicit-pair hook both entries share (each
         caller reads ENABLE_PRODUCT_RESOLVER FIRST). Resolves the two typed names once,
@@ -4402,7 +4478,7 @@ class StructuredComparisonService:
                     # S81-18 (R-G4-4): forwarded only when a route passed True.
                     **({"kb_price_asof": True} if kb_price_asof else {}),
                 ),
-                timeout=STREAM_HARD_CAP_SECONDS,
+                timeout=_text_check_cap(STREAM_HARD_CAP_SECONDS),
             )
         except _llm_router._abs.LLMUnavailableError:
             # S81-06 (R-S06-2): under ANY role flag ON an LLMUnavailableError out
@@ -4902,6 +4978,7 @@ class StructuredComparisonService:
             )
             _verdict_quality = verdict_comparison_quality(product_data)
             t_verdict = time.perf_counter() if orchestrator_timings is not None else None
+            _text_task = self._start_text_check(product_data)
             comparison, usage = await generate_comparison(
                 product_data[0], product_data[1], region,
                 parsed.get("comparison_type", "value") if not vision_products else "value",
@@ -4922,6 +4999,16 @@ class StructuredComparisonService:
             self._verdict_model_downgraded = (
                 isinstance(usage, dict) and usage.get("model_downgraded") is True
             )
+
+            if _text_task is not None:
+                # S81-07m: the last half second of the request cap builds the result.
+                comparison, _refusal = await self._finish_text_check(
+                    _text_task, comparison, product_data, product_names,
+                    scoring_result.get("winner_index", 0), query,
+                    self._compare_deadline + _llm_router.MODERATION_OWN_SECONDS - 0.5,
+                )
+                if _refusal is not None:
+                    return _refusal
 
             # WS1 (D1) — stash the finished verdict. From here on the remaining
             # work (trust validation, pros/cons pop, value badges, tradeoffs,
@@ -5092,21 +5179,22 @@ class StructuredComparisonService:
                     for h in (pd.get("reviews", {}) or {}).get("highlights", [])
                 ][:10],
             ]))
-            _l3 = await _safety.moderate_output(_l3_text)
-            if not _l3.allowed:
-                _fire_and_forget(
-                    log_content_blocked(
-                        layer="moderation_api",
-                        query_hash=hashlib.sha256(query.encode("utf-8")).hexdigest(),
-                    ),
-                    "log_content_blocked(moderation_api)",
-                )
-                return {
-                    "success": False,
-                    "error": "We don't compare this category",
-                    "code": "CONTENT_UNAVAILABLE",
-                    "layer": "moderation_api",
-                }
+            if _text_task is None:
+                _l3 = await _safety.moderate_output(_l3_text)
+                if not _l3.allowed:
+                    _fire_and_forget(
+                        log_content_blocked(
+                            layer="moderation_api",
+                            query_hash=hashlib.sha256(query.encode("utf-8")).hexdigest(),
+                        ),
+                        "log_content_blocked(moderation_api)",
+                    )
+                    return {
+                        "success": False,
+                        "error": "We don't compare this category",
+                        "code": "CONTENT_UNAVAILABLE",
+                        "layer": "moderation_api",
+                    }
 
             # S81-17 / D05: the field_status exposure and the ONE ingest job (both
             # flags OFF: two env reads here and the one for the marks, nothing else).
@@ -5718,14 +5806,15 @@ class StructuredComparisonService:
                         "rating_source": pd.get("rating_source"),
                         # See response_builder.py:963 — same (X or {}).get fix.
                         # Regression: PYTHON-FASTAPI-J event ecaa64acab224c599c9aba3bb92dfc89.
-                        "review_summary": scrub_review_summary((pd.get("reviews") or {}).get("review_summary", {
-                            "overall_sentiment": "mixed", "consensus": "",
-                            "highlights": [], "review_volume": "minimal", "agreement_level": "moderate",
-                        })),
+                        "review_summary": scrub_review_summary(
+                            _frame_reviews(pd.get("reviews") or {}).get("review_summary", {
+                                "overall_sentiment": "mixed", "consensus": "",
+                                "highlights": [], "review_volume": "minimal", "agreement_level": "moderate",
+                            })),
                         # ITEM 1 — streaming parity with the non-streaming reviews
                         # section (response_builder.py): per-source retailer_quotes
                         # built in _fetch_product_data from REAL organic snippets.
-                        "retailer_quotes": (pd.get("reviews") or {}).get("retailer_quotes", []),
+                        "retailer_quotes": _frame_reviews(pd.get("reviews") or {}).get("retailer_quotes", []),
                         # S3 L2 — streaming parity with the non-streaming reviews
                         # section (response_builder). Flag-gated; None when
                         # ENABLE_YOUTUBE_SOURCE OFF / no signal.
@@ -5794,6 +5883,7 @@ class StructuredComparisonService:
             )
             _verdict_quality = verdict_comparison_quality(product_data)
             t_verdict = time.perf_counter() if orchestrator_timings is not None else None
+            _text_task = self._start_text_check(product_data)
             # M13-04 — the verdict LLM call is the dominant post-Phase-1 tail cost
             # and was UNBOUNDED. Under ENABLE_FULL_STREAM_DEADLINE, bound it by the
             # residual stream budget and yield the best-available PARTIAL on expiry;
@@ -5825,6 +5915,17 @@ class StructuredComparisonService:
             self._verdict_model_downgraded = (
                 isinstance(usage, dict) and usage.get("model_downgraded") is True
             )
+
+            if _text_task is not None:
+                comparison, _refusal = await self._finish_text_check(
+                    _text_task, comparison, product_data, product_names,
+                    scoring_result.get("winner_index", 0), query,
+                    _stream_deadline if _full_deadline_on else None,
+                )
+                if _refusal is not None:
+                    yield ("settle_complete", _refusal)
+                    yield ("complete", _refusal)
+                    return
 
             from app.services.trust_validation_service import validate_verdict
             verdict_validation = validate_verdict(comparison, scoring_result, category_used, products=product_data)
@@ -6029,33 +6130,34 @@ class StructuredComparisonService:
             ]))
             # M13-04 — bound the L3 output-moderation call under the residual
             # stream budget; flag OFF -> await directly (byte-identical).
-            _mod_coro = _safety.moderate_output(_l3_text)
-            if _full_deadline_on:
-                try:
-                    _l3 = await asyncio.wait_for(_mod_coro, timeout=_tail_residual())
-                except asyncio.TimeoutError:
-                    async for _ev in _emit_stream_deadline_partial():
-                        yield _ev
+            if _text_task is None:
+                _mod_coro = _safety.moderate_output(_l3_text)
+                if _full_deadline_on:
+                    try:
+                        _l3 = await asyncio.wait_for(_mod_coro, timeout=_tail_residual())
+                    except asyncio.TimeoutError:
+                        async for _ev in _emit_stream_deadline_partial():
+                            yield _ev
+                        return
+                else:
+                    _l3 = await _mod_coro
+                if not _l3.allowed:
+                    _fire_and_forget(
+                        log_content_blocked(
+                            layer="moderation_api",
+                            query_hash=hashlib.sha256(query.encode("utf-8")).hexdigest(),
+                        ),
+                        "log_content_blocked(moderation_api)",
+                    )
+                    refusal = {
+                        "success": False,
+                        "error": "We don't compare this category",
+                        "code": "CONTENT_UNAVAILABLE",
+                        "layer": "moderation_api",
+                    }
+                    yield ("settle_complete", refusal)
+                    yield ("complete", refusal)
                     return
-            else:
-                _l3 = await _mod_coro
-            if not _l3.allowed:
-                _fire_and_forget(
-                    log_content_blocked(
-                        layer="moderation_api",
-                        query_hash=hashlib.sha256(query.encode("utf-8")).hexdigest(),
-                    ),
-                    "log_content_blocked(moderation_api)",
-                )
-                refusal = {
-                    "success": False,
-                    "error": "We don't compare this category",
-                    "code": "CONTENT_UNAVAILABLE",
-                    "layer": "moderation_api",
-                }
-                yield ("settle_complete", refusal)
-                yield ("complete", refusal)
-                return
 
             # Bundle E Task 2.3 § Decision 8 — settle_complete closes the
             # settle window; no further settle_update events can fire
