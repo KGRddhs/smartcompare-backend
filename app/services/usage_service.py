@@ -1187,7 +1187,20 @@ def _reset_entitlement_log_window() -> None:
         _ENTITLEMENT_LOG_AT.clear()
 
 
-async def _get_user_tier_info(user_id: str, *, strict: bool = False) -> dict:
+def _status_fallback_unread() -> dict:
+    """INC-SEC-2: the marked values of an account read that gave no row, for the
+    /usage/status read under ENABLE_COMPARE_ATTEMPT_CAP (no attempt view then)."""
+    return {
+        "subscription_tier": "free",
+        "lifetime_comparisons_used": 0,
+        "referral_bonus_comparisons_this_month": 0,
+        _TIER_UNREAD: True,
+    }
+
+
+async def _get_user_tier_info(
+    user_id: str, *, strict: bool = False, for_status: bool = False
+) -> dict:
     """Get user's subscription tier, lifetime usage, and referral bonus state.
 
     Performs lazy reset of ``referral_bonus_comparisons_this_month`` when
@@ -1199,7 +1212,10 @@ async def _get_user_tier_info(user_id: str, *, strict: bool = False) -> dict:
     raises the 503 TIMEOUT envelope (outside the try); a failed read logs
     reason=read_error and returns the free tier with the lifetime-free allowance
     counted as used and no bonus column, marked with _TIER_UNREAD.
-    ``strict=False`` is the base read, unchanged.
+    INC-SEC-2 ``for_status=True`` (/usage/status under ENABLE_COMPARE_ATTEMPT_CAP):
+    the same checked read; a read that gives no row returns values marked with
+    _TIER_UNREAD and raises nothing (a failed read keeps its ERROR line). With
+    neither keyword the read is unchanged.
     """
     missing = False
     try:
@@ -1208,7 +1224,7 @@ async def _get_user_tier_info(user_id: str, *, strict: bool = False) -> dict:
             "subscription_tier, lifetime_comparisons_used, "
             "referral_bonus_comparisons_this_month, referral_bonus_reset_at"
         ).eq("id", user_id)
-        if strict:
+        if strict or for_status:
             rows = (await run_db(lambda: query.limit(1).execute())).data
             first = rows[0] if isinstance(rows, list) and rows else None
             missing = not isinstance(first, dict)
@@ -1233,14 +1249,18 @@ async def _get_user_tier_info(user_id: str, *, strict: bool = False) -> dict:
                 _TIER_UNREAD: True,
             }
         logger.error(f"Failed to get user tier info: {e}")
+        if for_status:
+            return _status_fallback_unread()
         return {
             "subscription_tier": "free",
             "lifetime_comparisons_used": 0,
             "referral_bonus_comparisons_this_month": 0,
         }
-    # Reached only for an empty strict read (outside the try, so the except never sees it).
-    _note_entitlement_problem()
-    raise _entitlement_unavailable()
+    # Reached only for an empty checked read (outside the try, so the except never sees it).
+    if strict:
+        _note_entitlement_problem()
+        raise _entitlement_unavailable()
+    return _status_fallback_unread()
 
 
 def _maybe_reset_referral_bonus(client, user_id: str, data: dict) -> dict:
@@ -1315,7 +1335,7 @@ async def _get_active_referral_bonus(user_id: str) -> int:
         return 0
 
 
-async def _usage_reads_offloop(user_id: str) -> list:
+async def _usage_reads_offloop(user_id: str, **tier_kw) -> list:
     """S81 ST1 (ENABLE_USAGE_PATH_OFFLOOP): the four usage reads in ONE gather.
 
     The Supabase half is the EXISTING async helpers, byte-unchanged: they go
@@ -1330,6 +1350,10 @@ async def _usage_reads_offloop(user_id: str) -> list:
     If building an awaitable raises (a synchronous dispatch failure), the
     awaitables already built are closed before the error propagates, so no
     coroutine is left un-awaited (GT-6); the caller then falls back inline.
+
+    INC-SEC-2: ``tier_kw`` goes to the account read unchanged (empty from
+    check_usage_allowed, and from get_usage_status while
+    ENABLE_COMPARE_ATTEMPT_CAP is OFF: the base call).
     """
     daily_key = _daily_key(user_id)
     monthly_key = _monthly_key(user_id)
@@ -1337,7 +1361,7 @@ async def _usage_reads_offloop(user_id: str) -> list:
     try:
         reads.append(run_redis_offloop_pool(_get_redis_count, daily_key))
         reads.append(run_redis_offloop_pool(_get_redis_count, monthly_key))
-        reads.append(_get_user_tier_info(user_id))
+        reads.append(_get_user_tier_info(user_id, **tier_kw))
         reads.append(_get_active_referral_bonus(user_id))
     except BaseException:
         for pending in reads:
@@ -1471,18 +1495,29 @@ async def record_comparison(user_id: str, access_token: str) -> None:
         logger.error(f"Failed to record comparison usage for {user_id}: {e}")
 
 
-async def _attempt_status_view(user_id: str, body: dict) -> dict:
+def _status_read_kwargs() -> dict:
+    """INC-SEC-2: the account-read keywords of /usage/status: {} with
+    ENABLE_COMPARE_ATTEMPT_CAP OFF (the base call, exactly), else the checked
+    read whose failure is marked, so the attempt view applies only after a good
+    account read."""
+    return {"for_status": True} if compare_attempt_cap_enabled() else {}
+
+
+async def _attempt_status_view(user_id: str, body: dict, user_info: dict) -> dict:
     """INC-SEC-2 (ENABLE_COMPARE_ATTEMPT_CAP, read FIRST: OFF returns the body
-    with no other read): at the attempt cap of the caller's own tier (the body's
-    ``tier``; the tester size for an account in DEVICE_QUOTA_EXEMPT_USER_IDS) the
-    status reports the daily allowance as used: used.daily and used.lifetime are
-    raised to their limits (never lowered) and remaining.daily and
-    remaining.lifetime_free are 0; every other value and the key order are kept.
-    One GET of the count (on the shared pool under ENABLE_USAGE_PATH_OFFLOOP);
-    any failure returns the body."""
+    with no other read): after a good account read (``user_info`` not marked with
+    _TIER_UNREAD; a read that failed or found no row keeps the body), at the
+    attempt cap of the caller's own tier (the body's ``tier``; the tester size for
+    an account in DEVICE_QUOTA_EXEMPT_USER_IDS) the status reports the daily
+    allowance as used: used.daily and used.lifetime are raised to their limits
+    (never lowered) and remaining.daily and remaining.lifetime_free are 0; every
+    other value and the key order are kept. One GET of the count (on the shared
+    pool under ENABLE_USAGE_PATH_OFFLOOP); any failure returns the body."""
     if not compare_attempt_cap_enabled():
         return body
     try:
+        if user_info.pop(_TIER_UNREAD, None) is True:
+            return body
         exempt = _device_quota_exempt(user_id)
         cap = compare_attempt_daily_cap(TESTER_TIER if exempt else body.get("tier"))
         key = _compare_attempt_key(user_id, _usage_window()[0])
@@ -1514,28 +1549,30 @@ async def get_usage_status(user_id: str, access_token: str) -> dict:
     frontend's "X / Y" display accurately reflects entitlement.
     Path-(a): bonus is summed from active redemptions, not the INT counter.
 
-    INC-SEC-2 (ENABLE_COMPARE_ATTEMPT_CAP): both returns pass through
-    _attempt_status_view (switch OFF: the body unchanged, no other read).
+    INC-SEC-2 (ENABLE_COMPARE_ATTEMPT_CAP): the account read takes the checked
+    form (_status_read_kwargs) and both returns pass through _attempt_status_view,
+    which applies only after a good account read (switch OFF: the base read and
+    body, no other read).
     """
     if usage_path_offloop_enabled():
         # S81 ST1: the four reads in one gather, then the one compute body. A
         # dispatch failure logs one WARNING and runs the base path below; the
         # body runs outside the try, so a compute failure propagates as at base.
         try:
-            reads = await _usage_reads_offloop(user_id)
+            reads = await _usage_reads_offloop(user_id, **_status_read_kwargs())
         except Exception as exc:  # noqa: BLE001 - dispatch failure: fall back inline
             logger.warning(
                 "[USAGE-OFFLOOP] dispatch failed fn=get_usage_status type=%s -- inline fallback",
                 type(exc).__name__,
             )
         else:
-            return await _attempt_status_view(user_id, _usage_status_body(*reads))
-    user_info = await _get_user_tier_info(user_id)
+            return await _attempt_status_view(user_id, _usage_status_body(*reads), reads[0])
+    user_info = await _get_user_tier_info(user_id, **_status_read_kwargs())
     bonus = await _get_active_referral_bonus(user_id)
     daily_used = _get_redis_count(_daily_key(user_id))
     monthly_used = _get_redis_count(_monthly_key(user_id))
     return await _attempt_status_view(
-        user_id, _usage_status_body(user_info, bonus, daily_used, monthly_used)
+        user_id, _usage_status_body(user_info, bonus, daily_used, monthly_used), user_info
     )
 
 

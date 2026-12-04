@@ -1040,11 +1040,12 @@ BASE_CHAINS = {'db:referral_redemptions:select': [['select', 'loop2_comparisons_
 # one note_if_guard_refusal call as its first statement; the rest of the arm is unchanged).
 # INC-SEC-2 USAGE-GATE (E-row, deliberate, 2026-12-01): _get_user_tier_info and
 # consume_comparison_credit re-recorded on the INC-SEC-2 bytes (the account read gains a
-# checked .limit(1) form behind ENABLE_STRICT_ENTITLEMENT_READ; the consume reads that
-# switch first, its credit gate moves unchanged into _consume_credit_body, and an
-# admitted compare then counts one attempt behind ENABLE_COMPARE_ATTEMPT_CAP); with both
-# switches OFF their behaviour stays pinned by BASE_CONSUME_SEQ / BASE_USAGE_SEQ /
-# BASE_CHAINS here and by tests/fixtures/s81_s09_flag_off_golden.json.
+# checked .limit(1) form behind ENABLE_STRICT_ENTITLEMENT_READ, and for /usage/status
+# behind ENABLE_COMPARE_ATTEMPT_CAP; the consume reads the first switch first, its
+# credit gate moves unchanged into _consume_credit_body, and an admitted compare then
+# counts one attempt behind ENABLE_COMPARE_ATTEMPT_CAP); with both switches OFF their
+# behaviour stays pinned by BASE_CONSUME_SEQ / BASE_USAGE_SEQ / BASE_CHAINS here and by
+# tests/fixtures/s81_s09_flag_off_golden.json.
 BASE_DIGESTS = {('app/services/usage_service.py', 'TIER_LIMITS'): 'fc81-9562-9a71-7bc3-a6d3-d2a1-0298-d7ac',
  ('app/services/usage_service.py', '_atomic_consume'): '7469-c961-24b0-ce4e-174f-291a-5dda-e334',
  ('app/services/usage_service.py', '_atomic_consume_async'): '2708-af7b-03bc-a251-da04-cd93-00c6-a8c4',
@@ -1054,7 +1055,7 @@ BASE_DIGESTS = {('app/services/usage_service.py', 'TIER_LIMITS'): 'fc81-9562-9a7
  ('app/services/usage_service.py', '_get_active_referral_bonus'): '75ad-cbc5-b9ed-1239-0561-f232-46fd-ad76',
  ('app/services/usage_service.py', '_get_redis_count'): '14f0-6465-a31c-293c-397c-2b8c-185b-6e64',
  ('app/services/usage_service.py', '_get_redis_count_async'): 'e06b-3012-6820-7c87-9dbf-1d07-c3da-f1fb',
- ('app/services/usage_service.py', '_get_user_tier_info'): '2693-39f1-6946-ea63-7c5b-f5ca-9e23-2fed',
+ ('app/services/usage_service.py', '_get_user_tier_info'): '222e-4038-ccea-3170-c961-0567-16e6-8763',
  ('app/services/usage_service.py', '_maybe_reset_referral_bonus'): 'ec94-a845-0567-fe02-adb8-4950-efa2-5a7f',
  ('app/services/usage_service.py', '_monthly_key'): '5b47-fefd-c62c-d7ad-e908-04b1-c10b-0d1c',
  ('app/services/usage_service.py', '_previous_daily_key'): '7b80-8f15-cdc0-2b56-45d2-845d-0e70-c56f',
