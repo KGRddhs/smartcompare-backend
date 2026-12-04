@@ -14918,6 +14918,7 @@ def extract_price_from_html(
     html: str, product_name: str, currency: str, domain: str, url: str,
     category: Optional[str] = None, outcome_out: Optional[List[str]] = None,
     final_url: Optional[str] = None,
+    stock_out: Optional[List[Any]] = None,
 ) -> Optional[Dict[str, Any]]:
     """Extract price from HTML using structured data (JSON-LD, OG, microdata).
 
@@ -15247,6 +15248,8 @@ def extract_price_from_html(
     # sale original; later spans are related products).
     wc = _extract_woocommerce_price(soup, currency, domain, url)
     if wc:
+        if stock_out is not None:  # US IN-STOCK-FIRST: this reader assumes in_stock; the page's own word
+            stock_out.append(_page_stock_state(soup))
         # frag-size-capture — size from og:title / page <title>.
         _stamp_listing_size(wc, product_name, soup)
         if exact_gate_enabled():  # flag-OFF byte-identity (legacy carried no `name` here)
@@ -15268,6 +15271,8 @@ def extract_price_from_html(
     if rsc_flight_price_enabled():
         rsc = _extract_rsc_flight_price(html, currency, domain, url)
         if rsc:
+            if stock_out is not None:  # the flight stream states no stock; a replacement must not assume it
+                stock_out.append(None)
             _stamp_listing_size(rsc, product_name, soup)
             if exact_gate_enabled():  # match the sibling rungs' identity stamp
                 rsc["name"] = _page_identity_name(soup)  # M2 — chokepoint axis backstop
@@ -16039,6 +16044,7 @@ async def curl_fetch_html_same_site(
 
 async def fetch_page_price(
     url: str, product_name: str, currency: str = "BHD",
+    stock_out: Optional[List[Any]] = None,
 ) -> Optional[Dict[str, Any]]:
     """Fetch a product page via curl_cffi and extract price from structured data."""
     if not ENABLE_PAGE_SCRAPE:
@@ -16067,6 +16073,8 @@ async def fetch_page_price(
             "outcome_out": _outcomes,
             "final_url": (_final_out[0] if _final_out else None),
         } if _f1 else {}
+        if stock_out is not None:  # US IN-STOCK-FIRST: what the page says about its own stock
+            _extract_kwargs = dict(_extract_kwargs, stock_out=stock_out)
         # W0-4 / LS-CONCURRENCY-LIMITS-01 (ENABLE_PRICE_PARSE_OFFLOAD, default
         # OFF) — `extract_price_from_html` and everything it reaches is pure-sync
         # and CPU-bound (no await, no Redis, no HTTP), and this is an `async def`
@@ -18292,11 +18300,224 @@ def _select_best(candidates: List[dict]) -> Optional[dict]:
     )
 
 
+# ============================================================================
+# US IN-STOCK-FIRST (ENABLE_IN_STOCK_FIRST, default OFF, read per call): an
+# out-of-stock page does not end the page race. Flag OFF, or the exact price gate off:
+# no caller passes `hold`, and fan_out_price_lookup runs exactly as before. Lane spec:
+# US_A_RACE_SPEC.md (version 3); rows: tests/test_us_in_stock_first.py.
+# ============================================================================
+IN_STOCK_HOLD_SECONDS = 3.0       # at most this much extra wait after an out-of-stock page was chosen
+IN_STOCK_BUDGET_MARGIN = 0.25     # kept back from the wave's share of the fan-out budget
+IN_STOCK_PRICE_MARGIN = 0.75      # kept back from the price search's own limit
+IN_STOCK_COMPARE_MARGIN = 1.0     # added to the second phase's reserve before the compare deadline
+_IN_STOCK_PRICE_BAND = (0.75, 1.33)  # a replacement's price against the held page's price
+
+
+def in_stock_first_enabled() -> bool:
+    """ENABLE_IN_STOCK_FIRST (default OFF, read per call). It acts only while the exact price gate
+    is on: with that gate off a page carries no name, and nothing keeps another product out."""
+    if os.getenv("ENABLE_IN_STOCK_FIRST", "").strip().lower() not in ("true", "1", "yes", "on"):
+        return False
+    return exact_gate_enabled()
+
+
+def _offer_states(offers: Any) -> List[Optional[bool]]:
+    states: List[Optional[bool]] = []
+    for offer in (offers if isinstance(offers, list) else [offers]):
+        if isinstance(offer, dict):
+            states.append(is_available_state(offer.get("availability")))
+            if isinstance(offer.get("offers"), (dict, list)):
+                states += _offer_states(offer.get("offers"))
+    return states
+
+
+def _jsonld_own_availability(soup) -> Optional[bool]:
+    """The availability the page's OWN product states in JSON-LD (in stock when any of its offers is), or
+    None. A page can list other products too: the one whose name is closest to the page's title counts, and
+    only if at least half of its words are in that title."""
+    title = set(re.findall(r"[a-z0-9]+", (_page_identity_name(soup) or "").lower()))
+    products = []
+    for script in soup.find_all("script", type="application/ld+json"):
+        try:
+            stack = [json.loads(script.string or "")]
+        except Exception:  # noqa: BLE001 - a broken block says nothing
+            continue
+        while stack:
+            node = stack.pop(0)
+            if isinstance(node, list):
+                stack = node + stack
+            elif isinstance(node, dict):
+                kind = node.get("@type")
+                if "Product" in (kind if isinstance(kind, list) else [kind]):
+                    products.append(node)
+                else:
+                    stack = [v for v in node.values() if isinstance(v, (dict, list))] + stack
+    own, own_score = None, 0.0
+    for p in products:
+        words = set(re.findall(r"[a-z0-9]+", str(p.get("name") or "").lower()))
+        common = len(words & title)
+        score = common / len(words | title) if words else 0.0
+        if words and common * 2 >= len(words) and score > own_score:
+            own, own_score = p, score
+    if own is None:
+        return None
+    states = _offer_states(own.get("offers"))
+    return True if True in states else False if False in states else None
+
+
+def _stock_line_state(line) -> Optional[bool]:
+    """The shop's own stock line (WooCommerce): its class and its words together. 'Not in stock' is sold out."""
+    if line is None:
+        return None
+    text = " ".join([*(line.get("class") or []), line.get_text(" ", strip=True)])
+    return False if re.search(r"\bnot\s+in\s*stock", text, re.I) else is_available_state(text)
+
+
+def _page_stock_state(soup) -> Optional[bool]:
+    """What a shop page says about its OWN product's stock: False when any reading says sold out, else
+    True when one says in stock, else None. Read: the shop's stock line (WooCommerce), the page's own
+    JSON-LD product, the OpenGraph availability tag. A fault says nothing."""
+    try:
+        states = [_stock_line_state(soup.select_one("p.stock")), _jsonld_own_availability(soup),
+                  _og_availability(soup)]
+    except Exception:  # noqa: BLE001 - a reading must never drop the page
+        return None
+    return False if False in states else True if True in states else None
+
+
+def _passes_price_floors(product_name: str, raw: Dict[str, Any]) -> bool:
+    """The two price floors the winner step runs on a fan-out page (_finalize_fan_winner)."""
+    amount = raw.get("amount")
+    return not (is_implausible_high_value_price(product_name, amount)
+                or is_implausible_low_fragrance_price(product_name, amount, raw.get("title")))
+
+
+def _listing_text(raw: Dict[str, Any]) -> str:
+    return " ".join(str(raw.get(key) or "") for key in ("title", "name", "size"))
+
+
+def in_stock_replaces(held: Dict[str, Any], cand: Dict[str, Any], product_name: str,
+                      category: Optional[str]) -> bool:
+    """True iff the fan-out candidate `cand` may replace the out-of-stock page `held`: the page says
+    it is in stock, it is a genuine Bahrain price in its own currency, its listing agrees with the held
+    one on every axis the two state (the same checks as between a query and its page, so a generic query
+    stays generic), its price is close, and it passes the price floors and the display gate. A fault in
+    the checks keeps today's page and leaves one log line."""
+    try:
+        raw = cand.get("raw_data") or {}
+        price, held_price = raw.get("amount"), held.get("amount")
+        numbers = [isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0 for v in (price, held_price)]
+        if raw.get("in_stock") is not True or cand.get("stock_page_says", True) is not True or not all(numbers):
+            return False
+        if raw.get("url") and raw.get("url") == held.get("url"):
+            return False  # the same page read by two services that disagree: today's winner stays
+        native = raw.get("original_currency") or raw.get("currency")
+        if not _is_genuine_bh_candidate(cand) or native != raw.get("currency"):
+            return False  # a converted price, whatever its label says
+        if not (raw.get("title") or raw.get("name")) or not (
+                _IN_STOCK_PRICE_BAND[0] <= price / held_price <= _IN_STOCK_PRICE_BAND[1]):
+            return False
+        if not _passes_price_floors(product_name, raw) or not is_price_showable(
+                product_name, dict(raw), category, enforce_correctness=True):
+            return False
+        held_text, text = _listing_text(held), _listing_text(raw)
+        if not (backstop_identity_verdict(held_text, text, category)[0]
+                and backstop_identity_verdict(text, held_text, category)[0]):
+            return False
+        kind = str(category or "").lower()
+        if kind == "other":
+            kind = str(_infer_category_from_query(product_name) or kind).lower()  # as _selection_match does
+        q, c = extract_variant_descriptor(held_text, kind, ""), extract_variant_descriptor(text, kind, "")
+        if _vd_candidate_missing_query_axis(q, c, kind) or _vd_candidate_missing_query_axis(c, q, kind):
+            return False  # a weight, storage, concentration or size stated on one side only
+        sizes = [_p2_strict_tokens(t) for t in (held_text, text)]
+        return sizes[0] == sizes[1]
+    except Exception as e:  # noqa: BLE001 - the checks must never break the price path
+        logger.warning("[PRICE] in-stock replacement check failed: %s", type(e).__name__)
+        return False
+
+
+class _HoldOver(Exception):
+    """The extra wait for an in-stock page is over."""
+
+
+class _InStockHold:
+    """One page race under ENABLE_IN_STOCK_FIRST. Until the race would end with an explicitly
+    out-of-stock page it is today's race. Then that page is held and the race goes on until a page
+    replaces it, every reader finished, or the wait's limit passed. `box` (the caller's) holds the
+    result so far, so a timeout outside this race never loses the held page."""
+
+    def __init__(self, product: dict, hold: Dict[str, Any]) -> None:
+        self.name = str((product or {}).get("full_name") or "")
+        self.category = hold.get("category")
+        self.limit = float(hold["until"])
+        self.box = hold["box"]
+        self.held: Optional[dict] = None
+        self.rest: List[dict] = []
+        self.pool: List[dict] = []
+        self.seen = 0
+        self.began = self.until = 0.0
+
+    async def next_result(self, fut: Any) -> Any:
+        """The next finished reader; with a page held, at most until the wait's limit."""
+        if self.held is None:
+            return await fut
+        try:
+            return await asyncio.wait_for(fut, timeout=max(0.0, self.until - time.monotonic()))
+        except asyncio.TimeoutError:
+            if time.monotonic() >= self.until:
+                raise _HoldOver() from None
+            raise  # a reader's own timeout: the race loop logs it and goes on
+
+    def over(self, completed: List[dict]) -> bool:
+        """True when the race should end now."""
+        if self.held is None:
+            if not _confirmed(completed):
+                return False
+            best = _select_best(completed)
+            raw = (best or {}).get("raw_data") or {}
+            now = time.monotonic()
+            self.until = min(self.limit, now + IN_STOCK_HOLD_SECONDS)
+            if (raw.get("in_stock") is not False or self.until <= now
+                    or not _passes_price_floors(self.name, raw)):
+                return True  # today's end of the race: in stock, unknown stock, or a page the floors refuse
+            self.held, self.began = best, now
+            self.rest = [c for c in completed if c is not best]
+            self.pool = [c for c in self.rest if in_stock_replaces(raw, c, self.name, self.category)]
+        else:
+            held_raw = self.held.get("raw_data") or {}
+            self.pool += [c for c in completed[self.seen:]
+                          if in_stock_replaces(held_raw, c, self.name, self.category)]
+        self.seen = len(completed)
+        best, rest = self.result(completed)
+        self.box["fan"] = {"best": best, "alternates": rest, "cancelled_count": 0, "failed_count": 0,
+                           "elapsed_seconds": 0.0, "hold": self.entry()}
+        return _confirmed(self.pool)
+
+    def result(self, completed: List[dict]) -> Tuple[Optional[dict], List[dict]]:
+        """(best, alternates) of the race: a replacement if one came, else today's winner."""
+        if self.held is None:
+            best = _select_best(completed)
+            return best, ([c for c in completed if c is not best] if best else [])
+        if self.pool:
+            best = _select_best(self.pool)
+            # Only the pages that were in play become alternates (they feed the pair's same-size step):
+            # the held page, today's own alternates, and the other replacements; never a refused page.
+            kept = {id(c) for c in [self.held, *self.rest, *self.pool]}
+            return best, [c for c in completed if id(c) in kept and c is not best]
+        return self.held, self.rest
+
+    def entry(self) -> Dict[str, Any]:
+        """What one held page leaves in the log: how long it waited and what came of it."""
+        return {"began": self.began, "outcome": "replaced" if self.pool else "kept"}
+
+
 async def fan_out_price_lookup(
     product: dict,
     *,
     scrapers: List[Any],
     scraping_mode: str = "hard",
+    hold: Optional[Dict[str, Any]] = None,
 ) -> dict:
     """Run price scrapers concurrently; cancel pending tasks once a
     confirmed price lands (rank >= 85 OR 2 sources agree within 5%).
@@ -18330,11 +18551,13 @@ async def fan_out_price_lookup(
     completed: List[dict] = []
     cancelled_count = 0
     failed_count = 0
+    # US IN-STOCK-FIRST: only with its switch on does a caller pass `hold` (see _InStockHold).
+    race = _InStockHold(product, hold) if hold is not None else None
 
     try:
         for fut in asyncio.as_completed(tasks):
             try:
-                result = await fut
+                result = await (fut if race is None else race.next_result(fut))
             except asyncio.CancelledError:
                 # L5.3 (S3, gate Finding 1): distinguish an OUTER/parent cancel
                 # (this whole coroutine is being cancelled — e.g. the lever-1
@@ -18356,6 +18579,9 @@ async def fan_out_price_lookup(
                     raise
                 cancelled_count += 1
                 continue
+            except _HoldOver:
+                cancelled_count += sum(1 for t in tasks if not t.done())  # the log counts the cut readers
+                break  # the held page stays; the `finally` below cancels the rest
             except Exception as e:  # noqa: BLE001
                 # W1-8 (Fable review): do NOT count here. `as_completed` yields
                 # wrappers, not the tasks, so a count taken here cannot be
@@ -18368,7 +18594,7 @@ async def fan_out_price_lookup(
             if result and result.get("value") is not None:
                 completed.append(result)
 
-            if _confirmed(completed):
+            if _confirmed(completed) if race is None else race.over(completed):
                 # Cancel any task still pending.
                 for t in tasks:
                     if not t.done():
@@ -18417,16 +18643,22 @@ async def fan_out_price_lookup(
         if t.done() and not t.cancelled() and t.exception() is not None
     )
 
-    best = _select_best(completed)
-    alternates = [c for c in completed if c is not best] if best else []
+    if race is None:
+        best = _select_best(completed)
+        alternates = [c for c in completed if c is not best] if best else []
+    else:
+        best, alternates = race.result(completed)
 
-    return {
+    outcome = {
         "best": best,
         "alternates": alternates,
         "cancelled_count": cancelled_count,
         "failed_count": failed_count,
         "elapsed_seconds": time.monotonic() - start,
     }
+    if race is not None and race.held is not None:
+        outcome["hold"] = race.entry()
+    return outcome
 
 # ============================================================================
 # INC-P2 PRICE-NOT-LOST (ENABLE_PRICE_NOT_LOST, default OFF, read PER CALL).
