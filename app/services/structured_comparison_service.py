@@ -7673,6 +7673,9 @@ class StructuredComparisonService:
             _ps_mod.price_trace_product(_shopping_cache_key(brand, name, variant))
         except Exception:  # noqa: BLE001 - a log-only note never fails the price task
             pass
+        # INC-M1c-R (ORCH-M1CR-B, -C): the listings the twin guard refuses in this search, bound before the
+        # first cache read (ENABLE_MATCH_TWIN_GUARDS; None while it is OFF).
+        _m1cr_refusals = _ps_mod.m1cr_refusals_bind()
         # I5.1 — price-only cache-bust probe forces the price reads to miss so
         # the routing escalation re-runs deterministically (specs/reviews stay
         # warm — they gate on `nocache` in _fetch_product_data, not this flag).
@@ -9531,6 +9534,10 @@ class StructuredComparisonService:
             self._track_gpt_cost(usage)
             sanitize_gpt_price(price)
             _convert_gpt_price_currency(price, currency)
+            # INC-M1c-R (ORCH-M1CR-C): after a refusal by the twin guard the row that checks this tier's answer
+            # can be missing, and this tier read that row: without a title, or with a refused one, no price.
+            if _m1cr_refusals and price and price.get("title") in (None, "", *_m1cr_refusals):
+                price = None
             if price and price.get("amount"):
                 # WS-2 CDE-2 (genuine-bh bundle) — DETERMINISTIC retailer attribution.
                 # When the Tier-2 GPT extract has an amount but NO retailer AND the
@@ -9779,7 +9786,7 @@ class StructuredComparisonService:
                 _pc2_no_sentinel = (
                     shopping_bare_number_refusal_enabled() and bool(_pc2_bare_refusals)
                 )
-                if not _pc2_no_sentinel:
+                if not (_pc2_no_sentinel or _m1cr_refusals):
                     if _tier3_persisted:
                         self._record_negative_price_cache(
                             cache_key, price,
