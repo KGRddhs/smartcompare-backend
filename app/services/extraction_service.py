@@ -61,6 +61,11 @@ def _pros_cons_diag_enabled() -> bool:
     return _PROS_CONS_DIAG_FLAG
 
 
+def _diag_text(text: str) -> str:
+    """S81-07m: a verdict as the diagnostic line shows it."""
+    return "%d characters" % len(text) if _llm_router.decide("moderation") == "anthropic" else text
+
+
 # Lazy initialization - don't create client at import time
 _client = None
 
@@ -2806,7 +2811,7 @@ Primary concern: {neutralize_prompt_tags(f"{concern}")}
                     "PROS_CONS_DIAGNOSTIC empty_side=%s comparison_keys=%s raw_response=%s",
                     "p0" if len(p0_pros) == 0 else "p1",
                     list(parsed.keys()),
-                    (response.choices[0].message.content or "")[:2000],
+                    _diag_text(response.choices[0].message.content or "")[:2000],
                 )
 
         # W4-11 (R18/C10) -- the ENABLE_VERDICT_PROMPT_TRUTH canary: empty (missing or
