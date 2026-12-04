@@ -11275,6 +11275,20 @@ def _drop_denied_shopping_rows(shopping_items: List[Any], *, log: bool = False) 
     return kept
 
 
+def price_quote_log_enabled() -> bool:
+    """UL-a (ENABLE_PRICE_QUOTE_LOG, default OFF, read per call, the house idiom): one
+    PRICE_QUOTE INFO line per picked Google Shopping row says how its price was quoted
+    (log only; UL-b's log-only week reads it)."""
+    return os.getenv("ENABLE_PRICE_QUOTE_LOG", "").strip().lower() in ("true", "1", "yes", "on")
+
+
+def _quote_token(value: Any, limit: int) -> str:
+    """UL-a: a log-safe single token: white space (line breaks included) -> '_', '=' and
+    unprintable characters dropped, cut to `limit`; 'none' when nothing is left."""
+    text = "_".join(str(value if value is not None else "").split()).replace("=", "")
+    return "".join(ch for ch in text if ch.isprintable())[:limit] or "none"
+
+
 def extract_price_from_shopping(
     product_name: str,
     shopping_items: List[Dict],
@@ -11339,6 +11353,10 @@ def extract_price_from_shopping(
     # W4-2 — id(candidate) -> (reason, host) for candidates whose search link
     # was split off; stays EMPTY with the split flag OFF (no log line).
     _discovery_split: Dict[int, Tuple[str, str]] = {}
+    # UL-a (ENABLE_PRICE_QUOTE_LOG): id(candidate) -> (price text, declared currency) for the
+    # one PRICE_QUOTE line of the picked row; stays EMPTY with the switch off.
+    _quote_log = price_quote_log_enabled()
+    _quote_facts: Dict[int, Tuple[Any, Optional[str]]] = {}
 
     for item in shopping_items:
         price_str = item.get("price", "")
@@ -11546,6 +11564,8 @@ def extract_price_from_shopping(
                      if extract_sizes_ml(title) else None,
             **({"_discovery_url": _discovery} if _discovery else {}),
         })
+        if _quote_log:
+            _quote_facts[id(candidates[-1])] = (price_str, detected_cur)
         if _discovery:
             _discovery_split[id(candidates[-1])] = (
                 "listing_url" if link else "synthesized", extract_domain(_discovery),
@@ -11594,6 +11614,19 @@ def extract_price_from_shopping(
         f"({len(candidates)} candidates; variant_rank={best['variant_rank']} "
         f"size={best.get('size')} conc={best.get('concentration')})"
     )
+    # UL-a (ENABLE_PRICE_QUOTE_LOG): how the picked row's price was quoted. Built in its own
+    # guard: a fault never changes the returned price. Names and numbers only.
+    if _quote_log:
+        try:
+            _quote_raw, _quote_cur = _quote_facts.get(id(best), (None, None))
+            logger.info(
+                "PRICE_QUOTE product=%s shop=%s amount=%s raw=%s detected=%s region=%s method=%s",
+                _quote_token(product_name, 60), _quote_token(best.get("retailer"), 40),
+                "%.3f" % best["amount"], _quote_token(_quote_raw, 24), _quote_token(_quote_cur, 8),
+                _quote_token(shopping_region, 20), _quote_token(best.get("source_method"), 30),
+            )
+        except Exception:  # noqa: BLE001 - a log line never touches the price
+            pass
     # W4-2 canary — ONE line, for ``best`` only (ruling R6e), never per candidate.
     if id(best) in _discovery_split:
         _split_reason, _split_host = _discovery_split[id(best)]
