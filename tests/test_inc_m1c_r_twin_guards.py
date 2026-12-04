@@ -11,27 +11,20 @@ rows are refused and none is newly accepted:
   S3  the query states no side, the title one side by a letter, and the query names an INC-X10 line
       and nothing more: refused when that is not the plain bottle's side (only while
       ENABLE_LISTING_MATCH_GUARD is on);
-  R   a Shopping row leaves the pair-size re-selection pool of a perfume only when S or the display
-      check's gender verdict refuses it (the shops' own rows are not checked again);
   J   a page with a JSON-LD row S refused gives no price at all;
-  and the display check runs S1.
+  and the display check runs S1. The pair-size step is main's (ORCH-M1CR-F).
 
-  test_red_*  RED at main 9cf3b6da, AssertionError only: the wanted result, switch on (32 nodes; two
-              left with ORCH-M1CR-E).
+  test_red_*  RED at main 9cf3b6da, AssertionError only: the wanted result, switch on (32 nodes).
   test_pin_*  PIN: green at main and after the change.
   test_new_*  added with the change: the 30-day mark, and details the rows above leave open.
   test_fix_*  the fix round (ORCH-M1CR-C): each failed on d122bb09 with the switch on.
-  test_swap_* the pool's check (ORCH-M1CR-E): each failed on bd8dae14 with the switch on.
-  test_last_* the same check, for gender reasons only (ORCH-M1CR-F): each failed on af2117c2, switch on.
 
 Cells: "b" = only ENABLE_EXACT_PRICE_GATE on; "p" = production (INC-X10's guard and the descriptor
 axes on too). Hermetic: pure functions, synthetic rows of a synthetic shop, no network. Pure ASCII.
 """
 from __future__ import annotations
 
-import contextvars
 import os
-import types
 
 os.environ.setdefault("OPENAI_API_KEY", "sk" + "-test-dummy")
 
@@ -192,16 +185,6 @@ def _best_of_eros():
     return best and best["title"]
 
 
-def _pool(query, rows):
-    """The re-selection pool the real Tier-1 seed builds for `query` from Shopping rows = (title, BHD)."""
-    items = [{"title": title, "price": "BHD %.3f" % bhd, "source": "Perfume House",
-              "link": SHOP + "products/item-%d" % i} for i, (title, bhd) in enumerate(rows, 1)]
-    svc = types.SimpleNamespace(_shopping_items_cache={query: items}, _price_candidates={})
-    scs.StructuredComparisonService._seed_shortcircuit_candidates(
-        svc, query, kind="tier1_shopping", currency="BHD", shopping_region="bh")
-    return svc._price_candidates.get(query, [])
-
-
 # A product page: its titles name the men's Guilty, its JSON-LD row is the women's bottle, and
 # another item's price (27.000) stands first in the body.
 _SPAN = ('<span class="woocommerce-Price-amount amount"><bdi>%s&nbsp;'
@@ -314,7 +297,6 @@ def test_pin_switch_off_every_site_is_today_and_no_helper_runs(monkeypatch, valu
     assert ps.should_cache_price("Versace Eros EDP", _price(1, EROS_W, 25.0), CAT) is True
     assert _best_of_eros() == EROS_W
     assert ps.backstop_identity_verdict(GUILTY_Q, GUILTY_W, CAT) == (True, None)
-    assert _joins(GUILTY_Q, GUILTY_W) is True
     assert _page_price() == 32.5
     assert calls == []
     if names:  # after the change: the recorder is not blind
@@ -553,157 +535,3 @@ def test_fix_a_page_with_a_refused_row_prices_no_other_row(monkeypatch):
     for switch in (None, "true"):
         _set(monkeypatch, switch=switch)
         assert _page_price(TWO_ROWS_PAGE) is None, switch
-
-
-# ---------------------------------------------------------------------------
-# R: the pair-size re-selection pool
-# ---------------------------------------------------------------------------
-
-# two typed names, as the app sends them (no brand), each with a small bottle at one shop and 100 ml at another
-TYPED_PAIRS = {
-    "house_in_the_titles": [
-        ("La Vie Est Belle EDP", "Lancome", [("Lancome La Vie Est Belle EDP 50ml", 33.0),
-                                             ("Lancome La Vie Est Belle EDP 100ml", 47.0)]),
-        ("Good Girl EDP", "Carolina Herrera", [("Carolina Herrera Good Girl EDP 30ml", 28.0),
-                                               ("Carolina Herrera Good Girl EDP 100ml", 52.0)])],
-    "titles_omit_the_house": [
-        ("Lancome Idole EDP", "Lancome", [("IDOLE EDP 50ml", 33.0), ("IDOLE EDP 100ml", 47.0)]),
-        ("Hermes Terre D'Hermes EDT", "Hermes", [("Terre D'Hermes EDT 30ml", 28.0), ("Terre D'Hermes EDT 100ml", 52.0)])],
-}
-
-
-def _typed_side(pool, name, vendor, rows):
-    """One side of a typed comparison: direct shop rows, matched by the real adapter and stashed by the real
-    seed. The small bottle is its price so far."""
-    hits = [ps._match_shopify_product(
-        {"_store_currency": "BHD", "products": [{"title": title, "vendor": vendor, "handle": "item-%d" % i, "variants": [
-            {"title": "Default Title", "price": "%.3f" % bhd, "available": True}]}]},
-        name, "BHD", "shop%d.example.bh" % i, resolved_category=CAT) for i, (title, bhd) in enumerate(rows, 1)]
-    svc = types.SimpleNamespace(_shopping_items_cache={}, _price_candidates=pool)
-    scs.StructuredComparisonService._seed_shortcircuit_candidates(svc, name, kind="price_dicts", price_dicts=hits)
-    info = scs._explicit_pair_products((name, "x"))[0]
-    full, shown = scs._product_display_identity(info["brand"], info["name"], None, info["search_query"], False)
-    return {"brand": info["brand"], "name": shown, "full_name": full, "category": CAT, "price": dict(hits[0]),
-            "best_price": hits[0]["amount"]}
-
-
-@pytest.mark.parametrize("more", [{}, NOT_LOST], ids=["pair_rule", "pair_rule_not_lost"])
-@pytest.mark.parametrize("pair", list(TYPED_PAIRS))
-def test_fix_a_typed_pair_keeps_its_right_prices(monkeypatch, pair, more):
-    for switch in (None, "true"):
-        _set(monkeypatch, switch=switch, ENABLE_FRAGRANCE_SIZE_RECONCILE_FIX="true", **more)
-        pool = {}
-        sides = [_typed_side(pool, *side) for side in TYPED_PAIRS[pair]]
-        assert [side["brand"] for side in sides] == ["", ""]
-        ps.reconcile_pair_fairness(sides, " vs ".join(side["name"] for side in sides), CAT, candidates_by_name=pool)
-        assert [side["price"].get("amount") for side in sides] == [47.0, 52.0], switch
-
-
-# Another perfume still joins the pool, as on main (Le Male for Scandal, Eros Flame for Eros): a later unit.
-# (id, typed name, a Shopping row's title): with the switch off all of them join the pool
-POOL_KEEPS = [
-    ("the_right_row", "Versace Eros EDP", EROS_M),
-    ("a_name_typed_with_50_ml", "Versace Eros EDP 50ml", EROS_M),
-    ("the_title_omits_the_house", "Versace Eros EDP", "EROS EDP 100ML"),
-    ("the_house_is_not_typed", "Good Girl EDP", "Carolina Herrera Good Girl EDP 100ml"),
-    ("the_house_after_by", "Good Girl EDP", "Good Girl for Women, EDP 100ml by Carolina Herrera"),
-    ("the_house_spelled_otherwise", YSL + " Libre EDP", "YSL Libre EDP 90ml"),
-]
-POOL_REFUSES = [
-    ("a_letter", "Versace Eros EDP", EROS_W),
-    ("a_letter_beside_a_stated_side", GUILTY_Q, GUILTY_W),
-    ("a_word", "Versace Eros EDP", "Versace Eros Pour Femme EDP 100ml"),
-    ("a_word_and_a_typed_size", "Versace Eros EDP 50ml", "Versace Eros Pour Femme EDP 100ml"),
-]
-# (id, typed name, the right row with its house at the end, a dearer row of another perfume)
-HOUSE_AT_THE_END = [
-    ("opium", "Opium EDP", "Opium EDP 100ml Saint Laurent", "Black Opium by Saint Laurent EDP Spray 100ml"),
-    ("poison", "Poison EDT", "Poison Eau de Toilette 100ml - Christian Dior", "Hypnotic Poison by Christian Dior EDT 100ml"),
-]
-POOL_ROWS = POOL_KEEPS + POOL_REFUSES + [row[:3] for row in HOUSE_AT_THE_END]
-
-
-def _joins(name, title, bhd=40.0):
-    return title in [c["title"] for c in _pool(name, [(title, bhd)])]
-
-
-@pytest.mark.parametrize("row", POOL_ROWS, ids=[r[0] for r in POOL_ROWS])
-def test_new_switch_off_the_pool_is_as_today(monkeypatch, row):
-    """So the switch on can only take rows away."""
-    _set(monkeypatch, switch=None)
-    assert _joins(*row[1:]) is True
-
-
-@pytest.mark.parametrize("row", POOL_KEEPS, ids=[r[0] for r in POOL_KEEPS])
-def test_new_the_pool_keeps_the_right_row(monkeypatch, row):
-    """Another size, or a title without the house, is no gender reason."""
-    _set(monkeypatch)
-    assert _joins(*row[1:]) is True
-
-
-@pytest.mark.parametrize("row", HOUSE_AT_THE_END, ids=[r[0] for r in HOUSE_AT_THE_END])
-def test_swap_a_right_row_with_its_house_at_the_end_is_picked(monkeypatch, row):
-    _set(monkeypatch)
-    _rid, name, right, dearer = row
-    assert _joins(name, right) is True
-    best = ps.reselect_to_target_size(name, _pool(name, [(right, 45.0), (dearer, 52.0)]), 100.0)
-    assert best["title"] == right
-
-
-@pytest.mark.parametrize("row", POOL_REFUSES, ids=[r[0] for r in POOL_REFUSES])
-def test_fix_the_pool_refuses_the_other_genders_bottle(monkeypatch, row):
-    _set(monkeypatch)
-    assert _joins(*row[1:]) is False
-
-
-def test_swap_without_the_descriptor_axes_the_pool_reads_letters_only(monkeypatch):
-    """ENABLE_VARIANT_DESCRIPTOR_AXES off: the display check gives no gender verdict, so only the twin guard acts.
-    It refuses the letter; a title that states the women's side by a word joins, as on main."""
-    _set(monkeypatch, "b", **{X10: "true"})
-    assert _joins("Versace Eros EDP", EROS_W) is False
-    assert _joins("Versace Eros EDP", "Versace Eros Pour Femme EDP 100ml") is True
-
-
-@pytest.mark.parametrize("title", [GUILTY_W, "Gucci Guilty EDT W 3.0 oz"], ids=["ml", "oz"])
-def test_swap_the_pool_writes_nothing_into_the_searchs_record(monkeypatch, title):
-    """The 30-day mark and the second tier read that record. S is asked first, so the display check never
-    notes its own refusal (S reads a letter before ounces only when the sizes are cut out)."""
-    _set(monkeypatch)
-
-    def seed():
-        record = ps.m1cr_refusals_bind()
-        return _joins(GUILTY_Q, title), record
-    assert contextvars.copy_context().run(seed) == (False, [])
-
-
-def test_new_with_the_exact_gate_off_the_pool_is_as_today(monkeypatch):
-    _set(monkeypatch, ENABLE_EXACT_PRICE_GATE="false")
-    assert _joins(GUILTY_Q, GUILTY_W) is True
-
-
-def test_new_the_pool_of_another_category_is_unchanged(monkeypatch):
-    for switch in (None, "true"):
-        _set(monkeypatch, switch=switch)
-        ps.set_resolved_price_category("fashion")
-        assert _joins("Adidas Samba Shoes for Men", "Adidas Samba Shoes for Women", 45.0) is True
-
-
-# (id, typed name, Shopping rows, the price the app shows at 100 ml on main)
-AS_ON_MAIN = [
-    ("another_perfume_is_hidden", "Dior Sauvage EDT",
-     [("Dior Sauvage Elixir EDT 100ml", 48.0), ("Christian Dior Eau Sauvage EDT 100ml", 50.0),
-      ("Dior Sauvage EDT 100ml", 55.0)], None),
-    ("a_letter_before_the_size", "Creed Aventus for Her EDP",
-     [("Creed Aventus EDP W 100Ml Spray", 95.0), ("Creed Aventus for Men EDP 100ml", 99.0)], 95.0),
-]
-
-
-@pytest.mark.parametrize("row", AS_ON_MAIN, ids=[r[0] for r in AS_ON_MAIN])
-def test_last_the_app_shows_what_main_shows(monkeypatch, row):
-    """Main picks the Elixir and hides it at the display: were that row taken away, Eau Sauvage would be shown."""
-    _rid, name, rows, amount = row
-    for switch in (None, "true"):
-        _set(monkeypatch, switch=switch)
-        best = ps.reselect_to_target_size(name, _pool(name, rows), 100.0)
-        shown = best and ps.is_price_showable(name, dict(best), CAT, enforce_correctness=True)
-        assert (best["amount"] if shown else None) == amount, switch

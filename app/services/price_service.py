@@ -8666,9 +8666,9 @@ def _vd_color_mismatch(q: VariantDescriptor, c: VariantDescriptor) -> bool:
 # INC-M1c-R TWIN GUARDS (ENABLE_MATCH_TWIN_GUARDS, default OFF, read per call; fragrances only).
 # Shops state a perfume's gender by a letter, "(M)", "(W)", "(U)" or a bare capital beside the
 # concentration ("Edt M 100Ml"), which the word axes above never read. S reads the words and letters
-# before the title's first bar. It is asked on a pair the matcher accepted, by the display check (S1 only)
-# and on a row of the re-selection pool, so it can only refuse. Words after a bar (often the shop's own)
-# and an L before "Eau de ..." may confirm the query's side, never refuse.
+# before the title's first bar. It is asked on a pair the matcher accepted and by the display check (S1
+# only), so it can only refuse. Words after a bar (often the shop's own) and an L before "Eau de ..." may
+# confirm the query's side, never refuse.
 #   S1 the query states one side, the title the other.
 #   S2 the query states the women's side, the title none, and the query names a line below whose
 #      plain bottle is the men's, and nothing more (a flanker keeps the base verdict).
@@ -8779,19 +8779,6 @@ def _m1cr_side_refused(query: str, title: str, category: Optional[str], *, state
     if not t_side or t_words & _M1CR_GENDER_WORDS or after or not listing_match_guard_enabled():
         return False  # S3 reads letters only: a gender word is INC-X10's own test
     return t_side != plain and (letter_rule == "x10" or (letter_rule == "p2" and price_not_lost_enabled()))
-
-
-def m1cr_pool_row_ok(name: str, title: str) -> bool:
-    """INC-M1c-R R: may a Shopping row join the pair-size re-selection pool of `name`? A fragrance row leaves for
-    a gender reason only: S refuses it or, with the sizes cut out (another size is what the pool is for), S1 or the
-    display check's gender verdict does. S1 is asked before that check, which would note its own refusal in the
-    search's record. The caller reads the switch first."""
-    if not exact_gate_enabled() or _resolve_extractor_category(None, name) != "fragrances":
-        return True
-    bare = [_IDENTITY_MEASURE_STRIP_RE.sub(" ", text or "") for text in (name, title)]
-    return not (_m1cr_side_refused(name, title, "fragrances")
-                or _m1cr_side_refused(*bare, "fragrances", stated_only=True)
-                or backstop_identity_verdict(*bare, "fragrances")[1] == "not_exact:gender")
 
 
 def _descriptor_axis_mismatch(q: VariantDescriptor, c: VariantDescriptor,
