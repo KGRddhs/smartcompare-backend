@@ -182,6 +182,10 @@ KEPT_USER_CACHE_KEY_TEMPLATES: dict[str, str] = {
         "integer per-account refusal counter (category_gate), EXPIREAT the next reset + 1 h "
         "(<= 25 h); holds no content (S81-10)"
     ),
+    "usage:attempts:{user_id}:{*}": (
+        "integer per-account daily attempt counter (usage_service), EXPIREAT the next reset "
+        "+ 1 h (<= 25 h); holds no content (INC-SEC-2)"
+    ),
 }
 
 EXPECTED_PURGED_TEMPLATES = frozenset(
