@@ -203,3 +203,64 @@ def test_pin_p6_the_listing_count_replay_is_silent(monkeypatch, caplog):
         if not had:
             logger.removeFilter(scs._LISTING_COUNT_REPLAY_FILTER)
     assert _lines(caplog) == []
+
+# ================================================================== the adversary's pins (lifted; each
+# kills a surviving mutant; they fail at the base, where no line exists)
+def _row(price, source, title=NAME):
+    return {"title": title, "price": price, "source": source, "link": "https://noon.com/p"}
+
+
+def test_green_x1_the_picked_row_is_not_the_last_one(monkeypatch, caplog):
+    """The picked row comes first, a pricier row of another kind comes after it."""
+    monkeypatch.setenv(SWITCH, "true")
+    ps.extract_price_from_shopping(NAME, [_row("BHD 12.500", "a.com"), _row("$170.00", "b.com")], "BHD", shopping_region="bh")
+    got = [_fields(x) for x in _lines(caplog)]
+    assert [(f["shop"], f["amount"], f["raw"], f["detected"], f["method"]) for f in got] == [
+        ("a.com", "12.500", "BHD_12.500", "BHD", "local_bhd")], got
+
+
+def test_green_x2_a_row_dropped_by_the_shop_tier(monkeypatch, caplog):
+    monkeypatch.setenv(SWITCH, "true")
+    ps.extract_price_from_shopping(NAME, [_row("$90.00", "Walmart - YYWireless"), _row("$158.00", "Best Buy"), _row("$300.00", "Best Buy")],
+                                   "BHD", shopping_region="us_fallback")
+    assert [(_fields(x)["shop"], _fields(x)["raw"]) for x in _lines(caplog)] == [("Best_Buy", "$158.00")]
+
+
+def test_green_x3_unprintable_characters_are_dropped(monkeypatch, caplog):
+    monkeypatch.setenv(SWITCH, "true")
+    ps.extract_price_from_shopping(NAME, [_row("$158.00", "Shop" + chr(27) + "[31m" + chr(0x200B) + "X")], "BHD", shopping_region="bh")
+    assert [_fields(x)["shop"] for x in _lines(caplog)] == ["Shop[31mX"]
+
+
+@pytest.mark.parametrize("value", ["true", "TRUE", " on ", "1", "yes"])
+def test_green_x4_every_on_spelling_prints_one_info_line(monkeypatch, caplog, value):
+    monkeypatch.setenv(SWITCH, value)
+    _front(["$158.00"])
+    assert [r.levelno for r in caplog.records if r.getMessage().startswith("PRICE_QUOTE")] == [logging.INFO]
+
+
+def test_green_x5_detected_is_the_currency_the_extractor_used(monkeypatch, caplog):
+    monkeypatch.setenv(SWITCH, "true")
+    monkeypatch.setenv("ENABLE_SHOPPING_CURRENCY_TRUTH", "true")
+    _front(["22.500 BD"])
+    assert [(_fields(x)["detected"], _fields(x)["amount"]) for x in _lines(caplog)] == [("BHD", "22.500")]
+
+
+def test_green_x6_a_raising_logger_never_changes_the_pick(monkeypatch):
+    off = _front(["$158.00"])
+    monkeypatch.setenv(SWITCH, "true")
+    real = ps.logger.info
+
+    def _info(msg, *a, **k):
+        if str(msg).startswith("PRICE_QUOTE"):
+            raise ValueError("logger down")
+        return real(msg, *a, **k)
+    monkeypatch.setattr(ps.logger, "info", _info)
+    assert _front(["$158.00"]) == off
+
+
+def test_green_x7_product_is_the_asked_name_and_is_capped(monkeypatch, caplog):
+    monkeypatch.setenv(SWITCH, "true")
+    name = "Acme Widget Deluxe " + "Long" * 20
+    ps.extract_price_from_shopping(name, [_row("$158.00", "a.com", title="New " + name)], "BHD", shopping_region="bh")
+    assert [_fields(x)["product"] for x in _lines(caplog)] == [name.replace(" ", "_")[:60]]
