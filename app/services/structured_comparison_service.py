@@ -10411,7 +10411,7 @@ class StructuredComparisonService:
                     if not shopping_listing_matches(full_name, title):
                         continue
                     # INC-M1c-R R (ENABLE_MATCH_TWIN_GUARDS, read FIRST; fragrances only): the filter above
-                    # is loose, so another perfume could be re-selected; the matcher decides too.
+                    # is loose; the twin guard and the app's own display check decide too.
                     if _ps_mod.match_twin_guards_enabled() and not _ps_mod.m1cr_pool_row_ok(full_name, title):
                         continue
                     retailer = item.get("source", "") or ""

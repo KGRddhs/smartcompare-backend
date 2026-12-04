@@ -8666,8 +8666,9 @@ def _vd_color_mismatch(q: VariantDescriptor, c: VariantDescriptor) -> bool:
 # INC-M1c-R TWIN GUARDS (ENABLE_MATCH_TWIN_GUARDS, default OFF, read per call; fragrances only).
 # Shops state a perfume's gender by a letter, "(M)", "(W)", "(U)" or a bare capital beside the
 # concentration ("Edt M 100Ml"), which the word axes above never read. S reads the words and letters
-# before the title's first bar, only on a pair the matcher accepted, so it can only refuse. Words after a
-# bar (often the shop's own) and an L before "Eau de ..." may confirm the query's side, never refuse.
+# before the title's first bar. It is asked on a pair the matcher accepted, by the display check (S1 only)
+# and on a row of the re-selection pool, so it can only refuse. Words after a bar (often the shop's own)
+# and an L before "Eau de ..." may confirm the query's side, never refuse.
 #   S1 the query states one side, the title the other.
 #   S2 the query states the women's side, the title none, and the query names a line below whose
 #      plain bottle is the men's, and nothing more (a flanker keeps the base verdict).
@@ -8780,30 +8781,15 @@ def _m1cr_side_refused(query: str, title: str, category: Optional[str], *, state
     return t_side != plain and (letter_rule == "x10" or (letter_rule == "p2" and price_not_lost_enabled()))
 
 
-def _m1cr_one_sided_house(name: str, title: str) -> str:
-    """R: the house only one of the two texts names, for the brand field a Shopping row lacks: the words before
-    the first identity word they share, or after "by" in the title ("Scandal by Night" is a perfume)."""
-    shared = (_m1cr_words(name) & _m1cr_words(title)) - _M1CR_NEUTRAL_WORDS
-
-    def _own(words: List[str]) -> List[str]:
-        return [w for w in words if _m1cr_words(w) - shared - _M1CR_NEUTRAL_WORDS]
-
-    def _lead(text: str) -> List[str]:
-        words = text.split()
-        return _own(words[:next((i for i, w in enumerate(words) if _m1cr_words(w) & shared), 0)])
-
-    by = re.split(r"(?i)\bby\b(?!\s+night\b)", title)[1:]
-    return " ".join(_lead(name) or _lead(title) + _own(" ".join(by[-1:]).split()))
-
-
 def m1cr_pool_row_ok(name: str, title: str) -> bool:
-    """INC-M1c-R R: may a Shopping row join the pair-size re-selection pool of `name`? Fragrances: the matcher's
-    verdict, the sizes stripped from both sides (another size is what the pool is for). The caller reads the
-    switch first."""
-    if _resolve_extractor_category(None, name) != "fragrances":
+    """INC-M1c-R R: may a Shopping row join the pair-size re-selection pool of `name`? Fragrances, the sizes
+    stripped from both sides (another size is what the pool is for): yes when S does not refuse it and the app's
+    own display check accepts it. That check needs no house, so a title without one is kept. S is asked first, so
+    the display check never notes a refusal in the search's record. The caller reads the switch first."""
+    if not exact_gate_enabled() or _resolve_extractor_category(None, name) != "fragrances":
         return True
     name, title = (_IDENTITY_MEASURE_STRIP_RE.sub(" ", text or "") for text in (name, title))
-    return _selection_match(name, title, "fragrances", candidate_brand=_m1cr_one_sided_house(name, title))
+    return not _m1cr_side_refused(name, title, "fragrances") and backstop_identity_verdict(name, title, "fragrances")[0]
 
 
 def _descriptor_axis_mismatch(q: VariantDescriptor, c: VariantDescriptor,
