@@ -1,9 +1,9 @@
-"""INC-M1c-R TWIN GUARDS (ENABLE_MATCH_TWIN_GUARDS, default OFF, read per call; rulings ORCH-M1CR-A, -B).
+"""INC-M1c-R TWIN GUARDS (ENABLE_MATCH_TWIN_GUARDS, default OFF, read per call; rulings ORCH-M1CR-A to -C).
 
 Shops write a perfume's gender as a letter: "(M)", "(W)", "(U)", or a bare capital beside the
 concentration ("Edt M 100Ml"). The matcher reads words only, so "Versace Eros EDP" accepts
-"Versace Eros (W) EDP 100ML", which is another perfume. With the switch on, for fragrances only
-and refuse-only:
+"Versace Eros (W) EDP 100ML", which is another perfume. With the switch on, for fragrances only,
+rows are refused and none is newly accepted:
 
   S1  the query states one side and the title the other: refused;
   S2  the query states the women's side, the title none, and the query names one of five men's
@@ -12,7 +12,7 @@ and refuse-only:
       and nothing more: refused when that is not the plain bottle's side (only while
       ENABLE_LISTING_MATCH_GUARD is on);
   R   a Shopping row joins the pair-size re-selection pool of a perfume only with the matcher's word
-      (the shops' own rows are matched already);
+      (the shops' own rows are not checked again);
   J   a page with a JSON-LD row S refused gives no price at all;
   and the display check runs S1.
 
