@@ -8624,6 +8624,10 @@ _GENDER_FLIP_LINES: Tuple[Tuple[FrozenSet[str], str], ...] = (
     (frozenset({"creed", "aventus"}), "men"),
     (frozenset({"dolce", "gabbana", "light", "blue"}), "women"),
 )
+# INC-X10-R1 (ruling ORCH-X10R-A): the Dylan Blue row above is for that line's EDT only.
+# Its EDP is the women's perfume, so a query that states another concentration is left to
+# the base axes; a query that states none keeps the row.
+_GENDER_FLIP_EDT_ONLY: FrozenSet[str] = frozenset({"versace", "dylan", "blue"})
 _GENDER_LINE_MEN_WORDS = _GENDER_MEN_TOKENS | _PRONOUN_MEN_TOKENS
 _GENDER_LINE_WOMEN_WORDS = _GENDER_WOMEN_TOKENS | _PRONOUN_WOMEN_TOKENS
 
@@ -8651,6 +8655,8 @@ def _vd_gender_line_flip(q: VariantDescriptor, c: VariantDescriptor) -> bool:
     _lines = _GENDER_FLIP_LINES + (_P2_GENDER_FLIP_EXTRA if price_not_lost_enabled() else ())
     for line_words, default_side in _lines:
         if line_words <= q_words:
+            if line_words == _GENDER_FLIP_EDT_ONLY and q.concentration not in (None, "EDT"):
+                return False  # INC-X10-R1: the women's EDP of a line whose EDT is the men's
             return c_side != default_side
     return False
 
