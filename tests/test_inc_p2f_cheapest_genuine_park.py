@@ -7,16 +7,22 @@ ENABLE_PRICE_NOT_LOST (INC-P2, default OFF, read per call; no new switch),
 rows as candidates, so a search cut by the price cap still returns a genuine price. On main, when
 the cheapest row is converted (a store pricing in dollars), it returns at once: nothing is parked
 or seeded, and a genuine row of the same step is lost.
-GREEN rule: the row parked is `shop_best` when it passes the function's own two tests (a source
-method in _GENUINE_BH_SOURCE_METHODS, a missing one counting as shopify_json; not
-is_auction_marketplace_seller), else the cheapest row of the step's rows that is a dict with a
-positive amount and passes both; none: nothing is parked or seeded, as on main. The replace rule
-for a park already on the request and the seeding are unchanged.
+GREEN rule: when `shop_best` passes the function's own two tests (a source method in
+_GENUINE_BH_SOURCE_METHODS, a missing one counting as shopify_json; not
+is_auction_marketplace_seller), parking and seeding are main's. Otherwise (the new case) the
+cheapest row of the step's rows that is a dict with a positive amount and passes both is parked
+under main's replace rule and NOTHING is seeded, as main seeds nothing then (fix round, ruling
+ORCH-P2F-B: seeding every row moved a pair's target size on the normal path and let a race miss
+with ENABLE_GENUINE_PRICE_PRIORITY on pick an auction seller's row); no such row: nothing is
+parked or seeded, as on main.
 Limit kept (pinned below): the normal-path fallback (`shopify_fallback = shop_best`) is still the
 cheapest row of all, converted or not.
 
 Classes: RED = fails on main ecbb7f71 on an AssertionError (exactly four nodes: F01 x2, F02, F03);
-PIN = passes on main and must keep passing (P01-P08; P07 and P08 are the relay's pins 2a and 2b).
+PIN = passes on main and must keep passing (P01-P08; P07 and P08 are the relay's pins 2a and 2b);
+FIX1 = the fix round's rows (N01-N03): they pass on main and fail on 69342908 (the first GREEN,
+which seeded every row of the step in the new case). F02 and F03 were amended in the fix round
+from "the rows are seeded" to "nothing is seeded".
 
 Harness: tests/test_pc1_park_keep_genuine.py (the REAL _get_price with every network leaf
 stubbed, the price cap replayed by asyncio.wait_for and the Phase-1 handler's own
@@ -29,6 +35,8 @@ of tests/test_inc_p2_seam.py B09-B11. Every new row is synthetic (hosts *.exampl
 """
 from __future__ import annotations
 
+import asyncio
+import contextvars
 import copy
 import inspect
 import logging
@@ -37,12 +45,13 @@ from types import SimpleNamespace
 import pytest
 
 from tests.test_pc1_park_keep_genuine import (  # noqa: F401  (_env is the autouse fixture)
-    FRAG, HOUSE_HOST, MAHEEB, MUBEEN, MUBEEN_URL, PRIOCELLS, _env, assert_house_hit, build_pair,
-    house_catalog, house_hit, install_cascade, legacy, msgs, outcome, ov, ps, run_price, scs,
+    CAP_S, FRAG, HOUSE_HOST, MAHEEB, MUBEEN, MUBEEN_URL, PRIOCELLS, _env, assert_house_hit, build_pair,
+    house_catalog, house_hit, install_cascade, legacy, msgs, outcome, ov, ps, rb, run_price, scoring, scs,
     setflags, shown,
 )
 
 AXESCELLS = [pytest.param(None, id="axes0"), pytest.param("true", id="axes1")]
+LMGCELLS = [pytest.param(None, id="lmg0"), pytest.param("true", id="lmg1")]
 # ENABLE_PRICE_NOT_LOST off: unset and spellings the house reader (strip, lower, one of
 # true / 1 / yes / on) reads as off.
 OFF_CELLS = [pytest.param(None, id="pnl_unset"), pytest.param("false", id="pnl_false"),
@@ -148,25 +157,28 @@ def test_f01_w6_race_miss_returns_the_genuine_house_hit(monkeypatch, caplog, pri
 
 
 def test_f02_direct_converted_cheapest_parks_the_genuine_row(monkeypatch):
-    """F02 RED (spec row 3): switch ON, a direct call whose cheapest row is converted and whose
-    other row is genuine: the genuine row is parked (the same dict), both rows are seeded as
-    candidates, and a race miss returns the genuine row. Main parks and seeds nothing."""
-    setflags(monkeypatch, pnl="true")
-    svc = scs.StructuredComparisonService()
-    conv = dict(CONV)
-    svc._p2_park_reseller(DIOR, conv, [conv, dict(GEN_A)], "BHD")
-    assert svc._parked_price.get(DIOR) == GEN_A, svc._parked_price.get(DIOR)
-    assert seeded(svc) == [(50.76, "converted_usd"), (55.0, "shopify_json")], seeded(svc)
-    got = svc._price_fallback_on_miss("price", DIOR, FRAG)
-    assert isinstance(got, dict) and got.get("amount") == 55.0 and got.get("source_method") == "shopify_json", got
+    """F02 RED (spec row 3, amended in the fix round): switch ON, a direct call whose cheapest row
+    is converted and whose other row is genuine: the genuine row is parked (the same dict), NOTHING
+    is seeded (main seeds nothing in this case), and a race miss returns the park in both cells of
+    ENABLE_GENUINE_PRICE_PRIORITY (with it on the race miss first chooses among the seeded rows,
+    and there are none). Main parks nothing."""
+    for prio in (None, "true"):
+        setflags(monkeypatch, pnl="true", prio=prio)
+        svc = scs.StructuredComparisonService()
+        conv = dict(CONV)
+        svc._p2_park_reseller(DIOR, conv, [conv, dict(GEN_A)], "BHD")
+        assert svc._parked_price.get(DIOR) == GEN_A, (prio, svc._parked_price.get(DIOR))
+        assert seeded(svc) == [], (prio, seeded(svc))
+        got = svc._price_fallback_on_miss("price", DIOR, FRAG)
+        assert got is svc._parked_price.get(DIOR), (prio, got)
 
 
 def test_f03_direct_two_genuine_rows_the_cheaper_is_parked(monkeypatch):
-    """F03 RED (spec row 4): switch ON, a cheapest converted row and two genuine rows (the dearer
-    listed first, beside a store with no match, a store that raised and a genuine row at 0.0): the
-    cheaper genuine row (55.0) is parked, with nothing parked before and over a converted park
-    already on the request (the unchanged replace rule); the seeding is today's (every dict with
-    an amount). Main parks and seeds nothing."""
+    """F03 RED (spec row 4, amended in the fix round): switch ON, a cheapest converted row and two
+    genuine rows (the dearer listed first, beside a store with no match, a store that raised and a
+    genuine row at 0.0): the cheaper genuine row (55.0) is parked, with nothing parked before and
+    over a converted park already on the request (the unchanged replace rule); nothing is seeded,
+    as on main. Main parks nothing."""
     setflags(monkeypatch, pnl="true")
     for preset in (None, CONV_PARK):
         svc = scs.StructuredComparisonService()
@@ -175,7 +187,7 @@ def test_f03_direct_two_genuine_rows_the_cheaper_is_parked(monkeypatch):
         best, rows = step_rows()
         svc._p2_park_reseller(DIOR, best, rows, "BHD")
         assert svc._parked_price.get(DIOR) == GEN_A, (preset, svc._parked_price.get(DIOR))
-        assert seeded(svc) == [(58.0, "shopify_json"), (50.76, "converted_usd"), (55.0, "shopify_json")], seeded(svc)
+        assert seeded(svc) == [], (preset, seeded(svc))
 
 
 # =========================================================================== PIN
@@ -405,3 +417,140 @@ def test_p08_normal_path_shown_result_is_mains(monkeypatch, caplog, prio):
         o = outcome(caplog)[1]
         assert {k: o.get(k) for k in NORMAL_OUTCOME} == NORMAL_OUTCOME, o
         assert o.get("cap") == ("price_size" if cap else "none"), o
+
+
+# =========================================================================== FIX1 (ruling ORCH-P2F-B)
+# The reviewer's probe2 shape: a pair of phones on the generic reconcile (electronics).
+ECAT = "electronics"
+E_USD = "store-u.example.com"
+E_HOUSE = "house-e.example.bh"
+E_A = "Samsung Galaxy S24"
+E_B = "Google Pixel 8"
+# Main ecbb7f71's shown result for that pair, measured on main with the switch ON (both priority
+# cells, the listing guard unset and on, both capability cells): A pended, B's 256GB shown.
+E_PENDING_A = {"amount": None, "currency": "BHD", "reason": "unit_mismatch", "unavailable": True}
+E_SHOWN_B = {"amount": 270.0, "currency": "BHD", "estimated": False, "in_stock": True,
+             "retailer": "house-p.example.bh", "source_method": "page_scrape", "title": "Google Pixel 8 256GB",
+             "url": "https://house-p.example.bh/products/pixel-8-256gb"}
+
+
+def e_catalog(cur, price):
+    return {"_store_currency": cur, "products": [
+        {"title": "Samsung Galaxy S24 128GB", "handle": "samsung-galaxy-s24-128gb", "vendor": "Samsung",
+         "variants": [{"title": "Default Title", "price": price, "available": True}]}]}
+
+
+def e_b_row(gb, amount):
+    return {"amount": amount, "currency": "BHD", "estimated": False, "source_method": "page_scrape",
+            "retailer": "house-p.example.bh", "url": "https://house-p.example.bh/products/pixel-8-%sgb" % gb,
+            "title": "Google Pixel 8 %sGB" % gb, "in_stock": True}
+
+
+def e_cand(price):
+    return {"value": price["amount"], "size": price.get("size"), "source_method": price["source_method"],
+            "retailer": price["retailer"], "title": price["title"], "variant_rank": 0.0, "raw_data": price}
+
+
+def e_prod(name, price):
+    return {"brand": "", "name": name, "full_name": name, "variant": None, "category": ECAT,
+            "price": copy.deepcopy(price), "best_price": price.get("amount") if isinstance(price, dict) else None,
+            "retailer": price.get("retailer") if isinstance(price, dict) else None,
+            "specs": {}, "reviews": None, "rating": 4.2, "rating_source": None, "review_count": 5, "fact_check": {}}
+
+
+def e_build_pair(a_price, cands, cap):
+    """reconcile_pair_fairness then build_comparison_response for 'A vs B' (B: its 256GB shown,
+    its own 256GB and 512GB candidates) in one copied context, the capability token bound for
+    cap=True (PC1's build_pair, for this category)."""
+    q = "%s vs %s" % (E_A, E_B)
+    pd = [e_prod(E_A, a_price), e_prod(E_B, e_b_row(256, 270.0))]
+    by_name = {k: list(val) for k, val in cands.items()}
+    by_name[E_B] = [e_cand(e_b_row(256, 270.0)), e_cand(e_b_row(512, 330.0))]
+
+    def _go():
+        if cap:
+            ps.price_size_cap_bind(True)
+        ps.reconcile_pair_fairness(pd, q, ECAT, candidates_by_name=by_name)
+        return rb.build_comparison_response(
+            query=q, product_data=pd, scoring_result=scoring(), comparison=None,
+            region="bahrain", api_calls=0, elapsed_seconds=0.0, total_cost=0.0, gpt_calls=0,
+            serper_calls=0, from_cache=False, verdict_validation={}, category_used=ECAT)
+    return contextvars.copy_context().run(_go)
+
+
+@pytest.mark.parametrize("lmg", LMGCELLS)
+@pytest.mark.parametrize("prio", PRIOCELLS)
+def test_n01_normal_path_pair_shows_mains_result(monkeypatch, caplog, prio, lmg):
+    """N01 FIX1 (the reviewer's probe2): switch ON, both values of ENABLE_GENUINE_PRICE_PRIORITY and
+    of ENABLE_LISTING_MATCH_GUARD: 'Samsung Galaxy S24 vs Google Pixel 8', the later steps end in
+    time. A's step holds a dollar store's 128GB (293.280 converted, the cheapest row) and a house's
+    genuine 128GB (320.000); B shows a genuine 256GB (270.000) with its own 256GB and 512GB
+    candidates. The pair shows exactly main's result in both capability cells (A pended, B's
+    270.000) and A's step seeds nothing. 69342908 seeded A's two 128GB rows, so the pair's target
+    moved to 128GB: it showed A's converted 293.280 and pended B."""
+    setflags(monkeypatch, pnl="true", vg=None, prio=prio, lmg=lmg)
+    caplog.set_level(logging.INFO)
+    cats = {E_USD: e_catalog("USD", "780.00"), E_HOUSE: e_catalog("BHD", "320.000")}
+    svc = scs.StructuredComparisonService()
+    install_cascade(monkeypatch, svc, tier1={}, catalog=cats[E_HOUSE])
+    monkeypatch.setattr(scs, "get_shopify_sources_for_category", lambda c: [SimpleNamespace(domain=d) for d in cats])
+
+    async def _shop(domain, product_name, currency="BHD", resolved_category=None):
+        return ps._match_shopify_product(copy.deepcopy(cats[domain]), product_name, currency, domain,
+                                         resolved_category)
+    monkeypatch.setattr(scs, "fetch_shopify_price", _shop)
+
+    async def _clean_empty_discovery(*a, **k):
+        return {"organic": []}
+    monkeypatch.setattr(scs, "search_web", _clean_empty_discovery)
+    full = scs._shopping_cache_key("", E_A, None)
+
+    async def _go():
+        return await asyncio.wait_for(
+            svc._get_price("", E_A, None, "bahrain", E_A, nocache=True, category=ECAT), timeout=CAP_S)
+    got = asyncio.run(_go())
+    assert isinstance(got, dict) and got.get("amount") == 293.28 and got.get("source_method") == "converted_usd", got
+    for cap in (False, True):
+        body = e_build_pair(got, svc._price_candidates, cap)
+        assert ov(body) == [E_PENDING_A, E_SHOWN_B], (cap, ov(body))
+        assert legacy(body) == [E_PENDING_A, E_SHOWN_B], (cap, legacy(body))
+    assert svc._price_candidates.get(full, []) == [], svc._price_candidates.get(full)
+
+
+def test_n02_race_miss_with_priority_never_picks_an_auction_row(monkeypatch):
+    """N02 FIX1 (the reviewer's probe4 shapes): switch ON and ENABLE_GENUINE_PRICE_PRIORITY ON, the
+    step's rows hold an auction seller's genuine-method row (the cheapest row, or the second behind
+    a converted cheapest row) and a genuine reseller row: a race miss never returns the auction
+    seller's row. Main parks and seeds nothing and returns None; 69342908 seeded every row and the
+    race miss returned the auction seller's 52.000."""
+    setflags(monkeypatch, pnl="true", prio="true")
+    for shape in ("auction_cheapest", "converted_then_auction"):
+        svc = scs.StructuredComparisonService()
+        auc, conv, gen = dict(AUCTION), dict(CONV), dict(GEN_A)
+        best, rows = (auc, [auc, gen]) if shape == "auction_cheapest" else (conv, [conv, auc, gen])
+        svc._p2_park_reseller(DIOR, best, rows, "BHD")
+        got = svc._price_fallback_on_miss("price", DIOR, FRAG)
+        assert not (isinstance(got, dict) and got.get("retailer") == "Whatnot"), (shape, got)
+
+
+def new_case_shapes():
+    """(shop_best, rows) of the new case: the step's cheapest row is converted or an auction seller
+    and a genuine row is present (fresh dicts per call)."""
+    conv, auc = dict(CONV), dict(AUCTION)
+    conv2, conv3 = dict(CONV), dict(CONV)
+    return [(conv, [conv, dict(GEN_A)]), (auc, [auc, dict(GEN_A)]), (conv2, [conv2, dict(AUCTION), dict(GEN_A)]),
+            (conv3, [conv3, dict(GEN_B), dict(GEN_A)]), step_rows()]
+
+
+def test_n03_new_case_seeds_nothing_as_main(monkeypatch):
+    """N03 FIX1: switch ON, every shape of the new case, with nothing parked before, over a converted
+    park and over a genuine park already on the request: no row of the step is seeded, as on main.
+    69342908 seeded every dict row with an amount."""
+    setflags(monkeypatch, pnl="true")
+    for preset in (None, CONV_PARK, GEN_PARK):
+        for best, rows in new_case_shapes():
+            svc = scs.StructuredComparisonService()
+            if preset is not None:
+                svc._parked_price[DIOR] = dict(preset)
+            svc._p2_park_reseller(DIOR, best, rows, "BHD")
+            assert svc._price_candidates.get(DIOR, []) == [], (preset, best, seeded(svc))
