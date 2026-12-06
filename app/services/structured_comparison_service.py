@@ -10045,23 +10045,39 @@ class StructuredComparisonService:
                           currency: str) -> None:
         """P2-9 / P2R-9: park a GENUINE Shopify reseller hit on the request (when
         nothing is parked, or the park is converted / an estimate / a listing url)
-        and seed its rows as candidates, as the official branch does."""
+        and seed its rows as candidates, as the official branch does. INC-P2F: when
+        `shop_best` fails the two tests below (a genuine source method, a missing
+        one counting as shopify_json; not an auction marketplace seller), the
+        cheapest row of `shop_results` that is a dict with a positive amount and
+        passes both is parked instead (the same replace rule) and NOTHING is
+        seeded, as main seeds nothing then (seeded rows would move a pair's target
+        size, and with ENABLE_GENUINE_PRICE_PRIORITY on a race miss chooses among
+        them before the park); no such row: nothing is parked or seeded. When
+        `shop_best` passes, parking and seeding are main's. The caller's
+        `shopify_fallback` stays `shop_best` (the cheapest row of all)."""
         if not _ps_mod.price_not_lost_enabled():
             return
         try:
+            def _passes(r: Dict[str, Any]) -> bool:
+                return ((r.get("source_method") or "shopify_json") in _GENUINE_BH_SOURCE_METHODS
+                        and not _ps_mod.is_auction_marketplace_seller(r.get("retailer"), r.get("url")))
+            cheapest_passes = _passes(shop_best)
+            if not cheapest_passes:
+                rows = [r for r in (shop_results or []) if isinstance(r, dict) and r.get("amount")
+                        and r["amount"] > 0 and _passes(r)]
+                if not rows:
+                    return
+                shop_best = min(rows, key=lambda r: r["amount"])
             method = shop_best.get("source_method") or "shopify_json"
-            if method not in _GENUINE_BH_SOURCE_METHODS:
-                return
-            if _ps_mod.is_auction_marketplace_seller(shop_best.get("retailer"), shop_best.get("url")):
-                return
             parked = self._parked_price.get(full_name) or {}
             parked_method = str(parked.get("source_method") or "")
             if (not parked or "converted" in parked_method or "estimate" in parked_method
                     or parked.get("estimated") is True or _ps_mod._is_listing_url(parked.get("url") or "")):
                 self._parked_price[full_name] = dict(shop_best, source_method=method)
-            self._seed_shortcircuit_candidates(
-                full_name, kind="price_dicts", currency=currency, price_dicts=shop_results,
-            )
+            if cheapest_passes:  # INC-P2F: the new case seeds nothing, as main seeds nothing then
+                self._seed_shortcircuit_candidates(
+                    full_name, kind="price_dicts", currency=currency, price_dicts=shop_results,
+                )
         except Exception as _p2e:  # noqa: BLE001
             logger.warning("INC-P2 reseller park skipped: %s", type(_p2e).__name__)
 
