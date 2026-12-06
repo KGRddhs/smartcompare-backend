@@ -10045,15 +10045,25 @@ class StructuredComparisonService:
                           currency: str) -> None:
         """P2-9 / P2R-9: park a GENUINE Shopify reseller hit on the request (when
         nothing is parked, or the park is converted / an estimate / a listing url)
-        and seed its rows as candidates, as the official branch does."""
+        and seed its rows as candidates, as the official branch does. INC-P2F: the
+        hit is `shop_best` when it passes the two tests below (a genuine source
+        method, a missing one counting as shopify_json; not an auction marketplace
+        seller), else the cheapest row of `shop_results` that is a dict with a
+        positive amount and passes both; none: nothing is parked or seeded. The
+        caller's `shopify_fallback` stays `shop_best` (the cheapest row of all)."""
         if not _ps_mod.price_not_lost_enabled():
             return
         try:
+            def _passes(r: Dict[str, Any]) -> bool:
+                return ((r.get("source_method") or "shopify_json") in _GENUINE_BH_SOURCE_METHODS
+                        and not _ps_mod.is_auction_marketplace_seller(r.get("retailer"), r.get("url")))
+            if not _passes(shop_best):
+                rows = [r for r in (shop_results or []) if isinstance(r, dict) and r.get("amount")
+                        and r["amount"] > 0 and _passes(r)]
+                if not rows:
+                    return
+                shop_best = min(rows, key=lambda r: r["amount"])
             method = shop_best.get("source_method") or "shopify_json"
-            if method not in _GENUINE_BH_SOURCE_METHODS:
-                return
-            if _ps_mod.is_auction_marketplace_seller(shop_best.get("retailer"), shop_best.get("url")):
-                return
             parked = self._parked_price.get(full_name) or {}
             parked_method = str(parked.get("source_method") or "")
             if (not parked or "converted" in parked_method or "estimate" in parked_method
