@@ -1,0 +1,427 @@
+{
+  "_meta": {
+    "schema": "matching_pairs/1",
+    "part": "R1b-invented",
+    "written_on": "2026-12-09",
+    "source": null,
+    "label_map": {
+      "SAME": "same",
+      "DIFF": "different",
+      "UNSURE": "unsure"
+    },
+    "labels": [
+      "same",
+      "different",
+      "unsure"
+    ],
+    "labelled_by": "invented",
+    "n_rows": 20,
+    "env": "every ENABLE_* unset",
+    "entry_points": {
+      "store": "kb_service.kb_product_id",
+      "exact": "price_service.is_exact_match"
+    },
+    "known_wrong": [
+      "i-03",
+      "i-06",
+      "i-08",
+      "i-11",
+      "i-15",
+      "i-16",
+      "i-17"
+    ],
+    "exact_false_accept": [],
+    "switch_moves": {
+      "ENABLE_EXACT_PRICE_GATE=false": [],
+      "ENABLE_VARIANT_DESCRIPTOR_AXES=true": [],
+      "ENABLE_NORMALIZE_WORDS_EMPTY_FIX=true": [
+        "i-16"
+      ],
+      "ENABLE_EXACT_PRICE_GATE=false+ENABLE_NORMALIZE_WORDS_EMPTY_FIX=true+ENABLE_VARIANT_DESCRIPTOR_AXES=true": [
+        "i-16"
+      ]
+    }
+  },
+  "pairs": [
+    {
+      "id": "i-01",
+      "kind": "same_sizes_differ",
+      "round": 0,
+      "a": {
+        "brand": "Testhouse Alpha",
+        "title": "Ember Nine Eau de Parfum 50ml"
+      },
+      "b": {
+        "brand": "Testhouse Alpha",
+        "title": "Ember Nine Eau de Parfum 100 ml"
+      },
+      "label": "same",
+      "found_by": [
+        "invented"
+      ],
+      "verdict": "same_key",
+      "exact": "refuse"
+    },
+    {
+      "id": "i-02",
+      "kind": "same_wording",
+      "round": 0,
+      "a": {
+        "brand": "Testhouse Alpha",
+        "title": "Ember Nine EDP"
+      },
+      "b": {
+        "brand": "Testhouse Alpha",
+        "title": "EMBER NINE Eau De Parfum Spray"
+      },
+      "label": "same",
+      "found_by": [
+        "invented"
+      ],
+      "verdict": "same_key",
+      "exact": "match"
+    },
+    {
+      "id": "i-03",
+      "kind": "same_misspelt",
+      "round": 0,
+      "a": {
+        "brand": "Testhouse Alpha",
+        "title": "Ember Nine EDP 100ml"
+      },
+      "b": {
+        "brand": "Testhouse Alpha",
+        "title": "Embre Nine EDP 100ml"
+      },
+      "label": "same",
+      "found_by": [
+        "invented"
+      ],
+      "verdict": "other_key",
+      "exact": "refuse"
+    },
+    {
+      "id": "i-04",
+      "kind": "diff_concentration",
+      "round": 0,
+      "a": {
+        "brand": "Testhouse Alpha",
+        "title": "Ember Nine EDP 100ml"
+      },
+      "b": {
+        "brand": "Testhouse Alpha",
+        "title": "Ember Nine EDT 100ml"
+      },
+      "label": "different",
+      "found_by": [
+        "invented"
+      ],
+      "verdict": "other_key",
+      "exact": "refuse"
+    },
+    {
+      "id": "i-05",
+      "kind": "diff_flanker",
+      "round": 0,
+      "a": {
+        "brand": "Testhouse Alpha",
+        "title": "Ember Nine EDP"
+      },
+      "b": {
+        "brand": "Testhouse Alpha",
+        "title": "Ember Nine Intense EDP"
+      },
+      "label": "different",
+      "found_by": [
+        "invented"
+      ],
+      "verdict": "other_key",
+      "exact": "refuse"
+    },
+    {
+      "id": "i-06",
+      "kind": "diff_gender",
+      "round": 0,
+      "a": {
+        "brand": "Testhouse Beta",
+        "title": "Quiet Harbour for Men EDT 100ml"
+      },
+      "b": {
+        "brand": "Testhouse Beta",
+        "title": "Quiet Harbour for Women EDT 100ml"
+      },
+      "label": "different",
+      "found_by": [
+        "invented"
+      ],
+      "verdict": "same_key",
+      "exact": "refuse"
+    },
+    {
+      "id": "i-07",
+      "kind": "diff_set",
+      "round": 0,
+      "a": {
+        "brand": "Testhouse Beta",
+        "title": "Quiet Harbour Gift Set (EDT 100ml + Body Lotion 75ml)"
+      },
+      "b": {
+        "brand": "Testhouse Beta",
+        "title": "Quiet Harbour EDT 100ml"
+      },
+      "label": "different",
+      "found_by": [
+        "invented"
+      ],
+      "verdict": "other_key",
+      "exact": "refuse"
+    },
+    {
+      "id": "i-08",
+      "kind": "same_tester",
+      "round": 0,
+      "a": {
+        "brand": "Testhouse Beta",
+        "title": "Quiet Harbour EDT 100ml Tester"
+      },
+      "b": {
+        "brand": "Testhouse Beta",
+        "title": "Quiet Harbour EDT 100ml"
+      },
+      "label": "same",
+      "found_by": [
+        "invented"
+      ],
+      "verdict": "other_key",
+      "exact": "refuse"
+    },
+    {
+      "id": "i-09",
+      "kind": "diff_non_perfume",
+      "round": 0,
+      "a": {
+        "brand": "Testhouse Beta",
+        "title": "Quiet Harbour Body Lotion 200ml"
+      },
+      "b": {
+        "brand": "Testhouse Beta",
+        "title": "Quiet Harbour EDT 100ml"
+      },
+      "label": "different",
+      "found_by": [
+        "invented"
+      ],
+      "verdict": "other_key",
+      "exact": "refuse"
+    },
+    {
+      "id": "i-10",
+      "kind": "diff_clone_oil",
+      "round": 0,
+      "a": {
+        "brand": "Testoil Works",
+        "title": "Ember Nine Perfume Oil 10ml Roll-On by Testoil Works"
+      },
+      "b": {
+        "brand": "Testhouse Alpha",
+        "title": "Ember Nine EDP 100ml"
+      },
+      "label": "different",
+      "found_by": [
+        "invented"
+      ],
+      "verdict": "other_key",
+      "exact": "refuse"
+    },
+    {
+      "id": "i-11",
+      "kind": "same_clone_oil",
+      "round": 0,
+      "a": {
+        "brand": "Testoil Works",
+        "title": "Ember Nine Perfume Oil 10ml Roll-On by Testoil Works"
+      },
+      "b": {
+        "brand": "Testoil Works",
+        "title": "Ember Nine Perfume Oil 100ml Refill by Testoil Works"
+      },
+      "label": "same",
+      "found_by": [
+        "invented"
+      ],
+      "verdict": "other_key",
+      "exact": "refuse"
+    },
+    {
+      "id": "i-12",
+      "kind": "diff_other_house",
+      "round": 0,
+      "a": {
+        "brand": "Testhouse Gamma",
+        "title": "Ember Nine EDP"
+      },
+      "b": {
+        "brand": "Testhouse Alpha",
+        "title": "Ember Nine EDP"
+      },
+      "label": "different",
+      "found_by": [
+        "invented"
+      ],
+      "verdict": "other_key",
+      "exact": "refuse"
+    },
+    {
+      "id": "i-13",
+      "kind": "unsure",
+      "round": 0,
+      "a": {
+        "brand": "Testhouse Gamma",
+        "title": "Moss Lantern"
+      },
+      "b": {
+        "brand": "Testhouse Gamma",
+        "title": "Moss Lantern EDP 90ml"
+      },
+      "label": "unsure",
+      "found_by": [
+        "invented"
+      ],
+      "verdict": "other_key",
+      "exact": "one_way"
+    },
+    {
+      "id": "i-14",
+      "kind": "diff_numbered",
+      "round": 0,
+      "a": {
+        "brand": "Testhouse Delta",
+        "title": "Ledger 01 EDP"
+      },
+      "b": {
+        "brand": "Testhouse Delta",
+        "title": "Ledger 02 EDP"
+      },
+      "label": "different",
+      "found_by": [
+        "invented"
+      ],
+      "verdict": "other_key",
+      "exact": "refuse"
+    },
+    {
+      "id": "i-15",
+      "kind": "same_entity",
+      "round": 0,
+      "a": {
+        "brand": "Testhouse Delta &amp; Co",
+        "title": "Linen Hour EDT"
+      },
+      "b": {
+        "brand": "Testhouse Delta & Co",
+        "title": "Linen Hour EDT"
+      },
+      "label": "same",
+      "found_by": [
+        "invented"
+      ],
+      "verdict": "other_key",
+      "exact": "refuse"
+    },
+    {
+      "id": "i-16",
+      "kind": "same_dash_brand",
+      "round": 0,
+      "a": {
+        "brand": "Testhouse - Epsilon",
+        "title": "Salt Garden EDP"
+      },
+      "b": {
+        "brand": "Testhouse Epsilon",
+        "title": "Salt Garden EDP"
+      },
+      "label": "same",
+      "found_by": [
+        "invented"
+      ],
+      "verdict": "other_key",
+      "exact": "match"
+    },
+    {
+      "id": "i-17",
+      "kind": "same_cross_script",
+      "round": 0,
+      "a": {
+        "brand": "\u062a\u0633\u062a\u0647\u0627\u0648\u0633 \u0623\u0644\u0641\u0627",
+        "title": "\u0625\u0645\u0628\u0631 \u0646\u0627\u064a\u0646 \u0627\u0648 \u062f\u0648 \u0628\u0627\u0631\u0641\u064a\u0648\u0645"
+      },
+      "b": {
+        "brand": "Testhouse Alpha",
+        "title": "Ember Nine EDP"
+      },
+      "label": "same",
+      "found_by": [
+        "invented"
+      ],
+      "verdict": "other_key",
+      "exact": "refuse"
+    },
+    {
+      "id": "i-18",
+      "kind": "placeholder",
+      "round": 0,
+      "a": {
+        "brand": "Unknown",
+        "title": "Ember Nine EDP"
+      },
+      "b": {
+        "brand": "Testhouse Alpha",
+        "title": "Ember Nine EDP"
+      },
+      "label": "unsure",
+      "found_by": [
+        "invented"
+      ],
+      "verdict": "no_key",
+      "exact": "refuse"
+    },
+    {
+      "id": "i-19",
+      "kind": "diff_roman",
+      "round": 0,
+      "a": {
+        "brand": "Testhouse Beta",
+        "title": "Crown IX EDP"
+      },
+      "b": {
+        "brand": "Testhouse Beta",
+        "title": "Crown X EDP"
+      },
+      "label": "different",
+      "found_by": [
+        "invented"
+      ],
+      "verdict": "other_key",
+      "exact": "refuse"
+    },
+    {
+      "id": "i-20",
+      "kind": "diff_oil_vs_spray",
+      "round": 0,
+      "a": {
+        "brand": "Testhouse Gamma",
+        "title": "Moss Lantern Tola Oil 12ml"
+      },
+      "b": {
+        "brand": "Testhouse Gamma",
+        "title": "Moss Lantern EDP 60ml"
+      },
+      "label": "different",
+      "found_by": [
+        "invented"
+      ],
+      "verdict": "other_key",
+      "exact": "refuse"
+    }
+  ]
+}
