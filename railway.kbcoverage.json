@@ -4,6 +4,7 @@
     "watchPatterns": [
       "scripts/cron_kb_coverage.py",
       "scripts/kb_seed_common.py",
+      "scripts/kb_baseline.py",
       "railway.kbcoverage.json"
     ]
   },
