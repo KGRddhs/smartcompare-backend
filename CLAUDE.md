@@ -882,6 +882,11 @@ NO new flag (CG-1: the gate acts only while `ENABLE_ANTHROPIC_VISION` is ON, rea
 - HARD FLIP RULES (names only): `web` only, in its own window with the owner at the phone; the private flip note first.
 - Owner steps (names only): none to merge; the private flip note has the rest.
 
+**MAIN LANE unit (S07M-FP NAME-RULE, built 2026-12-08; no new switch, no knob; tests/test_s07m_fp_name_rule.py (R01, R02, R03a-R03e, P01-P04); file app/services/llm_router.py; NOT yet proven):**
+- Contract: `llm_router.MODERATION_NAME_RULE` is part of `MODERATION_SYSTEM_PROMPT`, between the categories and the answer shape, and goes with every text the moderation role reads (the two texts of a comparison, the names read from a photo; a second model gets it too). The rows hold the wording as a literal: a change of one character moves that literal and is the owner's to read (R-S06-6).
+- OFF identity: the text is read only while the moderation role decides anthropic; with `ENABLE_ANTHROPIC_MODERATION` unset nothing changes (P04).
+- Owner steps (names only): none to merge. The measurement and the flip follow the S81-07m lines above.
+
 ## Tests
 
 ```bash
