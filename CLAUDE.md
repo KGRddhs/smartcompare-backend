@@ -887,6 +887,12 @@ NO new flag (CG-1: the gate acts only while `ENABLE_ANTHROPIC_VISION` is ON, rea
 - OFF identity: the text is read only while the moderation role decides anthropic; with `ENABLE_ANTHROPIC_MODERATION` unset nothing changes (P04).
 - Owner steps (names only): none to merge. The measurement and the flip follow the S81-07m lines above.
 
+**MAIN LANE unit (S81-07m2 ENTRIES TEXT-CHECK, built 2026-12-09; no new switch, no knob; tests/test_s81_s07m2_entries.py; files app/services/content_safety_service.py, app/services/url_extraction_service.py; NOT yet proven):**
+- Contract, while the moderation role decides anthropic. Photo: the names read from a photo have three answers, and a NO ANSWER of the role now GOES ON (`content_safety_service.moderate_vision_output` answers allowed with `answered` False; a flagged answer keeps the `need_second_product` body). For these names only, the older rule that the role on Claude fails closed is changed. Link (with `ENABLE_URL_LINK_RESULT`): a link comparison checks its write-up with the two names once, after the verdict call: clear = delivered; flagged = `CONTENT_UNAVAILABLE` with the refund; no answer = the result of a failed verdict.
+- OFF identity: with `ENABLE_ANTHROPIC_MODERATION` unset every path is unchanged (pinned by the rows).
+- HARD FLIP RULES (names only): the window of `ENABLE_URL_LINK_RESULT` comes before the window of `ENABLE_ANTHROPIC_MODERATION`, or the owner is told what that means for links; if `ENABLE_URL_LINK_RESULT` is turned off while `ENABLE_ANTHROPIC_MODERATION` is on, the relay tells the owner at that moment.
+- Owner steps (names only): none to merge; the private flip note has the rest.
+
 ## Tests
 
 ```bash
