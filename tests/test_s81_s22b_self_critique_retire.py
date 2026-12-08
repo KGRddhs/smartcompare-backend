@@ -107,8 +107,8 @@ OTHER_ROWS_DIGEST = "V1MeN/G3kG2UbX715gtOGWB7W7zWLDLPXRpN3DjMAI0="
 MIG030_LF_SHA256 = "6fdNVEWy/cZtX3cxtSodSNesheQaKrWDaoWbEPepsos="
 MIG030_RB_LF_SHA256 = "mOm6jLF1NuhI+O8iIyUDsmQTAJrjBI0fYcBTPsz7ydk="
 # the sorted file listings of migrations/ and migrations/rollback/ ("\n"-joined):
-MIG_LISTING_DIGEST = "jtbmq/Yp8zE3jEdKLiwyPUaVSGyKl/E1pjX84AE2LPg="
-MIG_RB_LISTING_DIGEST = "X08X/ecPH0JVnov9RLBSUUppIUZJSJ1tDBxIcYc4sOU="
+MIG_LISTING_DIGEST = "0+Z7ZFb/wPo6TPLni/oF4pIEn2W8odT7pkD65XbHS+c="
+MIG_RB_LISTING_DIGEST = "ZmYUYsbis0bQ8cTsEDqX8bDQU8gg4xhSXT5r30EJE/U="
 
 
 @pytest.fixture(autouse=True)
@@ -441,7 +441,9 @@ def test_p2_router_and_model_tables_kept():
 
 def test_p3_the_table_and_its_migration_kept():
     """P3 (PIN): migration 030 and its rollback are byte-identical to base (LF sha256) and no
-    migration or rollback file is added or removed."""
+    migration or rollback file is added or removed.
+    CK0a E1: migrations/056_ck0a_safe_ground.sql and its rollback joined both listings by design;
+    re-pinned (the S81-06 / INC-R1 re-pin precedent)."""
     def lf(path):
         return _b64sha(path.read_bytes().replace(b"\r\n", b"\n"))
 
