@@ -52,7 +52,7 @@ grid AS (
     'K01 kb_foreign_keys' AS section,
     con.conname::text AS object,
     'child=' || ch.relname || ' parent=' || kr.relname AS fact,
-    'delete_rule=' || con.confdeltype || ' update_rule=' || con.confupdtype
+    'delete_rule=' || con.confdeltype::text || ' update_rule=' || con.confupdtype::text
     || ' deferrable=' || con.condeferrable::text || ' validated=' || con.convalidated::text AS value
   FROM pg_catalog.pg_constraint AS con
   INNER JOIN kb_rel AS kr ON con.confrelid = kr.oid

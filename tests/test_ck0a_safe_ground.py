@@ -41,9 +41,11 @@ DOCS = ROOT / DOCS_REL
 CHECK_NAME = "APPLY_" + NUM + "_CHECK.sql"
 SITTING_NAME = "SITTING_" + NUM + ".md"
 RECORD_NAME = "APPLY_" + NUM + "_RECORD.md"
+LOCAL_RUN_NAME = "LOCAL_RUN_" + NUM + ".md"
 CHECK = DOCS / CHECK_NAME
 SITTING = DOCS / SITTING_NAME
 README = DOCS / "README.md"
+LOCAL_RUN = DOCS / LOCAL_RUN_NAME
 CHECK_REL = DOCS_REL + "/" + CHECK_NAME
 SITTING_REL = DOCS_REL + "/" + SITTING_NAME
 DOWN_REL = "migrations/rollback/" + NAME
@@ -56,6 +58,7 @@ AREA = (
     SITTING_REL,
     DOCS_REL + "/README.md",
     DOCS_REL + "/" + RECORD_NAME,
+    DOCS_REL + "/" + LOCAL_RUN_NAME,
     "tests/test_ck0a_safe_ground.py",
     "tests/test_s81_s22b_self_critique_retire.py",
 )
@@ -456,13 +459,83 @@ def test_ck0a_r12_check_read_only_one_statement():
     assert "has_table_privilege('authenticated', kr.oid, %s)" % ALL_PRIVS in nc
 
 
+#: Catalog columns of type "char". Since PostgreSQL 15 "char" has a type category of its
+#: own, so a text literal joined to one by || no longer resolves: ERROR 42725, operator is
+#: not unique: unknown || "char" (the relay's run of the check on production, 8 Dec).
+CHAR_CATALOG_COLUMNS = (
+    "confdeltype", "confupdtype", "confmatchtype", "contype",
+    "relkind", "relpersistence", "relreplident",
+    "attidentity", "attgenerated", "attalign", "attstorage", "attcompression",
+    "typtype", "typcategory", "typalign", "typstorage", "typdelim",
+    "prokind", "provolatile", "proparallel",
+    "polcmd", "tgenabled", "deptype", "defaclobjtype", "ev_type", "ev_enabled",
+    "oprkind", "aggkind", "castcontext", "castmethod", "amoppurpose",
+    "collprovider", "datlocprovider", "evtenabled",
+    "amtype", "partstrat", "privtype", "srsubstate", "subtwophasestate", "substream", "stxkind",
+)
+
+#: The column carries its own cast: optional closing brackets, then ::text (any case).
+_CAST_AFTER = re.compile(r"\s*(?:\)\s*)*::\s*text\b", re.I)
+#: Joined on the right: closing brackets, or the rest of a coalesce(/nullif( call, then ||.
+_JOIN_AFTER = re.compile(r"\s*(?:\)\s*)*(?:,[^()]*\)\s*(?:\)\s*)*)?\|\|")
+#: Joined on the left: || then only opening brackets or coalesce(/nullif( wrappers.
+_JOIN_BEFORE = re.compile(r"\|\|\s*(?:\(\s*|(?:coalesce|nullif)\s*\(\s*)*$", re.I)
+
+
+def _char_concat_faults(sql: str) -> list:
+    """Every "char" catalog column that stands next to || without its own ::text cast.
+
+    The code is read with comments stripped; string literals are blanked in the code and
+    their own text (the SQL inside query_to_xml and EXECUTE strings) is read as well.
+    Whitespace and line breaks between the column and the operator are allowed."""
+    nc = _strip_comments(sql)
+    texts = [_strip_literals(nc)]
+    texts += [m.replace("''", "'") for m in re.findall(r"'((?:[^']|'')*)'", nc)]
+    faults = []
+    for text in texts:
+        for col in CHAR_CATALOG_COLUMNS:
+            for m in re.finditer(r"(?<![\w.])(?:\w+\.)?%s\b" % col, text):
+                after = text[m.end():]
+                if _CAST_AFTER.match(after):
+                    continue
+                before = text[:m.start()]
+                if _JOIN_AFTER.match(after) or _JOIN_BEFORE.search(before):
+                    faults.append(m.group(0))
+    return faults
+
+
+def test_ck0a_r14_char_catalog_columns_cast_before_concat():
+    """Fault 1 of the relay's ruling of 8 Dec: K01 joined con.confdeltype and con.confupdtype
+    to text literals with || and failed on the production server before a row printed.
+    RED on the committed check file (those two operands); the mutation that turns it red
+    again: drop the ::text from either K01 operand, or join any column of the list (for
+    example c.relkind or con.contype) to a literal or a text value by || without ::text."""
+    faults = {}
+    for path in (UP, DOWN, CHECK):
+        found = _char_concat_faults(_require(path))
+        if found:
+            faults[path.name] = found
+    assert faults == {}, faults
+    # The detector itself: it must see the committed form and pass the fixed one.
+    assert _char_concat_faults("SELECT 'a=' || con.confdeltype || ' b=' || con.confupdtype") == [
+        "con.confdeltype", "con.confupdtype"]
+    assert _char_concat_faults("SELECT 'a=' || con.confdeltype::text || ' b=' || con.confupdtype::text") == []
+    assert _char_concat_faults("SELECT c.relkind\n  || 'x'") == ["c.relkind"]
+    assert _char_concat_faults("SELECT 'd=' || (con.confdeltype)") == ["con.confdeltype"]
+    assert _char_concat_faults("SELECT 'd=' || coalesce(con.confdeltype, 'x')") == ["con.confdeltype"]
+    assert _char_concat_faults("SELECT nullif(con.contype, 'f') || 'x'") == ["con.contype"]
+    assert _char_concat_faults("SELECT con.confdeltype::TEXT || (con.confupdtype)::text") == []
+    assert _char_concat_faults("SELECT 'd=' || coalesce(con.confdeltype::text, 'x')") == []
+
+
 def test_ck0a_r13_docs_folder_public_safe():
-    for path in (CHECK, SITTING, README):
+    for path in (CHECK, SITTING, README, LOCAL_RUN):
         _require(path)
     names = {p.name for p in DOCS.iterdir()}
-    # The dated apply record joins the folder after the sitting (ruling ORCH-SIDEB-F point 4).
-    assert {CHECK_NAME, SITTING_NAME, "README.md"} <= names, sorted(names)
-    assert names <= {CHECK_NAME, SITTING_NAME, "README.md", RECORD_NAME}, sorted(names)
+    # The dated apply record joins the folder after the sitting (ruling ORCH-SIDEB-F point 4);
+    # the record of the local run (relay's ruling of 8 Dec, point 2) is there from round 2 on.
+    assert {CHECK_NAME, SITTING_NAME, "README.md", LOCAL_RUN_NAME} <= names, sorted(names)
+    assert names <= {CHECK_NAME, SITTING_NAME, "README.md", LOCAL_RUN_NAME, RECORD_NAME}, sorted(names)
     for path in sorted(DOCS.iterdir()):
         text = _ascii(path)
         assert "@" not in text and "://" not in text, path.name
@@ -482,8 +555,76 @@ def test_ck0a_r13_docs_folder_public_safe():
     for n in range(1, 11):
         assert re.search(r"^%d\. " % n, sitting, re.M), "step %d" % n
     readme = README.read_text(encoding="utf-8")
-    for name in ("migrations/" + NAME, DOWN_REL, CHECK_NAME, SITTING_NAME):
+    for name in ("migrations/" + NAME, DOWN_REL, CHECK_NAME, SITTING_NAME, LOCAL_RUN_NAME):
         assert name in readme, name
+
+
+#: The owner's five steps of the sitting (relay's ruling of 8 Dec, point 3), in order.
+OWNER_STEPS = (
+    "OWNER STEP 1: sign in",
+    "OWNER STEP 2: paste the up file",
+    "OWNER STEP 3: send the editor text",
+    "OWNER STEP 4: Run once",
+    "OWNER STEP 5: send what the editor answered",
+)
+
+
+def test_ck0a_r15_sitting_relay_takes_snapshot_owner_five_steps():
+    """The relay takes the snapshot and runs the check with its own read-only tool; the
+    owner's steps are only the five of the ruling; his own export and check runs stay as a
+    marked fallback; kb_feedback is count and digest only; no count and no digest on the page."""
+    sitting = _require(SITTING)
+    flat = _compact(sitting)
+    pos = []
+    for step in OWNER_STEPS:
+        assert step in flat, step
+        pos.append(flat.index(step))
+    assert pos == sorted(pos), "owner steps out of order"
+    assert len(re.findall(r"OWNER STEP \d:", flat)) == len(OWNER_STEPS), "an owner step beyond the five"
+    assert set(re.findall(r"OWNER STEP (\d)", flat)) == {"1", "2", "3", "4", "5"}, "an owner step beyond the five"
+    for needle in ("THE RELAY takes the snapshot", "the relay's read-only tool",
+                   "computing K05 again from the file", "one file of JSON lines per table",
+                   "before the snapshot", "after the snapshot", "after the apply",
+                   "SOURCED: the relay's ruling of 8 Dec"):
+        assert needle in flat, needle
+    # Round 2: the export statement in the database's own order, one owner step 4
+    # for every Run, the lock sentence, nothing about backups of production.
+    export = "SELECT to_jsonb(t)::text AS j FROM public.<table> AS t ORDER BY 1"
+    for needle in (export, "never sorted again outside the database", "never a sixth step",
+                   "the 5 second lock timeout bounds only the up file's own wait for its locks"):
+        assert needle in flat, needle
+    assert "ORDER BY id" not in sitting, "three of the ten tables have no id column"
+    assert "no backups" not in sitting.lower()
+    assert re.search(r"^## FALLBACK", sitting, re.M), "no marked fallback section"
+    fallback = sitting.split("## FALLBACK", 1)[1]
+    for needle in ("export", "check", "CSV", export):
+        assert needle in _compact(fallback), needle
+    for table in PERSON_TIED:
+        assert re.search(r"%s[^\n]*count and digest only" % table, sitting), table
+    # No count and no digest: no 32-hex or 64-hex run, no number of four or more digits
+    # other than the version floor and the year of the dated ledger.
+    assert not re.search(r"[0-9a-f]{32}", sitting, re.I)
+    assert set(re.findall(r"\b\d{4,}\b", sitting)) <= {"150000", "2026"}, re.findall(r"\b\d{4,}\b", sitting)
+    assert not re.search(r"\b(count|rows|md5|sha256)\s*[=:]\s*\d", sitting, re.I)
+
+
+def test_ck0a_r16_local_run_record():
+    """The record of the real run on a throwaway local server (relay's ruling of 8 Dec,
+    point 2): versions, invented rows, what was not run, the refusals with their SQLSTATE."""
+    text = _require(LOCAL_RUN)
+    flat = _compact(text)
+    for needle in ("18.1", "17.6", "invented", "NOT run", "045", "rollback", "service_role",
+                   "anon", "authenticated", "23001", "23503", "42501", "throwaway"):
+        assert needle in flat, needle
+    assert not re.search(r"[0-9a-f]{8}-[0-9a-f]{4}-", text), "an id-shaped literal"
+    # The RESTRICT code differs between 18 (23001) and 17 (23503): one bullet of the last
+    # section says both (found by the reads of round 2).
+    last = text.rsplit("\n## ", 1)[1]
+    bullets = [_compact(b) for b in last.split("\n- ")[1:]]
+    assert [b for b in bullets if "23001" in b and "23503" in b], "no bullet names both codes"
+    for needle in ("M1", "M2", "default privileges", "056 guard: missing relation(s)",
+                   "half state", "does not know", "not as 045 left them"):
+        assert needle in flat, needle
 
 
 # ---------------------------------------------------------------------------

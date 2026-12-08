@@ -15,18 +15,28 @@ Files:
 - migrations/rollback/056_ck0a_safe_ground.sql: the rollback. It refuses while
   any new table holds a row, and runs only on a ruled rollback.
 - APPLY_056_CHECK.sql (this folder): the read-only check, one statement,
-  sections K01 to K07, run before the apply, after the snapshot export and
+  sections K01 to K07, run before the snapshot, after the snapshot and
   after the apply.
-- SITTING_056.md (this folder): the owner's numbered steps, what the relay
-  checks, which tables are exported (the ten shop and product tables) and
-  which are kept as a count and a digest only (the tables tied to a person),
-  how long the export files are kept, and the method under the Free and the
-  Pro plan.
+- SITTING_056.md (this folder): the numbered steps of the sitting. The relay
+  takes the snapshot (the ten shop and product tables, one file of JSON lines
+  per table) and runs the check with its read-only tool; the owner's steps
+  are five (sign in, paste the up file, send the editor text, Run once, send
+  what the editor answered). It also says which tables are kept as a count
+  and a digest only (the tables tied to a person), how long the snapshot
+  files are kept, the Free and the Pro plan, and the fallback (the owner's
+  own export and check runs) for a day when the relay's tool cannot be used.
+- LOCAL_RUN_056.md (this folder): the record of a real run of the up file,
+  the rollback and the check on a throwaway local server with invented rows
+  (the guard's four refusals, two mutants of the up file that prove the
+  REVOKE lines and the assert matter, the refused deletes, the role tests,
+  the rollback): what was run, the results, what was not run.
 - APPLY_056_RECORD.md (this folder, after the sitting only): the dated apply
   record, names and results only.
 
 Tests: tests/test_ck0a_safe_ground.py: text, AST and git ls-files scans of
-repository files; no database, no network.
+repository files; no database, no network. The database run of
+LOCAL_RUN_056.md was made by a program outside the tests; the record is its
+clean run.
 
 This folder is public: no row data, no private value, no address of the
 database and no name of a person. Snapshot files and their sums stay outside
