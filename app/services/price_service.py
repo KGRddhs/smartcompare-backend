@@ -8628,6 +8628,23 @@ _GENDER_FLIP_LINES: Tuple[Tuple[FrozenSet[str], str], ...] = (
 # Its EDP is the women's perfume, so a query that states another concentration is left to
 # the base axes; a query that states none keeps the row.
 _GENDER_FLIP_EDT_ONLY: FrozenSet[str] = frozenset({"versace", "dylan", "blue"})
+# INC-X10-R2 (ENABLE_LISTING_MATCH_PLAIN_LINES, default OFF, read per call; also needs the guard):
+# lines whose men's and women's bottles share one name. A row is (house words: at least one; line
+# words: all; the plain bottle's side). The rule reads the search TEXT in the selection gate and
+# stops at any word or character it does not know (a gender, a concentration, a size, another
+# script, a sign), so only a search that names the line and nothing more refuses a listing that
+# states the other side than the plain bottle's.
+_GENDER_FLIP_PLAIN_LINES: Tuple[Tuple[FrozenSet[str], FrozenSet[str], str], ...] = (
+    (frozenset({"calvin", "klein", "ck"}), frozenset({"eternity"}), "women"),
+    (frozenset({"calvin", "klein", "ck"}), frozenset({"euphoria"}), "women"),
+    (frozenset({"calvin", "klein", "ck"}), frozenset({"obsession"}), "women"),
+    (frozenset({"carolina", "herrera"}), frozenset({"212", "vip"}), "women"),
+    (frozenset({"guess"}), frozenset({"marciano"}), "women"),
+    (frozenset({"guess"}), frozenset({"seductive"}), "women"),
+    (frozenset({"paco", "rabanne"}), frozenset({"black", "xs"}), "men"),
+)
+_PLAIN_LINE_PADDING: FrozenSet[str] = frozenset({"by", "perfume", "fragrance", "spray"})
+_PLAIN_LINE_TEXT_RE = re.compile("[a-z0-9 .,'&()-]*")
 _GENDER_LINE_MEN_WORDS = _GENDER_MEN_TOKENS | _PRONOUN_MEN_TOKENS
 _GENDER_LINE_WOMEN_WORDS = _GENDER_WOMEN_TOKENS | _PRONOUN_WOMEN_TOKENS
 
@@ -8635,6 +8652,11 @@ _GENDER_LINE_WOMEN_WORDS = _GENDER_WOMEN_TOKENS | _PRONOUN_WOMEN_TOKENS
 def listing_match_guard_enabled() -> bool:
     """INC-X10: ENABLE_LISTING_MATCH_GUARD, read per call (house idiom)."""
     return os.getenv("ENABLE_LISTING_MATCH_GUARD", "false").strip().lower() in ("true", "1", "yes", "on")
+
+
+def listing_match_plain_lines_enabled() -> bool:
+    """INC-X10-R2: ENABLE_LISTING_MATCH_PLAIN_LINES, read per call (house idiom)."""
+    return os.getenv("ENABLE_LISTING_MATCH_PLAIN_LINES", "false").strip().lower() in ("true", "1", "yes", "on")
 
 
 def _vd_gender_line_flip(q: VariantDescriptor, c: VariantDescriptor) -> bool:
@@ -8658,6 +8680,38 @@ def _vd_gender_line_flip(q: VariantDescriptor, c: VariantDescriptor) -> bool:
             if line_words == _GENDER_FLIP_EDT_ONLY and q.concentration not in (None, "EDT"):
                 return False  # INC-X10-R1: the women's EDP of a line whose EDT is the men's
             return c_side != default_side
+    return False
+
+
+def _plain_line_twin_refused(query: str, c: VariantDescriptor, category: Optional[str]) -> bool:
+    """INC-X10-R2: True when the search names a `_GENDER_FLIP_PLAIN_LINES` perfume and nothing
+    more and the listing states the other side than the line's plain bottle. Asked by
+    `_selection_match` on an accepted pair only. The switch read is the FIRST statement, so
+    switch OFF reads nothing else and never iterates the table."""
+    if not listing_match_plain_lines_enabled():
+        return False
+    if not listing_match_guard_enabled():
+        return False
+    try:
+        from app.services.product_resolver import product_resolver_enabled
+
+        if product_resolver_enabled():
+            return False  # the resolver drops men's words from the search text: a plain text is not plain
+    except Exception:  # noqa: BLE001 -- fail safe: the rule stands down
+        return False
+    if (category or "").lower() != "fragrances":
+        return False
+    text = (query or "").lower()
+    if len(text) > _MATCH_INPUT_CAP or not _PLAIN_LINE_TEXT_RE.fullmatch(text):
+        return False  # longer than the matcher reads, or a character the rule does not know
+    words = frozenset(re.findall("[a-z0-9]+", text))
+    c_men = bool(c.fold_tokens & _GENDER_LINE_MEN_WORDS)
+    c_women = bool(c.fold_tokens & _GENDER_LINE_WOMEN_WORDS)
+    if c_men == c_women:
+        return False  # the listing states no side, or both
+    for house_words, line_words, plain_side in _GENDER_FLIP_PLAIN_LINES:
+        if line_words <= words and house_words & words and words <= house_words | line_words | _PLAIN_LINE_PADDING:
+            return ("men" if c_men else "women") != plain_side
     return False
 
 
@@ -9329,6 +9383,10 @@ def _selection_match(
     # only, so it can only refuse. `side_refused_out` takes the refused title (J).
     if match and _m1cr_side_refused(query_name, candidate_title, category):
         _m1cr_note_refusal(candidate_title, side_refused_out)
+        return False
+    # INC-X10-R2 (ENABLE_LISTING_MATCH_PLAIN_LINES, read first; fragrances only): on an accepted
+    # pair only, with the search text and the category as re-inferred above.
+    if match and _plain_line_twin_refused(query_name, c_vd, category):
         return False
     return match
 
