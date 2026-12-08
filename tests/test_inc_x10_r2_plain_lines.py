@@ -7,9 +7,9 @@ ENABLE_LISTING_MATCH_PLAIN_LINES (default off) and ENABLE_LISTING_MATCH_GUARD, a
 while ENABLE_PRODUCT_RESOLVER is on. The display check, the cache read, the exact-match gate and the
 axis check are not touched.
 
-  test_red_*  RED at main 2eb61658 (71 nodes): both switches on, the resolver off; main accepts the
+  test_red_*  RED at main 2eb61658 (75 nodes): both switches on, the resolver off; main accepts the
               pair, the wanted verdict is refused.
-  test_pin_*  PIN (75 nodes): green at main and after the change.
+  test_pin_*  PIN (77 nodes): green at main and after the change.
 
 Hermetic: pure functions over synthetic candidates and a synthetic host; no network. Pure ASCII,
 LF; a character of another script is built with chr().
@@ -69,6 +69,9 @@ CF_ROWS = {
     "house_rabanne": ("Rabanne Black XS", PR, BX_W),
     "pad_perfume": ("Calvin Klein Obsession perfume", CK, OB_M),
     "pad_by": ("Obsession by Calvin Klein", CK, OB_M),
+    "pad_fragrance": ("Calvin Klein Obsession fragrance", CK, OB_M),
+    "pad_spray": ("Calvin Klein Obsession spray", CK, OB_M),
+    "marks_brackets": ("Obsession (Calvin Klein)", CK, OB_M),
 }
 # H: rows whose searches the selection gate re-infers as fragrances when the category is "other"
 H_IDS = ("212_vip_men_edt", "black_xs_for_her_edp")
@@ -87,6 +90,7 @@ P2_NO_OR_BOTH_SIDES = [
     ("noside_212_vip_w", "Carolina Herrera 212 VIP", CH, "212 VIP W", True),
     ("noside_eternity", "Calvin Klein Eternity", CK, "Calvin Klein Eternity EDP 100ml", True),
     ("bothsides_eternity", "Calvin Klein Eternity", CK, "Calvin Klein Eternity EDP for Men and Women 100ml", True),
+    ("noside_black_xs", "Paco Rabanne Black XS", PR, "Paco Rabanne Black XS EDT 100ml", True),
 ]
 P3_CONC_OR_SIZE = [
     ("conc_eternity_edt_men", "Calvin Klein Eternity EDT", CK, ET_M_EDT, True),
@@ -135,6 +139,7 @@ P7_UNKNOWN_CHAR = [
     ("otherchar_plus", "Calvin Klein Eternity + for men", CK, ET_M_EDT, False),
     ("otherchar_slash", "Calvin Klein Eternity / men", CK, ET_M_EDT, True),
     ("overlong_side_after_the_cap", "Calvin Klein Eternity" + " " * 500 + "for men", CK, ET_M_EDT, True),
+    ("overlong_padding_after_the_cap", "Calvin Klein Eternity" + " " * 600 + "perfume", CK, ET_M_EDT, True),
 ]
 PIN_SELECTION_ROWS = P1_RIGHT + P2_NO_OR_BOTH_SIDES + P3_CONC_OR_SIZE + P4_GENDERED + P5_MORE_OR_LESS \
     + P6_UNKNOWN_WORD + P7_UNKNOWN_CHAR
@@ -233,7 +238,7 @@ def _install_recorder(mp):
 
 
 # ---------------------------------------------------------------------------
-# RED (71): both switches on, the resolver off; main accepts, wanted refused
+# RED (75): both switches on, the resolver off; main accepts, wanted refused
 # ---------------------------------------------------------------------------
 
 @pytest.mark.parametrize("pid,query,house,title", PAIRS, ids=PAIR_IDS)
@@ -279,9 +284,9 @@ def test_red_e_twin_alone_gives_no_price(monkeypatch):
     assert only is None, only
 
 
-@pytest.mark.parametrize("rid", ["pad_perfume", "pad_by"])
+@pytest.mark.parametrize("rid", ["pad_perfume", "pad_by", "pad_fragrance", "pad_spray", "marks_brackets"])
 def test_red_f_padding_the_rule_allows(monkeypatch, rid):
-    """F (2): "Calvin Klein Obsession perfume", "Obsession by Calvin Klein"."""
+    """F (5): the padding words and the marks the rule allows."""
     _switches(monkeypatch)
     query, house, title = CF_ROWS[rid]
     assert _sel(query, title, house) is False, rid
@@ -304,8 +309,15 @@ def test_red_h_category_other_reinferred(monkeypatch, pid):
     assert _sel(query, title, house, category="other") is False, pid
 
 
+def test_red_h_category_in_capitals(monkeypatch):
+    """H: the category "Fragrances" in capitals is fragrances."""
+    _switches(monkeypatch)
+    _pid, query, house, title = _pair("obsession_men_edt")
+    assert _sel(query, title, house, category="Fragrances") is False
+
+
 # ---------------------------------------------------------------------------
-# PINS (75): green at main and after
+# PINS (77): green at main and after
 # ---------------------------------------------------------------------------
 
 def _pin_row(mp, row):
@@ -420,10 +432,10 @@ def test_pin_p11_not_fragrances(monkeypatch, category):
 
 @pytest.mark.parametrize("mix", MIX_IDS)
 def test_pin_p12_selection_rows_hold_in_more_mixes(monkeypatch, mix):
-    """P12 (5): the 48 selection rows of P1 to P7 in the five more mixes."""
+    """P12 (5): the 50 selection rows of P1 to P7 in the five more mixes."""
     _switches(monkeypatch)
     _mix(monkeypatch, mix)
-    assert len(PIN_SELECTION_ROWS) == 48
+    assert len(PIN_SELECTION_ROWS) == 50
     wrong = [rid for rid, query, house, title, want in PIN_SELECTION_ROWS
              if bool(_sel(query, title, house)) is not want]
     assert wrong == [], (mix, wrong)
