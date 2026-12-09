@@ -90,6 +90,7 @@ READERS = ("shopify", "woo_store_json")
 #: read with common.run_mode (unset / garbage OFF, true / 1 / yes / on DRY, apply
 #: APPLY), per call; a system is selected and walked only while it is not OFF.
 EXTRA_READERS: Dict[str, Tuple[str, str]] = {}
+EXTRA_READERS["salla_pages"] = ("ENABLE_FEED_WALKER_SALLA", "feed_reader_salla")  # RDR-SALLA
 EXTRA_READERS["zid"] = ("ENABLE_FEED_WALKER_ZID", "feed_reader_zid")  # RDR-ZID
 SHOPIFY_PAGE = 250
 WOO_PAGE = 100
