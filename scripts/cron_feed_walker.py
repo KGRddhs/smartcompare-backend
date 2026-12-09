@@ -74,6 +74,12 @@ FLAG = "ENABLE_FEED_WALKER"
 PREFIX = "[FEED_WALKER]"
 FEED_MECHANISMS = ("shopify", "woo_store_json", "magento_graphql", "salla_api", "algolia", "rest_json", "occ_rest")
 READERS = ("shopify", "woo_store_json")
+#: RDR seam: readers of further shop systems, ONE line per system:
+#: registry mechanism -> (its switch, its module under scripts/). Each switch is
+#: read with common.run_mode (unset / garbage OFF, true / 1 / yes / on DRY, apply
+#: APPLY), per call; a system is selected and walked only while it is not OFF.
+EXTRA_READERS: Dict[str, Tuple[str, str]] = {}
+EXTRA_READERS["zid"] = ("ENABLE_FEED_WALKER_ZID", "feed_reader_zid")  # RDR-ZID
 SHOPIFY_PAGE = 250
 WOO_PAGE = 100
 SAMPLE_PER_HOST = 5
@@ -117,14 +123,34 @@ def shopify_delay_seconds() -> float:
     return common.float_knob(SHOPIFY_DELAY_KNOB, 10.0, 2.0, 60.0)
 
 
+def extra_mechanisms_on() -> FrozenSet[str]:
+    """The EXTRA_READERS mechanisms whose switch is not OFF, read per call."""
+    return frozenset(m for m, (flag, _) in EXTRA_READERS.items() if common.run_mode(flag) != common.MODE_OFF)
+
+
+def _extra_reader(mech: Any) -> Optional[Tuple[Any, str]]:
+    """(reader module, its mode) for an EXTRA_READERS mechanism whose switch is not
+    OFF, read per call; the module is imported only then. Else None."""
+    spec = EXTRA_READERS.get(mech) if isinstance(mech, str) else None
+    if spec is None:
+        return None
+    mode = common.run_mode(spec[0])
+    if mode == common.MODE_OFF:
+        return None
+    import importlib
+
+    return importlib.import_module("scripts." + spec[1]), mode
+
+
 def _fragrance_entry(entry: Dict[str, Any]) -> bool:
     cats = entry.get("categories")
     return not cats or (isinstance(cats, list) and "fragrances" in cats)
 
 
-def _feed_entry(row: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+def _feed_entry(row: Dict[str, Any], extra: FrozenSet[str] = frozenset()) -> Optional[Dict[str, Any]]:
     for e in common.registry_entries(row):
-        if e.get("mechanism") in FEED_MECHANISMS and _fragrance_entry(e):
+        mech = e.get("mechanism")
+        if (mech in FEED_MECHANISMS or (isinstance(mech, str) and mech in extra)) and _fragrance_entry(e):
             return e
     return None
 
@@ -133,6 +159,7 @@ def select_hosts(rows: List[Any]) -> List[Tuple[Dict[str, Any], Dict[str, Any]]]
     """The live, undenied rows with a fragrance feed entry, in walk order (tier
     bahrain first, then priority_rank, then host)."""
     from app.services import deny_hosts as dh
+    extra = extra_mechanisms_on()
 
     picked = []
     for row in rows or []:
@@ -141,7 +168,7 @@ def select_hosts(rows: List[Any]) -> List[Tuple[Dict[str, Any], Dict[str, Any]]]
         host = row.get("host")
         if not isinstance(host, str) or dh.is_denied_host(host):
             continue
-        entry = _feed_entry(row)
+        entry = _feed_entry(row, extra)
         if entry is None:
             continue
         rank = entry.get("priority_rank") if isinstance(entry.get("priority_rank"), int) else 100
@@ -671,7 +698,8 @@ async def walk_host(walk: HostWalk, fetcher: Any, now: Any) -> None:
     mech = walk.entry.get("mechanism")
     walk.strict = mech == "shopify" and shopify_strict_enabled()
     walk.woo_attr = mech == "woo_store_json" and woo_brand_attr_enabled()
-    if mech not in READERS:
+    extra = None if mech in READERS else _extra_reader(mech)
+    if mech not in READERS and extra is None:
         walk.reason = "no_reader"
         return
     tos = walk.row.get("tos")
@@ -686,6 +714,16 @@ async def walk_host(walk: HostWalk, fetcher: Any, now: Any) -> None:
     origin = robots.get("origin") if isinstance(robots, dict) else None
     if not isinstance(origin, str) or not origin:
         walk.reason = "no_record"
+        return
+    if extra is not None:
+        reader, reader_mode = extra
+        await reader.walk(walk, fetcher, now, origin, row_cur, sys.modules[__name__])
+        if reader_mode == common.MODE_DRY:
+            walk.counts["dry_products"] = len(walk.product_rows)
+            walk.counts["dry_variants"] = len(walk.variant_rows)
+            walk.counts["dry_offers"] = len(walk.offer_rows)
+            walk.drop_rows()
+            walk.pids.clear()
         return
     delay = None
     if walk.strict:
