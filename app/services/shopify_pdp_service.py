@@ -386,6 +386,10 @@ async def _fetch_once(js_url: str, domain: str) -> Tuple[Optional[int], Optional
         if not await host_stop.admit(current):
             return None, None
         await _await_domain_slot(domain)
+        # INC-SH403 FIX2: asked again after the wait, the last thing before the
+        # request: a fetch queued on the slot is not sent to a host stopped meanwhile.
+        if not await host_stop.admit(current):
+            return None, None
         try:
             resp = await asyncio.to_thread(
                 _named_curl_get if named else _curl_get, current, HTTP_TIMEOUT,

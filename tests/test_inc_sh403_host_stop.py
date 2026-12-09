@@ -1,22 +1,27 @@
 """INC-SH403 HOST-STOP: the live path stops asking a host that refused it.
 
 With ``ENABLE_HOST_STOP_AFTER_REFUSAL`` ON (default OFF, read per call) a 403, a
-429 or a challenge page at one of the three Shopify request sites (the catalogue
-read, its ``/meta.json``, the product-feed fetch) writes a stop for the WHOLE
-host (``host_stop:<host>``, the deadline as the value, a process memory with the
-same deadline, ``HOST_STOP_HOURS`` hours, default 24, never under 60 seconds);
-those three sites and the two generic page fetchers then send NO request to that
-host until the deadline. A 503 is not a stop. The page fetchers never write.
+429 or the header ``cf-mitigated: challenge`` (any status but 503) at one of the
+three Shopify request sites (the catalogue read, its ``/meta.json``, the
+product-feed fetch) writes a stop for the WHOLE host (``host_stop:<host>``, the
+deadline as the value, a process memory with the same deadline,
+``HOST_STOP_HOURS`` hours, default 24, above 168 also 24, never under 60
+seconds); those three sites and the two generic page fetchers then skip that host
+until the deadline. A 503 is never a stop and the body is never read (a wall
+phrase in a page is no refusal). The page fetchers never write.
 
 RED rows (``test_red_*``) fail at base on an AssertionError only: the new module
 is reached through ``_hs_module`` (None when it cannot be imported) and every new
-name through ``_need``. PIN rows (``test_pin_*``) pass at base and after.
+name through ``_need``. PIN rows (``test_pin_*``) pass at base and after. FIX2
+rows (``test_f2_*``): the fresh check after every wait, the refusal read from
+the status and the headers only, the knob's cap, the adversary's mutants M1 to
+M8.
 
 Every transport is faked: ``curl_cffi.requests.get`` (a recorder), the price
 cache seams of price_service, the redis client of cache_service (an in-memory
-fake on a fake clock), the per-domain slot, the SSRF validator and the memo
-seams of live_robots. NO request to any shop or site. Synthetic hosts only;
-pure ASCII.
+fake on a fake clock), the per-domain slot (the F2-A rows run the module's own
+slot with a short spacing), the SSRF validator and the memo seams of
+live_robots. NO request to any shop or site. Synthetic hosts only; pure ASCII.
 """
 from __future__ import annotations
 
@@ -556,6 +561,7 @@ def h(monkeypatch):
     async def _emitter(*args, **kwargs):
         raise AssertionError("the robots emitter was reached")
 
+    box.real_slot = sps._await_domain_slot  # the module's own slot (F2-A rows)
     monkeypatch.setattr(sps, "_await_domain_slot", _slot)
     monkeypatch.setattr(url_validator, "_validate_url_offloop_or_sync", _validate)
     monkeypatch.setattr(lr, "_monotonic", lambda: T0)
@@ -719,8 +725,8 @@ def test_red_a_key_subdomain_against_apex(h):
     (403, {}, "no", "refused"),
     (429, {}, "slow down", "throttled"),
     (403, CHALLENGE_HDR, WALLED_HTML, "challenge"),
-    (200, HTML_TYPE, WALLED_HTML, "challenge"),
-], ids=["http_403", "http_429", "challenge_header", "walled_200"])
+    (200, CHALLENGE_HDR, WALLED_HTML, "challenge"),
+], ids=["http_403", "http_429", "challenge_header", "challenge_header_200"])
 def test_red_a_answers_that_write_a_stop(h, status, headers, body, reason):
     _need_mod(h)
     _on(h)
@@ -732,8 +738,8 @@ def test_red_a_answers_that_write_a_stop(h, status, headers, body, reason):
 
 @pytest.mark.parametrize("status,headers,body", [
     (200, JSON_TYPE, CAT_TEXT), (404, {}, "not found"), (500, {}, "oops"),
-    (503, {}, "busy"), (503, HTML_TYPE, PLAIN_HTML),
-], ids=["http_200", "http_404", "http_500", "http_503", "http_503_html"])
+    (503, {}, "busy"), (503, HTML_TYPE, PLAIN_HTML), (200, HTML_TYPE, WALLED_HTML),
+], ids=["http_200", "http_404", "http_500", "http_503", "http_503_html", "walled_200"])
 def test_red_a_answers_that_write_no_stop(h, status, headers, body):
     _need_mod(h)
     _on(h)
@@ -1073,6 +1079,10 @@ def test_red_g_switch_on_binds_a_scope(h):
     ctx.run(svc._init_provider_attempts)
     names = sorted(getattr(var, "name", "") for var in ctx)
     assert names != ["provider_attempts"], names
+    bound = {getattr(var, "name", ""): ctx[var] for var in ctx}
+    assert "host_stop_skip_scope" in bound, names
+    scope = bound["host_stop_skip_scope"]
+    assert isinstance(scope, set) and not scope, bound
 
 
 def test_pin_g_switch_off_binds_nothing_new(h):
@@ -1107,3 +1117,390 @@ def test_red_h_no_retry_no_other_address(h):
     _seq([_cat(h)])
     assert h.transport.calls == [["get", CAT, BASE_KW]] * 2, h.transport.calls
     assert h.logs.count(STOPPED % (HOST, "refused", 403, "24")) == 2, h.logs.rows
+
+
+# ---------------------------------------------------------------------------
+# (F2) FIX2: a fresh stop check after every wait; a refusal read from the status
+# and the headers only (a 503 never, a challenge only by its header, the body
+# never); the knob's cap; the uncaught mutants M1 to M8 of the adversary
+# ---------------------------------------------------------------------------
+
+FEED2 = "https://" + HOST + "/products/synthetic-oud-2.json"
+FEED3 = "https://" + HOST + "/products/synthetic-oud-3.json"
+HTML_UTF8 = {"content-type": "text/html; charset=utf-8"}
+FILLER = "<div class='grid'>" + ("<p>Oud, rose and amber notes. Free delivery in Bahrain.</p>" * 600) + "</div>"
+WALL_404 = ("<!doctype html><html><head><title>404 Not Found</title>"
+            "<script>/* popup app */ // console.log('Service access denied based on billing status');</script>"
+            "</head><body><h1>Page not found</h1>" + FILLER + "</body></html>")
+WALL_HOME = ("<!doctype html><html><head><title>Synthetic Perfumes</title>"
+             "<script>window.t={err:'Access denied, please log in'};</script>"
+             "</head><body><h1>New arrivals</h1>" + FILLER + "</body></html>")
+RETRY_503 = "[UCP_JSON] 503 for " + HOST + " " + chr(0x2014) + " retrying once"
+
+
+def _real_slot(h, spacing):
+    """The module's own per-domain slot (NOT replaced), with a short spacing."""
+    h.mp.setattr(h.sps, "_await_domain_slot", h.real_slot)
+    h.mp.setattr(h.sps, "MIN_DOMAIN_INTERVAL_S", spacing)
+    h.mp.setattr(h.sps, "_next_slot_at", {})
+
+
+def _gather(makers, bind=True):
+    """One comparison (bind=True): the makers started together."""
+    async def flow():
+        if bind:
+            _bind()
+        return await asyncio.gather(*[make() for make in makers])
+
+    return _run(flow)
+
+
+def _later(delay, make):
+    async def late():
+        await asyncio.sleep(delay)
+        return await make()
+
+    return late
+
+
+class _CountedResp:
+    """A response whose every attribute read is counted; ``.text`` raises when
+    ``text_raises`` is set (so a body read cannot go unseen)."""
+
+    def __init__(self, status, headers=None, text="", text_raises=False):
+        object.__setattr__(self, "_box", {"status_code": status, "headers": dict(headers or {}),
+                                          "text": text, "raises": text_raises, "reads": []})
+
+    def __getattribute__(self, name):
+        if name.startswith("__") and name.endswith("__"):
+            return object.__getattribute__(self, name)
+        box = object.__getattribute__(self, "_box")
+        box["reads"].append(name)
+        if name == "text" and box["raises"]:
+            raise AssertionError("the body was read")
+        if name in ("status_code", "headers", "text"):
+            return box[name]
+        raise AttributeError(name)
+
+
+def _reads(resp):
+    return list(object.__getattribute__(resp, "_box")["reads"])
+
+
+def _obs_resp(h, target, resp):
+    return lambda: _acall(_need(h.hs, "observe_response"), target, resp)
+
+
+def _fetch_once_loop_body():
+    from app.services import shopify_pdp_service as sps
+
+    tree = ast.parse(Path(sps.__file__).read_text(encoding="utf-8"))
+    fns = [n for n in tree.body if isinstance(n, ast.AsyncFunctionDef) and n.name == "_fetch_once"]
+    assert len(fns) == 1, "_fetch_once: %d definitions" % len(fns)
+    loops = [n for n in fns[0].body if isinstance(n, ast.For)]
+    assert len(loops) == 1, "_fetch_once: %d loops" % len(loops)
+    return loops[0].body
+
+
+def _is_stop_check(stmt):
+    return (isinstance(stmt, ast.If) and ast.unparse(stmt.test) == "not await host_stop.admit(current)"
+            and [ast.unparse(s) for s in stmt.body] == ["return (None, None)"] and not stmt.orelse)
+
+
+# F2-A: no request after a wait without a fresh check. The real-wait rows give the
+# stop about 0.6 s to land and run about 1.2 s each (no flake on a loaded box).
+
+def test_f2_a_feed_order_wait_then_check_then_request(h):
+    body = _fetch_once_loop_body()
+    texts = [ast.unparse(s).splitlines()[0] for s in body]
+    slot_at = [i for i, s in enumerate(body)
+               if isinstance(s, ast.Expr) and ast.unparse(s) == "await _await_domain_slot(domain)"]
+    assert len(slot_at) == 1, texts
+    at = slot_at[0]
+    assert any(_is_stop_check(s) for s in body[:at]), "no stop check before the domain wait: %r" % texts
+    assert at + 2 < len(body) and _is_stop_check(body[at + 1]), "no stop check right after the wait: %r" % texts
+    request = body[at + 2]
+    assert isinstance(request, ast.Try) and "asyncio.to_thread(" in ast.unparse(request.body[0]), texts
+
+
+def test_f2_a_real_slot_queued_fetches_not_sent_after_a_stop(h):
+    _on(h)
+    _real_slot(h, 0.6)
+    feeds = [FEED, FEED2, FEED3]
+    h.transport.script = {url: _Resp(403, "no") for url in feeds}
+    got = _gather([_feed(h, url) for url in feeds])
+    assert got == [None, None, None], got
+    assert len(h.transport.calls) == 1 and h.transport.calls[0][1] in feeds, h.transport.calls
+    assert h.transport.calls[0][2] == FEED_KW, h.transport.calls
+    assert h.logs.count(STOPPED % (HOST, "refused", 403, "24")) == 1, h.logs.rows
+    assert h.logs.count(SKIP % HOST) == 1, h.logs.rows
+
+
+def test_f2_a_real_slot_503_retry_not_sent_after_a_stop(h):
+    _on(h)
+    _real_slot(h, 1.2)
+    h.transport.script = {FEED: [_Resp(503, "busy"), _Resp(200, "{}")], CAT: _Resp(403, "no")}
+    got = _gather([_feed(h), _later(0.6, _cat(h))])
+    assert got == [None, None], got
+    assert h.transport.calls == [["get", FEED, FEED_KW], ["get", CAT, BASE_KW]], h.transport.calls
+    assert h.logs.count(RETRY_503) == 1, h.logs.rows
+    assert h.logs.count(STOPPED % (HOST, "refused", 403, "24")) == 1, h.logs.rows
+    assert h.logs.count(SKIP % HOST) == 1, h.logs.rows
+
+
+def test_f2_a_real_slot_redirect_hop_not_sent_after_a_stop(h):
+    _on(h)
+    _real_slot(h, 1.2)
+    h.transport.script = {FEED: _redirect(FEED2), FEED2: _Resp(200, "{}"), CAT: _Resp(403, "no")}
+    got = _gather([_feed(h), _later(0.6, _cat(h))])
+    assert got == [None, None], got
+    assert h.transport.calls == [["get", FEED, FEED_KW], ["get", CAT, BASE_KW]], h.transport.calls
+    assert h.logs.count(SKIP % HOST) == 1, h.logs.rows
+
+
+def test_f2_a_admit_reads_the_memory_after_its_key_read(h):
+    hs = _need_mod(h)
+    _on(h)
+    h.redis.fail_write = True
+    opened = threading.Event()
+    real_get = h.redis.get
+
+    def _slow_get(key, *args, **kwargs):
+        if key == KEY:
+            opened.wait(5)
+        return real_get(key, *args, **kwargs)
+
+    h.mp.setattr(h.redis, "get", _slow_get)
+
+    async def flow():
+        pending = asyncio.ensure_future(_acall(_need(hs, "admit"), PAGE))
+        await asyncio.sleep(0.05)
+        await _acall(_need(hs, "observe"), PAGE, 403, {}, "no")
+        opened.set()
+        return await pending
+
+    assert _run(flow) is False
+    assert h.logs.count(STOPPED % (HOST, "refused", 403, "24")) == 1, h.logs.rows
+    assert h.redis.host_keys() == [], h.redis.data
+
+
+# F2-B: what is a refusal (status and headers only; the body is never read)
+
+@pytest.mark.parametrize("status,body", [(404, WALL_404), (200, WALL_HOME), (503, WALL_404)],
+                         ids=["http_404_wall_page", "http_200_wall_page", "http_503_wall_page"])
+def test_f2_b_wall_phrase_page_writes_no_stop(h, status, body):
+    _need_mod(h)
+    _on(h)
+    resp = _CountedResp(status, HTML_UTF8, body)
+    got = _seq([_obs_resp(h, PAGE, resp), _obs(h, PAGE_SUB, status, HTML_UTF8, body),
+                _adm(h, PAGE), _adm(h, PAGE_SUB)], bind=False)
+    assert got[2:] == [True, True], got
+    assert h.redis.stop_writes() == [] and h.redis.host_keys() == [], h.redis.writes
+    assert h.logs.hs() == [], h.logs.rows
+    assert "text" not in _reads(resp), _reads(resp)
+
+
+@pytest.mark.parametrize("status,headers", [
+    (200, CHALLENGE_HDR), (404, CHALLENGE_HDR), (500, {"cf-mitigated": "challenge"}),
+    (200, {"CF-Mitigated": " Challenge "}), (200, {"cf-mitigated": "challenge, challenge"}),
+    (200, {"cf-mitigated": "other, challenge"}),
+], ids=["http_200", "http_404", "http_500", "header_any_case", "merged_duplicate", "merged_other_first"])
+def test_f2_b_challenge_header_writes_a_challenge_stop(h, status, headers):
+    _need_mod(h)
+    _on(h)
+    resp = _CountedResp(status, headers, PLAIN_HTML, text_raises=True)
+    got = _seq([_obs_resp(h, PAGE, resp), _adm(h, PAGE)], bind=False)
+    assert got[1] is False, got
+    assert h.redis.host_keys() == [KEY], h.redis.data
+    assert h.logs.count(STOPPED % (HOST, "challenge", status, "24")) == 1, h.logs.rows
+    assert "text" not in _reads(resp), _reads(resp)
+
+
+@pytest.mark.parametrize("status,headers,reason", [
+    (403, {}, "refused"), (429, {}, "throttled"), (403, CHALLENGE_HDR, "challenge"),
+    (429, CHALLENGE_HDR, "throttled"),
+], ids=["http_403", "http_429", "http_403_header", "http_429_header"])
+def test_f2_b_403_and_429_stop_without_reading_the_body(h, status, headers, reason):
+    _need_mod(h)
+    _on(h)
+    resp = _CountedResp(status, headers, "no", text_raises=True)
+    got = _seq([_obs_resp(h, PAGE, resp), _adm(h, PAGE)], bind=False)
+    assert got[1] is False, got
+    assert h.logs.count(STOPPED % (HOST, reason, status, "24")) == 1, h.logs.rows
+    assert set(_reads(resp)) <= {"status_code", "headers"}, _reads(resp)
+
+
+@pytest.mark.parametrize("headers", [CHALLENGE_HDR, {"CF-MITIGATED": "CHALLENGE"}, HTML_UTF8],
+                         ids=["header", "header_upper", "html_wall_page"])
+def test_f2_b_503_never_stops(h, headers):
+    _need_mod(h)
+    _on(h)
+    resp = _CountedResp(503, headers, WALL_404)
+    got = _seq([_obs_resp(h, PAGE, resp), _obs(h, PAGE, 503, headers, WALL_404), _adm(h, PAGE)],
+               bind=False)
+    assert got[2] is True, got
+    assert h.redis.stop_writes() == [] and h.redis.host_keys() == [], h.redis.writes
+    assert h.logs.hs() == [], h.logs.rows
+    assert "text" not in _reads(resp), _reads(resp)
+
+
+def test_f2_b_feed_503_with_the_header_is_retried_not_stopped(h):
+    _on(h)
+    h.transport.script = {FEED: [_Resp(503, WALLED_HTML, CHALLENGE_HDR), _Resp(200, "{}")]}
+    got = _seq([_feed(h)])
+    assert got == ["{}"], got
+    assert h.transport.calls == [["get", FEED, FEED_KW]] * 2, h.transport.calls
+    assert h.redis.host_keys() == [] and h.redis.stop_writes() == [], h.redis.writes
+    assert h.logs.hs() == [], h.logs.rows
+
+
+def test_f2_b_feed_404_wall_page_leaves_the_host_open(h):
+    _on(h)
+    h.transport.script = {FEED: _Resp(404, WALL_404, HTML_UTF8), PAGE: _Resp(200, PLAIN_HTML)}
+    got = _seq([_feed(h), _same(h)])
+    assert got == [None, PLAIN_HTML], got
+    assert h.transport.calls == [["get", FEED, FEED_KW], ["get", PAGE, SAME_KW]], h.transport.calls
+    assert h.redis.host_keys() == [] and h.logs.hs() == [], h.logs.rows
+
+
+@pytest.mark.parametrize("status,headers", [
+    (200, {"cf-mitigated": "managed"}), (404, {"x-cf-mitigated": "challenge"}), (500, {}),
+    (302, {"Location": PAGE}), (200, {"cf-mitigated": "challenge-later"}),
+    (200, {"cf-mitigated": "managed, challenge-later"}),
+], ids=["other_value", "other_name", "http_500", "http_302", "longer_value", "merged_without_challenge"])
+def test_f2_b_no_challenge_header_no_stop(h, status, headers):
+    _need_mod(h)
+    _on(h)
+    got = _seq([_obs(h, PAGE, status, headers, "no"), _adm(h, PAGE)], bind=False)
+    assert got[1] is True, got
+    assert h.redis.stop_writes() == [] and h.logs.hs() == [], h.logs.rows
+
+
+# F2-C: with the switch OFF observe_response reads nothing of the response
+
+@pytest.mark.parametrize("spelling", OFF5, ids=OFF5_IDS)
+def test_f2_c_switch_off_observe_response_reads_nothing(h, spelling):
+    _need_mod(h)
+    _set(h.mp, SWITCH, spelling)
+    resp = _CountedResp(403, CHALLENGE_HDR, WALLED_HTML, text_raises=True)
+    _seq([_obs_resp(h, PAGE, resp)], bind=False)
+    assert _reads(resp) == [], _reads(resp)
+    assert h.redis.ops == [] and h.logs.hs() == [], h.redis.ops
+
+
+# F2-D: the uncaught mutants and the knob's cap
+
+def test_f2_d_m1_two_refusals_in_flight_one_stopped_line(h):
+    _on(h)
+    meet = threading.Barrier(2, timeout=5)
+
+    def _both_in_flight(url):
+        meet.wait()
+        return _Resp(403, "no")
+
+    h.transport.script = {CAT: _both_in_flight}
+    got = _gather([_cat(h), _cat(h)])
+    assert got == [None, None], got
+    assert h.transport.calls == [["get", CAT, BASE_KW]] * 2, h.transport.calls
+    assert h.logs.count(STOPPED % (HOST, "refused", 403, "24")) == 1, h.logs.rows
+    assert len(h.redis.stop_writes(KEY)) == 1, h.redis.writes
+
+
+def test_f2_d_m1_a_later_refusal_does_not_extend_the_stop(h):
+    _need_mod(h)
+    _on(h)
+    _seq([_obs(h, PAGE, 403, {}, "no")], bind=False)
+    h.clock.t = CLOCK0 + 600
+    _seq([_obs(h, PAGE, 429, {}, "slow down")], bind=False)
+    assert h.logs.hs() == [STOPPED % (HOST, "refused", 403, "24")], h.logs.rows
+    writes = h.redis.stop_writes(KEY)
+    assert len(writes) == 1 and abs(_deadline_of(writes[0][1]) - (CLOCK0 + DAY)) <= 1.0, writes
+    h.clock.t = CLOCK0 + DAY + 1
+    assert _seq([_adm(h, PAGE)], bind=False) == [True]
+
+
+@pytest.mark.parametrize("raw", ["Infinity", "NaN", '"inf"', '"nan"', "garbage", "-Infinity"],
+                         ids=["infinity", "nan", "inf_text", "nan_text", "garbage", "minus_infinity"])
+def test_f2_d_m2_key_not_finite_fails_open(h, raw):
+    _need_mod(h)
+    _on(h)
+    h.redis.data[KEY] = [raw, CLOCK0 + 3600]
+    assert _seq([_adm(h, PAGE)], bind=False) == [True]
+    h.redis.fail_read = True
+    assert _seq([_adm(h, PAGE)], bind=False) == [True]
+    assert h.logs.hs() == [], h.logs.rows
+
+
+@pytest.mark.parametrize("knob", ["1e6", "1e308", "169"], ids=["1e6", "1e308", "169"])
+def test_f2_d_knob_above_a_week_means_24(h, knob):
+    hs = _need_mod(h)
+    _on(h)
+    h.mp.setenv(KNOB, knob)
+    assert _need(hs, "stop_hours")() == 24.0
+    _seq([_obs(h, PAGE, 403, {}, "no")], bind=False)
+    writes = h.redis.stop_writes()
+    assert len(writes) == 1 and float(writes[0][2]) == float(DAY), h.redis.writes
+    assert h.logs.hs() == [STOPPED % (HOST, "refused", 403, "24")], h.logs.rows
+
+
+def test_f2_d_knob_168_is_kept(h):
+    _need_mod(h)
+    _on(h)
+    h.mp.setenv(KNOB, "168")
+    _seq([_obs(h, PAGE, 403, {}, "no")], bind=False)
+    writes = h.redis.stop_writes()
+    assert len(writes) == 1 and float(writes[0][2]) == 168 * 3600.0, h.redis.writes
+    assert h.logs.hs() == [STOPPED % (HOST, "refused", 403, "168")], h.logs.rows
+
+
+def test_f2_d_knob_fraction_gets_the_60_second_floor(h):
+    _need_mod(h)
+    _on(h)
+    h.mp.setenv(KNOB, "0.0001")
+    _seq([_obs(h, PAGE, 403, {}, "no")], bind=False)
+    writes = h.redis.stop_writes()
+    assert len(writes) == 1 and float(writes[0][2]) == 60.0, h.redis.writes
+
+
+def test_f2_d_m3_lifetime_never_raises(h):
+    life = _need(_need_mod(h), "lifetime_seconds")
+    for value in (float("inf"), 1e308, float("nan"), "x", None):
+        assert life(value) == DAY, value
+    assert life(0.0001) == 60 and life(2) == 7200
+
+
+def test_f2_d_m5_skip_marks_cleared_at_the_cap(h):
+    hs = _need_mod(h)
+    _on(h)
+    _need(hs, "_UNBOUND_SKIP_CAP")
+    h.mp.setattr(hs, "_UNBOUND_SKIP_CAP", 2)
+    _seq([_obs(h, PAGE, 403, {}, "no"), _obs(h, PAGE_SUB, 403, {}, "no"), _obs(h, CAT_OTHER, 403, {}, "no"),
+          _adm(h, PAGE), _adm(h, PAGE_SUB), _adm(h, CAT_OTHER)], bind=False)
+    marks = _need(hs, "_UNBOUND_SKIPS")
+    assert len(marks) <= 2, sorted(marks)
+    assert [h.logs.count(SKIP % x) for x in (HOST, SUB, OTHER)] == [1, 1, 1], h.logs.rows
+    _seq([_adm(h, PAGE)], bind=False)
+    assert h.logs.count(SKIP % HOST) == 2, h.logs.rows
+
+
+def test_f2_d_m7_feed_hop_refusal_stops_the_hops_host(h):
+    _on(h)
+    h.transport.script = {FEED: _redirect(FEED_SUB), FEED_SUB: _Resp(403, "no")}
+    got = _seq([_feed(h)])
+    assert got == [None], got
+    assert h.transport.calls == [["get", FEED, FEED_KW], ["get", FEED_SUB, FEED_KW]], h.transport.calls
+    assert h.redis.host_keys() == [KEY_SUB], h.redis.data
+    assert h.logs.count(STOPPED % (SUB, "refused", 403, "24")) == 1, h.logs.rows
+    assert _seq([_adm(h, PAGE), _adm(h, PAGE_SUB)], bind=False) == [True, False]
+
+
+def test_f2_d_m8_port_and_userinfo_get_the_bare_key(h):
+    hs = _need_mod(h)
+    _on(h)
+    assert _need(hs, "host_key")("https://someone@WWW." + HOST + ":8443/x") == HOST
+    got = _seq([_obs(h, "https://" + HOST + ":8443/products/x", 403, {}, "no"),
+                _adm(h, "https://someone@" + HOST + "/products/x"), _adm(h, "https://" + HOST + ":443/"),
+                _adm(h, PAGE)], bind=False)
+    assert got[1:] == [False, False, False], got
+    assert h.redis.host_keys() == [KEY], h.redis.data
+    assert h.logs.count(STOPPED % (HOST, "refused", 403, "24")) == 1, h.logs.rows
