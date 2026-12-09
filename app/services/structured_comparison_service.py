@@ -1326,7 +1326,9 @@ def _cache_price_identity_ok(cached: Any, brand: str, name: str, category: str, 
     if not ok:
         _CACHE_READ_REJECTED_COUNT += 1
         logger.info("[PRICE] cache_read_rejected (%s): query=%r title=%r cat=%s",
-                    reason or "not_exact", query_name, title, category)
+                    reason or "not_exact",
+                    query_name[:_ps_mod._MATCH_INPUT_CAP] if whole_on else query_name,
+                    title, category)
     if diff_on and whole_name != today_name:
         _x1_text_diff_line(backstop_identity_verdict, ok, reason, whole_on, today_name, whole_name,
                            title, category, site, cache_key)

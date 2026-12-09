@@ -1158,3 +1158,84 @@ def test_pin_l_not_a_dict(monkeypatch):
     _mix(monkeypatch, "prod", "true", "true")
     brand, name, variant, _title, cat = ROWS["S1"]
     assert _read("not a dict", brand, name, cat, variant) is True
+
+
+# ---------------------------------------------------------------------------
+# FIX1 (the adversary's rows). B1: the rejected line is cut under V; B2: uncut with V off; B3: the diff
+# line's level; B4: the title and today fields cut; B5: no site, a key that is not a string.
+# ---------------------------------------------------------------------------
+
+LONG_NAME = "Sauvage EDP 100ml " + "z" * 1982
+LONG_TITLE = "Dior Sauvage EDT 100ml " + "x" * 600
+LONG_TODAY_NAME = "Sauvage " + "x" * 600
+
+
+def test_red_k_b1_rejected_line_cut_under_v(monkeypatch, caplog):
+    _mix(monkeypatch, "prod", "true", None)
+    brand, name, _v, title, cat = ROWS["S5"]
+    whole = "Dior Sauvage " + LONG_VARIANT
+    assert _read(_entry(title), brand, name, cat, LONG_VARIANT) == False  # noqa: E712
+    rej = _rej(caplog)
+    assert len(rej) == 1
+    assert (" query=%r title=" % whole[:512]) in rej[0]
+    assert repr(whole) not in rej[0]
+
+
+def test_pin_k_b2_rejected_line_uncut_with_v_off(monkeypatch, caplog):
+    _mix(monkeypatch, "prod", None, None)
+    title = ROWS["S5"][3]
+    assert len(LONG_NAME) == 2000
+    assert _read(_entry(title), "Dior", LONG_NAME, "fragrances", "EDP 100ml") == False  # noqa: E712
+    assert _rej(caplog) == ["[PRICE] cache_read_rejected (%s): query=%r title=%r cat=%s"
+                            % ("not_exact", "Dior " + LONG_NAME, title, "fragrances")]
+
+
+def test_red_d_b3_diff_line_is_info(monkeypatch, caplog):
+    _mix4(monkeypatch, "prod", "01")
+    _read_row("S1", site="l1", slot=_slot("S1"))
+    recs = [r for r in caplog.records if r.name == scs.logger.name and r.getMessage().startswith(DIFF)]
+    assert len(recs) == 1
+    assert recs[0].levelno == logging.INFO
+
+
+def test_red_j_b4_long_title_is_cut(monkeypatch, caplog):
+    _mix4(monkeypatch, "prod", "01")
+    brand, name, variant, _title, cat = ROWS["S5"]
+    assert _read(_entry(LONG_TITLE), brand, name, cat, variant) == True  # noqa: E712
+    lines = _diff(caplog)
+    assert len(lines) == 1
+    assert lines[0].endswith(" title=%r" % LONG_TITLE[:512])
+    assert repr(LONG_TITLE) not in lines[0]
+
+
+def test_red_j_b4_long_name_cut_in_today(monkeypatch, caplog):
+    """The real backstop reads only the first 512 characters, and the whole text begins with today's,
+    so no long name gives two differing verdicts: a stand-in backstop refuses the whole text."""
+    _mix4(monkeypatch, "prod", "01")
+    today = "Dior " + LONG_TODAY_NAME
+
+    def _stand_in(query_name, candidate_title, category, *a, **k):
+        return (True, None) if query_name == today else (False, "not_exact")
+
+    monkeypatch.setattr(ps, "backstop_identity_verdict", _stand_in)
+    assert _read(_entry(ROWS["S5"][3]), "Dior", LONG_TODAY_NAME, "fragrances", "EDP 100ml") == True  # noqa: E712
+    lines = _diff(caplog)
+    assert len(lines) == 1
+    assert (" today=%r whole=" % today[:512]) in lines[0]
+    assert repr(today) not in lines[0]
+
+
+def test_red_d_b5_no_site_prints_a_dash(monkeypatch, caplog):
+    _mix4(monkeypatch, "prod", "01")
+    _read_row("S1", site=None, slot=_slot("S1"))
+    lines = _diff(caplog)
+    assert len(lines) == 1
+    assert " site=- keyhash=%s " % _kh(_slot("S1")) in lines[0]
+
+
+def test_red_d_b5_key_not_a_string_prints_a_dash(monkeypatch, caplog):
+    _mix4(monkeypatch, "prod", "01")
+    _read_row("S1", site="l1", slot=12345)
+    lines = _diff(caplog)
+    assert len(lines) == 1
+    assert " site=l1 keyhash=- " in lines[0]
