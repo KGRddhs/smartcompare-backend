@@ -1,0 +1,1052 @@
+"""INC-TYPO1 TYPO-CORRECTION: the seam rows (spec INC-TYPO1 version 2, sections 3.1, 3.3, 3.4 and 5,
+with ruling ORCH-TYPO1-A of section 0b, which binds over every other section).
+
+THE API THESE ROWS FIX (app/services/typo_correction.py, new; ASCII; nothing heavy imported at its top):
+  typo_correction_enabled()     ENABLE_TYPO_CORRECTION through os.getenv, read per call, the house idiom
+                                ("true", "1", "yes", "on" after strip().lower()); default off.
+  correct_explicit_pair(products, explicit_pair)
+                                the hook body: synchronous, total, never waits. Rule R3 runs once per side
+                                on the Step-1 name (the sanitised text). A corrected side gets that ONE
+                                text in name and search_query, its category classified again with
+                                classify_category_from_text, and the same text in its side of the pair;
+                                a side left alone keeps its dict and its raw pair text. Returns the pair.
+                                Any fault restores both dicts and the pair; one WARNING per exception type
+                                (the type name, never a message or a typed word). One INFO line per call:
+                                [TYPO] a=<outcome> b=<outcome> fix_a=<stored word|-> fix_b=<stored word|->
+                                names=<n> age_s=<n> ms=<n>  (never the typed text; names=0 with no memo)
+  Catalogue(rows, extra_houses=(), extra_alias_groups=())   rows of (brand, name, concentration, sizes)
+  TYPO_MEMO_SECONDS = 900, TYPO_MAX_AGE_SECONDS = 93600 (26 hours), TYPO_PAGE_ROWS = 500, TYPO_MAX_PAGES = 200
+  _monotonic()        the clock seam
+  _load_rows()        the row-loader seam (runs in the worker): two paged reads through _admin_client() of
+                      the tables named by SV0_PRODUCTS_TABLE (id, brand, name, concentration) and
+                      SV0_VARIANTS_TABLE (product_id, size_ml), ordered by id, TYPO_PAGE_ROWS rows a page
+                      (.range), at most TYPO_MAX_PAGES pages a table (reaching it = overflow, raised);
+                      returns [(brand, name, concentration, sizes)]
+  _admin_client()     database_service.get_admin_supabase_client, imported at call time
+  _refresh()          the worker body: _load_rows(), a sha256 snapshot of the rows (an equal snapshot skips
+                      the index build and renews the memo's age), Catalogue(rows), the memo; never raises;
+                      on failure one WARNING per memo window naming the exception type. The module submits
+                      it (looked up at submit time) to its OWN one-thread executor; the in-flight mark is
+                      set before the submit and cleared only when that worker ends.
+  _reset_for_tests()  clears the memo, the in-flight mark and every warning memory
+  logger = logging.getLogger(__name__)
+  The memo: older than TYPO_MEMO_SECONDS (or none) starts ONE refresh and serves what it holds; older than
+  TYPO_MAX_AGE_SECONDS it is never used (one WARNING per memo window). At import with the switch on the
+  first load is submitted to the module's executor; with the switch off nothing is.
+
+RED = fails at the base on an AssertionError only (the module is reached through _mod() inside each test
+body; the source rows assert the text). PIN = green at the base and after the unit. A spy attributes a
+call to the module when one of its frames is on the call stack (os.getenv: when the module is the direct
+caller). Every live leg is faked (the FY25 harness of tests/test_s75_fanout_identity.py); no socket and no
+database: the store is a fake client or a patched row loader serving the invented catalogue of
+tests/test_inc_typo1_rule.py. Every house, line and word is INVENTED. Pure ASCII, LF.
+"""
+from __future__ import annotations
+
+import ast
+import asyncio
+import concurrent.futures
+import copy
+import importlib
+import importlib.util
+import logging
+import os
+import pathlib
+import re
+import sys
+import threading
+import time
+import types
+
+import pytest
+
+import app.main  # noqa: F401  (FIRST: the dotenv guard)
+import app.services.structured_comparison_service as scs
+from app.services import database_service as dbs
+from app.services import extraction_service as xs
+from app.services import price_service as ps
+from app.services import product_resolver as prm
+from app.services import stored_price_fallback as sv0
+from app.utils.prompt_sanitizer import sanitize_prompt_input
+from tests import test_inc_typo1_rule as rule
+from tests import test_s75_fanout_identity as fy
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+MOD = "app.services.typo_correction"
+MOD_PATH = ROOT / "app" / "services" / "typo_correction.py"
+SCS_PATH = ROOT / "app" / "services" / "structured_comparison_service.py"
+SWITCH = "ENABLE_TYPO_CORRECTION"
+OFF_SPELLINGS = (None, "", "false", "0", "off", "no", " FALSE ", "garbage")
+ON_SPELLINGS = ("true", "1", "yes", "on", " TRUE ", "On")
+LINE = re.compile(
+    r"^\[TYPO\] a=([a-z_]+) b=([a-z_]+) fix_a=(\S+) fix_b=(\S+) names=(\d+) age_s=(\d+) ms=(\d+)$"
+)
+IMPORT_LINE = "from app.services import typo_correction as _typo_correction"
+HOOK_IF = "if _typo_correction.typo_correction_enabled():"
+HOOK_SET = "explicit_pair = _typo_correction.correct_explicit_pair(products, explicit_pair)"
+
+TYPED_A = "Tirsena EDP 200ml"  # one letter off the invented line Tirsana (its concentration and size)
+FIXED_A = "Tirsana EDP 200ml"
+TYPED_B = "Kalindra EDT 100ml"  # spelled right: left alone (all_known)
+TYPED_C = "Morvele Parfum 75ml"  # one letter off the invented line Morvelle
+FIXED_C = "Morvelle Parfum 75ml"
+RAW_SAN = "Tirsena EDP 200ml " + chr(7) + "```"  # a control character and triple backticks
+SAN = "Tirsena EDP 200ml ` ` `"
+FIXED_SAN = "Tirsana EDP 200ml ` ` `"
+T0 = 50000.0
+
+
+# ------------------------------------------------------------------ fixtures
+def _reset_module():
+    mod = sys.modules.get(MOD)
+    if mod is not None and hasattr(mod, "_reset_for_tests"):
+        mod._reset_for_tests()
+
+
+@pytest.fixture(autouse=True)
+def _env(monkeypatch):
+    for name in list(os.environ):
+        if name.startswith("ENABLE_") or name.startswith("PRODUCT_RESOLVER_"):
+            monkeypatch.delenv(name, raising=False)
+    for name in fy.UNIT_ENV:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(scs, "_DEBUG_STAGE_TIMINGS", None, raising=False)
+    _reset_module()
+    yield
+    _reset_module()
+
+
+@pytest.fixture
+def cleanup(monkeypatch):
+    """Teardown jobs (run before monkeypatch undoes the patches): release, drain, shut down."""
+    jobs = []
+    yield jobs
+    for job in reversed(jobs):
+        try:
+            job()
+        except Exception:  # noqa: BLE001 - a teardown job never hides the row's own result
+            pass
+
+
+# ------------------------------------------------------------------ the RED helper and the spies
+def _mod():
+    try:
+        spec = importlib.util.find_spec(MOD)
+    except (ImportError, ValueError):
+        spec = None
+    assert spec is not None, "app/services/typo_correction.py is absent (INC-TYPO1)"
+    return importlib.import_module(MOD)
+
+
+def _module_on_stack(name, depth=2):
+    frame = sys._getframe(depth)
+    while frame is not None:
+        if frame.f_globals.get("__name__") == name:
+            return True
+        frame = frame.f_back
+    return False
+
+
+class Spies:
+    """os.getenv names the module reads itself; executor submits and client-factory calls made with
+    one of its frames on the stack (the max_workers of each submit's executor)."""
+
+    def __init__(self, monkeypatch, name=MOD):
+        self.getenv = []
+        self.submits = []
+        self.factory = 0
+        self.lock = threading.Lock()
+        real_getenv = os.getenv
+
+        def _getenv(key, default=None):
+            if sys._getframe(1).f_globals.get("__name__") == name:
+                with self.lock:
+                    self.getenv.append(key)
+            return real_getenv(key, default)
+
+        monkeypatch.setattr(os, "getenv", _getenv)
+        real_submit = concurrent.futures.ThreadPoolExecutor.submit
+
+        def _submit(executor, fn, /, *args, **kwargs):
+            if _module_on_stack(name):
+                with self.lock:
+                    self.submits.append(getattr(executor, "_max_workers", None))
+            return real_submit(executor, fn, *args, **kwargs)
+
+        monkeypatch.setattr(concurrent.futures.ThreadPoolExecutor, "submit", _submit)
+        real_factory = dbs.get_admin_supabase_client
+
+        def _factory(*args, **kwargs):
+            if _module_on_stack(name):
+                with self.lock:
+                    self.factory += 1
+            return real_factory(*args, **kwargs)
+
+        monkeypatch.setattr(dbs, "get_admin_supabase_client", _factory)
+
+
+class Sv0Spy:
+    """SV0's entry, recorded: the products and the pair it is handed (its switch is off anyway)."""
+
+    def __init__(self, monkeypatch):
+        self.calls = []
+
+        async def _fill(product_data, products, *, query=None, explicit_pair=None, region=None,
+                        category=None, deadline=None, **_kw):
+            self.calls.append({"products": copy.deepcopy(list(products)),
+                               "explicit_pair": explicit_pair, "query": query})
+
+        monkeypatch.setattr(sv0, "fill_missing_prices", _fill)
+
+
+def _call_bounded(fn, *args, bound=5.0):
+    """fn(*args) inside a running loop on a helper thread; it must return within ``bound``."""
+    box = {}
+
+    def _body():
+        async def _inner():
+            return fn(*args)
+
+        try:
+            box["value"] = asyncio.run(_inner())
+        except BaseException as exc:  # noqa: BLE001 - raised again on the test thread
+            box["error"] = exc
+
+    worker = threading.Thread(target=_body, name="inc-typo1-caller", daemon=True)
+    worker.start()
+    worker.join(bound)
+    assert not worker.is_alive(), "the call waited more than %.1f s (the caller never waits)" % bound
+    if "error" in box:
+        raise box["error"]
+    return box.get("value")
+
+
+class _Store:
+    """The clock, a patched row loader (rows / raise / block on a gate) and spies around the worker
+    body and the index build, on the module itself."""
+
+    def __init__(self, monkeypatch, cleanup, mod, loader=True):
+        self.mod = mod
+        self.now = T0
+        self.rows = list(rule.CATALOGUE)
+        self.mode = "rows"
+        self.after = "rows"
+        self.gate = threading.Event()
+        self.entered = threading.Event()
+        self.lock = threading.Lock()
+        self.reads = []
+        self.runs = []
+        self.built = []
+        self.active = 0
+        monkeypatch.setattr(mod, "_monotonic", lambda: self.now)
+        if loader:
+            monkeypatch.setattr(mod, "_load_rows", self._load)
+        real_refresh = mod._refresh
+
+        def _refresh(*args, **kwargs):
+            with self.lock:
+                self.active += 1
+                self.runs.append(threading.get_ident())
+            try:
+                return real_refresh(*args, **kwargs)
+            finally:
+                with self.lock:
+                    self.active -= 1
+
+        monkeypatch.setattr(mod, "_refresh", _refresh)
+        built = self.built
+
+        class _Counted(mod.Catalogue):
+            def __init__(self, *args, **kwargs):
+                built.append(threading.get_ident())
+                super().__init__(*args, **kwargs)
+
+        monkeypatch.setattr(mod, "Catalogue", _Counted)
+        cleanup.append(self.release)
+        mod._reset_for_tests()
+
+    def _load(self):
+        with self.lock:
+            self.reads.append(threading.get_ident())
+        self.entered.set()
+        mode = self.mode
+        if mode == "block":
+            self.gate.wait(30)
+            mode = self.after
+        if mode == "raise":
+            raise RuntimeError("fake read failure")
+        return list(self.rows)
+
+    def call(self, products, pair):
+        return _call_bounded(self.mod.correct_explicit_pair, products, pair)
+
+    def wait_idle(self, bound=5.0):
+        end = time.monotonic() + bound
+        while time.monotonic() < end:
+            with self.lock:
+                idle = self.active == 0
+            if idle:
+                time.sleep(0.25)  # a run queued behind the last one would have started by now
+                with self.lock:
+                    if self.active == 0:
+                        return True
+            time.sleep(0.02)
+        return False
+
+    def release(self):
+        self.mode = "rows"
+        self.after = "rows"
+        self.gate.set()
+        self.wait_idle()
+
+
+def _primed(monkeypatch, cleanup):
+    """The module with a memo of the invented catalogue made at T0 (the worker body run here)."""
+    mod = _mod()
+    store = _Store(monkeypatch, cleanup, mod)
+    mod._refresh()
+    assert len(store.reads) == 1, store.reads
+    store.entered.clear()
+    return mod, store
+
+
+# ------------------------------------------------------------------ a fake service-role client
+class _Query:
+    def __init__(self, fake, table):
+        self.fake, self.table = fake, table
+        self.cols, self.orders, self.window = None, [], None
+        self._limit, self._offset = None, None
+        self.other = []
+
+    def select(self, cols, *_a, **_k):
+        self.cols = cols
+        return self
+
+    def order(self, col, *_a, **_k):
+        self.orders.append(col)
+        return self
+
+    def range(self, start, end, *_a, **_k):
+        self.window = (int(start), int(end))
+        return self
+
+    def limit(self, n, *_a, **_k):
+        self._limit = int(n)
+        return self
+
+    def offset(self, n, *_a, **_k):
+        self._offset = int(n)
+        return self
+
+    def __getattr__(self, name):
+        if name.startswith("__"):
+            raise AttributeError(name)
+
+        def _chain(*_a, **_k):
+            self.other.append(name)
+            return self
+
+        return _chain
+
+    def execute(self):
+        window = self.window
+        if window is None and self._limit is not None:
+            start = self._offset or 0
+            window = (start, start + self._limit - 1)
+        with self.fake.lock:
+            self.fake.threads.add(threading.get_ident())
+            self.fake.executes.append((self.table, self.cols, tuple(self.orders), window))
+        return types.SimpleNamespace(data=self.fake.page(self.table, window))
+
+
+class _Client:
+    def __init__(self, fake):
+        self.fake = fake
+
+    def table(self, name):
+        return _Query(self.fake, name)
+
+    from_ = table
+
+
+class _FakeDb:
+    """The two SV0 tables over invented rows (plus invented filler rows), served page by page."""
+
+    def __init__(self, monkeypatch, catalogue, fillers=0, always_full=False):
+        self.lock = threading.Lock()
+        self.factory_calls = 0
+        self.threads = set()
+        self.executes = []
+        self.always_full = always_full
+        rows = list(catalogue) + [("Fillerhaus", "Qx%04d EDP 100ml" % k, "EDP", (100,)) for k in range(fillers)]
+        self.products, self.variants, joined = [], [], []
+        for k, (brand, name, conc, sizes) in enumerate(rows):
+            pid = "p%05d" % k
+            self.products.append({"id": pid, "brand": brand, "name": name, "concentration": conc})
+            for size in sizes:
+                self.variants.append({"id": "v%06d" % len(self.variants), "product_id": pid, "size_ml": size})
+            joined.append((brand, name, conc, tuple(sorted(sizes))))
+        self.joined = sorted(joined, key=_row_key)
+        fake = self
+
+        def _factory(*_a, **_k):
+            with fake.lock:
+                fake.factory_calls += 1
+            return _Client(fake)
+
+        monkeypatch.setattr(dbs, "get_admin_supabase_client", _factory)
+
+    def page(self, table, window):
+        if table == sv0.SV0_PRODUCTS_TABLE:
+            rows = self.products
+        elif table == sv0.SV0_VARIANTS_TABLE:
+            rows = self.variants
+        else:
+            return []
+        if self.always_full:
+            return rows[:500]
+        if window is None:
+            return [dict(r) for r in rows]
+        return [dict(r) for r in rows[window[0]:window[1] + 1]]
+
+
+def _row_key(row):
+    return (str(row[0]), str(row[1]), str(row[2]), tuple(row[3]))
+
+
+def _shutdown_executors(module):
+    seen = []
+    for value in list(vars(module).values()):
+        for item in [value] + (list(value.values()) if isinstance(value, dict) else []):
+            if isinstance(item, concurrent.futures.ThreadPoolExecutor) and item not in seen:
+                seen.append(item)
+                item.shutdown(wait=False, cancel_futures=True)
+
+
+# ------------------------------------------------------------------ inputs, the faked pipeline, the logs
+def _step1(raw, category="other"):
+    safe = sanitize_prompt_input(raw, max_length=80)
+    return {"brand": "", "name": safe, "variant": None, "category": category, "search_query": safe,
+            "_explicit": True}
+
+
+def _pair_inputs(a, b):
+    return [_step1(a), _step1(b)], (a, b)
+
+
+def _compare(kind, pair, *, extra=None):
+    """One compare of the typed pair on the FY-faked pipeline: (payload, state, svc)."""
+    p = fy._Patcher()
+    state = fy._new_state()
+    try:
+        p.setattr(scs, "STREAM_HARD_CAP_SECONDS", 30.0)
+        svc = scs.StructuredComparisonService()
+        fy._install(p, svc, state)
+        if extra is not None:
+            extra(p, svc, state)
+        query = "%s vs %s" % tuple(pair)
+        kwargs = {"explicit_pair": tuple(pair)}
+        if kind == "rest":
+            payload = asyncio.run(asyncio.wait_for(
+                svc.compare_from_text(query, region="bahrain", nocache=True, **kwargs), 60))
+        else:
+            payload = []
+
+            async def _drain():
+                async for event in svc.compare_from_text_streaming(query, region="bahrain", nocache=True,
+                                                                   **kwargs):
+                    payload.append(list(event))
+
+            asyncio.run(asyncio.wait_for(_drain(), 60))
+        return payload, state, svc
+    finally:
+        p.undo()
+
+
+def _typo_lines(caplog):
+    return [r.getMessage() for r in caplog.records if str(r.getMessage()).startswith("[TYPO]")]
+
+
+def _warnings(caplog):
+    return [r for r in caplog.records if r.name == MOD and r.levelno == logging.WARNING]
+
+
+def _logs_on(caplog):
+    caplog.set_level(logging.INFO)
+    caplog.set_level(logging.INFO, logger=MOD)
+
+
+def _names(state):
+    return [(d["name"], d["search_query"]) for d in state["fetch_products"]]
+
+
+# ======================================================================= PIN rows (green at the base and after)
+@pytest.mark.parametrize("off", (None, "false", "garbage"), ids=repr)
+@pytest.mark.parametrize("kind", ("rest", "stream"))
+def test_pin_switch_off_is_today(monkeypatch, caplog, kind, off):
+    """Switch off (no memo): both entries keep the typed Step-1 names and the typed pair to SV0; no
+    [TYPO] line; the module reads at most its switch, submits nothing and calls no client factory."""
+    if off is not None:
+        monkeypatch.setenv(SWITCH, off)
+    spies = Spies(monkeypatch)
+    sv = Sv0Spy(monkeypatch)
+    _logs_on(caplog)
+    _payload, state, _svc = _compare(kind, (TYPED_A, TYPED_B))
+    assert _names(state) == [(TYPED_A, TYPED_A), (TYPED_B, TYPED_B)], state["fetch_products"]
+    assert len(sv.calls) == 1 and tuple(sv.calls[0]["explicit_pair"]) == (TYPED_A, TYPED_B)
+    assert not any("tirsana" in s[0].lower() for s in state["searches"]), state["searches"]
+    assert _typo_lines(caplog) == []
+    assert spies.submits == [] and spies.factory == 0
+    assert set(spies.getenv) <= {SWITCH} and len(spies.getenv) <= 1, spies.getenv
+
+
+def test_pin_the_premises_at_the_base():
+    """What the rows build on: the sanitiser's text for the sanitiser row, SV0's RAW read of the pair
+    by index, both explicit-pair Step-1 blocks with the INC-R1 hook after them, SV0's table names."""
+    assert sanitize_prompt_input(RAW_SAN, max_length=80) == SAN
+    assert sv0._raw_text(0, {"name": "x"}, "q", ("a text", "b text")) == ("a text", True, None)
+    assert sv0._raw_text(1, {"name": "x"}, "q", ("a text", "b text")) == ("b text", True, None)
+    text = SCS_PATH.read_text(encoding="utf-8")
+    assert text.count('parsed = {"comparison_type": "value"}') == 2
+    assert text.count("if _product_resolver.product_resolver_enabled():") == 2
+    assert isinstance(sv0.SV0_PRODUCTS_TABLE, str) and isinstance(sv0.SV0_VARIANTS_TABLE, str)
+    assert sv0.SV0_PRODUCTS_TABLE != sv0.SV0_VARIANTS_TABLE
+    assert all(b < 128 for b in pathlib.Path(__file__).read_bytes())
+
+
+# ======================================================================= the switch and the constants
+def test_red_switch_spellings_read_per_call(monkeypatch):
+    """The house idiom, read per call; os.getenv of the switch and of nothing else."""
+    mod = _mod()
+    for value in ON_SPELLINGS:
+        monkeypatch.setenv(SWITCH, value)
+        assert mod.typo_correction_enabled() is True, repr(value)
+    for value in OFF_SPELLINGS:
+        if value is None:
+            monkeypatch.delenv(SWITCH, raising=False)
+        else:
+            monkeypatch.setenv(SWITCH, value)
+        assert mod.typo_correction_enabled() is False, repr(value)
+    spies = Spies(monkeypatch)
+    monkeypatch.setenv(SWITCH, "true")
+    assert mod.typo_correction_enabled() is True
+    monkeypatch.setenv(SWITCH, "false")
+    assert mod.typo_correction_enabled() is False
+    assert spies.getenv == [SWITCH, SWITCH]
+
+
+def test_red_memo_constants():
+    """Refresh after 900 s; never used past 26 hours (ruling ORCH-TYPO1-A); 500 rows a page; 200 pages."""
+    mod = _mod()
+    got = (mod.TYPO_MEMO_SECONDS, mod.TYPO_MAX_AGE_SECONDS, mod.TYPO_PAGE_ROWS, mod.TYPO_MAX_PAGES)
+    assert got == (900, 26 * 3600, 500, 200)
+
+
+# ======================================================================= the hook in both entries
+@pytest.mark.parametrize("off", OFF_SPELLINGS, ids=repr)
+@pytest.mark.parametrize("kind", ("rest", "stream"))
+def test_red_switch_off_spies_in_both_entries(monkeypatch, caplog, cleanup, kind, off):
+    """Switch off with a loaded memo: the hook reads the switch once and nothing else runs (no
+    correct_explicit_pair, no read, no submit, no client factory, no [TYPO] line); today's names."""
+    mod, store = _primed(monkeypatch, cleanup)
+    if off is None:
+        monkeypatch.delenv(SWITCH, raising=False)
+    else:
+        monkeypatch.setenv(SWITCH, off)
+    calls = []
+    real = mod.correct_explicit_pair
+
+    def _spy(*args, **kwargs):
+        calls.append(1)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(mod, "correct_explicit_pair", _spy)
+    spies = Spies(monkeypatch)
+    sv = Sv0Spy(monkeypatch)
+    _logs_on(caplog)
+    _payload, state, _svc = _compare(kind, (TYPED_A, TYPED_B))
+    assert calls == []
+    assert spies.getenv == [SWITCH], spies.getenv
+    assert spies.submits == [] and spies.factory == 0
+    assert len(store.reads) == 1 and len(store.runs) == 1
+    assert _typo_lines(caplog) == []
+    assert _names(state) == [(TYPED_A, TYPED_A), (TYPED_B, TYPED_B)]
+    assert tuple(sv.calls[0]["explicit_pair"]) == (TYPED_A, TYPED_B)
+
+
+@pytest.mark.parametrize("kind", ("rest", "stream"))
+def test_red_corrected_step1_and_pair_reach_sv0(monkeypatch, caplog, cleanup, kind):
+    """Switch on: the corrected text is the Step-1 name and search text, the live search's text and
+    the pair side SV0 reads as RAW; rule (f)'s two texts agree; one [TYPO] line, no typed text."""
+    _mod_, _store = _primed(monkeypatch, cleanup)
+    monkeypatch.setenv(SWITCH, "true")
+    spies = Spies(monkeypatch)
+    sv = Sv0Spy(monkeypatch)
+    _logs_on(caplog)
+    _payload, state, _svc = _compare(kind, (TYPED_A, TYPED_B))
+    got = [(d["brand"], d["name"], d["search_query"], d["variant"], d["_explicit"])
+           for d in state["fetch_products"]]
+    assert got == [("", FIXED_A, FIXED_A, None, True), ("", TYPED_B, TYPED_B, None, True)], got
+    assert len(sv.calls) == 1
+    call = sv.calls[0]
+    assert tuple(call["explicit_pair"]) == (FIXED_A, TYPED_B)
+    raw = sv0._raw_text(0, call["products"][0], call["query"], call["explicit_pair"])
+    assert raw == (FIXED_A, True, None)
+    assert call["products"][0]["name"] == raw[0]
+    assert sv0._core(ps, call["products"][0]["name"], []) == sv0._core(ps, raw[0], [])
+    assert sv0._raw_text(1, call["products"][1], call["query"], call["explicit_pair"])[0] == TYPED_B
+    queries = [s[0].lower() for s in state["searches"]]
+    assert any(q.startswith(FIXED_A.lower()) for q in queries), queries
+    assert not any("tirsena" in q for q in queries), queries
+    lines = _typo_lines(caplog)
+    assert len(lines) == 1, lines
+    m = LINE.match(lines[0])
+    assert m, lines[0]
+    a, b, fix_a, fix_b, names, age, _ms = m.groups()
+    assert (a, b, fix_a.lower(), fix_b) == ("corrected", "all_known", "tirsana", "-")
+    assert int(names) > 0 and int(age) == 0
+    assert "tirsena" not in lines[0].lower() and "kalindra" not in lines[0].lower()
+    assert set(spies.getenv) == {SWITCH}, spies.getenv
+    assert spies.submits == [] and spies.factory == 0
+
+
+@pytest.mark.parametrize("kind", ("rest", "stream"))
+def test_red_the_sanitised_text_is_the_one_corrected(monkeypatch, caplog, cleanup, kind):
+    """A misspelled side holding a control character and triple backticks: the corrected text is the
+    SANITISED one, in the Step-1 dict and in the pair SV0 reads (never the raw route text)."""
+    _primed(monkeypatch, cleanup)
+    monkeypatch.setenv(SWITCH, "true")
+    sv = Sv0Spy(monkeypatch)
+    _payload, state, _svc = _compare(kind, (RAW_SAN, TYPED_B))
+    assert _names(state) == [(FIXED_SAN, FIXED_SAN), (TYPED_B, TYPED_B)], state["fetch_products"]
+    pair = tuple(sv.calls[0]["explicit_pair"])
+    assert pair == (FIXED_SAN, TYPED_B), pair
+    for text in (state["fetch_products"][0]["name"], pair[0]):
+        assert chr(7) not in text and "```" not in text
+
+
+@pytest.mark.parametrize("kind", ("rest", "stream"))
+def test_red_typo_hook_runs_before_the_resolver_hook(monkeypatch, cleanup, kind):
+    """Both switches on: the typo hook runs first and the resolver gets the corrected names."""
+    mod, _store = _primed(monkeypatch, cleanup)
+    monkeypatch.setenv(SWITCH, "true")
+    order, seen = [], []
+    real = mod.correct_explicit_pair
+
+    def _typo(products, explicit_pair):
+        order.append("typo")
+        return real(products, explicit_pair)
+
+    def _enabled():
+        order.append("resolver_enabled")
+        return True
+
+    async def _resolve(products, selected_category, start_time):
+        order.append("resolve")
+        seen.append([dict(x) for x in products])
+        return None, False
+
+    def _extra(p, svc, _state):
+        p.setattr(svc, "_resolve_explicit_pair", _resolve)
+
+    monkeypatch.setattr(mod, "correct_explicit_pair", _typo)
+    monkeypatch.setattr(prm, "product_resolver_enabled", _enabled)
+    Sv0Spy(monkeypatch)
+    _compare(kind, (TYPED_A, TYPED_B), extra=_extra)
+    assert order[:3] == ["typo", "resolver_enabled", "resolve"], order
+    assert [d["name"] for d in seen[0]] == [FIXED_A, TYPED_B]
+
+
+def test_red_category_classified_again_on_the_corrected_text(monkeypatch, cleanup):
+    """The corrected side: name, search_query and a category classified again on the corrected text;
+    the side left alone keeps its dict exactly; the pair carries the corrected text."""
+    mod, store = _primed(monkeypatch, cleanup)
+    monkeypatch.setenv(SWITCH, "true")
+    seen = []
+
+    def _classify(text):
+        seen.append((text, _module_on_stack(MOD)))
+        return "fragrances" if "tirsana" in str(text).lower() else "other"
+
+    monkeypatch.setattr(xs, "classify_category_from_text", _classify)
+    monkeypatch.setattr(scs, "classify_category_from_text", _classify)
+    products, pair = _pair_inputs(TYPED_A, TYPED_B)
+    before_b = copy.deepcopy(products[1])
+    out = store.call(products, pair)
+    assert tuple(out) == (FIXED_A, TYPED_B)
+    assert products[1] == before_b, products[1]
+    assert products[0] == {"brand": "", "name": FIXED_A, "variant": None, "category": "fragrances",
+                           "search_query": FIXED_A, "_explicit": True}, products[0]
+    assert (FIXED_A, True) in seen, seen
+
+
+# ======================================================================= the names memo
+@pytest.mark.parametrize("state", ("missing", "failed", "running", "overflow"))
+def test_red_memo_missing_failed_running_overflow_no_correction_no_wait(monkeypatch, caplog, cleanup, state):
+    """No usable memo (none yet, a failed first load, a first load still running, a read past the page
+    bound): no correction, the caller returns at once, [TYPO] names=0; one read while one runs."""
+    mod = _mod()
+    _logs_on(caplog)
+    fake = _FakeDb(monkeypatch, rule.CATALOGUE, fillers=500, always_full=True) if state == "overflow" else None
+    store = _Store(monkeypatch, cleanup, mod, loader=(state != "overflow"))
+    monkeypatch.setenv(SWITCH, "true")
+    if state == "failed":
+        store.mode = "raise"
+        mod._refresh()
+        assert len(_warnings(caplog)) == 1
+    elif state == "overflow":
+        mod._refresh()
+        pages = [e for e in fake.executes if e[0] == sv0.SV0_PRODUCTS_TABLE]
+        assert len(pages) == mod.TYPO_MAX_PAGES, len(pages)
+        assert len(_warnings(caplog)) == 1
+    store.mode = "block"
+    if state == "running":
+        first, first_pair = _pair_inputs(TYPED_A, TYPED_B)
+        assert tuple(store.call(first, first_pair)) == first_pair
+        assert store.entered.wait(5), "no read started"
+    products, pair = _pair_inputs(TYPED_A, TYPED_B)
+    before = copy.deepcopy(products)
+    started = time.monotonic()
+    out = store.call(products, pair)
+    assert time.monotonic() - started < 2.0
+    assert tuple(out) == pair and products == before, (out, products)
+    lines = _typo_lines(caplog)
+    m = LINE.match(lines[-1]) if lines else None
+    assert m and (m.group(3), m.group(4), m.group(5)) == ("-", "-", "0"), lines
+    if state == "running":
+        time.sleep(0.3)
+        assert len(store.reads) == 1, store.reads
+
+
+AGES = (
+    ("14min", 14 * 60, True, False),
+    ("16min", 16 * 60, True, True),
+    ("59min", 59 * 60, True, True),
+    ("25h", 25 * 3600, True, True),
+    ("27h", 27 * 3600, False, True),
+)
+
+
+@pytest.mark.parametrize("label,age,used,refreshed", AGES, ids=[a[0] for a in AGES])
+def test_red_memo_age_used_and_refreshed_on_demand(monkeypatch, caplog, cleanup, label, age, used, refreshed):
+    """Ruling ORCH-TYPO1-A: memos of 59 minutes and of 25 hours are used, one of 27 hours is not; past
+    15 minutes the caller starts a refresh (and never waits for it); under 15 minutes nothing starts."""
+    _mod_, store = _primed(monkeypatch, cleanup)
+    _logs_on(caplog)
+    monkeypatch.setenv(SWITCH, "true")
+    store.mode = "block"
+    store.now = T0 + age
+    products, pair = _pair_inputs(TYPED_A, TYPED_B)
+    out = store.call(products, pair)
+    want = (FIXED_A, TYPED_B) if used else pair
+    assert tuple(out) == want and products[0]["name"] == want[0], (label, out)
+    lines = _typo_lines(caplog)
+    m = LINE.match(lines[-1]) if lines else None
+    assert m, lines
+    if used:
+        assert m.group(1) == "corrected" and int(m.group(6)) == age, lines[-1]
+    else:
+        assert m.group(3) == "-", lines[-1]
+    if refreshed:
+        assert store.entered.wait(5), (label, "no refresh started")
+    else:
+        time.sleep(0.3)
+        assert not store.entered.is_set() and len(store.reads) == 1, label
+
+
+def test_red_a_failed_refresh_keeps_the_last_good_memo_until_26_hours(monkeypatch, cleanup):
+    """After a good load, failed refreshes keep serving it until the absolute bound, never after."""
+    _mod_, store = _primed(monkeypatch, cleanup)
+    monkeypatch.setenv(SWITCH, "true")
+    store.mode = "raise"
+    for age, used in ((16 * 60, True), (25 * 3600, True), (27 * 3600, False)):
+        store.now = T0 + age
+        products, pair = _pair_inputs(TYPED_A, TYPED_B)
+        out = store.call(products, pair)
+        assert tuple(out) == ((FIXED_A, TYPED_B) if used else pair), (age, out)
+        assert store.wait_idle(5), age
+    assert len(store.reads) == 4, store.reads
+
+
+def test_red_a_memo_past_26_hours_warns_once_per_window(monkeypatch, caplog, cleanup):
+    """A memo past the absolute bound is never used: one WARNING per memo window."""
+    mod, store = _primed(monkeypatch, cleanup)
+    _logs_on(caplog)
+    monkeypatch.setenv(SWITCH, "true")
+    store.mode = "block"
+    store.now = T0 + mod.TYPO_MAX_AGE_SECONDS + 60
+    for _ in range(2):
+        products, pair = _pair_inputs(TYPED_A, TYPED_B)
+        assert tuple(store.call(products, pair)) == pair
+        store.now += 10
+    assert len(_warnings(caplog)) == 1, [r.getMessage() for r in _warnings(caplog)]
+    store.now += mod.TYPO_MEMO_SECONDS + 1
+    products, pair = _pair_inputs(TYPED_A, TYPED_B)
+    assert tuple(store.call(products, pair)) == pair
+    assert len(_warnings(caplog)) == 2, [r.getMessage() for r in _warnings(caplog)]
+
+
+def test_red_refresh_failures_warn_once_per_window_with_the_type_only(monkeypatch, caplog, cleanup):
+    """A failed refresh: one WARNING per memo window, naming the exception type, never its message."""
+    mod = _mod()
+    _logs_on(caplog)
+    store = _Store(monkeypatch, cleanup, mod)
+    store.mode = "raise"
+    mod._refresh()
+    mod._refresh()
+    assert len(_warnings(caplog)) == 1
+    store.now += mod.TYPO_MEMO_SECONDS - 1
+    mod._refresh()
+    assert len(_warnings(caplog)) == 1
+    store.now += 2
+    mod._refresh()
+    warns = _warnings(caplog)
+    assert len(warns) == 2, [r.getMessage() for r in warns]
+    for record in warns:
+        text = record.getMessage()
+        assert "RuntimeError" in text and "fake read failure" not in text, text
+
+
+def test_red_paged_reads_of_the_sv0_tables_through_the_admin_client(monkeypatch):
+    """The row loader: database_service.get_admin_supabase_client once; the two tables SV0's constants
+    name, their columns, ordered by id, 500 rows a page until a short page; rows joined with sizes."""
+    mod = _mod()
+    fake = _FakeDb(monkeypatch, rule.CATALOGUE, fillers=1153)
+    rows = mod._load_rows()
+    assert fake.factory_calls == 1
+    pt, vt = sv0.SV0_PRODUCTS_TABLE, sv0.SV0_VARIANTS_TABLE
+    by_table = {}
+    for table, cols, orders, window in fake.executes:
+        by_table.setdefault(table, []).append((cols, orders, window))
+    assert set(by_table) == {pt, vt}, sorted(by_table)
+    shapes = ((pt, {"id", "brand", "name", "concentration"}, {"id", "brand", "name", "concentration"},
+               len(fake.products)),
+              (vt, {"product_id", "size_ml"}, {"id", "product_id", "size_ml"}, len(fake.variants)))
+    for table, need, allowed, count in shapes:
+        calls = by_table[table]
+        for cols, orders, _window in calls:
+            got = {c.strip() for c in str(cols).split(",")}
+            assert need <= got <= allowed, (table, cols)
+            assert orders[:1] == ("id",), (table, orders)
+        assert [w for _c, _o, w in calls] == [(k * 500, k * 500 + 499) for k in range(count // 500 + 1)], table
+    got = sorted(((b, n, c, tuple(sorted(s))) for b, n, c, s in rows), key=_row_key)
+    assert got == fake.joined
+
+
+def test_red_an_unchanged_snapshot_skips_the_index_build_and_renews_the_memo(monkeypatch, cleanup):
+    """An equal sha256 snapshot: no second index build, the memo's age starts again; a changed one
+    builds again."""
+    mod = _mod()
+    store = _Store(monkeypatch, cleanup, mod)
+    monkeypatch.setenv(SWITCH, "true")
+    mod._refresh()
+    assert len(store.built) == 1, store.built
+    store.now += mod.TYPO_MEMO_SECONDS + 1
+    mod._refresh()
+    assert len(store.built) == 1, "an equal snapshot built the index again"
+    store.entered.clear()
+    products, pair = _pair_inputs(TYPED_A, TYPED_B)
+    assert tuple(store.call(products, pair)) == (FIXED_A, TYPED_B)
+    time.sleep(0.3)
+    assert not store.entered.is_set(), "the renewed memo started another read at once"
+    store.rows = list(rule.CATALOGUE) + [("Kawkab", "Velunaro EDP 100ml", "EDP", (100,))]
+    store.now += mod.TYPO_MEMO_SECONDS + 1
+    mod._refresh()
+    assert len(store.built) == 2, store.built
+
+
+@pytest.mark.parametrize("on", (True, False), ids=("switch_on", "switch_off"))
+def test_red_startup_load_only_with_the_switch_on(monkeypatch, cleanup, on):
+    """Ruling ORCH-TYPO1-A (c): imported with the switch on, the module submits the first load to its
+    own one-thread executor (off the caller's thread) and the memo serves; switch off: nothing."""
+    _mod()
+    name = "inc_typo1_startup_copy_%s" % ("on" if on else "off")
+    if on:
+        monkeypatch.setenv(SWITCH, "true")
+    fake = _FakeDb(monkeypatch, rule.CATALOGUE)
+    spies = Spies(monkeypatch, name=name)
+    spec = importlib.util.spec_from_file_location(name, str(MOD_PATH))
+    module = importlib.util.module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, name, module)
+    cleanup.append(lambda: _shutdown_executors(module))
+    spec.loader.exec_module(module)
+    at_import = list(spies.submits)
+    if not on:
+        time.sleep(0.3)
+        assert at_import == [] and spies.submits == []
+        assert fake.factory_calls == 0 and fake.executes == []
+        return
+    assert at_import == [1], at_import
+    fixed = None
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        products, pair = _pair_inputs(TYPED_A, TYPED_B)
+        out = _call_bounded(module.correct_explicit_pair, products, pair)
+        if tuple(out)[0] == FIXED_A:
+            fixed = out
+            break
+        time.sleep(0.05)
+    assert fixed is not None, "the startup load made no memo"
+    assert fake.factory_calls == 1
+    assert threading.get_ident() not in fake.threads
+    assert {e[0] for e in fake.executes} == {sv0.SV0_PRODUCTS_TABLE, sv0.SV0_VARIANTS_TABLE}
+
+
+def test_red_thread_row_a_stalled_read_across_two_windows(monkeypatch, cleanup):
+    """THE THREAD ROW: a read stalled across two memo windows gives ONE worker thread and ONE read (the
+    flight lasts until the worker ends; nothing queues behind it); the index build runs in that worker
+    on the module's one-thread executor; once it ends, a stale memo starts one new read."""
+    mod = _mod()
+    store = _Store(monkeypatch, cleanup, mod)
+    monkeypatch.setenv(SWITCH, "true")
+    spies = Spies(monkeypatch)
+    store.mode = "block"
+    products, pair = _pair_inputs(TYPED_A, TYPED_B)
+    assert tuple(store.call(products, pair)) == pair
+    assert store.entered.wait(5), "the first call started no read"
+    for _window in (1, 2):
+        store.now += mod.TYPO_MEMO_SECONDS + 1
+        again, again_pair = _pair_inputs(TYPED_A, TYPED_B)
+        assert tuple(store.call(again, again_pair)) == again_pair
+    time.sleep(0.3)
+    assert len(store.reads) == 1, store.reads
+    store.gate.set()
+    assert store.wait_idle(5)
+    assert len(store.reads) == 1 and len(store.runs) == 1, (store.reads, store.runs)
+    assert store.reads[0] != threading.get_ident()
+    assert store.built and set(store.built) == set(store.reads), (store.built, store.reads)
+    assert spies.submits and set(spies.submits) == {1}, spies.submits
+    fresh, fresh_pair = _pair_inputs(TYPED_A, TYPED_B)
+    assert tuple(store.call(fresh, fresh_pair)) == (FIXED_A, TYPED_B)
+    store.mode = "rows"
+    store.now += mod.TYPO_MEMO_SECONDS + 1
+    stale, stale_pair = _pair_inputs(TYPED_A, TYPED_B)
+    assert tuple(store.call(stale, stale_pair)) == (FIXED_A, TYPED_B)
+    assert store.wait_idle(5)
+    assert len(store.reads) == 2 and len(set(store.reads)) == 1, store.reads
+
+
+# ======================================================================= totality and the log line
+@pytest.mark.parametrize("exc", (RuntimeError, ValueError), ids=("RuntimeError", "ValueError"))
+def test_red_a_fault_restores_both_sides_and_warns_once_per_type(monkeypatch, caplog, cleanup, exc):
+    """A fault while side b is corrected: both Step-1 dicts and the pair come back as they were; one
+    WARNING per exception type, naming the type, holding no typed word and no message."""
+    _mod_, store = _primed(monkeypatch, cleanup)
+    _logs_on(caplog)
+    monkeypatch.setenv(SWITCH, "true")
+
+    def _classify(text):
+        if "morvelle" in str(text).lower():
+            raise exc("a fault on side b")
+        return "fragrances"
+
+    monkeypatch.setattr(xs, "classify_category_from_text", _classify)
+    monkeypatch.setattr(scs, "classify_category_from_text", _classify)
+    for _ in range(2):
+        products, pair = _pair_inputs(TYPED_A, TYPED_C)
+        before = copy.deepcopy(products)
+        out = store.call(products, pair)
+        assert tuple(out) == pair, out
+        assert products == before, products
+    warns = _warnings(caplog)
+    assert len(warns) == 1, [r.getMessage() for r in warns]
+    text = warns[0].getMessage()
+    assert exc.__name__ in text, text
+    for word in ("tirsena", "morvele", "tirsana", "morvelle", "a fault on side b"):
+        assert word not in text.lower(), (word, text)
+
+
+LINE_CASES = (
+    ("both_corrected", (TYPED_A, TYPED_C), ("corrected", "corrected", "tirsana", "morvelle")),
+    ("known_and_far", (TYPED_B, "Tirsenaa EDP 200ml"), ("all_known", "no_candidate", "-", "-")),
+    ("digit_and_no_candidate", ("Tirsen4 EDP 200ml", "Velmorra Velvet EDP 100ml"),
+     ("digit", "no_candidate", "-", "-")),
+)
+
+
+@pytest.mark.parametrize("label,pair,want", LINE_CASES, ids=[c[0] for c in LINE_CASES])
+def test_red_one_typo_line_per_call_holds_no_typed_text(monkeypatch, caplog, cleanup, label, pair, want):
+    """One [TYPO] line per call: the outcome words, the stored words fixed to, names, age_s, ms; no
+    word of the typed text other than a stored word it was fixed to."""
+    _mod_, store = _primed(monkeypatch, cleanup)
+    _logs_on(caplog)
+    monkeypatch.setenv(SWITCH, "true")
+    products = [_step1(pair[0]), _step1(pair[1])]
+    store.call(products, pair)
+    lines = _typo_lines(caplog)
+    assert len(lines) == 1, lines
+    m = LINE.match(lines[0])
+    assert m, lines[0]
+    a, b, fix_a, fix_b, names, _age, _ms = m.groups()
+    assert (a, b, fix_a.lower(), fix_b.lower()) == want, (label, lines[0])
+    assert int(names) > 0
+    fixes = {fix_a.lower(), fix_b.lower()}
+    for side in pair:
+        for word in re.findall(r"[A-Za-z]{4,}", side):
+            if word.lower() not in fixes:
+                assert word.lower() not in lines[0].lower(), (word, lines[0])
+
+
+# ======================================================================= the area: SCS, the module, CLAUDE.md
+def test_red_scs_one_import_and_two_hook_statements_in_order():
+    """SCS: one import beside the INC-R1 import; in both entries, after the Step-1 'parsed' line and
+    BEFORE the INC-R1 hook, the two hook statements of spec 3.4."""
+    lines = [ln.strip() for ln in SCS_PATH.read_text(encoding="utf-8").splitlines()]
+    imports = [i for i, ln in enumerate(lines) if ln == IMPORT_LINE]
+    resolver = [i for i, ln in enumerate(lines)
+                if ln == "from app.services import product_resolver as _product_resolver"]
+    assert len(imports) == 1 and len(resolver) == 1, (imports, resolver)
+    assert 0 < imports[0] - resolver[0] <= 6, (imports, resolver)
+    parsed = [i for i, ln in enumerate(lines) if ln == 'parsed = {"comparison_type": "value"}']
+    hooks = [i for i, ln in enumerate(lines) if ln.startswith("if _product_resolver.product_resolver_enabled():")]
+    ifs = [i for i, ln in enumerate(lines) if ln.startswith(HOOK_IF)]
+    sets = [i for i, ln in enumerate(lines) if ln.startswith(HOOK_SET)]
+    assert (len(parsed), len(hooks), len(ifs), len(sets)) == (2, 2, 2, 2), (parsed, hooks, ifs, sets)
+    for k in (0, 1):
+        assert parsed[k] < ifs[k] < sets[k] < hooks[k], (parsed, ifs, sets, hooks)
+        assert sets[k] == ifs[k] + 1, (ifs, sets)
+        assert all(ln == "" or ln.startswith("#") for ln in lines[parsed[k] + 1:ifs[k]])
+
+
+def test_red_module_source_ascii_no_kb_literal_nothing_heavy_at_its_top():
+    """The new module: pure ASCII; no relation literal of the store (it reads SV0's constants); no
+    heavy import at its top (SV0, PS, SCS, the database and extraction services, supabase, httpx)."""
+    _mod()
+    raw = MOD_PATH.read_bytes()
+    assert all(b < 128 for b in raw)
+    text = raw.decode("ascii")
+    for word in ("kb_" + "products", "kb_" + "variants"):
+        assert word not in text, word
+    heavy = ("app.services.price_service", "app.services.stored_price_fallback",
+             "app.services.structured_comparison_service", "app.services.database_service",
+             "app.services.extraction_service", "app.services.product_resolver", "supabase", "httpx")
+    top = []
+    for node in ast.parse(text).body:
+        if isinstance(node, ast.Import):
+            top += [a.name for a in node.names]
+        elif isinstance(node, ast.ImportFrom):
+            top += [node.module or ""] + ["%s.%s" % (node.module or "", a.name) for a in node.names]
+    for name in top:
+        assert not any(name == h or name.startswith(h + ".") for h in heavy), name
+
+
+def test_red_claude_md_block():
+    """CLAUDE.md: ONE INC-TYPO1 block, after the INC-R1 block and before '## Tests', naming the switch,
+    the [TYPO] line, the module and both RED files; pure ASCII."""
+    lines = (ROOT / "CLAUDE.md").read_text(encoding="utf-8").splitlines()
+    starts = [i for i, ln in enumerate(lines) if ln.startswith("**INCIDENT LANE unit (INC-TYPO1")]
+    assert len(starts) == 1, "the INC-TYPO1 block heading (column 0) is missing or repeated"
+    r1 = [i for i, ln in enumerate(lines) if ln.startswith("**INCIDENT LANE unit (INC-R1 RESOLVE-OR-ASK")]
+    tests_at = [i for i, ln in enumerate(lines) if ln.startswith("## Tests")]
+    assert len(r1) == 1 and len(tests_at) == 1, (r1, tests_at)
+    assert r1[0] < starts[0] < tests_at[0], (r1, starts, tests_at)
+    block = []
+    for ln in lines[starts[0]:tests_at[0]]:
+        if block and (ln.startswith("**SESSION") or ln.startswith("**INCIDENT")):
+            break
+        block.append(ln)
+    text = "\n".join(block)
+    for needle in (SWITCH, "[TYPO]", "app/services/typo_correction.py", "tests/test_inc_typo1_rule.py",
+                   "tests/test_inc_typo1_seam.py"):
+        assert needle in text, needle
+    assert all(ord(ch) < 128 for ch in text)
