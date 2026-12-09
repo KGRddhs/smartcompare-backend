@@ -17,7 +17,11 @@ The rules, in order (each refusal has one fixed reason word, logged as a count):
   fragrances; the price is not shown (not a dict; a pend of the pre-scoring guard
   other than out of stock, or of the region guard; with ``ENABLE_SV0_SIZE_PEND``
   on, SV0b, the fairness reconcile's size pend; or a dict the builder's predicate
-  hides). A shown price is never touched, converted or not.
+  hides). A shown price is never touched, converted or not. SV0c: a size pend whose
+  stash (``_size_pend_hidden``, kept by the price service's size pend under its own
+  switch) says the hidden listing was out of stock takes that listing's shop as the
+  live host, so the same-shop rule refuses that shop's stored offer; with no shop
+  known it is refused (``live_out_of_stock``).
 * the user's own text (the explicit pair, an explicit dict's name, a clean half of
   the query, else the whole query) gives exactly one size, one concentration and
   an audience; a parsed size or concentration must agree with it.
@@ -133,6 +137,9 @@ SV0_PRESCORING_STASH = "_prescoring_showable_rejected"
 #: Not-eligible slots whose refusal the line still reports (3a names them as refusals).
 SV0_LOGGED_REFUSALS: FrozenSet[str] = frozenset({"live_out_of_stock", "guard_pended"})
 SV0_REGION_STASH = "_region_guard_rejected"
+#: SV0c: the size pend's stash of the hidden listing (the price service keeps it on the PRODUCT
+#: dict under its own switch): {"in_stock": a bool or None, "host": the address's host or ""}.
+SV0_SIZE_PEND_STASH = "_size_pend_hidden"
 
 # --------------------------------------------------------------------------- the word lists
 #: A brand tail after a spaced dash made only of these words is a place, not a house.
@@ -479,6 +486,12 @@ def _eligibility(ps: Any, dh: Any, region: Any, category: Any, product: Any,
             return True, None, ""
         if price.get("reason") == "size_mismatch" and _size_pend_on():
             # SV0b: the reconcile's size pend; the slot's typed size and the stored size decide below
+            hidden = pd.get(SV0_SIZE_PEND_STASH)
+            if isinstance(hidden, dict) and hidden.get("in_stock") is False:
+                # SV0c: the hidden listing was out of stock: its shop is the live host, so the
+                # same-shop rule refuses that shop's stored offer; with no shop known, refused here
+                host = dh.normalize_host(hidden.get("host"))
+                return (True, None, host) if host else (False, "live_out_of_stock", "")
             return True, None, ""
         return False, "guard_pended", ""
     try:
@@ -1229,3 +1242,4 @@ async def _fill(product_data: Any, products: Any, *, query: Any, explicit_pair: 
         # only reader is the builder's diagnostic harvest; no write-back guard reads them)
         pd.pop(SV0_PRESCORING_STASH, None)
         pd.pop(SV0_REGION_STASH, None)
+        pd.pop(SV0_SIZE_PEND_STASH, None)  # SV0c: read by this step only
