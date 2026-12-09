@@ -1133,7 +1133,7 @@ R21_CASES = [
         "Tom Ford Ombre Leather for men",
         _side("true", "Tom Ford", "Ombre Leather"),
         True,
-        ("Tom Ford", "Ombre Leather", None),
+        ("Tom Ford", "Ombre Leather for Men", None),
     ),
     (
         "g13",
