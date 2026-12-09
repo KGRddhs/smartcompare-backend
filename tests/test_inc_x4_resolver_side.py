@@ -14,19 +14,24 @@ and log line as on main).
 
   test_red_*  fails at main f49ff06d on an assertion, passes after the build.
   test_pin_*  passes at main and after the build.
+  *_i_fix1_*  (group I) also fails on an assertion at e4911052, the build before its fix round FIX1.
 
 The letter after red_ / pin_ is the group: A the rows of the spec's section 2 through
 accept_model_side and apply_resolution, with the real matcher; B the same through resolve_pair (the
 model call stubbed) and for a cached answer; C the typed forms; D the mixed-script rows and the Arabic
 forms; E the pins of the spec's section 5; F the control row; G the flag mixes; H the limits of the
-spec's section 7, pinned as they are.
+spec's section 7, pinned as they are; I the fix round FIX1 after the adversary review of the build: a
+women's word split by a format character, a hyphen or a space; his and hers; a line holding unisex;
+the fail-safe helper; the women's verdicts against the typed text; the rows of the review's mutants.
 
 The expectations are the literals MEASURED on main 19229614 by the lane's probes x4_01 to x4_04 and
 the review's r02 to r05 (product_resolver.py, price_service.py, category_gate.py and the data files
 they read are unchanged up to f49ff06d): ported, never recomputed with the code under test. A row
 marked "constructed" has no probe line: its main value follows from the waiver or the guard as the
 spec states them, its kept value from the spec's rule. A model answer is a hand-made dict in the
-shape `_parse_side` returns, or the fake SDK answer of tests/test_inc_r1_seam.py.
+shape `_parse_side` returns, or the fake SDK answer of tests/test_inc_r1_seam.py. Group I ports the
+adversary review's measurements (its probes p2, p3b, p4 and p6, on main and on the build) and FIX1's
+own probe of the typed text with the resolver off; its kept values follow the fix round's rule.
 
 Hermetic: no network (the conftest netguard, the fake anthropic module and OpenAI client of the INC-R1
 seam), no .env read, no real credential (the synthetic key is built at run time in the seam module).
@@ -604,6 +609,77 @@ H_PINNED = {
     "other_side_line_kept_homme": (AR + " Versace Eros for her", "Versace", "Eros Pour Homme"),
 }
 
+# I, the fix round FIX1 after the adversary review of the build (its probes p2, p3b, p4 and p6 measured
+# main and the build 8b376192; FIX1's probe measured the typed text with the resolver off at e4911052)
+SHY, ZWJ, ZWNJ = chr(0xAD), chr(0x200D), chr(0x200C)  # soft hyphen, zero-width joiner and non-joiner
+# a women's word split by a format character, a hyphen or a space (x08 to x12) and "hers" (U4), the
+# model's line "Eros" under Versace: the build gave "Eros for Men" (x08 to x12) and "Eros" (hers),
+# main "Eros"; kept: "Eros for Women"
+I_WOMEN_SPLIT = {
+    "soft_hyphen": AR + " Versace Eros for wo" + SHY + "men",
+    "zero_width_joiner": AR + " Versace Eros for wo" + ZWJ + "men",
+    "zero_width_non_joiner": AR + " Versace Eros for wo" + ZWNJ + "men",
+    "hyphen": AR + " Versace Eros for wo-men",
+    "space": AR + " Versace Eros for wo men",
+    "hers": AR + " Versace Eros for hers",
+}
+# both sides in "his and hers", a model line holding unisex (x01, x02, l01, x18): the build added
+# " for Men", main kept the line: (typed, brand, line = main's = kept)
+I_LEFT_ALONE = {
+    "his_and_hers": (AR + " Paco Rabanne 1 Million his and hers", "Paco Rabanne", "1 Million"),
+    "his_amp_hers": (AR + " Paco Rabanne 1 Million His & Hers", "Paco Rabanne", "1 Million"),
+    "line_ck_one_unisex": ("Calvin Klein CK One Unisex for men", "Calvin Klein", "CK One Unisex"),
+    "line_eternity_unisex": (AR + " Calvin Klein Eternity for men", "Calvin Klein", "Eternity Unisex"),
+}
+# the women's half kept (p3b): (typed, brand, line, the kept line, the text the matcher reads with it,
+# a stored title of the 17 Nov export that states no side)
+I_WOMEN_VERDICT_ROWS = {
+    "libre": (
+        AR + " Yves Saint Laurent Libre for women",
+        "Yves Saint Laurent",
+        "Libre",
+        "Libre for Women",
+        "Yves Saint Laurent Libre for Women EDP",
+        "LIBRE EDP 90ML",
+    ),
+    "bright_crystal": (
+        AR + " Versace Bright Crystal for women",
+        "Versace",
+        "Bright Crystal",
+        "Bright Crystal for Women",
+        "Versace Bright Crystal for Women",
+        "BRIGHT CRYSTAL",
+    ),
+}
+# that title's (selection, display), MEASURED in both verdict mixes on the kept text (p3b, the build) and
+# on the typed text with the resolver off (FIX1's probe): refused at selection, still shown. Main's text
+# with the resolver on accepted it: (True, True).
+I_SIDE_LESS_VERDICT = (False, True)
+# the rows of the review's uncaught mutants U1 to U7 (p6's demos on the build): (typed, brand, line, the
+# answer's own concentration, its candidates, the kept line)
+I_U2_CAND = {"brand": "Calvin Klein", "line": "Eternity Aqua", "concentration": None}
+I_MUTANT_RED = {  # main kept the bare line
+    "u1_answer_with_a_concentration": (SEAM_TYPED, "Calvin Klein", "Eternity", "EDT", (), "Eternity for Men"),
+    "u2_answer_with_candidates": (SEAM_TYPED, "Calvin Klein", "Eternity", None, (I_U2_CAND,), "Eternity for Men"),
+    "u5_pour_femme": (AR + " Gucci Guilty pour femme", "Gucci", "Guilty", None, (), "Guilty for Women"),
+    "u6_female": (AR + " Versace Eros female", "Versace", "Eros", None, (), "Eros for Women"),
+}
+I_MUTANT_PIN = {  # main and the build agree
+    "u3_arabic_womens_word_in_the_line": (
+        AR + " Versace Eros for men",
+        "Versace",
+        "Eros " + AR_FOR_WOMEN,
+        None,
+        (),
+        "Eros " + AR_FOR_WOMEN,
+    ),
+    "u7_blank_line": (AR + " Calvin Klein Eternity for Men", "Calvin Klein", "   ", None, (), "   "),
+}
+# p4: a line that is not a string (a hand-made answer; _parse_side always gives a string), and the
+# faults of the matcher's two sets
+I_NOT_A_STRING = {"int": 123, "bytes": b"Eternity", "list": ["Eternity"]}
+I_SET_FAULTS = ("men_set_missing", "women_set_a_tuple")
+
 RESOLVE_INFO_RE = re.compile(
     r"^\[RESOLVE\] a=(\w+)/(\w+) b=(\w+)/(\w+) outcome=(\w+) ms=\d+ cached=([01]) "
     r"brand_a=(.*?) line_a=(.*?) brand_b=(.*?) line_b=(.*)$"
@@ -1096,22 +1172,25 @@ def test_pin_e_the_typed_name_key_is_unchanged(monkeypatch):
 
 
 @pytest.mark.parametrize("row", sorted(A_ROWS))
-def test_pin_e_the_resolve_line_holds_the_fixed_words_only(monkeypatch, caplog, row):
-    """E: the [RESOLVE] line names main's line or the kept line in the fixed words (never the
-    typed spelling of the side), cut at 60 characters."""
+def test_red_e_the_resolve_line_holds_the_kept_line_in_the_fixed_words(monkeypatch, caplog, row):
+    """E: the [RESOLVE] line names the kept line in the fixed words (never the typed spelling of the
+    side); every kept line here is shorter than the 60-character cut. FIX1 (the adversary review): the
+    pin also took main's line, so it could not fail with the helper skipped; it is a red row now."""
     _mix(monkeypatch)
     _model_on(monkeypatch)
     typed, brand, line, main_line, kept = A_ROWS[row][:5]
+    assert len(kept) < 60 and kept != main_line, kept
     with caplog.at_level(logging.INFO):
         _model_pair(typed, brand, line)
     infos = _resolve_infos(caplog)
     assert len(infos) == 1, [m.group(0) for m in infos]
-    assert infos[0].group(8) in (main_line, kept[:60].strip()), infos[0].group(0)
+    assert infos[0].group(8) == kept, (infos[0].group(0), main_line)
 
 
-def test_pin_e_the_resolve_line_cut_at_60_is_allowed(monkeypatch, caplog):
-    """E (constructed): a 56-character line: the logged line is at most 60 characters, main's line
-    or the kept line cut there."""
+def test_red_e_the_resolve_line_is_the_kept_line_cut_at_60(monkeypatch, caplog):
+    """E (constructed): a 56-character model line: the kept line is "<line> for Men" (64 characters)
+    and the logged line is its first 60 characters, "<line> for". FIX1 (the adversary review): the
+    pin also took main's line, so it could not fail with the helper skipped; it is a red row now."""
     assert len(LONG_LINE) == 56
     _mix(monkeypatch)
     _model_on(monkeypatch)
@@ -1119,29 +1198,47 @@ def test_pin_e_the_resolve_line_cut_at_60_is_allowed(monkeypatch, caplog):
         r = _model_pair("Calvin Klein " + LONG_LINE + " for men", "Calvin Klein", LONG_LINE)
     a = r.sides[0]
     assert a.resolved is True and a.source == "llm", a
-    assert a.line in (LONG_LINE, LONG_LINE + " for Men"), a
+    assert a.line == LONG_LINE + " for Men", a
     infos = _resolve_infos(caplog)
     assert len(infos) == 1, [m.group(0) for m in infos]
     logged = infos[0].group(8)
-    assert len(logged) <= 60 and logged in (LONG_LINE, (LONG_LINE + " for Men")[:60].strip()), logged
+    assert logged == LONG_LINE + " for" and len(logged) == 60, logged
+
+
+def _plain_womens_seeded_lines(items, table, men_words):
+    """The flanker pin's check: (the seeded lines the matcher's plain-line table lists with the
+    women's plain side, those of them that carry no men's flanker)."""
+    listed, lacking = [], []
+    for item in items:
+        house = set(_words(" ".join([item["house"]] + list(item["house_aliases"]))))
+        line = set(_words(item["line"]))
+        for houses, words, plain in table:
+            if plain == "women" and house & set(houses) and set(words) <= line:
+                listed.append(item["line"])
+                if not any(set(_words(f)) & men_words for f in item["flankers"]):
+                    lacking.append(item["line"])
+    return listed, lacking
 
 
 def test_pin_e_a_seeded_line_listed_as_plain_womens_carries_a_mens_flanker():
     """E: every seeded line that the matcher's plain-line table lists with the women's plain side
-    carries a men's flanker (none is listed today), so the lexicon arm's dropped men's word can
-    never name the women's bottle."""
+    carries a men's flanker, so the lexicon arm's dropped men's word can never name the women's
+    bottle. No seeded line is listed today, so on the data file the inner check cannot run; FIX1 (the
+    adversary review) runs it on two constructed items the table lists (Calvin Klein Eternity): the
+    one with a men's flanker passes, the one without is caught."""
     table = getattr(ps, "_GENDER_FLIP_PLAIN_LINES", None)
     assert table, "the matcher's plain-line table is missing"
     assert any(plain == "women" for _houses, _words_, plain in table), table
     men_words = set(ps._GENDER_LINE_MEN_WORDS) | {"male", "his"}
     data = json.loads(LINES_FILE.read_bytes().decode("ascii"))
     assert len(data["lines"]) == 14, len(data["lines"])
-    for item in data["lines"]:
-        house = set(_words(" ".join([item["house"]] + list(item["house_aliases"]))))
-        line = set(_words(item["line"]))
-        for houses, words, plain in table:
-            if plain == "women" and house & set(houses) and set(words) <= line:
-                assert any(set(_words(f)) & men_words for f in item["flankers"]), item
+    listed, lacking = _plain_womens_seeded_lines(data["lines"], table, men_words)
+    assert lacking == [], (listed, lacking)
+    item = {"house": "Calvin Klein", "house_aliases": ["calvin klein", "ck"], "line": "Eternity"}
+    with_flanker = dict(item, flankers=["Aqua", "for Men"])
+    without = dict(item, flankers=["Aqua", "Summer"])
+    assert _plain_womens_seeded_lines([with_flanker], table, men_words) == (["Eternity"], [])
+    assert _plain_womens_seeded_lines([without], table, men_words) == (["Eternity"], ["Eternity"])
 
 
 # ======================================================================= F the control row
@@ -1295,3 +1392,150 @@ def test_red_h_spider_man_gets_the_mens_words(monkeypatch):
     side = _accepted("Marvel Spider-Man", "Marvel", "Spider")
     assert side.resolved is True and side.source == "llm", side
     assert side.line == "Spider for Men", side
+
+
+# ======================================================================= I the fix round FIX1
+
+
+def _ans_with(brand, line, concentration, cands):
+    """_ans with the answer's own concentration (U1) and candidates (U2)."""
+    return dict(_ans(brand, line, cands=cands), concentration=concentration)
+
+
+def _no_raise(call):
+    """(the result, None), or (None, the class name of what was raised): a fail-safe row asserts that
+    nothing left the helper (so the build before FIX1 fails it on an assertion, not an error)."""
+    try:
+        return call(), None
+    except Exception as exc:  # noqa: BLE001 -- the row asserts that nothing was raised
+        return None, type(exc).__name__
+
+
+def _break_set(monkeypatch, fault):
+    """The matcher's men's set missing, or its women's set a tuple instead of a frozenset (p4)."""
+    if fault == "men_set_missing":
+        monkeypatch.delattr(ps, "_GENDER_LINE_MEN_WORDS")
+    else:
+        monkeypatch.setattr(ps, "_GENDER_LINE_WOMEN_WORDS", tuple(sorted(ps._GENDER_LINE_WOMEN_WORDS)))
+
+
+@pytest.mark.parametrize("row", sorted(I_WOMEN_SPLIT))
+def test_red_i_fix1_a_split_womens_word_or_hers_keeps_the_womens_side(monkeypatch, row):
+    """I (FIX1 items 1 and 3; x08 to x12, U4): a soft hyphen, a zero-width joiner or non-joiner inside
+    "women" (the normaliser splits the word there), "wo-men", "wo men", and "hers": the women's side,
+    never the men's."""
+    _mix(monkeypatch)
+    side = _accepted(I_WOMEN_SPLIT[row], "Versace", "Eros")
+    assert side.resolved is True and side.source == "llm", side
+    assert side.line == "Eros for Women", side.line
+
+
+@pytest.mark.parametrize("row", sorted(I_LEFT_ALONE))
+def test_pin_i_fix1_his_and_hers_or_a_unisex_line_add_no_side(monkeypatch, row):
+    """I (FIX1 item 3; x01, x02, l01, x18): "his and hers" and "His & Hers" state both sides; a model
+    line holding "Unisex" holds a side of its own: the line as main kept it."""
+    _mix(monkeypatch)
+    typed, brand, line = I_LEFT_ALONE[row]
+    side = _accepted(typed, brand, line)
+    assert side.resolved is True and side.source == "llm", side
+    assert side.line == line, side.line
+
+
+@pytest.mark.parametrize("kind", sorted(I_NOT_A_STRING))
+def test_pin_i_fix1_a_line_that_is_not_a_string_comes_back_as_it_was(monkeypatch, kind):
+    """I (FIX1 item 4; p4): a hand-made answer whose line is not a string, for a name with Arabic script
+    and a typed concentration (the build raised there, main did not): accepted as on main with the line
+    as it was; nothing is raised into _accept."""
+    _mix(monkeypatch)
+    typed = AR + " Calvin Klein Eternity EDP for men"
+    value = I_NOT_A_STRING[kind]
+    det = pr.resolve_lexicon(typed, context=True)
+    side, raised = _no_raise(lambda: pr.accept_model_side(typed, _ans("Calvin Klein", value), det))
+    assert raised is None, raised
+    assert (side.resolved, side.source, side.line, side.concentration) == (True, "llm", value, "EDP"), side
+
+
+@pytest.mark.parametrize("fault", I_SET_FAULTS)
+def test_pin_i_fix1_a_faulty_matcher_set_keeps_the_line_as_it_was(monkeypatch, fault):
+    """I (FIX1 item 4; p4): the matcher's men's set missing, or its women's set a tuple: the fault stays
+    inside the helper and the model's line comes back as it was (main's line); nothing is raised."""
+    _mix(monkeypatch)
+    _break_set(monkeypatch, fault)
+    side, raised = _no_raise(lambda: _accepted(SEAM_TYPED, "Calvin Klein", "Eternity"))
+    assert raised is None, raised
+    assert side.resolved is True and side.source == "llm", side
+    assert side.line == "Eternity", side.line
+
+
+@pytest.mark.parametrize("fault", I_SET_FAULTS)
+def test_pin_i_fix1_a_faulty_matcher_set_never_makes_the_pair_passthrough(monkeypatch, caplog, fault):
+    """I (FIX1 item 4; p4): the same faults through resolve_pair (the model call stubbed): the pair is
+    resolved with the model's line as it was, one [RESOLVE] line, no "resolver failed" warning (the
+    build turned the pair into passthrough)."""
+    _mix(monkeypatch)
+    _model_on(monkeypatch)
+    _break_set(monkeypatch, fault)
+    with caplog.at_level(logging.INFO):
+        r = _model_pair(SEAM_TYPED, "Calvin Klein", "Eternity")
+    failed = [rec.getMessage() for rec in caplog.records if "resolver failed" in rec.getMessage()]
+    assert failed == [], failed
+    assert r.outcome == "resolved", r
+    assert (r.sides[0].source, r.sides[0].line) == ("llm", "Eternity"), r.sides[0]
+    infos = _resolve_infos(caplog)
+    assert [m.group(5) for m in infos] == ["resolved"], [m.group(0) for m in infos]
+    assert infos[0].group(8) == "Eternity", infos[0].group(0)
+
+
+@pytest.mark.parametrize("mix", sorted(VERDICT_MIXES))
+@pytest.mark.parametrize("row", sorted(I_WOMEN_VERDICT_ROWS))
+def test_red_i_the_womens_kept_line_meets_the_matcher_as_the_typed_text(monkeypatch, row, mix):
+    """I (FIX1 item 2; p3b; relay M keeps the women's half): the kept line carries "for Women"; the real
+    matcher refuses the side-less stored title at selection and still shows it, the verdict MEASURED
+    on the typed text with the resolver off (main's text accepted the title)."""
+    _mix(monkeypatch, VERDICT_MIXES[mix])
+    typed, brand, line, kept, text_kept, title = I_WOMEN_VERDICT_ROWS[row]
+    side = _accepted(typed, brand, line)
+    assert side.resolved is True and side.source == "llm", side
+    assert side.line == kept, side.line
+    p, text = _rewrite(typed, side)
+    assert text == text_kept, text
+    assert _verdicts(text, p["brand"], title) == I_SIDE_LESS_VERDICT, (text, title)
+
+
+@pytest.mark.parametrize("mix", sorted(VERDICT_MIXES))
+@pytest.mark.parametrize("row", sorted(I_WOMEN_VERDICT_ROWS))
+def test_pin_i_the_typed_text_with_the_resolver_off_gets_the_same_verdict(monkeypatch, row, mix):
+    """I (FIX1 item 2): the resolver off, the Step-1 dict as typed (no brand, the typed name; its
+    shopping key is the typed text): the side-less stored title gets the same measured verdict."""
+    _mix(monkeypatch, dict(VERDICT_MIXES[mix], **{FLAG: None}))
+    typed, title = I_WOMEN_VERDICT_ROWS[row][0], I_WOMEN_VERDICT_ROWS[row][5]
+    p = _step1(typed)
+    text = scs._shopping_cache_key(p["brand"] or "", p["name"], p["variant"])
+    assert text == typed, text
+    assert _verdicts(text, p["brand"], title) == I_SIDE_LESS_VERDICT, (text, title)
+
+
+@pytest.mark.parametrize("row", sorted(I_MUTANT_RED))
+def test_red_i_the_rows_of_the_mutants_keep_the_side(monkeypatch, row):
+    """I (FIX1 item 5; U1, U2, U5, U6): an accepted answer that carries its own concentration (EDT) or
+    candidates still keeps the side; "pour femme" gives the women's side ("pour" is no side word); a
+    typed "female" gives the women's side. Main kept the bare line."""
+    _mix(monkeypatch)
+    typed, brand, line, conc, cands, kept = I_MUTANT_RED[row]
+    det = pr.resolve_lexicon(typed, context=True)
+    side = pr.accept_model_side(typed, _ans_with(brand, line, conc, cands), det)
+    assert side.resolved is True and side.source == "llm", side
+    assert side.line == kept, side.line
+
+
+@pytest.mark.parametrize("row", sorted(I_MUTANT_PIN))
+def test_pin_i_the_rows_of_the_mutants_left_as_they_are(monkeypatch, row):
+    """I (FIX1 item 5; U3, U7): the line's own Arabic women's word is read like the core (typed men:
+    no side added; the waiver keeps the other side's line, a stated limit); a blank hand-made line
+    stays blank. As on main."""
+    _mix(monkeypatch)
+    typed, brand, line, conc, cands, kept = I_MUTANT_PIN[row]
+    det = pr.resolve_lexicon(typed, context=True)
+    side = pr.accept_model_side(typed, _ans_with(brand, line, conc, cands), det)
+    assert side.resolved is True and side.source == "llm", side
+    assert side.line == kept, ascii(side.line)

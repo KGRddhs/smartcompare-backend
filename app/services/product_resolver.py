@@ -1287,7 +1287,7 @@ def _seed_base(brand: str, line_name: str, index: Dict[str, Any]) -> Optional[st
 # plus the qualifier words they lack, and the Arabic forms the normaliser yields (built
 # from code points: the file stays ASCII); unisex in Latin or Arabic counts as both sides.
 _SIDE_EXTRA_MEN = frozenset({"male", "his"})
-_SIDE_EXTRA_WOMEN = frozenset({"lady", "female"})
+_SIDE_EXTRA_WOMEN = frozenset({"lady", "female", "hers"})
 _SIDE_ARABIC_MEN = frozenset(
     {
         _cps(0x0631, 0x062C, 0x0627, 0x0644),
@@ -1304,23 +1304,52 @@ _SIDE_ARABIC_WOMEN = frozenset(
     }
 )
 _SIDE_UNISEX = frozenset({"unisex", _cps(0x062C, 0x0646, 0x0633, 0x064A, 0x0646)})
+# INC-X4 FIX1: a typed "wo" directly before one of these is the women's word split by a
+# hyphen or a space ("wo-men", "wo men"): the two tokens are read as one.
+_SIDE_WOMEN_SPLIT_TAILS = frozenset({"men", "man", "mens"})
 
 
-def _typed_side_line(name: str, brand: str, line: str) -> str:
+def _side_core(name: str) -> List[str]:
+    """INC-X4 FIX1: the typed core the side is read from: every Unicode category Cf
+    character removed from the name first (a soft hyphen or a zero-width joiner inside
+    a word must not split it), then "wo" directly before "men", "man" or "mens" joined
+    into the women's word."""
+    plain = "".join(ch for ch in name if unicodedata.category(ch) != "Cf")
+    joined: List[str] = []
+    for token in _core(plain):
+        if joined and joined[-1] == "wo" and token in _SIDE_WOMEN_SPLIT_TAILS:
+            joined[-1] += token
+        else:
+            joined.append(token)
+    return joined
+
+
+def _typed_side_line(name: str, brand: str, line: Any) -> Any:
     """INC-X4 (no own switch: reached only through _accept, so only with
     ENABLE_PRODUCT_RESOLVER on): the accepted line plus " for Men" or " for Women"
     when the typed core states exactly ONE side outside the window _best_window gives
     for the line (the whole core when it finds none), the answered brand's own tokens
     not read, and the line holds no side word of its own. Both sides, unisex or an
-    empty line: the line as it is. The fixed words, never the typed spelling."""
-    if not line.strip():
+    empty line: the line as it is. The fixed words, never the typed spelling. FIX1,
+    fail safe: a line that is not a string or is blank, and any fault while the side
+    is read, give the line as it is (nothing is raised into _accept)."""
+    if not isinstance(line, str) or not line.strip():
         return line
+    try:
+        return _typed_side_line_read(name, brand, line)
+    except Exception:  # noqa: BLE001 -- fail safe: the model's line as it is
+        return line
+
+
+def _typed_side_line_read(name: str, brand: str, line: str) -> str:
+    """INC-X4: the side read for _typed_side_line (its only caller). FIX1: the core
+    comes from _side_core, and unisex in the line counts as a side word of its own."""
     ps = _ps()
     men = ps._GENDER_LINE_MEN_WORDS | _SIDE_EXTRA_MEN | _SIDE_ARABIC_MEN
     women = ps._GENDER_LINE_WOMEN_WORDS | _SIDE_EXTRA_WOMEN | _SIDE_ARABIC_WOMEN
-    if set(_norm(line)) & (men | women):
+    if set(_norm(line)) & (men | women | _SIDE_UNISEX):
         return line
-    core = _core(name)
+    core = _side_core(name)
     line_tokens = _strip_concentrations(_norm(line))
     hit = _best_window(line_tokens, core) if line_tokens else None
     start, end = (hit[1], hit[1] + len(line_tokens)) if hit is not None else (0, 0)
