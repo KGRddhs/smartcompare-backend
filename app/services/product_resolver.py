@@ -1282,6 +1282,108 @@ def _seed_base(brand: str, line_name: str, index: Dict[str, Any]) -> Optional[st
     return None
 
 
+# INC-X4: the side words the typed core may state outside an accepted model line: the
+# matcher's _GENDER_LINE_MEN_WORDS / _GENDER_LINE_WOMEN_WORDS (read lazily through _ps())
+# plus the qualifier words they lack, and the Arabic forms the normaliser yields (built
+# from code points: the file stays ASCII); unisex in Latin or Arabic counts as both sides.
+_SIDE_EXTRA_MEN = frozenset({"male", "his"})
+_SIDE_EXTRA_WOMEN = frozenset({"lady", "female", "hers"})
+_SIDE_ARABIC_MEN = frozenset(
+    {
+        _cps(0x0631, 0x062C, 0x0627, 0x0644),
+        _cps(0x0631, 0x062C, 0x0627, 0x0644, 0x064A),
+        _cps(0x0631, 0x062C, 0x0627, 0x0644, 0x064A, 0x0647),
+    }
+)
+_SIDE_ARABIC_WOMEN = frozenset(
+    {
+        _cps(0x0646, 0x0633, 0x0627, 0x0621),
+        _cps(0x0646, 0x0633, 0x0627),
+        _cps(0x0646, 0x0633, 0x0627, 0x0626, 0x064A),
+        _cps(0x0646, 0x0633, 0x0627, 0x0626, 0x064A, 0x0647),
+    }
+)
+_SIDE_UNISEX = frozenset({"unisex", _cps(0x062C, 0x0646, 0x0633, 0x064A, 0x0646)})
+# INC-X4 FIX1: a typed "wo" directly before one of these is the women's word split by a
+# hyphen or a space ("wo-men", "wo men"): the two tokens are read as one.
+_SIDE_WOMEN_SPLIT_TAILS = frozenset({"men", "man", "mens"})
+# INC-X4 FIX1b: the same for a typed "fe" directly before "male" or "males" ("fe-male",
+# "fe male", "fe_male"): the women's word, never the men's "male" alone.
+_SIDE_FEMALE_SPLIT_TAILS = frozenset({"male", "males"})
+_SIDE_SPLIT_TAILS = {"wo": _SIDE_WOMEN_SPLIT_TAILS, "fe": _SIDE_FEMALE_SPLIT_TAILS}
+# INC-X4 FIX1b: the format characters that sit inside a word (soft hyphen, zero-width
+# non-joiner and joiner, word joiner, zero-width no-break space). Every other Unicode
+# category Cf character is read as a space.
+_SIDE_IN_WORD_FORMAT_CHARS = frozenset({0x00AD, 0x200C, 0x200D, 0x2060, 0xFEFF})
+
+
+def _side_core(name: str) -> List[str]:
+    """INC-X4 FIX1: the typed core the side is read from. FIX1b: the characters of
+    _SIDE_IN_WORD_FORMAT_CHARS are removed from the name first (a soft hyphen or a
+    zero-width joiner inside a word must not split it) and every other Unicode
+    category Cf character is read as a space (a zero-width space or a direction mark
+    between two words must not glue them); then "wo" directly before "men", "man" or
+    "mens", and "fe" directly before "male" or "males", are read as one token."""
+    plain = "".join(
+        (
+            ""
+            if ord(ch) in _SIDE_IN_WORD_FORMAT_CHARS
+            else (" " if unicodedata.category(ch) == "Cf" else ch)
+        )
+        for ch in name
+    )
+    joined: List[str] = []
+    for token in _core(plain):
+        if joined and token in _SIDE_SPLIT_TAILS.get(joined[-1], ()):
+            joined[-1] += token
+        else:
+            joined.append(token)
+    return joined
+
+
+def _typed_side_line(name: str, brand: str, line: Any) -> Any:
+    """INC-X4 (no own switch: reached only through _accept, so only with
+    ENABLE_PRODUCT_RESOLVER on): the accepted line plus " for Men" or " for Women"
+    when the typed core states exactly ONE side outside the window _best_window gives
+    for the line (the whole core when it finds none), the answered brand's own tokens
+    not read, and the line holds no side word of its own. Both sides, unisex or an
+    empty line: the line as it is. The fixed words, never the typed spelling. FIX1,
+    fail safe: a line that is not a string or is blank, and any fault while the side
+    is read, give the line as it is (nothing is raised into _accept)."""
+    if not isinstance(line, str) or not line.strip():
+        return line
+    try:
+        return _typed_side_line_read(name, brand, line)
+    except Exception:  # noqa: BLE001 -- fail safe: the model's line as it is
+        return line
+
+
+def _typed_side_line_read(name: str, brand: str, line: str) -> str:
+    """INC-X4: the side read for _typed_side_line (its only caller). FIX1: the core
+    comes from _side_core, and unisex in the line counts as a side word of its own."""
+    ps = _ps()
+    men = ps._GENDER_LINE_MEN_WORDS | _SIDE_EXTRA_MEN | _SIDE_ARABIC_MEN
+    women = ps._GENDER_LINE_WOMEN_WORDS | _SIDE_EXTRA_WOMEN | _SIDE_ARABIC_WOMEN
+    if set(_norm(line)) & (men | women | _SIDE_UNISEX):
+        return line
+    core = _side_core(name)
+    line_tokens = _strip_concentrations(_norm(line))
+    hit = _best_window(line_tokens, core) if line_tokens else None
+    start, end = (hit[1], hit[1] + len(line_tokens)) if hit is not None else (0, 0)
+    brand_tokens = set(_norm(brand))
+    words = {
+        token
+        for i, token in enumerate(core)
+        if not start <= i < end and token not in brand_tokens
+    }
+    if words & _SIDE_UNISEX:
+        return line
+    stated_men, stated_women = bool(words & men), bool(words & women)
+    if stated_men == stated_women:
+        return line
+    return line + (" for Men" if stated_men else " for Women")
+
+
 def accept_model_side(name: str, answer_side: Dict[str, Any], det_side: Side) -> Side:
     """The acceptance guard (spec 2.5 as amended): a lexicon-resolved side keeps its
     lexicon result; any other side takes the model's answer only when (a) it is a
@@ -1315,6 +1417,8 @@ def _accept(name: str, ans: Dict[str, Any], det: Side, index: Dict[str, Any]) ->
         concentration = _typed_concentration(name)
         if concentration is None:
             concentration = _seed_base(display, line, index)
+        # INC-X4: the typed side, after the seed look-up (it reads the model's own line).
+        line = _typed_side_line(name, brand, line)
         return Side(
             brand=display,
             line=line,
