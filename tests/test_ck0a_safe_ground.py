@@ -661,15 +661,34 @@ def _py_files():
         yield from sorted((ROOT / top).rglob("*.py"))
 
 
+#: CK1 (the baseline checks, log only) is the first reader: it reads the redirect table
+#: once, through the one constant line below; nothing else in app/ or scripts/ names any
+#: of the three tables.
+C03_ALLOWED = {("scripts/kb_baseline.py", "kb_product_redirects"):
+               'KB_PRODUCT_REDIRECTS_TABLE = "kb_product_redirects"'}
+
+
 def test_ck0a_c03_dark_nothing_reads_them():
-    """Dark launch: retired by the first unit that reads or writes these tables."""
-    hits = []
+    """Dark launch, with CK1 as the first reader: no file under app/ or scripts/ names
+    kb_merge_log or kb_before_values, and kb_product_redirects stands only in
+    scripts/kb_baseline.py, exactly once, on the line that assigns its one constant."""
+    hits, seen = [], set()
     for path in _py_files():
+        rel = path.relative_to(ROOT).as_posix()
         text = path.read_text(encoding="utf-8", errors="replace")
         for table in NEW:
-            if table in text:
-                hits.append((path.relative_to(ROOT).as_posix(), table))
+            if table not in text:
+                continue
+            line = C03_ALLOWED.get((rel, table))
+            if line is not None:
+                assert text.count(table) == 1, (rel, table, text.count(table))
+                assert [ln.strip() for ln in text.splitlines() if table in ln] == [line], (rel, table)
+                seen.add((rel, table))
+                continue
+            hits.append((rel, table))
     assert hits == [], hits
+    stale = [key for key in C03_ALLOWED if (ROOT / key[0]).is_file() and key not in seen]
+    assert stale == [], stale
 
 
 _SNAPSHOT_FILE = re.compile(r"(^|/)kb_[a-z_]+[^/]*\.(csv|tsv|dump|sql\.gz|gz|zip)$|kb_snapshot", re.I)
