@@ -1,0 +1,30 @@
+{
+ "about": "Reader-only Shopify entries (unit SHOPS-2): host -> ISO-2 country. Read only by scripts/cron_feed_walker.py while ENABLE_FEED_WALKER_SHOPIFY_READER_ONLY is on. Each host is a gcc-tier Shopify candidate that the catalogue generator turns into a plain row; the country is the candidate's written country through the fixed table of the unit's tests. An entry reads nothing by itself: the stored row must be live and hold the terms verdict and a robots allow record.",
+ "hosts": {
+  "alhajisoman.com": "OM",
+  "armaf.ae": "AE",
+  "beautiquefragrances.com": "AE",
+  "capitalstoreoman.com": "OM",
+  "coralperfumes.com": "AE",
+  "fyzara.com": "QA",
+  "gazzaz.com.sa": "SA",
+  "houseofperfumes.com": "AE",
+  "ksa.swissarabian.com": "SA",
+  "leperfumeqa.com": "QA",
+  "mamlakataloud.ae": "AE",
+  "om.swissarabian.com": "OM",
+  "oman.afnan.com": "OM",
+  "oqba.qa": "QA",
+  "parfum.ae": "AE",
+  "parfum.qa": "QA",
+  "parigallery.com": "QA",
+  "sa.ajmal.com": "SA",
+  "sa.mubkhar.com": "SA",
+  "saudi.naseem.com": "SA",
+  "scentlibraryofficial.com": "AE",
+  "souqscent.com": "QA",
+  "tuzzut.com": "QA",
+  "watsons.sa": "SA",
+  "yusufbhaifragrances.com": "AE"
+ }
+}

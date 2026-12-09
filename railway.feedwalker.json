@@ -4,6 +4,7 @@
     "watchPatterns": [
       "scripts/cron_feed_walker.py",
       "scripts/kb_seed_common.py",
+      "data/shopify_reader_only.json",
       "scripts/feed_reader_zid.py",
       "railway.feedwalker.json"
     ]
