@@ -15,8 +15,9 @@ The rules, in order (each refusal has one fixed reason word, logged as a count):
 
 * eligibility: a dict product without the camera mark; region bahrain, category
   fragrances; the price is not shown (not a dict; a pend of the pre-scoring guard
-  other than out of stock, or of the region guard; or a dict the builder's
-  predicate hides). A shown price is never touched, converted or not.
+  other than out of stock, or of the region guard; with ``ENABLE_SV0_SIZE_PEND``
+  on, SV0b, the fairness reconcile's size pend; or a dict the builder's predicate
+  hides). A shown price is never touched, converted or not.
 * the user's own text (the explicit pair, an explicit dict's name, a clean half of
   the query, else the whole query) gives exactly one size, one concentration and
   an audience; a parsed size or concentration must agree with it.
@@ -68,6 +69,9 @@ logger = logging.getLogger(__name__)
 # --------------------------------------------------------------------------- the switch
 SV0_SWITCH = "ENABLE_SV0_STORED_PRICE"
 _TRUTHY = ("true", "1", "yes", "on")
+#: SV0b: a pend of the fairness reconcile for a size mismatch may get a stored price at the
+#: typed size (default OFF; read per call, only where the eligibility reaches that pend).
+SV0_SIZE_PEND_SWITCH = "ENABLE_SV0_SIZE_PEND"
 
 # --------------------------------------------------------------------------- the relations
 SV0_PRODUCTS_TABLE = "kb_products"
@@ -182,6 +186,12 @@ class _Refused(Exception):
 def _switch_on() -> bool:
     """True iff the switch is truthy. Read PER CALL."""
     return os.getenv(SV0_SWITCH, "").strip().lower() in _TRUTHY
+
+
+def _size_pend_on() -> bool:
+    """SV0b: True iff the size pend switch is truthy. Read PER CALL, and only by the
+    eligibility's size pend case (never with the main switch off)."""
+    return os.getenv(SV0_SIZE_PEND_SWITCH, "").strip().lower() in _TRUTHY
 
 
 def _now() -> datetime:
@@ -466,6 +476,9 @@ def _eligibility(ps: Any, dh: Any, region: Any, category: Any, product: Any,
         if pre:
             return True, None, ""
         if pd.get(SV0_REGION_STASH) == "region_currency_mismatch":
+            return True, None, ""
+        if price.get("reason") == "size_mismatch" and _size_pend_on():
+            # SV0b: the reconcile's size pend; the slot's typed size and the stored size decide below
             return True, None, ""
         return False, "guard_pended", ""
     try:
