@@ -363,6 +363,10 @@ P02_ALLOWED = {
     #: R-S22-32 DRY exact would-delete head count, which reads the table by name.
     ("scripts/cron_compare_judge.py", 'KB_PRUNE_FEEDBACK_RPC = "kb_prune_feedback"'),
     ("scripts/cron_compare_judge.py", 'KB_FEEDBACK_TABLE = "kb_feedback"'),
+    ("app/services/stored_price_fallback.py", 'SV0_PRODUCTS_TABLE = "kb_products"'),
+    ("app/services/stored_price_fallback.py", 'SV0_VARIANTS_TABLE = "kb_variants"'),
+    ("app/services/stored_price_fallback.py", 'SV0_OFFERS_TABLE = "kb_offers"'),
+    ("app/services/stored_price_fallback.py", 'SV0_MERCHANTS_TABLE = "kb_merchants"'),
 }
 
 

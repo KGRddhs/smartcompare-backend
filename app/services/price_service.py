@@ -47,6 +47,9 @@ from app.services import jsonld_widen
 # D14 (ENABLE_LIVE_ROBOTS_REGISTRY): the persisted robots verdict before a live
 # fetch, by MODULE ATTRIBUTE (the flag is read per call at each hook).
 from app.services import live_robots
+# INC-SH403 (ENABLE_HOST_STOP_AFTER_REFUSAL): the per-host stop after a refusal,
+# by MODULE ATTRIBUTE (the switch is read per call in each helper).
+from app.services import host_stop
 
 ENABLE_PAGE_SCRAPE = os.environ.get("ENABLE_PAGE_SCRAPE", "true").lower() != "false"
 
@@ -16110,6 +16113,8 @@ async def curl_fetch_html(url: str, *, cap: bool = True) -> Optional[str]:
     """Fetch raw HTML via curl_cffi (no JS rendering)."""
     if live_robots.live_robots_enabled() and not live_robots.gate(url, "curl"):
         return None
+    if not await host_stop.admit(url):
+        return None
     try:
         from curl_cffi import requests as curl_requests
         timeout = _curl_timeout_for_url(url)
@@ -16201,6 +16206,8 @@ async def curl_fetch_html_same_site(
         return None
     if live_robots.live_robots_enabled() and not live_robots.gate(url, "curl_same_site"):
         return None
+    if not await host_stop.admit(url):
+        return None
 
     try:
         from curl_cffi import requests as curl_requests
@@ -16227,6 +16234,8 @@ async def curl_fetch_html_same_site(
                     return None
                 if live_robots.live_robots_enabled() and not live_robots.gate(
                         nxt, "curl_same_site"):
+                    return None
+                if not await host_stop.admit(nxt):
                     return None
                 current = nxt
                 continue
@@ -16662,6 +16671,8 @@ async def _fetch_shopify_catalog(domain: str) -> Optional[Dict[str, Any]]:
     named = shopify_named_live_read_enabled()
     if named and not shopify_named_read_admit(url):
         return None
+    if not await host_stop.admit(url):
+        return None
     try:
         from curl_cffi import requests as curl_requests
         if named:
@@ -16680,6 +16691,7 @@ async def _fetch_shopify_catalog(domain: str) -> Optional[Dict[str, Any]]:
         return None
     if named:
         shopify_named_read_observe(url, resp)
+    await host_stop.observe_response(url, resp)
 
     if resp.status_code != 200:
         logger.info(f"[PRICE] Shopify catalog HTTP {resp.status_code} for {domain}")
@@ -16719,6 +16731,8 @@ async def _fetch_shopify_currency(domain: str) -> Optional[str]:
     meta_url = f"https://{domain}/meta.json"
     if named and not shopify_named_read_admit(meta_url):
         return None
+    if not await host_stop.admit(meta_url):
+        return None
     try:
         from curl_cffi import requests as curl_requests
         if named:
@@ -16732,6 +16746,7 @@ async def _fetch_shopify_currency(domain: str) -> Optional[str]:
                     timeout=PAGE_SCRAPE_TIMEOUT, allow_redirects=True,
                 )
             )
+        await host_stop.observe_response(meta_url, resp)
         if resp.status_code != 200:
             return None
         cur = resp.json().get("currency")
