@@ -1,0 +1,1218 @@
+"""SV0 STORED PRICE: a stored local price when the live search finds none.
+
+Switch: ``ENABLE_SV0_STORED_PRICE`` (default OFF, the house boolean idiom, read PER
+CALL as the first statement of :func:`fill_missing_prices`). Off returns before any
+other work: no import, no clock, no log, no read.
+
+What it does. For a Bahrain fragrance comparison, ONE step after the fairness
+reconcile and the two pre-scoring guards (and before scoring and any yield) looks
+at each product slot whose price the user would NOT see, decided by the builder's
+own display predicate on a deep copy, and fills it with a price read from the
+store, only when every rule below holds. A wrong price is worse than no price:
+every doubt refuses, and every fault leaves the inputs exactly as they were.
+
+The rules, in order (each refusal has one fixed reason word, logged as a count):
+
+* eligibility: a dict product without the camera mark; region bahrain, category
+  fragrances; the price is not shown (not a dict; a pend of the pre-scoring guard
+  other than out of stock, or of the region guard; or a dict the builder's
+  predicate hides). A shown price is never touched, converted or not.
+* the user's own text (the explicit pair, an explicit dict's name, a clean half of
+  the query, else the whole query) gives exactly one size, one concentration and
+  an audience; a parsed size or concentration must agree with it.
+* the match: a stored row fits when its name core EQUALS the asked core, its
+  concentration column and title agree, the audience agrees on every side, no
+  pack word the user did not type, no counterfeit word and no other known house
+  in the title. Named houses come only from the user's text (rule (a)); the
+  no-house case needs one house group that is a known house (rule (d)), named by
+  the title, the offer's address or the house's own shop (rule (c)), and a core
+  of two words unless the one-word rules hold. The slot's own parsed fields must
+  be the product of its text (rule (f)); the model's text never decides alone
+  (rule (e)).
+* the offer: the shop's newest walk only, not left the feed, BH and BHD, a known
+  rung, in stock, seen within 7 days and not before the not-before time, a live
+  shop with terms allowed and not denied, a sane amount, the offer's own address
+  agreeing with the product, one amount per shop, no far price between shops,
+  and the builder's predicate showing the filled price.
+
+The read: one worker thread under one bound, only with an eligible slot, through
+the service-role client; reads only; no request to any shop or other host, no
+HTTP client, and an offer's address is never opened. A timed-out thread cannot be
+cancelled, so at most two reads run at once in the process.
+
+Logging: one INFO line ``[SV0] slots=<n> served=<n> r0=<reason> r1=<reason>
+ms=<int>`` per compare with an eligible slot, and one WARNING ``[SV0] read failed:
+<type name>`` on a fault. Reasons are fixed words; no product, brand, host,
+address, amount or query is ever logged. No ERROR line.
+
+Seams for tests: ``_now``, ``_monotonic``, ``_admin_client``, ``_read_store``;
+``SV0_PLACE_WORDS`` and ``SV0_EXTRA_HOUSES`` are read at call time.
+"""
+from __future__ import annotations
+
+import asyncio
+import contextvars
+import copy
+import logging
+import math
+import os
+import re
+import threading
+import time
+from datetime import datetime, timedelta, timezone
+from typing import Any, Dict, FrozenSet, List, Optional, Sequence, Tuple
+from urllib.parse import urlsplit
+
+logger = logging.getLogger(__name__)
+
+# --------------------------------------------------------------------------- the switch
+SV0_SWITCH = "ENABLE_SV0_STORED_PRICE"
+_TRUTHY = ("true", "1", "yes", "on")
+
+# --------------------------------------------------------------------------- the relations
+SV0_PRODUCTS_TABLE = "kb_products"
+SV0_VARIANTS_TABLE = "kb_variants"
+SV0_OFFERS_TABLE = "kb_offers"
+SV0_MERCHANTS_TABLE = "kb_merchants"
+
+SV0_PRODUCT_COLUMNS = "id,brand,name,concentration,audience"
+SV0_VARIANT_COLUMNS = "id,product_id,concentration,size_ml"
+SV0_OFFER_COLUMNS = (
+    "id,variant_id,merchant_id,market,amount,observed_currency,evidence_rung,size_ml,"
+    "list_vs_sale,in_stock,first_seen,last_seen,captured_at,canonical_url"
+)
+SV0_MERCHANT_COLUMNS = "host,country,currency_hint,status,deny,tos"
+SV0_SEEN_COLUMN = "last_seen"
+
+# --------------------------------------------------------------------------- the numbers
+#: Rows written before this minute were sized under the older joined-title rule.
+SV0_NOT_BEFORE = datetime(2026, 12, 8, 20, 3, 0, tzinfo=timezone.utc)
+#: One shop's walk: rows of a shop within this window of its newest row.
+SV0_WALK_WINDOW_SECONDS = 21600
+#: The genuine-price age limit (7 days).
+SV0_MAX_AGE_SECONDS = 7 * 86400
+#: A last_seen later than now plus this is a future date.
+SV0_FUTURE_SKEW_SECONDS = 300
+#: The largest sane amount in the region's currency.
+SV0_MAX_BHD = 2000.0
+#: The far-price ratio between shops.
+SV0_FAR_RATIO = 1.5
+#: The one bound on the read.
+SV0_TIMEOUT_SECONDS = 1.5
+#: With a deadline, the read runs only with at least this much left.
+SV0_MIN_RESIDUAL_SECONDS = 1.5
+#: Reads in flight in the process at most.
+SV0_MAX_INFLIGHT = 2
+#: Shops per slot at most.
+SV0_MAX_SHOPS = 5
+#: Row bounds of the read (reaching a bound is an overflow: refused).
+SV0_PRODUCT_ROWS_LIMIT = 51
+SV0_VARIANT_ROWS_LIMIT = 200
+SV0_OFFER_ROWS_LIMIT = 501
+SV0_MERCHANT_ROWS_LIMIT = 100
+#: Offers older than this are never read.
+SV0_OFFER_LOOKBACK_DAYS = 30
+#: A filter token has at least this many characters.
+SV0_MIN_FILTER_CHARS = 4
+#: The asked core holds at least one token of this many characters.
+SV0_MIN_CORE_CHARS = 3
+
+SV0_REGION = "bahrain"
+SV0_CATEGORY = "fragrances"
+SV0_MARKET = "BH"
+SV0_CURRENCY = "BHD"
+SV0_SOURCE_METHOD = "page_scrape"
+SV0_CACHE_SOURCE = "kb"
+SV0_RUNGS: FrozenSet[str] = frozenset({"platform_api", "expected_missing", "page_evidence"})
+SV0_HINTED_RUNG = "expected_missing"
+SV0_PRESCORING_STASH = "_prescoring_showable_rejected"
+#: Not-eligible slots whose refusal the line still reports (3a names them as refusals).
+SV0_LOGGED_REFUSALS: FrozenSet[str] = frozenset({"live_out_of_stock", "guard_pended"})
+SV0_REGION_STASH = "_region_guard_rejected"
+
+# --------------------------------------------------------------------------- the word lists
+#: A brand tail after a spaced dash made only of these words is a place, not a house.
+SV0_PLACE_WORDS: FrozenSet[str] = frozenset({
+    "bahrain", "kuwait", "qatar", "oman", "uae", "emirates", "saudi", "arabia", "ksa",
+    "dubai", "abu", "dhabi", "sharjah", "manama", "riyadh", "jeddah", "doha", "muscat",
+    "paris", "london", "milano", "milan", "italia", "italy", "france", "uk", "usa", "india",
+})
+#: Known houses added to the app's own lists (empty in production; tests patch it).
+SV0_EXTRA_HOUSES: Tuple[str, ...] = ()
+#: Words that make a listing something other than the bottle the user asked for.
+SV0_PACK_WORDS: FrozenSet[str] = frozenset({
+    "set", "sets", "gift", "giftset", "coffret", "kit", "collection", "pack", "duo", "trio",
+    "bundle", "tester", "testers", "refill", "refillable", "recharge", "sample", "samples",
+    "vial", "decant", "travel", "mini", "minis", "miniature", "body", "lotion", "shower",
+    "gel", "deodorant", "deo", "balm", "cream", "oil", "attar", "roll", "rollon", "mist",
+    "hair", "unboxed", "dupe", "inspired", "clone", "alternative", "impression", "version",
+    "type",
+})
+#: Words dropped from a name core.
+SV0_PADDING_WORDS: FrozenSet[str] = frozenset({
+    "eau", "de", "spray", "vaporisateur", "vapo", "natural", "perfume", "fragrance", "fl",
+})
+SV0_FOR_WORDS: FrozenSet[str] = frozenset({"pour", "for"})
+SV0_MEN_EXTRA_WORDS: FrozenSet[str] = frozenset({"him", "gents"})
+SV0_WOMEN_EXTRA_WORDS: FrozenSet[str] = frozenset({"her", "ladies"})
+SV0_UNISEX_WORD = "unisex"
+
+# --------------------------------------------------------------------------- reasons
+R_SERVED = "served"
+R_SHOWN = "-"
+
+_WORD_RE = re.compile(r"[a-z0-9]+")
+_SPACED_DASH_RE = re.compile("\\s[-\u2013]\\s")
+_DIGITS_TAIL_RE = re.compile(r"-\d+$")
+_VS_RE = re.compile(r" vs ", re.IGNORECASE)
+
+_INFLIGHT: Dict[str, int] = {"n": 0}
+_INFLIGHT_LOCK = threading.Lock()
+
+
+class _Refused(Exception):
+    """A refusal inside the slot judge (carries the reason word only)."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
+# --------------------------------------------------------------------------- switch and seams
+def _switch_on() -> bool:
+    """True iff the switch is truthy. Read PER CALL."""
+    return os.getenv(SV0_SWITCH, "").strip().lower() in _TRUTHY
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _monotonic() -> float:
+    return time.monotonic()
+
+
+def _admin_client() -> Any:
+    from app.services.database_service import get_admin_supabase_client
+
+    return get_admin_supabase_client()
+
+
+def _ps() -> Any:
+    from app.services import price_service
+
+    return price_service
+
+
+def _dh() -> Any:
+    from app.services import deny_hosts
+
+    return deny_hosts
+
+
+# --------------------------------------------------------------------------- text tools
+def _fold(ps: Any, text: Any) -> str:
+    return ps._fold_identity(text) if isinstance(text, str) and text else ""
+
+
+def _tokens(ps: Any, text: Any) -> Tuple[str, ...]:
+    """TOKENS: the [a-z0-9] runs of the folded text (a spaced dash makes no token)."""
+    return tuple(_WORD_RE.findall(_fold(ps, text)))
+
+
+def _occurs(run: Sequence[str], seq: Sequence[str]) -> bool:
+    """True iff ``run`` is a non-empty contiguous sub-list of ``seq``."""
+    run, seq = tuple(run), tuple(seq)
+    n = len(run)
+    if n == 0 or n > len(seq):
+        return False
+    return any(seq[k:k + n] == run for k in range(len(seq) - n + 1))
+
+
+def _sizes(ps: Any, text: Any) -> set:
+    """SIZES: every millilitre size and every snapped fluid-ounce size in the text."""
+    if not isinstance(text, str) or not text:
+        return set()
+    out = set()
+    for value in ps._SIZE_ML_RE.findall(text):
+        out.add(int(value))
+    for value in ps._SIZE_OZ_RE.findall(text):
+        try:
+            out.add(int(ps._snap_to_standard_fragrance_size(float(value) * ps._ML_PER_FL_OZ)))
+        except (TypeError, ValueError):
+            out.add(-1)  # an unreadable size is a doubt: it never equals the asked size
+    return out
+
+
+def _conc_labels(ps: Any, text: Any) -> set:
+    """Every concentration label the text states, most specific pattern first (each
+    match is removed before the next pattern, so 'eau de parfum' is not also 'parfum')."""
+    work = _fold(ps, text)
+    out = set()
+    if not work:
+        return out
+    for pattern, label in ps._CONCENTRATION_PATTERNS:
+        if pattern.search(work):
+            out.add(label)
+            work = pattern.sub(" ", work)
+    return out
+
+
+def _aud(ps: Any, text: Any) -> str:
+    """AUD: 'men', 'women', 'unisex', 'both' (more than one stated) or 'none'."""
+    toks = set(_tokens(ps, text))
+    stated = set()
+    if toks & (set(ps._GENDER_MEN_TOKENS) | SV0_MEN_EXTRA_WORDS):
+        stated.add("men")
+    if toks & (set(ps._GENDER_WOMEN_TOKENS) | SV0_WOMEN_EXTRA_WORDS):
+        stated.add("women")
+    if SV0_UNISEX_WORD in toks:
+        stated.add("unisex")
+    if not stated:
+        return "none"
+    if len(stated) > 1:
+        return "both"
+    return stated.pop()
+
+
+def _audience_words(ps: Any) -> FrozenSet[str]:
+    return frozenset(set(ps._GENDER_MEN_TOKENS) | set(ps._GENDER_WOMEN_TOKENS) | SV0_MEN_EXTRA_WORDS
+                     | SV0_WOMEN_EXTRA_WORDS | {SV0_UNISEX_WORD})
+
+
+def _core(ps: Any, text: Any, runs: Sequence[Sequence[str]]) -> FrozenSet[str]:
+    """CORE: drop the concentration phrases and the sizes; TOKENS; drop the FIRST
+    contiguous occurrence of each given run; drop the audience, 'pour'/'for' and the
+    padding words; the result as a set."""
+    work = _fold(ps, text)
+    for pattern, _label in ps._CONCENTRATION_PATTERNS:
+        work = pattern.sub(" ", work)
+    work = ps._SIZE_ML_RE.sub(" ", work)
+    work = ps._SIZE_OZ_RE.sub(" ", work)
+    toks = list(_WORD_RE.findall(work))
+    for run in runs:
+        run = tuple(run)
+        n = len(run)
+        if n == 0:
+            continue
+        for k in range(len(toks) - n + 1):
+            if tuple(toks[k:k + n]) == run:
+                del toks[k:k + n]
+                break
+    drop = _audience_words(ps) | SV0_FOR_WORDS | SV0_PADDING_WORDS
+    return frozenset(t for t in toks if t not in drop)
+
+
+def _name_words(ps: Any, text: Any) -> Tuple[str, ...]:
+    """The user's NAME words in order: TOKENS after the concentration phrases and the sizes
+    are dropped, without the audience words, 'for'/'pour', the padding words and the pack
+    words. A stored brand names its row only through these words."""
+    work = _fold(ps, text)
+    for pattern, _label in ps._CONCENTRATION_PATTERNS:
+        work = pattern.sub(" ", work)
+    work = ps._SIZE_ML_RE.sub(" ", work)
+    work = ps._SIZE_OZ_RE.sub(" ", work)
+    drop = _audience_words(ps) | SV0_FOR_WORDS | SV0_PADDING_WORDS | SV0_PACK_WORDS
+    return tuple(t for t in _WORD_RE.findall(work) if t not in drop)
+
+
+def _known_runs(ps: Any) -> List[Tuple[str, ...]]:
+    """KNOWN: the app's three house lists plus SV0_EXTRA_HOUSES, as token runs."""
+    phrases = (list(ps.FRAGRANCE_BRAND_KEYWORDS) + list(ps.PREMIUM_FRAGRANCE_BRAND_KEYWORDS)
+               + list(ps.BUDGET_FRAGRANCE_BRAND_KEYWORDS) + list(SV0_EXTRA_HOUSES))
+    runs = {_tokens(ps, p) for p in phrases if isinstance(p, str)}
+    return sorted(r for r in runs if r)
+
+
+def _alias_groups(ps: Any) -> List[FrozenSet[str]]:
+    return [frozenset(g) for g in ps._BRAND_ALIAS_GROUPS]
+
+
+def _brand_parts(ps: Any, brand: Any) -> Tuple[Tuple[str, ...], Tuple[str, ...], FrozenSet[str]]:
+    """(whole brand run, head run, HOUSE GROUP). The head is the part before the first
+    spaced dash only when every token after it is a place word; else the whole brand."""
+    text = brand if isinstance(brand, str) else ""
+    whole = _tokens(ps, text)
+    parts = _SPACED_DASH_RE.split(text, maxsplit=1)
+    if len(parts) == 2:
+        head = _tokens(ps, parts[0])
+        tail = _tokens(ps, parts[1])
+        if head and tail and all(t in SV0_PLACE_WORDS for t in tail):
+            return whole, head, frozenset(head)
+    return whole, whole, frozenset(whole)
+
+
+def _own(run: Sequence[str], row: Dict[str, Any], groups: Sequence[FrozenSet[str]],
+         known: Sequence[Tuple[str, ...]]) -> bool:
+    """A known run is OWN to a row: it occurs in the row's brand, or both lie inside one
+    alias group, or the brand occurs in it, this last only when the brand is not itself
+    a known phrase AND the row's title holds the whole run (a shorter-named house never
+    carries a named house's price)."""
+    run, brand_whole = tuple(run), tuple(row["whole"])
+    if not run or not brand_whole:
+        return False
+    if _occurs(run, brand_whole):
+        return True
+    rs, bs = set(run), set(brand_whole)
+    if any(rs <= g and bs <= g for g in groups):
+        return True
+    return (_occurs(brand_whole, run) and brand_whole not in set(known)
+            and _occurs(run, row.get("name_run") or ()))
+
+
+def _brand_is_row(ps: Any, brand: str, row: Dict[str, Any], groups: Sequence[FrozenSet[str]]) -> bool:
+    """Rule (f), the house: the parsed brand's tokens equal the row's head group or its
+    whole brand tokens, or the two lie inside one alias group."""
+    bt = set(_tokens(ps, brand))
+    if not bt:
+        return False
+    whole = set(row["whole"])
+    if bt == set(row["group"]) or bt == whole:
+        return True
+    return bool(whole) and any(bt <= g and whole <= g for g in groups)
+
+
+def _shop_label(dh: Any, host: Any) -> str:
+    """The registrable label of the shop host (the app's helper), hyphens dropped; ''
+    for an internationalised label."""
+    h = dh.normalize_host(host)
+    if not h:
+        return ""
+    label = dh._registrable_label(h)
+    if not label or label.startswith("xn--"):
+        return ""
+    return label.replace("-", "")
+
+
+def _own_shop(dh: Any, host: Any, head: Sequence[str], whole: Sequence[str]) -> bool:
+    """C3: the offer is on the house's own shop iff the label EQUALS the head's or the
+    whole brand's tokens joined (equality, never 'contains')."""
+    label = _shop_label(dh, host)
+    if not label:
+        return False
+    names = {"".join(head), "".join(whole)} - {""}
+    return label in names
+
+
+def _url_host(dh: Any, url: Any) -> str:
+    if not isinstance(url, str) or not url.strip():
+        return ""
+    try:
+        return dh.normalize_host(urlsplit(url.strip()).hostname or "")
+    except ValueError:
+        return ""
+
+
+def _same_shop(dh: Any, live_host: str, shop_host: str) -> bool:
+    a, b = dh.normalize_host(live_host), dh.normalize_host(shop_host)
+    if not a or not b:
+        return False
+    if a == b or a.endswith("." + b) or b.endswith("." + a):
+        return True
+    la, lb = _shop_label(dh, a), _shop_label(dh, b)
+    return bool(la) and la == lb
+
+
+def _ts(value: Any) -> Optional[datetime]:
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        out = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return out if out.tzinfo is not None else out.replace(tzinfo=timezone.utc)
+
+
+def _iso_z(moment: datetime) -> str:
+    return moment.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _amount(value: Any) -> Optional[float]:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    out = float(value)
+    if not math.isfinite(out) or out <= 0 or out > SV0_MAX_BHD:
+        return None
+    return out
+
+
+def _text(value: Any) -> str:
+    return value if isinstance(value, str) else ""
+
+
+# --------------------------------------------------------------------------- 3a eligibility
+def _eligibility(ps: Any, dh: Any, region: Any, category: Any, product: Any,
+                 pd: Any) -> Tuple[bool, Optional[str], str]:
+    """(eligible, the reason when not, the hidden live price's host)."""
+    if not isinstance(product, dict) or not isinstance(pd, dict):
+        return False, "scope", ""
+    if "_vision" in product:
+        return False, "vision", ""
+    if region != SV0_REGION or category != SV0_CATEGORY or pd.get("category") != SV0_CATEGORY:
+        return False, "scope", ""
+    if isinstance(pd.get(getattr(ps, "P2_SHOWN_KEY", "_p2_shown_price")), dict):
+        return False, "guard_pended", ""  # the fairness step holds a live price aside
+    price = pd.get("price")
+    if not isinstance(price, dict):
+        return True, None, ""
+    if price.get("_cache_source") == SV0_CACHE_SOURCE:
+        return False, "kb_price", ""  # a price already served from the store is never touched
+    if price.get("source_method") == "validation_rejected":
+        return False, "validation_rejected", ""
+    if price.get("unavailable") is True:
+        pre = pd.get(SV0_PRESCORING_STASH)
+        if pre == "out_of_stock":
+            return False, "live_out_of_stock", ""
+        if pre:
+            return True, None, ""
+        if pd.get(SV0_REGION_STASH) == "region_currency_mismatch":
+            return True, None, ""
+        return False, "guard_pended", ""
+    try:
+        cp = copy.deepcopy(price)
+        name = pd.get("full_name") or pd.get("name") or ""
+        cat = pd.get("category") or ps._infer_category_from_query(name)
+        hidden = False
+        if ps.region_currency_guard_enabled():
+            from app.services.exchange_rate_service import get_region_currency
+
+            pcur = str(cp.get("currency") or "").upper()
+            if pcur and pcur != get_region_currency(region).upper():
+                hidden = True
+        if not hidden:
+            hidden = not ps.is_price_showable(name, cp, cat, enforce_correctness=True)
+        live_host = _url_host(dh, cp.get("url")) if hidden else ""
+    except Exception:  # noqa: BLE001 - a fault in the check leaves the slot alone
+        return False, "check_failed", ""
+    if not hidden:
+        return False, R_SHOWN, ""
+    return True, None, live_host
+
+
+# --------------------------------------------------------------------------- 3c the user's text
+def _raw_text(i: int, product: Dict[str, Any], query: Any,
+              explicit_pair: Any) -> Tuple[Optional[str], bool, Optional[str]]:
+    """(RAW_i, whether RAW_i is the slot's own text, the refusal reason when None)."""
+    if explicit_pair:
+        try:
+            value = explicit_pair[i]
+        except (IndexError, KeyError, TypeError):
+            return None, False, "no_text"
+        return (value, True, None) if isinstance(value, str) and value.strip() else (None, False, "no_text")
+    if product.get("_explicit") is True:
+        name = product.get("name")
+        return (name, True, None) if isinstance(name, str) and name.strip() else (None, False, "no_text")
+    q = query if isinstance(query, str) else ""
+    if len(_VS_RE.findall(q)) > 1:
+        return None, False, "query_ambiguous"  # a second " vs ": the slots have no sure text
+    parts = _VS_RE.split(q, maxsplit=1)
+    if len(parts) == 2 and parts[0].strip() and parts[1].strip():
+        return parts[i].strip(), True, None
+    return (q, False, None) if q.strip() else (None, False, "no_text")
+
+
+def _ask(ps: Any, product: Dict[str, Any], raw: str, own_text: bool, query: Any) -> Dict[str, Any]:
+    """The asked product from the user's own text; raises _Refused."""
+    name, variant = _text(product.get("name")), _text(product.get("variant"))
+    search_query = _text(product.get("search_query"))
+    parsed = (name, variant, search_query)
+    sizes = _sizes(ps, raw)
+    if not sizes:
+        raise _Refused("asked_no_size")
+    if len(sizes) > 1:
+        raise _Refused("asked_size_ambiguous")
+    size = next(iter(sizes))
+    if any(_sizes(ps, f) - {size} for f in parsed):
+        raise _Refused("asked_size_ambiguous")
+    labels = _conc_labels(ps, raw)
+    if not labels:
+        raise _Refused("asked_no_concentration")
+    if len(labels) > 1:
+        raise _Refused("asked_conc_ambiguous")
+    conc = next(iter(labels))
+    if any(_conc_labels(ps, f) - {conc} for f in parsed):
+        raise _Refused("asked_conc_ambiguous")
+    aud = _aud(ps, raw)
+    if aud == "both":
+        raise _Refused("audience_doubt")
+    known = _known_runs(ps)
+    raw_run = _tokens(ps, raw)
+    named = [k for k in known if _occurs(k, raw_run)]
+    brand = _text(product.get("brand")).strip()
+    guess: Optional[Tuple[str, ...]] = None
+    if brand:
+        brand_run = _tokens(ps, brand)
+        if brand_run and _occurs(brand_run, raw_run):
+            if brand_run not in named:
+                named.append(brand_run)
+        else:
+            guess = brand_run
+    core_src = raw if own_text else (name + " " + variant)
+    core0 = _core(ps, core_src, named)
+    alias = set().union(*_alias_groups(ps)) if _alias_groups(ps) else set()
+    flt = sorted(t for t in core0 if len(t) >= SV0_MIN_FILTER_CHARS
+                 and t not in SV0_PADDING_WORDS and t not in alias)
+    if not flt:
+        raise _Refused("asked_core_short")
+    return {
+        "raw": raw, "own_text": own_text, "size": size, "conc": conc, "aud": aud,
+        "named": named, "known": known, "guess": guess, "brand": brand,
+        "name": name, "variant": variant, "search_query": search_query,
+        "core_src": core_src, "filter": flt, "raw_run": raw_run, "name_words": _name_words(ps, raw),
+        "qtok": set(_tokens(ps, query)),
+    }
+
+
+# --------------------------------------------------------------------------- 3c the match
+def _extra_reason(ps: Any, run: Sequence[str], text: str, ask: Dict[str, Any], row: Dict[str, Any],
+                  groups: Sequence[FrozenSet[str]]) -> Optional[str]:
+    """The reason a text that holds the asked core plus more words is refused: an
+    untyped pack word, a counterfeit word or another known house; else None."""
+    if (set(run) & SV0_PACK_WORDS) - set(ask["raw_run"]):
+        return "pack_word"
+    if ps.is_counterfeit_listing(text):
+        return "counterfeit"
+    for k in ask["known"]:
+        if _occurs(k, run) and not _own(k, row, groups, ask["known"]):
+            return "title_names_other_house"
+    return None
+
+
+def _row_fit(ps: Any, row: Dict[str, Any], ask: Dict[str, Any], groups: Sequence[FrozenSet[str]],
+             use_named: bool = True) -> Optional[str]:
+    """None when the stored row fits the asked product; else the reason ('' when the
+    row is another product: its core differs and holds no refusing extra word).
+    ``use_named`` False is the reading under the row's own brand alone (the named runs
+    of the user's text are not removed); it never stores the asked core."""
+    runs = (list(ask["named"]) if use_named else []) + [row["whole"], row["head"]]
+    asked_core = _core(ps, ask["core_src"], runs)
+    if use_named:
+        row["asked_core"] = asked_core
+    row_core = _core(ps, row["name"], [row["whole"], row["head"]])
+    if row_core != asked_core:
+        if asked_core and asked_core < row_core:
+            return _extra_reason(ps, _tokens(ps, row["name"]), row["name"], ask, row, groups) or ""
+        return ""
+    if not any(len(t) >= SV0_MIN_CORE_CHARS for t in asked_core):
+        return "asked_core_short"
+    if not ask["own_text"] and not asked_core <= ask["qtok"]:
+        return "asked_core_not_typed"
+    if row["concentration"] != ask["conc"] or (_conc_labels(ps, row["name"]) - {ask["conc"]}):
+        return "conc_mismatch"
+    col = row["audience"]
+    col_aud = "none" if col is None else (col if col in ("men", "women", "unisex") else "both")
+    sides = {ask["aud"], col_aud, _aud(ps, row["name"])}
+    if len(sides) != 1 or "both" in sides:
+        return "audience_doubt"
+    raw_tokens = set(ask["raw_run"])
+    if (set(_tokens(ps, row["name"])) & SV0_PACK_WORDS) - raw_tokens:
+        return "pack_word"
+    if ps.is_counterfeit_listing(row["name"]):
+        return "counterfeit"
+    name_run = _tokens(ps, row["name"])
+    for k in ask["known"]:
+        if _occurs(k, name_run) and not _own(k, row, groups, ask["known"]):
+            return "title_names_other_house"
+    return None
+
+
+def _parse_rows(data: List[Any]) -> Tuple[List[Dict[str, Any]], bool]:
+    """(the readable product rows by id, whether any row was malformed)."""
+    rows = {}
+    bad = False
+    for raw in data:
+        if not isinstance(raw, dict):
+            bad = True
+            continue
+        rid, brand, name = raw.get("id"), raw.get("brand"), raw.get("name")
+        if not (isinstance(rid, str) and rid and isinstance(brand, str) and brand.strip()
+                and isinstance(name, str) and name.strip()):
+            bad = True
+            continue
+        conc = raw.get("concentration")
+        aud = raw.get("audience")
+        rows[rid] = {"id": rid, "brand": brand, "name": name,
+                     "concentration": conc if isinstance(conc, str) else None,
+                     "audience": aud if (aud is None or isinstance(aud, str)) else "?"}
+    return [rows[k] for k in sorted(rows)], bad
+
+
+def _choose(ps: Any, rows: List[Dict[str, Any]], ask: Dict[str, Any]) -> Tuple[List[Dict[str, Any]], bool, bool]:
+    """(the fitting rows of the chosen house group, whether it is the no-house case,
+    whether the two-word rule applies); raises _Refused."""
+    groups = _alias_groups(ps)
+    fits: List[Dict[str, Any]] = []
+    first_reason: Optional[str] = None
+    for row in rows:
+        reason = _row_fit(ps, row, ask, groups)
+        if reason is None:
+            fits.append(row)
+        elif reason and first_reason is None:
+            first_reason = reason
+    if not fits:
+        raise _Refused(first_reason or "no_candidate")
+    name_words = ask["name_words"]
+    known_set = set(ask["known"])
+    for k in ask["named"]:
+        if k in known_set and not any(_own(k, r, groups, ask["known"]) for r in fits):
+            raise _Refused("named_house_not_stored")
+
+    def _user_named(r: Dict[str, Any]) -> bool:
+        return any(_own(n, r, groups, ask["known"]) for n in ask["named"])
+
+    def _named(r: Dict[str, Any]) -> bool:
+        return _user_named(r) or _occurs(r["head"], name_words) or _occurs(r["whole"], name_words)
+
+    named_rows = [r for r in fits if _named(r)]
+    if named_rows:
+        if len({r["group"] for r in named_rows}) != 1:
+            raise _Refused("house_ambiguous")
+        group = named_rows[0]["group"]
+        # Two readings of the user's text fitting two house groups refuse: a row of
+        # another group that fits the text under its own brand alone.
+        for r in rows:
+            if r["group"] != group and _row_fit(ps, r, ask, groups, use_named=False) is None:
+                raise _Refused("house_ambiguous")
+        user_named = any(_user_named(r) for r in named_rows)
+        # Named only by a stored brand (the shop's vendor text, not the user's naming):
+        # no fitting row of another group may exist, and the two-word rule holds.
+        if not user_named and any(r["group"] != group for r in fits):
+            raise _Refused("house_ambiguous")
+        return named_rows, False, not user_named
+    if ask["named"]:
+        raise _Refused("named_house_not_stored")
+    house = {r["group"] for r in fits}
+    if len(house) != 1:
+        raise _Refused("house_ambiguous")
+    group = next(iter(house))
+    guess = ask["guess"]
+    if guess is not None:
+        gt = set(guess)
+        if not gt or not (gt == set(group) or any(gt == set(r["whole"]) for r in fits)):
+            raise _Refused("house_disagrees")
+    if group not in {frozenset(k) for k in ask["known"]}:
+        raise _Refused("house_not_known")
+    return fits, True, True
+
+
+def _rule_f(ps: Any, chosen: List[Dict[str, Any]], ask: Dict[str, Any], no_house: bool) -> None:
+    """Rule (f): the slot's own parsed fields must be the product of its text. The house
+    test runs in EVERY branch (named or not); ``no_house`` is never consulted for it."""
+    groups = _alias_groups(ps)
+    parsed_name = ask["name"] + " " + ask["variant"]
+    for row in chosen:
+        runs = list(ask["named"]) + [row["whole"], row["head"]]
+        if _core(ps, parsed_name, runs) != row["asked_core"]:
+            raise _Refused("raw_slot_mismatch")
+    parsed_aud = _aud(ps, parsed_name + " " + ask["search_query"])
+    if parsed_aud == "both" or parsed_aud != ask["aud"]:
+        raise _Refused("raw_slot_mismatch")
+    if ask["brand"]:
+        for row in chosen:
+            if not _brand_is_row(ps, ask["brand"], row, groups):
+                raise _Refused("raw_slot_mismatch")
+
+
+# --------------------------------------------------------------------------- 3c the address
+def _slug(url: str) -> Optional[str]:
+    try:
+        path = urlsplit(url).path or ""
+    except ValueError:
+        return None
+    segments = [s for s in path.split("/") if s]
+    return segments[-1] if segments else None
+
+
+def _address_reason(ps: Any, offer: Dict[str, Any], row: Dict[str, Any], ask: Dict[str, Any],
+                    groups: Sequence[FrozenSet[str]]) -> Tuple[Optional[str], Tuple[str, ...]]:
+    """(the address rule's reason or None, the slug's tokens)."""
+    seg = _slug(offer["url"])
+    if not seg or "%" in seg:
+        return "slug_unverified", ()
+    asked_core = row["asked_core"]
+    if not any(ch.isdigit() for t in asked_core for ch in t):
+        seg = _DIGITS_TAIL_RE.sub("", seg)
+    slug = seg.replace("-", " ").replace("_", " ")
+    slug_run = _tokens(ps, slug)
+    slug_core = _core(ps, slug, [row["whole"], row["head"]])
+    if slug_core != asked_core:
+        extra = None
+        if asked_core and asked_core < slug_core:
+            extra = _extra_reason(ps, slug_run, slug, ask, row, groups)
+        return extra or "slug_unverified", slug_run
+    if (set(slug_run) & SV0_PACK_WORDS) - set(ask["raw_run"]):
+        return "pack_word", slug_run
+    stated = {a for a in (ask["aud"], row["col_aud"], _aud(ps, row["name"])) if a != "none"}
+    slug_aud = _aud(ps, slug)
+    if stated:
+        if len(stated) != 1 or slug_aud != next(iter(stated)):
+            return "slug_unverified", slug_run
+    elif slug_aud != "none":
+        return "slug_unverified", slug_run
+    if _conc_labels(ps, slug) - {ask["conc"]}:
+        return "slug_unverified", slug_run
+    slug_sizes = _sizes(ps, slug)
+    if slug_sizes and slug_sizes != {ask["size"]}:
+        return "slug_unverified", slug_run
+    if ps.is_counterfeit_listing(slug):
+        return "counterfeit", slug_run
+    for k in ask["known"]:
+        if _occurs(k, slug_run) and not _own(k, row, groups, ask["known"]):
+            return "title_names_other_house", slug_run
+    return None, slug_run
+
+
+# --------------------------------------------------------------------------- 3d the offer
+def _offer_reason(ps: Any, dh: Any, offer: Dict[str, Any], shop: Optional[Dict[str, Any]],
+                  ctx: Dict[str, Any], serve: bool) -> Optional[str]:
+    """Steps 1 to 7 for one offer row. ``serve`` False is the pool's looser check
+    (no rung, no stock, no terms)."""
+    now = ctx["now"]
+    if shop is None:
+        return "shop_status"
+    if (offer["market"] != SV0_MARKET or offer["currency"] != SV0_CURRENCY
+            or shop.get("country") != SV0_MARKET):
+        return "market"
+    if serve:
+        rung = offer["rung"]
+        if rung not in SV0_RUNGS:
+            return "rung"
+        if rung == SV0_HINTED_RUNG and shop.get("currency_hint") != SV0_CURRENCY:
+            return "rung"
+        if offer["in_stock"] is not True:
+            return "stock"
+    seen = offer["seen"]
+    if seen is None:
+        return "age"
+    if seen > now + timedelta(seconds=SV0_FUTURE_SKEW_SECONDS):
+        return "future"
+    if (now - seen).total_seconds() > SV0_MAX_AGE_SECONDS:
+        return "age"
+    if seen < SV0_NOT_BEFORE:
+        return "before_strict"
+    if shop.get("status") != "live" or shop.get("deny") is not False:
+        return "shop_status"
+    if serve:
+        tos = shop.get("tos")
+        if not isinstance(tos, dict) or tos.get("verdict") != "allowed":
+            return "shop_terms"
+    host = offer["host"]
+    if dh.is_denied_host(host) or not dh.kb_source_allowed(offer["url"]):
+        return "shop_denied"
+    if offer["amount"] is None:
+        return "absurd"
+    url_host, shop_host = _url_host(dh, offer["url"]), dh.normalize_host(host)
+    if not url_host or not shop_host or not (url_host == shop_host or url_host.endswith("." + shop_host)):
+        return "slug_unverified"
+    row = ctx["rows_by_variant"].get(offer["variant_id"])
+    if row is None:
+        return "no_candidate"
+    reason, slug_run = _address_reason(ps, offer, row, ctx["ask"], ctx["groups"])
+    if reason:
+        return reason
+    own = _own_shop(dh, host, row["head"], row["whole"])
+    if ctx["no_house"]:
+        if not (own or _occurs(row["head"], row["name_run"]) or _occurs(row["head"], slug_run)):
+            return "brand_not_in_title"
+    if ctx["word_rule"] and len(row["asked_core"]) < 2:
+        if not (own and ctx["word_unique"].get(row["id"]) is True):
+            return "asked_core_short"
+    return None
+
+
+def _collision(rows: List[Dict[str, Any]]) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
+    """Step 8 over one shop's passing candidates: the kept row or 'collision'."""
+    by_variant: Dict[str, List[Dict[str, Any]]] = {}
+    for o in rows:
+        by_variant.setdefault(o["variant_id"], []).append(o)
+    kept = []
+    for vid in sorted(by_variant):
+        group = by_variant[vid]
+        amounts = {o["amount"] for o in group}
+        if len(amounts) == 1:
+            servable = [o for o in group if o["lvs"] != "list"]
+            if not servable:
+                return None, "collision"
+            kept.append(sorted(servable, key=lambda o: (-o["seen"].timestamp(), o["id"]))[0])
+            continue
+        kinds = sorted(o["lvs"] for o in group)
+        if len(group) == 2 and kinds == ["list", "sale"]:
+            sale = [o for o in group if o["lvs"] == "sale"][0]
+            lst = [o for o in group if o["lvs"] == "list"][0]
+            if lst["amount"] > sale["amount"]:
+                kept.append(sale)
+                continue
+        return None, "collision"
+    if not kept or len({o["amount"] for o in kept}) != 1:
+        return None, "collision"
+    return sorted(kept, key=lambda o: (-o["seen"].timestamp(), o["id"]))[0], None
+
+
+def _median(values: List[float]) -> float:
+    vals = sorted(values)
+    n = len(vals)
+    mid = n // 2
+    return vals[mid] if n % 2 else (vals[mid - 1] + vals[mid]) / 2.0
+
+
+def _offer_verdict(ps: Any, dh: Any, offers: List[Dict[str, Any]], shops: Dict[str, Dict[str, Any]],
+                   shop_newest: Dict[str, Optional[datetime]], ctx: Dict[str, Any]) -> Tuple[Optional[Dict[str, Any]], str]:
+    """Steps 0 to 9: (the winning offer or None, the reason)."""
+    window = timedelta(seconds=SV0_WALK_WINDOW_SECONDS)
+    by_host: Dict[str, List[Dict[str, Any]]] = {}
+    for o in offers:
+        by_host.setdefault(o["host"], []).append(o)
+    serve_kept: Dict[str, Dict[str, Any]] = {}
+    pool_kept: Dict[str, Dict[str, Any]] = {}
+    shop_reason: Dict[str, str] = {}
+    for host in sorted(by_host):
+        rows = by_host[host]
+        shop = shops.get(host)
+        readable = [o for o in rows if o["seen"] is not None]
+        if not readable:
+            shop_reason[host] = "age"
+            continue
+        newest = max(o["seen"] for o in readable)
+        cands = [o for o in readable if o["seen"] >= newest - window]
+        older = [o for o in rows if o not in cands]
+        # pool (no rung, no stock, no terms): the newest walk only
+        pool_pass = [o for o in cands if _offer_reason(ps, dh, o, shop, ctx, False) is None]
+        if pool_pass:
+            pk, _pr = _collision(pool_pass)
+            if pk is not None:
+                pool_kept[host] = pk
+        sn = shop_newest.get(host)
+        if sn is None or (sn - newest) > window:
+            shop_reason[host] = "left_feed"
+            continue
+        reasons = {o["id"]: _offer_reason(ps, dh, o, shop, ctx, True) for o in cands}
+        passing = [o for o in cands if reasons[o["id"]] is None]
+        if not passing:
+            if any(_offer_reason(ps, dh, o, shop, ctx, True) is None for o in older):
+                shop_reason[host] = "superseded"
+            else:
+                first = sorted(cands, key=lambda o: (-o["seen"].timestamp(), o["id"]))[0]
+                shop_reason[host] = reasons[first["id"]] or "no_offer"
+            continue
+        kept, why = _collision(passing)
+        if kept is None:
+            shop_reason[host] = why or "collision"
+            continue
+        pk = pool_kept.get(host)
+        if pk is None or pk["amount"] != kept["amount"]:
+            shop_reason[host] = "collision"
+            continue
+        serve_kept[host] = kept
+    pool = {h: o["amount"] for h, o in pool_kept.items()}
+    passing_hosts = []
+    for host in sorted(serve_kept):
+        amount = serve_kept[host]["amount"]
+        if len(pool) == 2:
+            a, b = sorted(pool.values())
+            if b > SV0_FAR_RATIO * a:
+                shop_reason[host] = "far_price"
+                continue
+        elif len(pool) >= 3:
+            m = _median(list(pool.values()))
+            ratio = amount / m if m > 0 else float("inf")
+            if ratio > SV0_FAR_RATIO or ratio < 1.0 / SV0_FAR_RATIO:
+                shop_reason[host] = "far_price"
+                continue
+        passing_hosts.append(host)
+    if not passing_hosts:
+        for host in sorted(shop_reason):
+            return None, shop_reason[host]
+        return None, "no_offer"
+    winner = sorted((serve_kept[h] for h in passing_hosts),
+                    key=lambda o: (-o["seen"].timestamp(), o["amount"], o["host"]))[0]
+    return winner, R_SERVED
+
+
+# --------------------------------------------------------------------------- 3f the read
+def _data(resp: Any) -> List[Any]:
+    data = getattr(resp, "data", None)
+    if not isinstance(data, list):
+        raise ValueError("malformed response")
+    return data
+
+
+def _q_products(client: Any, column: str, tokens: Sequence[str]) -> List[Any]:
+    query = client.table(SV0_PRODUCTS_TABLE).select(SV0_PRODUCT_COLUMNS)
+    for tok in tokens:
+        query = query.ilike(column, "%" + tok + "%")
+    return _data(query.limit(SV0_PRODUCT_ROWS_LIMIT).execute())
+
+
+def _parse_offer(raw: Any) -> Optional[Dict[str, Any]]:
+    if not isinstance(raw, dict):
+        return None
+    host, vid, url = raw.get("merchant_id"), raw.get("variant_id"), raw.get("canonical_url")
+    if not (isinstance(host, str) and host and isinstance(vid, str) and vid and isinstance(url, str) and url):
+        return None
+    lvs = raw.get("list_vs_sale")
+    return {
+        "id": str(raw.get("id") or ""), "variant_id": vid, "host": host, "url": url,
+        "market": raw.get("market"), "currency": raw.get("observed_currency"),
+        "rung": raw.get("evidence_rung"), "in_stock": raw.get("in_stock"),
+        "lvs": lvs if isinstance(lvs, str) else "unknown",
+        "amount": _amount(raw.get("amount")), "seen": _ts(raw.get("last_seen")),
+    }
+
+
+def _judge_slot(ps: Any, dh: Any, client: Any, slot: Dict[str, Any], now: datetime) -> Tuple[Optional[Dict[str, Any]], str]:
+    """One eligible slot: the queries Q1 to Q6 and the rules. (the price or None,
+    the reason). A malformed response raises (the whole read is then a fault)."""
+    ask = slot["ask"]
+    groups = _alias_groups(ps)
+    try:
+        q1 = _q_products(client, "name", ask["filter"])
+        q2 = _q_products(client, "id", ask["filter"])
+        if len(q1) >= SV0_PRODUCT_ROWS_LIMIT or len(q2) >= SV0_PRODUCT_ROWS_LIMIT:
+            raise _Refused("too_many")
+        rows, bad_rows = _parse_rows(q1 + q2)
+        for row in rows:
+            whole, head, group = _brand_parts(ps, row["brand"])
+            row.update(whole=whole, head=head, group=group, name_run=_tokens(ps, row["name"]))
+            col = row["audience"]
+            row["col_aud"] = "none" if col is None else (col if col in ("men", "women", "unisex") else "both")
+        chosen, no_house, word_rule = _choose(ps, rows, ask)
+        _rule_f(ps, chosen, ask, no_house)
+        # C4: a one-word core W stands as a whole token in no product name of another
+        # house group among every row Q1 and Q2 returned (a malformed row is a doubt), and
+        # the group is a known house (rule (d)).
+        known_groups = {frozenset(k) for k in ask["known"]}
+        word_unique: Dict[str, bool] = {}
+        for row in chosen:
+            unique = False
+            if (word_rule and len(row["asked_core"]) == 1 and not bad_rows
+                    and row["group"] in known_groups):
+                word = next(iter(row["asked_core"]))
+                unique = not any(r["group"] != row["group"] and word in set(_tokens(ps, r["name"]))
+                                 for r in rows)
+            word_unique[row["id"]] = unique
+        ids = sorted(r["id"] for r in chosen)
+        q3 = _data(client.table(SV0_VARIANTS_TABLE).select(SV0_VARIANT_COLUMNS)
+                   .in_("product_id", ids).limit(SV0_VARIANT_ROWS_LIMIT).execute())
+        if len(q3) >= SV0_VARIANT_ROWS_LIMIT:
+            raise _Refused("too_many")
+        by_id = {r["id"]: r for r in chosen}
+        matched: Dict[str, Dict[str, Any]] = {}
+        conc_off = False
+        for v in q3:
+            if not isinstance(v, dict) or not isinstance(v.get("id"), str) or v.get("product_id") not in by_id:
+                continue
+            size, vconc = v.get("size_ml"), v.get("concentration")
+            if isinstance(size, bool) or not isinstance(size, int) or size != ask["size"]:
+                continue
+            if vconc is not None and vconc != ask["conc"]:
+                conc_off = True
+                continue
+            matched[v["id"]] = by_id[v["product_id"]]
+        if not matched:
+            raise _Refused("conc_mismatch" if conc_off else "no_variant_size")
+        vids = sorted(matched)
+        since = _iso_z(now - timedelta(days=SV0_OFFER_LOOKBACK_DAYS))
+        q4 = _data(client.table(SV0_OFFERS_TABLE).select(SV0_OFFER_COLUMNS).in_("variant_id", vids)
+                   .gte(SV0_SEEN_COLUMN, since).limit(SV0_OFFER_ROWS_LIMIT).execute())
+        if len(q4) >= SV0_OFFER_ROWS_LIMIT:
+            raise _Refused("too_many")
+        offers = [o for o in (_parse_offer(r) for r in q4) if o is not None and o["variant_id"] in matched]
+        if not offers:
+            raise _Refused("no_offer")
+        hosts = sorted({o["host"] for o in offers})
+        if len(hosts) > SV0_MAX_SHOPS:
+            raise _Refused("too_many")
+        q5 = _data(client.table(SV0_MERCHANTS_TABLE).select(SV0_MERCHANT_COLUMNS)
+                   .in_("host", hosts).limit(SV0_MERCHANT_ROWS_LIMIT).execute())
+        shops = {s["host"]: s for s in q5 if isinstance(s, dict) and isinstance(s.get("host"), str)}
+        shop_newest: Dict[str, Optional[datetime]] = {}
+        for host in hosts:
+            q6 = _data(client.table(SV0_OFFERS_TABLE).select(SV0_SEEN_COLUMN).eq("merchant_id", host)
+                       .order(SV0_SEEN_COLUMN, desc=True).limit(1).execute())
+            first = q6[0] if q6 and isinstance(q6[0], dict) else {}
+            shop_newest[host] = _ts(first.get(SV0_SEEN_COLUMN))
+        ctx = {"now": now, "ask": ask, "groups": groups, "rows_by_variant": matched,
+               "no_house": no_house, "word_rule": word_rule, "word_unique": word_unique}
+        winner, reason = _offer_verdict(ps, dh, offers, shops, shop_newest, ctx)
+        if winner is None:
+            raise _Refused(reason)
+        if slot["live_host"] and _same_shop(dh, slot["live_host"], winner["host"]):
+            raise _Refused("live_refused_same_shop")
+        row = matched[winner["variant_id"]]
+        # The stored title is shipped as the price's title: it may name no size other
+        # than the asked one (two sizes always refuse). Never a fallback to another shop.
+        title_sizes = _sizes(ps, row["name"])
+        if title_sizes and title_sizes != {ask["size"]}:
+            raise _Refused("title_size")
+        price = _shape(winner, row, ask["size"])
+        try:
+            showable = ps.is_price_showable(slot["full_name"], dict(price), slot["category"],
+                                            enforce_correctness=True)
+        except Exception:  # noqa: BLE001 - a fault in the display check refuses the fill
+            showable = False
+        if not showable:
+            raise _Refused("not_showable")
+        return price, R_SERVED
+    except _Refused as refusal:
+        return None, refusal.reason
+
+
+def _shape(offer: Dict[str, Any], row: Dict[str, Any], size: int) -> Dict[str, Any]:
+    """3e: the price dict, the marks kept for the write-back guards."""
+    return {
+        "amount": float(offer["amount"]), "currency": SV0_CURRENCY, "retailer": offer["host"],
+        "url": offer["url"], "source_method": SV0_SOURCE_METHOD, "estimated": False,
+        "title": row["name"], "size": "%dml" % size, "in_stock": True,
+        "as_of": _iso_z(offer["seen"]), "_cached": True, "_cache_source": SV0_CACHE_SOURCE,
+    }
+
+
+def _read_store(client: Any, plan: Dict[str, Any]) -> Dict[int, Tuple[Optional[Dict[str, Any]], str]]:
+    """THE READ (worker thread): every planned slot judged in turn."""
+    ps, dh = _ps(), _dh()
+    out: Dict[int, Tuple[Optional[Dict[str, Any]], str]] = {}
+    for slot in plan["slots"]:
+        out[slot["i"]] = _judge_slot(ps, dh, client, slot, plan["now"])
+    return out
+
+
+def _guarded_read(client: Any, plan: Dict[str, Any]) -> Tuple[str, Any]:
+    """Runs in the worker; never raises; releases its in-flight place when it ENDS."""
+    try:
+        return "ok", _read_store(client, plan)
+    except Exception as exc:  # noqa: BLE001 - the step's result is today's data
+        return "fault", type(exc).__name__
+    finally:
+        with _INFLIGHT_LOCK:
+            _INFLIGHT["n"] = max(0, _INFLIGHT["n"] - 1)
+
+
+# --------------------------------------------------------------------------- the entry
+async def fill_missing_prices(product_data: Any, products: Any, *, query: Any, explicit_pair: Any,
+                              region: Any, category: Any, deadline: Any) -> None:
+    # The switch is read FIRST: off returns before any other work (no import, no
+    # clock, no log, no read). Every caught fault leaves product_data as it was; a
+    # cancellation propagates (only Exception is caught).
+    if not _switch_on():
+        return
+    try:
+        await _fill(product_data, products, query=query, explicit_pair=explicit_pair, region=region,
+                    category=category, deadline=deadline)
+    except Exception as exc:  # noqa: BLE001 - today's result on any fault
+        logger.warning("[SV0] read failed: %s", type(exc).__name__)
+
+
+async def _fill(product_data: Any, products: Any, *, query: Any, explicit_pair: Any, region: Any,
+                category: Any, deadline: Any) -> None:
+    t0 = _monotonic()
+    if not isinstance(product_data, list) or not isinstance(products, (list, tuple)):
+        return
+    if len(product_data) < 2 or len(products) < 2:
+        return
+    ps, dh = _ps(), _dh()
+    reasons: List[str] = [R_SHOWN, R_SHOWN]
+    eligible: Dict[int, str] = {}
+    for i in (0, 1):
+        ok, why, live_host = _eligibility(ps, dh, region, category, products[i], product_data[i])
+        if ok:
+            eligible[i] = live_host
+        else:
+            reasons[i] = why or R_SHOWN
+    served: Dict[int, Dict[str, Any]] = {}
+    if not eligible:
+        # no read; the line only when a slot is refused by a 3a rule the spec names
+        if any(r in SV0_LOGGED_REFUSALS for r in reasons):
+            logger.info("[SV0] slots=0 served=0 r0=%s r1=%s ms=%d", reasons[0], reasons[1],
+                        int(max(0.0, _monotonic() - t0) * 1000))
+        return
+
+    def _log() -> None:
+        ms = int(max(0.0, _monotonic() - t0) * 1000)
+        logger.info("[SV0] slots=%d served=%d r0=%s r1=%s ms=%d", len(eligible), len(served),
+                    reasons[0], reasons[1], ms)
+
+    if deadline is not None:
+        try:
+            residual = float(deadline) - _monotonic()
+        except (TypeError, ValueError):
+            residual = -1.0
+        if not residual >= SV0_MIN_RESIDUAL_SECONDS:
+            for i in eligible:
+                reasons[i] = "no_time"
+            _log()
+            return
+    with _INFLIGHT_LOCK:
+        busy = _INFLIGHT["n"] >= SV0_MAX_INFLIGHT
+    if busy:
+        for i in eligible:
+            reasons[i] = "busy"
+        _log()
+        return
+    now = _now()
+    slots = []
+    for i, live_host in sorted(eligible.items()):
+        product, pd = products[i], product_data[i]
+        raw, own_text, why = _raw_text(i, product, query, explicit_pair)
+        if raw is None:
+            reasons[i] = why or "no_text"
+            continue
+        try:
+            ask = _ask(ps, product, raw, own_text, query)
+        except _Refused as refusal:
+            reasons[i] = refusal.reason
+            continue
+        slots.append({"i": i, "ask": ask, "live_host": live_host,
+                      "full_name": pd.get("full_name") or pd.get("name") or "",
+                      "category": pd.get("category")})
+    if not slots:
+        _log()
+        return
+    client = _admin_client()
+    if client is None:
+        raise RuntimeError("no service-role client")
+    loop = asyncio.get_running_loop()
+    with _INFLIGHT_LOCK:
+        _INFLIGHT["n"] += 1
+    try:
+        future = loop.run_in_executor(None, contextvars.copy_context().run, _guarded_read, client,
+                                      {"now": now, "slots": slots})
+    except BaseException:
+        with _INFLIGHT_LOCK:
+            _INFLIGHT["n"] = max(0, _INFLIGHT["n"] - 1)
+        raise
+    try:
+        status, payload = await asyncio.wait_for(asyncio.shield(future), timeout=SV0_TIMEOUT_SECONDS)
+    except asyncio.TimeoutError:
+        for slot in slots:
+            reasons[slot["i"]] = "timeout"
+        logger.warning("[SV0] read failed: %s", "TimeoutError")
+        _log()
+        return
+    if status != "ok" or not isinstance(payload, dict):
+        for slot in slots:
+            reasons[slot["i"]] = "read_failed"
+        logger.warning("[SV0] read failed: %s", payload if isinstance(payload, str) else "ValueError")
+        _log()
+        return
+    for slot in slots:
+        i = slot["i"]
+        got = payload.get(i)
+        if not (isinstance(got, tuple) and len(got) == 2 and isinstance(got[1], str)):
+            reasons[i] = "read_failed"
+            continue
+        price, why = got
+        if isinstance(price, dict) and why == R_SERVED:
+            served[i] = price
+        reasons[i] = why
+    _log()
+    # every write after the read returned whole, and nothing after the writes
+    for i, price in served.items():
+        pd = product_data[i]
+        pd["price"] = price
+        pd["best_price"] = price["amount"]
+        pd["currency"] = SV0_CURRENCY
+        pd["retailer"] = price["retailer"]
+        # the slot's price is now shown: the stale pend reasons of the live path go (their
+        # only reader is the builder's diagnostic harvest; no write-back guard reads them)
+        pd.pop(SV0_PRESCORING_STASH, None)
+        pd.pop(SV0_REGION_STASH, None)
