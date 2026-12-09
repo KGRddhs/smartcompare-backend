@@ -1239,7 +1239,51 @@ async def _provider_gate_ok_async(provider: str) -> bool:
 _CACHE_READ_REJECTED_COUNT = 0
 
 
-def _cache_price_identity_ok(cached: Any, brand: str, name: str, category: str) -> bool:
+def cache_read_whole_request_enabled() -> bool:
+    """INC-X1: ENABLE_CACHE_READ_WHOLE_REQUEST, read per call (house idiom)."""
+    return os.getenv("ENABLE_CACHE_READ_WHOLE_REQUEST", "false").strip().lower() in ("true", "1", "yes", "on")
+
+
+def cache_read_text_diff_log_enabled() -> bool:
+    """INC-X1: ENABLE_CACHE_READ_TEXT_DIFF_LOG, read per call (house idiom)."""
+    return os.getenv("ENABLE_CACHE_READ_TEXT_DIFF_LOG", "false").strip().lower() in ("true", "1", "yes", "on")
+
+
+def _x1_text_diff_line(verdict_fn, ok, reason, ruled_whole, today, whole, title, category,
+                       site, cache_key) -> None:
+    """INC-X1 (ENABLE_CACHE_READ_TEXT_DIFF_LOG): the verdict of the text that does NOT rule, with the
+    twin-guard refusal record unbound for that one call (no counter, no `cache_read_rejected` line);
+    when the two verdicts differ, ONE names-only line. Never raises, never changes the verdict."""
+    try:
+        token = _ps_mod._M1CR_REFUSALS.set(None)
+        try:
+            other_ok, other_reason = verdict_fn(today if ruled_whole else whole, title, category)
+        finally:
+            _ps_mod._M1CR_REFUSALS.reset(token)
+        if bool(other_ok) == bool(ok):
+            return
+        if ruled_whole:
+            t_ok, t_reason, w_ok, w_reason = other_ok, other_reason, ok, reason
+        else:
+            t_ok, t_reason, w_ok, w_reason = ok, reason, other_ok, other_reason
+        cap = _ps_mod._MATCH_INPUT_CAP
+        keyhash = (hashlib.sha256(cache_key.encode("utf-8")).hexdigest()[:12]
+                   if isinstance(cache_key, str) else "-")
+        logger.info(
+            "[PRICE] cache_read_text_diff ruled=%s site=%s keyhash=%s cat=%s today_ok=%s "
+            "today_reason=%s whole_ok=%s whole_reason=%s today=%r whole=%r title=%r",
+            "whole" if ruled_whole else "today", site or "-", keyhash, category,
+            bool(t_ok), "-" if t_ok else (t_reason or "not_exact"),
+            bool(w_ok), "-" if w_ok else (w_reason or "not_exact"),
+            today[:cap], whole[:cap], title[:cap] if isinstance(title, str) else title,
+        )
+    except Exception:  # noqa: BLE001 - a log-only line never fails or changes a cache read
+        pass
+
+
+def _cache_price_identity_ok(cached: Any, brand: str, name: str, category: str, *,
+                             variant: Any = None, site: Optional[str] = None,
+                             cache_key: Optional[str] = None) -> bool:
     """Coverage review D — REVALIDATE a cache READ against the request identity before
     serving it. A poisoned legacy entry (a wrong variant written under the request key
     before the gate, or by a raw-write bypass) is otherwise served for the full TTL with
@@ -1251,7 +1295,13 @@ def _cache_price_identity_ok(cached: Any, brand: str, name: str, category: str) 
     decision the display chokepoint is_price_showable runs, so read==display parity
     is structural (one helper, never two drifting pairs). Flag-OFF that helper is the
     exact legacy pair (_backstop_identity_ok and not _category_type_added), so this
-    stays byte-identical until ENABLE_VARIANT_DESCRIPTOR_AXES is flipped."""
+    stays byte-identical until ENABLE_VARIANT_DESCRIPTOR_AXES is flipped.
+
+    INC-X1: ENABLE_CACHE_READ_WHOLE_REQUEST on judges the whole request
+    (`_shopping_cache_key_or(brand, name, variant, ...)`, the text selection and the cache write
+    use) instead of brand and name. ENABLE_CACHE_READ_TEXT_DIFF_LOG on (log only) also asks the
+    other text and logs ONE `cache_read_text_diff` line when the two verdicts differ; that verdict
+    leaves no counter, no refusal record and no rejected line. Both off: as before."""
     global _CACHE_READ_REJECTED_COUNT
     try:
         from app.services.price_service import (
@@ -1265,11 +1315,23 @@ def _cache_price_identity_ok(cached: Any, brand: str, name: str, category: str) 
     if not title:
         return True
     query_name = f"{brand} {name}".strip()
+    whole_on = cache_read_whole_request_enabled()
+    diff_on = cache_read_text_diff_log_enabled()
+    today_name = whole_name = query_name
+    if (whole_on or diff_on) and isinstance(variant, str) and variant.strip():
+        whole_name = _shopping_cache_key_or(brand, name, variant, today_name)
+    if whole_on:
+        query_name = whole_name
     ok, reason = backstop_identity_verdict(query_name, title, category)
     if not ok:
         _CACHE_READ_REJECTED_COUNT += 1
         logger.info("[PRICE] cache_read_rejected (%s): query=%r title=%r cat=%s",
-                    reason or "not_exact", query_name, title, category)
+                    reason or "not_exact",
+                    query_name[:_ps_mod._MATCH_INPUT_CAP] if whole_on else query_name,
+                    title, category)
+    if diff_on and whole_name != today_name:
+        _x1_text_diff_line(backstop_identity_verdict, ok, reason, whole_on, today_name, whole_name,
+                           title, category, site, cache_key)
     return ok
 
 
@@ -7681,7 +7743,8 @@ class StructuredComparisonService:
         # warm — they gate on `nocache` in _fetch_product_data, not this flag).
         price_nocache = nocache or _price_cache_bust_enabled()
         cached = (await _cache_get_async(cache_key)) if not price_nocache else None
-        if cached and not _cache_price_identity_ok(cached, brand, name, category):
+        if cached and not _cache_price_identity_ok(cached, brand, name, category, variant=variant,
+                                                   site="l1", cache_key=cache_key):
             logger.info("[PRICE] cache-read identity revalidation dropped a poisoned "
                         "entry for %s %s — re-resolving", brand, name)
             cached = None
@@ -7697,7 +7760,8 @@ class StructuredComparisonService:
                 _title_persist_enabled,
             )
             db_price = await get_cached_price(cache_key, region)
-            if db_price and not _cache_price_identity_ok(db_price, brand, name, category):
+            if db_price and not _cache_price_identity_ok(db_price, brand, name, category, variant=variant,
+                                                         site="l2", cache_key=cache_key):
                 db_price = None
             if db_price:
                 # Wave-2 B1.2 (chokepoint R8c) — an L2-DB hit is promoted into L1
@@ -10325,7 +10389,8 @@ class StructuredComparisonService:
                 # estimate over a genuine price on an exception.
                 try:
                     _identity_ok = _cache_price_identity_ok(
-                        existing, brand, name, category
+                        existing, brand, name, category,
+                        variant=variant, site="tier3", cache_key=cache_key,
                     )
                 except Exception as e:  # noqa: BLE001 — never let it drop the guard
                     logger.debug(f"tier-3 guard identity revalidation skipped: {e}")
