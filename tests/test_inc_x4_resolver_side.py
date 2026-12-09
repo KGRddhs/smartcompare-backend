@@ -1034,6 +1034,15 @@ def test_pin_e_the_answered_brands_own_tokens_are_not_read(monkeypatch):
     assert side.line == "Fame", side
 
 
+def test_pin_e_an_empty_model_line_stays_unresolved(monkeypatch):
+    """E (constructed; asked for by the mutant that drops the empty-line guard): under the
+    waiver of guard (d) an answer with an empty line builds a side that is not resolved, as on
+    main; no side words are added to it (the build never changes whether an answer is accepted)."""
+    _mix(monkeypatch)
+    side = _accepted(AR + " Calvin Klein Eternity for Men", "Calvin Klein", "")
+    assert (side.resolved, side.source, side.line) == (False, "llm", ""), side
+
+
 @pytest.mark.parametrize(
     "typed",
     [AR + " Versace Eros for women", "Versace Eros " + AR_FOR_WOMEN],
