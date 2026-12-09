@@ -2633,6 +2633,24 @@
   "status": "render-only"
  },
  {
+  "domain": "glow.bh",
+  "tier": "bahrain",
+  "weight": 3.0,
+  "categories": [
+   "fragrances"
+  ],
+  "mechanism": "woo_store_json",
+  "is_shopify": false,
+  "is_algolia": false,
+  "is_render_only": false,
+  "currency": "BHD",
+  "country": "BH",
+  "genuine_method": "woo_store_api",
+  "sample_url": "https://glow.bh/product/swiss-arabian-vanilla-01-extrait-de-parfum-50ml/",
+  "priority_rank": 900,
+  "status": "provider-test-candidate"
+ },
+ {
   "domain": "panda.sa",
   "tier": "gcc",
   "weight": 1.5,
@@ -7586,5 +7604,59 @@
    "discovered_via": "robots",
    "resolved_at": "2026-08-31T12:22:16Z"
   }
+ },
+ {
+  "domain": "azaherelteeb.com",
+  "tier": "gcc",
+  "weight": 1.5,
+  "categories": [
+   "fragrances"
+  ],
+  "mechanism": "woo_store_json",
+  "is_shopify": false,
+  "is_algolia": false,
+  "is_render_only": false,
+  "currency": "QAR",
+  "country": "QA",
+  "genuine_method": "woo_store_api",
+  "sample_url": "https://azaherelteeb.com/product/one-and-only/",
+  "priority_rank": 900,
+  "status": "provider-test-candidate"
+ },
+ {
+  "domain": "mawazperfume.com",
+  "tier": "gcc",
+  "weight": 1.5,
+  "categories": [
+   "fragrances"
+  ],
+  "mechanism": "woo_store_json",
+  "is_shopify": false,
+  "is_algolia": false,
+  "is_render_only": false,
+  "currency": "AED",
+  "country": "UAE",
+  "genuine_method": "woo_store_api",
+  "sample_url": "https://mawazperfume.com/product/creed-oud-zarian-eau-de-parfum-100ml/",
+  "priority_rank": 900,
+  "status": "provider-test-candidate"
+ },
+ {
+  "domain": "stardustperfume.com",
+  "tier": "gcc",
+  "weight": 1.5,
+  "categories": [
+   "fragrances"
+  ],
+  "mechanism": "woo_store_json",
+  "is_shopify": false,
+  "is_algolia": false,
+  "is_render_only": false,
+  "currency": "KWD",
+  "country": "KW",
+  "genuine_method": "woo_store_api",
+  "sample_url": "https://stardustperfume.com/product/vanilla-vibe/",
+  "priority_rank": 900,
+  "status": "provider-test-candidate"
  }
 ]
