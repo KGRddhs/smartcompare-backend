@@ -15,6 +15,7 @@ and log line as on main).
   test_red_*  fails at main f49ff06d on an assertion, passes after the build.
   test_pin_*  passes at main and after the build.
   *_i_fix1_*  (group I) also fails on an assertion at e4911052, the build before its fix round FIX1.
+  *_i_fix1b_* (group I) also fails on an assertion at 68b006c4 (FIX1), the build before its fix round FIX1b.
 
 The letter after red_ / pin_ is the group: A the rows of the spec's section 2 through
 accept_model_side and apply_resolution, with the real matcher; B the same through resolve_pair (the
@@ -22,7 +23,9 @@ model call stubbed) and for a cached answer; C the typed forms; D the mixed-scri
 forms; E the pins of the spec's section 5; F the control row; G the flag mixes; H the limits of the
 spec's section 7, pinned as they are; I the fix round FIX1 after the adversary review of the build: a
 women's word split by a format character, a hyphen or a space; his and hers; a line holding unisex;
-the fail-safe helper; the women's verdicts against the typed text; the rows of the review's mutants.
+the fail-safe helper; the women's verdicts against the typed text; the rows of the review's mutants;
+and the fix round FIX1b after the delta review of FIX1: a split "female" ("fe-male"), and a format
+character between two words read as a space.
 
 The expectations are the literals MEASURED on main 19229614 by the lane's probes x4_01 to x4_04 and
 the review's r02 to r05 (product_resolver.py, price_service.py, category_gate.py and the data files
@@ -31,7 +34,9 @@ marked "constructed" has no probe line: its main value follows from the waiver o
 spec states them, its kept value from the spec's rule. A model answer is a hand-made dict in the
 shape `_parse_side` returns, or the fake SDK answer of tests/test_inc_r1_seam.py. Group I ports the
 adversary review's measurements (its probes p2, p3b, p4 and p6, on main and on the build) and FIX1's
-own probe of the typed text with the resolver off; its kept values follow the fix round's rule.
+own probe of the typed text with the resolver off; its kept values follow the fix round's rule. The
+FIX1b rows port the delta review's measurements (its probes d1, d8 and d9, on main, the build and
+FIX1), except the token rows of _side_core (constructed); their kept values follow FIX1b's rule.
 
 Hermetic: no network (the conftest netguard, the fake anthropic module and OpenAI client of the INC-R1
 seam), no .env read, no real credential (the synthetic key is built at run time in the seam module).
@@ -612,6 +617,8 @@ H_PINNED = {
 # I, the fix round FIX1 after the adversary review of the build (its probes p2, p3b, p4 and p6 measured
 # main and the build 8b376192; FIX1's probe measured the typed text with the resolver off at e4911052)
 SHY, ZWJ, ZWNJ = chr(0xAD), chr(0x200D), chr(0x200C)  # soft hyphen, zero-width joiner and non-joiner
+# FIX1b: a zero-width space, a left-to-right mark and an Arabic letter mark (format characters)
+ZWSP, LRM, ALM = chr(0x200B), chr(0x200E), chr(0x061C)
 # a women's word split by a format character, a hyphen or a space (x08 to x12) and "hers" (U4), the
 # model's line "Eros" under Versace: the build gave "Eros for Men" (x08 to x12) and "Eros" (hers),
 # main "Eros"; kept: "Eros for Women"
@@ -626,6 +633,12 @@ I_WOMEN_SPLIT = {
     # side) or in the middle of "women" (e4911052: no side); the "wo" rejoin alone covers x08 to x10
     "soft_hyphen_inside_female": AR + " Versace Eros fe" + SHY + "male",
     "zero_width_joiner_inside_women": AR + " Versace Eros for wom" + ZWJ + "en",
+    # FIX1b (the delta review's finding 4 and its row r14; d1 r01, r02, r14, r15: main "Eros", the build
+    # "Eros for Men", FIX1 "Eros for Women"): "wo" before "man" or "mens", a zero-width space in "women"
+    "space_man": AR + " Versace Eros wo man",
+    "space_mens": AR + " Versace Eros wo mens",
+    "zero_width_space": AR + " Versace Eros for wo" + ZWSP + "men",
+    "hyphen_man": AR + " Versace Eros wo-man",
 }
 # both sides in "his and hers", a model line holding unisex (x01, x02, l01, x18): the build added
 # " for Men", main kept the line: (typed, brand, line = main's = kept)
@@ -683,6 +696,55 @@ I_MUTANT_PIN = {  # main and the build agree
 # faults of the matcher's two sets
 I_NOT_A_STRING = {"int": 123, "bytes": b"Eternity", "list": ["Eternity"]}
 I_SET_FAULTS = ("men_set_missing", "women_set_a_tuple")
+
+# FIX1b, the fix round after the delta review of FIX1 (its probes d1, d8 and d9 measured main, the build
+# and FIX1). A split "female" (d8 f01 to f04): main kept the bare line, the build and FIX1 read "male"
+# alone, the men's side; kept: the women's side. (typed, brand, line, the kept line)
+I_FEMALE_SPLIT = {
+    "hyphen": (AR + " Versace Eros fe-male", "Versace", "Eros", "Eros for Women"),
+    "space": (AR + " Versace Eros fe male", "Versace", "Eros", "Eros for Women"),
+    "underscore": (AR + " Versace Eros for fe_male", "Versace", "Eros", "Eros for Women"),
+    "hyphen_capitals": (
+        AR + " Calvin Klein Eternity Fe-Male",
+        "Calvin Klein",
+        "Eternity",
+        "Eternity for Women",
+    ),
+}
+# constructed: the tokens _side_core gives ("males" and "females" are no side words, so only the tokens
+# show that half of the join; FIX1 gave "fe" and the tail apart)
+I_SIDE_CORE_TOKENS = {
+    "hyphen_male": ("fe-male", ["female"]),
+    "space_males": ("fe males", ["females"]),
+    "underscore_males": ("fe_males", ["females"]),
+}
+# a format character used as a space between two words (d1 d01, d06, d07, d10): main and the build kept
+# the bare line; FIX1 removed it, glued the two words, lost "women" or unisex and added " for Men".
+# Kept: the line as main kept it. (typed, brand, line)
+I_GLUED_WORDS = {
+    "zero_width_space_before_women": (
+        AR + " Versace Eros for men and" + ZWSP + "women",
+        "Versace",
+        "Eros",
+    ),
+    "left_to_right_mark_before_women": (
+        AR + " Calvin Klein Eternity for men and" + LRM + "women",
+        "Calvin Klein",
+        "Eternity",
+    ),
+    "zero_width_space_after_unisex": (
+        AR + " Calvin Klein Eternity unisex" + ZWSP + "for men",
+        "Calvin Klein",
+        "Eternity",
+    ),
+    "arabic_letter_mark_after_arabic_unisex": (
+        AR + " Calvin Klein Eternity " + AR_FOR_BOTH + ALM + "for men",
+        "Calvin Klein",
+        "Eternity",
+    ),
+}
+# "Male Female" states both sides (x47): main, the build and FIX1 kept the line; so does FIX1b
+I_MALE_FEMALE = (AR + " Calvin Klein Eternity Male Female", "Calvin Klein", "Eternity")
 
 RESOLVE_INFO_RE = re.compile(
     r"^\[RESOLVE\] a=(\w+)/(\w+) b=(\w+)/(\w+) outcome=(\w+) ms=\d+ cached=([01]) "
@@ -1426,7 +1488,8 @@ def _break_set(monkeypatch, fault):
 @pytest.mark.parametrize("row", sorted(I_WOMEN_SPLIT))
 def test_red_i_fix1_a_split_womens_word_or_hers_keeps_the_womens_side(monkeypatch, row):
     """I (FIX1 items 1 and 3; x08 to x12, U4): a soft hyphen, a zero-width joiner or non-joiner inside
-    "women" or "female" (the normaliser splits the word there), "wo-men", "wo men", and "hers": the
+    "women" or "female" (the normaliser splits the word there), "wo-men", "wo men", and "hers"; FIX1b
+    (r01, r02, r14, r15): "wo man", "wo mens", a zero-width space inside "women" and "wo-man": the
     women's side, never the men's."""
     _mix(monkeypatch)
     side = _accepted(I_WOMEN_SPLIT[row], "Versace", "Eros")
@@ -1543,3 +1606,47 @@ def test_pin_i_the_rows_of_the_mutants_left_as_they_are(monkeypatch, row):
     side = pr.accept_model_side(typed, _ans_with(brand, line, conc, cands), det)
     assert side.resolved is True and side.source == "llm", side
     assert side.line == kept, ascii(side.line)
+
+
+@pytest.mark.parametrize("row", sorted(I_FEMALE_SPLIT))
+def test_red_i_fix1b_a_split_female_keeps_the_womens_side(monkeypatch, row):
+    """I (FIX1b item 1; d8 f01 to f04): "fe" directly before "male" is the women's word split by a hyphen,
+    a space or an underscore, read as one like "wo" before "men": the women's side, never the men's."""
+    _mix(monkeypatch)
+    typed, brand, line, kept = I_FEMALE_SPLIT[row]
+    side = _accepted(typed, brand, line)
+    assert side.resolved is True and side.source == "llm", side
+    assert side.line == kept, side.line
+
+
+@pytest.mark.parametrize("row", sorted(I_SIDE_CORE_TOKENS))
+def test_red_i_fix1b_the_side_core_joins_fe_before_male_or_males(row):
+    """I (FIX1b item 1, constructed): the tokens the side is read from join "fe" with the "male" or
+    "males" right after it. Main has no _side_core: the first assertion fails there."""
+    side_core = getattr(pr, "_side_core", None)
+    assert callable(side_core), "no _side_core"
+    typed, tokens = I_SIDE_CORE_TOKENS[row]
+    assert side_core(typed) == tokens, side_core(typed)
+
+
+@pytest.mark.parametrize("row", sorted(I_GLUED_WORDS))
+def test_pin_i_fix1b_a_format_character_between_words_reads_as_a_space(monkeypatch, row):
+    """I (FIX1b item 2; d1 d01, d06, d07, d10): a zero-width space, a left-to-right mark or an Arabic
+    letter mark between two words parts them like a space, so "women" or unisex still counts: no side
+    added. Only the soft hyphen, the zero-width non-joiner and joiner, the word joiner and the
+    zero-width no-break space are removed inside a word (I_WOMEN_SPLIT's rows). As on main."""
+    _mix(monkeypatch)
+    typed, brand, line = I_GLUED_WORDS[row]
+    side = _accepted(typed, brand, line)
+    assert side.resolved is True and side.source == "llm", side
+    assert side.line == line, side.line
+
+
+def test_pin_i_male_female_states_both_sides(monkeypatch):
+    """I (FIX1b; x47): "Male Female" types both sides: no side added, the "fe" join does not reach it.
+    As on main."""
+    _mix(monkeypatch)
+    typed, brand, line = I_MALE_FEMALE
+    side = _accepted(typed, brand, line)
+    assert side.resolved is True and side.source == "llm", side
+    assert side.line == line, side.line

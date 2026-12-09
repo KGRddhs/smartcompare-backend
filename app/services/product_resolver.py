@@ -1307,17 +1307,34 @@ _SIDE_UNISEX = frozenset({"unisex", _cps(0x062C, 0x0646, 0x0633, 0x064A, 0x0646)
 # INC-X4 FIX1: a typed "wo" directly before one of these is the women's word split by a
 # hyphen or a space ("wo-men", "wo men"): the two tokens are read as one.
 _SIDE_WOMEN_SPLIT_TAILS = frozenset({"men", "man", "mens"})
+# INC-X4 FIX1b: the same for a typed "fe" directly before "male" or "males" ("fe-male",
+# "fe male", "fe_male"): the women's word, never the men's "male" alone.
+_SIDE_FEMALE_SPLIT_TAILS = frozenset({"male", "males"})
+_SIDE_SPLIT_TAILS = {"wo": _SIDE_WOMEN_SPLIT_TAILS, "fe": _SIDE_FEMALE_SPLIT_TAILS}
+# INC-X4 FIX1b: the format characters that sit inside a word (soft hyphen, zero-width
+# non-joiner and joiner, word joiner, zero-width no-break space). Every other Unicode
+# category Cf character is read as a space.
+_SIDE_IN_WORD_FORMAT_CHARS = frozenset({0x00AD, 0x200C, 0x200D, 0x2060, 0xFEFF})
 
 
 def _side_core(name: str) -> List[str]:
-    """INC-X4 FIX1: the typed core the side is read from: every Unicode category Cf
-    character removed from the name first (a soft hyphen or a zero-width joiner inside
-    a word must not split it), then "wo" directly before "men", "man" or "mens" joined
-    into the women's word."""
-    plain = "".join(ch for ch in name if unicodedata.category(ch) != "Cf")
+    """INC-X4 FIX1: the typed core the side is read from. FIX1b: the characters of
+    _SIDE_IN_WORD_FORMAT_CHARS are removed from the name first (a soft hyphen or a
+    zero-width joiner inside a word must not split it) and every other Unicode
+    category Cf character is read as a space (a zero-width space or a direction mark
+    between two words must not glue them); then "wo" directly before "men", "man" or
+    "mens", and "fe" directly before "male" or "males", are read as one token."""
+    plain = "".join(
+        (
+            ""
+            if ord(ch) in _SIDE_IN_WORD_FORMAT_CHARS
+            else (" " if unicodedata.category(ch) == "Cf" else ch)
+        )
+        for ch in name
+    )
     joined: List[str] = []
     for token in _core(plain):
-        if joined and joined[-1] == "wo" and token in _SIDE_WOMEN_SPLIT_TAILS:
+        if joined and token in _SIDE_SPLIT_TAILS.get(joined[-1], ()):
             joined[-1] += token
         else:
             joined.append(token)
