@@ -37,6 +37,17 @@ process has not seen refuse (fail open); a host it has seen stays stopped by the
 memory until its deadline. ``admit`` copies a deadline it reads from the key into
 the memory, and reads the memory again after that key read.
 
+THE CLEAR MEMORY (INC-SH403b): a host whose key read found no live stop (no
+key, an expired deadline, a value that is not a finite number) or whose read
+raised is remembered as not stopped for ``CLEAR_SECONDS`` (60, no knob) from
+admit's own clock reading before the read, and its key is not read again
+meanwhile; a request that starts while that read is in flight still reads.
+The stop memory is read first, a stop remembered drops the mark, and the FIX2
+re-check marks nothing when it finds a stop: a stop written only by ANOTHER
+process is seen here at most 60 seconds late while the cache answers.
+``_CLEAR`` is cleared whole when a host it does not hold arrives at
+``_CLEAR_CAP`` (4,096); that never touches the stop memory.
+
 THE SKIP LINE: at most once per comparison and host (the scope bound by
 ``bind_scope`` in ``_init_provider_attempts``); outside a comparison once per
 process, host and clock hour.
@@ -67,10 +78,15 @@ DEFAULT_HOURS = 24.0
 MAX_HOURS = 168.0
 MIN_SECONDS = 60
 _UNBOUND_SKIP_CAP = 4096
+CLEAR_SECONDS = 60
+_CLEAR_CAP = 4096
 
 _MEMORY: Dict[str, float] = {}
 _MEMORY_LOCK = threading.Lock()
 _UNBOUND_SKIPS: Set[Tuple[str, int]] = set()
+# INC-SH403b: host -> the time.time() until which it is known not stopped
+# (under _MEMORY_LOCK, like _MEMORY; cleared whole at _CLEAR_CAP).
+_CLEAR: Dict[str, float] = {}
 
 _skip_scope: "contextvars.ContextVar[Optional[set]]" = contextvars.ContextVar(
     "host_stop_skip_scope", default=None,
@@ -179,6 +195,42 @@ def _remember(host: str, deadline: float) -> None:
     with _MEMORY_LOCK:
         old = _MEMORY.get(host)
         _MEMORY[host] = deadline if old is None else max(old, deadline)
+        _CLEAR.pop(host, None)  # INC-SH403b: a stop drops the host's clear mark
+
+
+def _stop_or_clear(host: str, now: float) -> Tuple[Optional[float], bool]:
+    """INC-SH403b, ONE hold of the lock: the stop memory first (a live stop this
+    process holds always wins: its deadline, False), then the clear memory (None,
+    True while the host's mark counts: ``0 < until - now <= CLEAR_SECONDS``, so a
+    backward step of the clock cannot stretch it); else (None, False). Calls
+    neither ``_memory_deadline`` nor ``_remember`` (the lock is a plain Lock)."""
+    with _MEMORY_LOCK:
+        deadline = _MEMORY.get(host)
+        if deadline is not None:
+            if deadline > now:
+                return deadline, False
+            _MEMORY.pop(host, None)
+        until = _CLEAR.get(host)
+        return None, until is not None and 0 < until - now <= CLEAR_SECONDS
+
+
+def _mark_clear(host: str, until: float) -> bool:
+    """INC-SH403b, ONE hold of the lock after a key read that found no live stop
+    or raised: the FIX2 re-check of the stop memory and, only when it holds no
+    live stop, the clear mark until ``until`` (admit's own clock before the read
+    plus ``CLEAR_SECONDS``). True iff marked. ``_CLEAR`` is cleared whole when a
+    host it does not hold arrives at ``_CLEAR_CAP`` (read here, at call time);
+    that never touches ``_MEMORY``."""
+    with _MEMORY_LOCK:
+        deadline = _MEMORY.get(host)
+        if deadline is not None:
+            if deadline > time.time():
+                return False
+            _MEMORY.pop(host, None)
+        if host not in _CLEAR and len(_CLEAR) >= _CLEAR_CAP:
+            _CLEAR.clear()
+        _CLEAR[host] = until
+        return True
 
 
 def _read_key(host: str) -> Any:
@@ -270,7 +322,9 @@ async def admit(host_or_url: Any) -> bool:
         if not host:
             return True
         now = time.time()
-        deadline = _memory_deadline(host, now)
+        deadline, clear = _stop_or_clear(host, now)
+        if clear:
+            return True  # INC-SH403b: found not stopped less than CLEAR_SECONDS ago
         if deadline is None:
             try:
                 raw = await run_redis_offloop_pool(_read_key, host)
@@ -280,7 +334,8 @@ async def admit(host_or_url: Any) -> bool:
             if found is None or found <= now:
                 # FIX2: the memory again after the key read (the pool can queue the
                 # read): a refusal this process saw meanwhile still stops the request.
-                if _memory_deadline(host, time.time()) is None:
+                # INC-SH403b: only then is the host marked clear, from admit's own now.
+                if _mark_clear(host, now + CLEAR_SECONDS):
                     return True
             else:
                 _remember(host, found)
