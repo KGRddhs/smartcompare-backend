@@ -1789,6 +1789,7 @@ from app.services import kb_ingest
 # S81-18 (ENABLE_KB_FIRST_SERVE / ENABLE_VERDICT_CACHE_LOG): the KB-first serve and
 # the verdict-cache key log, by MODULE ATTRIBUTE (every flag read per call).
 from app.services import kb_serve
+from app.services import stored_price_fallback as _sv0
 # B.0 (Bundle B Lane F1) — Bahrain-first source registry. Wires the weighted
 # SOURCE_REGISTRY into the Tier 1.5 price-escalation cascade: a Bahrain
 # `site:` discovery query runs FIRST, and every candidate is gated registry-
@@ -4984,6 +4985,7 @@ class StructuredComparisonService:
                 apply_region_currency_guard(product_data, region)
             except Exception as _e:  # noqa: BLE001 — never block the response
                 logger.warning("region-currency guard skipped (sync): %s", _e)
+            await _sv0.fill_missing_prices(product_data, products, query=query, explicit_pair=explicit_pair, region=region, category=category_used, deadline=getattr(self, "_compare_deadline", None))
 
             # Fetch behavioral profile + demographics_profile if user is logged in.
             # I5.6 lever-2: the fetch was kicked off above (concurrent with the
@@ -5779,6 +5781,7 @@ class StructuredComparisonService:
                 apply_region_currency_guard(product_data, region)
             except Exception as _e:  # noqa: BLE001 — never block the stream
                 logger.warning("region-currency guard skipped (stream): %s", _e)
+            await _sv0.fill_missing_prices(product_data, products, query=query, explicit_pair=explicit_pair, region=region, category=category_used, deadline=(_stream_deadline if _full_deadline_on else None))
 
             # Yield specs (Bundle E S3 — piggyback image_url onto specs event
             # since both land together at end of Phase 1; avoids adding a new
