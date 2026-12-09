@@ -52,6 +52,17 @@ product waits with nothing stored: ``no_brand`` as with the switch off,
 Categories, tags, the title, descriptions and other attributes are never a
 brand source, the guards and the price checks run first, and one INFO line per
 Woo host carries the six counts.
+
+ENABLE_FEED_WALKER_SHOPIFY_READER_ONLY (read once per run in ``select_hosts``,
+never memoised): unset / false / garbage -> OFF, the selection above, row for
+row, and data/shopify_reader_only.json is never opened; true / 1 / yes / on ->
+a live row whose host that file names and whose first fragrance registry entry
+is a plain catalogue entry of the gcc tier (mechanism "", not is_shopify, not
+render-only) is walked as a Shopify host, with the file's ISO-2 country in
+place of the row's (the strict mode's country and every offer's market). The
+stored row and the catalogue are never changed; the base gates (live, ToS,
+currency, robots record) and the per-URL gate apply as to every host. One INFO
+line per run gives the file's entry count and the hosts picked.
 """
 from __future__ import annotations
 
@@ -91,6 +102,9 @@ STRICT_FLAG = "ENABLE_FEED_WALKER_SHOPIFY_STRICT"
 SHOPIFY_DELAY_KNOB = "FEED_WALKER_SHOPIFY_DELAY_SECONDS"
 _ISO2 = re.compile(r"[A-Z]{2}")
 WOO_BRAND_ATTR_FLAG = "ENABLE_FEED_WALKER_WOO_BRAND_ATTR"
+READER_ONLY_FLAG = "ENABLE_FEED_WALKER_SHOPIFY_READER_ONLY"
+#: SHOPS-2: the reader-only Shopify entries (host -> ISO-2 country), relative to the repository root.
+READER_ONLY_FILE = "data/shopify_reader_only.json"
 #: the Arabic-script blocks: Arabic, Arabic Supplement, Arabic Extended-A and the two presentation-form blocks
 _ARABIC_BLOCKS = ((0x0600, 0x06FF), (0x0750, 0x077F), (0x08A0, 0x08FF), (0xFB50, 0xFDFF), (0xFE70, 0xFEFF))
 _FOLD_RUN = re.compile(r"[\W_]+")
@@ -116,6 +130,43 @@ def shopify_strict_enabled() -> bool:
 def woo_brand_attr_enabled() -> bool:
     """ENABLE_FEED_WALKER_WOO_BRAND_ATTR with the house idiom, read per call."""
     return common.house_flag(WOO_BRAND_ATTR_FLAG)
+
+
+def shopify_reader_only_enabled() -> bool:
+    """ENABLE_FEED_WALKER_SHOPIFY_READER_ONLY with the house idiom, read per call."""
+    return common.house_flag(READER_ONLY_FLAG)
+
+
+def reader_only_hosts() -> Dict[str, str]:
+    """SHOPS-2: host -> ISO-2 country from READER_ONLY_FILE. A missing, unreadable or
+    malformed file gives {} (no host gains a reader); a value that is not two
+    upper-case letters drops its host. Called only while the switch is on."""
+    from pathlib import Path
+
+    try:
+        data = json.loads((Path(__file__).resolve().parent.parent / READER_ONLY_FILE).read_text(encoding="utf-8"))
+    except Exception:  # noqa: BLE001 - an unreadable file opens no host
+        return {}
+    hosts = data.get("hosts") if isinstance(data, dict) else None
+    if not isinstance(hosts, dict):
+        return {}
+    return {h.strip().lower(): c for h, c in hosts.items()
+            if isinstance(h, str) and isinstance(c, str) and _ISO2.fullmatch(c)}
+
+
+def _reader_only_view(row: Dict[str, Any], country: str) -> Optional[Tuple[Dict[str, Any], Dict[str, Any]]]:
+    """SHOPS-2: (a copy of ``row`` whose country is ``country``, a copy of its entry
+    whose mechanism is "shopify") when the row's first fragrance registry entry is
+    a plain catalogue entry of the gcc tier (mechanism "", not is_shopify, not
+    render-only); else None. Neither the row nor the entry is changed."""
+    for e in common.registry_entries(row):
+        if not _fragrance_entry(e):
+            continue
+        if (e.get("origin") == "catalog" and (e.get("mechanism") or "") == "" and e.get("tier") == "gcc"
+                and e.get("is_shopify") is not True and e.get("is_render_only") is not True):
+            return dict(row, country=country), dict(e, mechanism="shopify")
+        return None
+    return None
 
 
 def shopify_delay_seconds() -> float:
@@ -160,6 +211,9 @@ def select_hosts(rows: List[Any]) -> List[Tuple[Dict[str, Any], Dict[str, Any]]]
     bahrain first, then priority_rank, then host)."""
     from app.services import deny_hosts as dh
     extra = extra_mechanisms_on()
+    ro_on = shopify_reader_only_enabled()
+    ro = reader_only_hosts() if ro_on else {}
+    ro_picked = 0
 
     picked = []
     for row in rows or []:
@@ -169,11 +223,18 @@ def select_hosts(rows: List[Any]) -> List[Tuple[Dict[str, Any], Dict[str, Any]]]
         if not isinstance(host, str) or dh.is_denied_host(host):
             continue
         entry = _feed_entry(row, extra)
+        if entry is None and host in ro:
+            view = _reader_only_view(row, ro[host])
+            if view is not None:
+                row, entry = view
+                ro_picked += 1
         if entry is None:
             continue
         rank = entry.get("priority_rank") if isinstance(entry.get("priority_rank"), int) else 100
         picked.append(((0 if entry.get("tier") == "bahrain" else 1, rank, host), row, entry))
     picked.sort(key=lambda t: t[0])
+    if ro_on:
+        logger.info("%s reader_only entries=%d picked=%d", PREFIX, len(ro), ro_picked)
     return [(row, entry) for _, row, entry in picked]
 
 
