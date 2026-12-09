@@ -622,6 +622,10 @@ I_WOMEN_SPLIT = {
     "hyphen": AR + " Versace Eros for wo-men",
     "space": AR + " Versace Eros for wo men",
     "hers": AR + " Versace Eros for hers",
+    # FIX1's mutant sweep: a format character inside "female" (e4911052 read "male" alone, the men's
+    # side) or in the middle of "women" (e4911052: no side); the "wo" rejoin alone covers x08 to x10
+    "soft_hyphen_inside_female": AR + " Versace Eros fe" + SHY + "male",
+    "zero_width_joiner_inside_women": AR + " Versace Eros for wom" + ZWJ + "en",
 }
 # both sides in "his and hers", a model line holding unisex (x01, x02, l01, x18): the build added
 # " for Men", main kept the line: (typed, brand, line = main's = kept)
@@ -1422,8 +1426,8 @@ def _break_set(monkeypatch, fault):
 @pytest.mark.parametrize("row", sorted(I_WOMEN_SPLIT))
 def test_red_i_fix1_a_split_womens_word_or_hers_keeps_the_womens_side(monkeypatch, row):
     """I (FIX1 items 1 and 3; x08 to x12, U4): a soft hyphen, a zero-width joiner or non-joiner inside
-    "women" (the normaliser splits the word there), "wo-men", "wo men", and "hers": the women's side,
-    never the men's."""
+    "women" or "female" (the normaliser splits the word there), "wo-men", "wo men", and "hers": the
+    women's side, never the men's."""
     _mix(monkeypatch)
     side = _accepted(I_WOMEN_SPLIT[row], "Versace", "Eros")
     assert side.resolved is True and side.source == "llm", side
