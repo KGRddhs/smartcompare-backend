@@ -36,6 +36,9 @@ logger = logging.getLogger("cron_kb_coverage")
 
 PREFIX = "[KB_COVERAGE]"
 FLAG = "ENABLE_KB_COVERAGE_ROLLUP"
+#: CK1: the log-only baseline checks (a sub-switch of FLAG, house idiom, read once
+#: after the totals line on the DRY / APPLY path only).
+BASELINE_FLAG = "ENABLE_KB_BASELINE_CHECKS"
 KB_COVERAGE_TABLE = "kb_coverage_daily"
 KB_OFFERS_LATEST_VIEW = "kb_offers_latest"
 SEARCH_LOGS_TABLE = "search_logs"
@@ -415,6 +418,13 @@ def main(argv: Optional[List[str]] = None, client: Any = None, redis: Any = None
             logger.warning("%s upsert failed (%s)", PREFIX, type(exc).__name__)
     logger.info("%s totals rows=%d not_built=%d skipped_long=%d redis=%d",
                 PREFIX, len(rows), not_built, skipped_long, rollup.redis_read)
+    if common.house_flag(BASELINE_FLAG):
+        try:
+            from scripts import kb_baseline
+
+            kb_baseline.run_baseline(client, now, KB_OFFERS_LATEST_VIEW)
+        except Exception as exc:  # noqa: BLE001 - CK1 is log only, never fatal
+            logger.warning("[KB_BASELINE] hook failed (%s)", type(exc).__name__)
     return 0
 
 
