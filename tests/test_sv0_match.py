@@ -43,7 +43,7 @@ CLEARED_ENV = (
     "ENABLE_SHOWABLE_NAME_IDENTITY", "ENABLE_VARIANT_DESCRIPTOR_AXES", "ENABLE_LISTING_MATCH_GUARD",
     "ENABLE_LISTING_MATCH_PLAIN_LINES", "ENABLE_MATCH_FOLD", "ENABLE_MATCH_BASE_GUARDS",
     "ENABLE_MATCH_TWIN_GUARDS", "ENABLE_FRAGRANCE_GLASS_EXEMPTION", "ENABLE_BUDGET_FRAGRANCE_FLOOR",
-    "ENABLE_SYNC_DB_OFFLOAD",
+    "ENABLE_SYNC_DB_OFFLOAD", "ENABLE_SV0_SIZE_PEND",
 )
 NOW = datetime(2026, 12, 12, 6, 0, 0, tzinfo=timezone.utc)
 MONO = 1000.0
@@ -666,11 +666,13 @@ def rule_r57(mp, caplog, mod):
     tree = ast.parse(src)
     env_consts = [n.value for n in ast.walk(tree) if isinstance(n, ast.Constant) and isinstance(n.value, str)
                   and re.fullmatch(r"ENABLE_[A-Z0-9_]+", n.value)]
-    assert env_consts == [SWITCH], env_consts
-    assert set(re.findall(r"ENABLE_[A-Z0-9_]+", src)) == {SWITCH}
+    # SV0b (tests/test_sv0b_size_pend.py): the module reads its own two switches and no other.
+    size_pend_switch = "ENABLE_SV0_SIZE_PEND"
+    assert env_consts == [SWITCH, size_pend_switch], env_consts
+    assert set(re.findall(r"ENABLE_[A-Z0-9_]+", src)) == {SWITCH, size_pend_switch}
     env_reads = [n for n in ast.walk(tree) if isinstance(n, ast.Attribute) and isinstance(n.value, ast.Name)
                  and n.value.id == "os" and n.attr in ("getenv", "environ", "putenv", "unsetenv")]
-    assert len(env_reads) == 1, len(env_reads)
+    assert len(env_reads) == 2, len(env_reads)
     results = []
     for name in ("ENABLE_NORMALIZE_WORDS_EMPTY_FIX", "ENABLE_EXACT_PRICE_GATE"):
         for value in (None, "true"):
@@ -1133,8 +1135,9 @@ def test_r55_first_serve_never_read_nor_touched(monkeypatch, caplog):
 
 
 def test_r57_one_environment_name_and_switch_free_match(monkeypatch, caplog):
-    """R57: exactly one environment literal; identical results with the empty-fix and the
-    exact-gate switches each unset and "true"."""
+    """R57: exactly the module's two environment literals and two reads (SV0b added the size
+    pend switch); identical results with the empty-fix and the exact-gate switches each unset
+    and "true"."""
     rule_r57(monkeypatch, caplog, _mod())
 
 
@@ -1172,7 +1175,8 @@ def test_r64_region_guard_pend(monkeypatch, caplog):
 
 
 def test_r65_fairness_pend_not_eligible(monkeypatch, caplog):
-    """R65: a size_mismatch pend from the reconcile: guard_pended; untouched (Q17 ruled)."""
+    """R65: a size_mismatch pend from the reconcile: guard_pended; untouched (Q17 ruled; with the
+    SV0b switch ENABLE_SV0_SIZE_PEND unset)."""
     rule_r65(monkeypatch, caplog, _mod())
 
 
