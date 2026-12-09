@@ -62,7 +62,8 @@ OFF_VALUES = (None, "", "false", "0", "off", "garbage")
 def _env(monkeypatch):
     import app.main  # noqa: F401  (FIRST: the dotenv-override hazard, as tests/test_sv0_match.py)
 
-    for name in CLEARED_ENV + (SIZE_SWITCH,):
+    # SV0c: B08 and B09 run the real reconcile, which keeps a stash with ENABLE_SV0_SIZE_PEND_STOCK on.
+    for name in CLEARED_ENV + (SIZE_SWITCH, "ENABLE_SV0_SIZE_PEND_STOCK"):
         monkeypatch.delenv(name, raising=False)
     yield
 
