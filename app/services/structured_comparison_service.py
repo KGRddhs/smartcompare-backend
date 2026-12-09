@@ -3843,6 +3843,8 @@ class StructuredComparisonService:
         # INC-SH1: the per-compare set of ended hosts of the named live read (OFF:
         # one env read).
         bind_shopify_named_read_scope()
+        # INC-SH403: the per-compare scope of the host stop's skip line (OFF: one env read).
+        _ps_mod.host_stop.bind_scope()
 
     def _attach_provider_attempts(self, source_trace: Dict[str, Any]) -> Dict[str, Any]:
         """Attach the collected provider attempts under the EXISTING
