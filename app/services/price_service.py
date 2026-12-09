@@ -2416,8 +2416,9 @@ def _sv0c_stash_on() -> bool:
 
 
 def _sv0c_hidden(price: Dict[str, Any]) -> Dict[str, Any]:
-    """SV0c: the hidden price's stock state (a bool, else None) and its address's host as the
-    stored-price step reads hosts (deny_hosts.normalize_host of the parsed host name), else ""."""
+    """SV0c: the hidden price's stock state (a bool, else None), its own bottle size
+    (listing_size_ml, else None) and its address's host as the stored-price step reads hosts
+    (deny_hosts.normalize_host of the parsed host name), else ""."""
     stock = price.get("in_stock")
     url = price.get("url")
     host = ""
@@ -2426,9 +2427,13 @@ def _sv0c_hidden(price: Dict[str, Any]) -> Dict[str, Any]:
             from app.services.deny_hosts import normalize_host
 
             host = normalize_host(urlsplit(url.strip()).hostname or "")
-        except ValueError:
+        except Exception:  # noqa: BLE001 - an unreadable address keeps no host
             host = ""
-    return {"in_stock": stock if isinstance(stock, bool) else None, "host": host}
+    try:
+        size_ml = listing_size_ml(price)
+    except Exception:  # noqa: BLE001 - an unreadable size keeps none
+        size_ml = None
+    return {"in_stock": stock if isinstance(stock, bool) else None, "host": host, "size_ml": size_ml}
 
 
 def _mark_size_pending(*products: Dict[str, Any]) -> None:

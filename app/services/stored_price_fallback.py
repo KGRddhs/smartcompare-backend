@@ -19,9 +19,9 @@ The rules, in order (each refusal has one fixed reason word, logged as a count):
   on, SV0b, the fairness reconcile's size pend; or a dict the builder's predicate
   hides). A shown price is never touched, converted or not. SV0c: a size pend whose
   stash (``_size_pend_hidden``, kept by the price service's size pend under its own
-  switch) says the hidden listing was out of stock takes that listing's shop as the
-  live host, so the same-shop rule refuses that shop's stored offer; with no shop
-  known it is refused (``live_out_of_stock``).
+  switch) says the hidden listing was out of stock at the typed size refuses the stored
+  offer of that exact shop (``live_refused_same_shop``); with no shop known the slot is
+  refused (``live_out_of_stock``).
 * the user's own text (the explicit pair, an explicit dict's name, a clean half of
   the query, else the whole query) gives exactly one size, one concentration and
   an audience; a parsed size or concentration must agree with it.
@@ -138,7 +138,8 @@ SV0_PRESCORING_STASH = "_prescoring_showable_rejected"
 SV0_LOGGED_REFUSALS: FrozenSet[str] = frozenset({"live_out_of_stock", "guard_pended"})
 SV0_REGION_STASH = "_region_guard_rejected"
 #: SV0c: the size pend's stash of the hidden listing (the price service keeps it on the PRODUCT
-#: dict under its own switch): {"in_stock": a bool or None, "host": the address's host or ""}.
+#: dict under its own switch): {"in_stock": a bool or None, "host": the address's host or "",
+#: "size_ml": the listing's own bottle size or None}.
 SV0_SIZE_PEND_STASH = "_size_pend_hidden"
 
 # --------------------------------------------------------------------------- the word lists
@@ -486,12 +487,6 @@ def _eligibility(ps: Any, dh: Any, region: Any, category: Any, product: Any,
             return True, None, ""
         if price.get("reason") == "size_mismatch" and _size_pend_on():
             # SV0b: the reconcile's size pend; the slot's typed size and the stored size decide below
-            hidden = pd.get(SV0_SIZE_PEND_STASH)
-            if isinstance(hidden, dict) and hidden.get("in_stock") is False:
-                # SV0c: the hidden listing was out of stock: its shop is the live host, so the
-                # same-shop rule refuses that shop's stored offer; with no shop known, refused here
-                host = dh.normalize_host(hidden.get("host"))
-                return (True, None, host) if host else (False, "live_out_of_stock", "")
             return True, None, ""
         return False, "guard_pended", ""
     try:
@@ -513,6 +508,25 @@ def _eligibility(ps: Any, dh: Any, region: Any, category: Any, product: Any,
     if not hidden:
         return False, R_SHOWN, ""
     return True, None, live_host
+
+
+def _stock_evidence(dh: Any, pd: Any, ask: Dict[str, Any]) -> Tuple[str, Optional[str]]:
+    """SV0c: the size pend's stash as evidence for this slot: (the exact host of a hidden listing
+    that was out of stock at the typed size, the refusal when its shop is unknown). Only in SV0b's
+    case (a size pend, the size switch on); otherwise, with no stash, a stock state other than
+    false, or a listing size other than the typed size: no evidence."""
+    price = pd.get("price") if isinstance(pd, dict) else None
+    if not (isinstance(price, dict) and price.get("unavailable") is True
+            and price.get("reason") == "size_mismatch" and _size_pend_on()):
+        return "", None
+    stash = pd.get(SV0_SIZE_PEND_STASH)
+    if not isinstance(stash, dict) or stash.get("in_stock") is not False:
+        return "", None
+    size = stash.get("size_ml")
+    if isinstance(size, bool) or not isinstance(size, int) or size != ask.get("size"):
+        return "", None
+    host = dh.normalize_host(stash.get("host"))
+    return (host, None) if host else ("", "live_out_of_stock")
 
 
 # --------------------------------------------------------------------------- 3c the user's text
@@ -1064,6 +1078,8 @@ def _judge_slot(ps: Any, dh: Any, client: Any, slot: Dict[str, Any], now: dateti
             raise _Refused(reason)
         if slot["live_host"] and _same_shop(dh, slot["live_host"], winner["host"]):
             raise _Refused("live_refused_same_shop")
+        if slot.get("oos_host") and dh.normalize_host(winner["host"]) == slot["oos_host"]:
+            raise _Refused("live_refused_same_shop")  # SV0c: that exact shop's listing was out of stock
         row = matched[winner["variant_id"]]
         # The stored title is shipped as the price's title: it may name no size other
         # than the asked one (two sizes always refuse). Never a fallback to another shop.
@@ -1187,7 +1203,11 @@ async def _fill(product_data: Any, products: Any, *, query: Any, explicit_pair: 
         except _Refused as refusal:
             reasons[i] = refusal.reason
             continue
-        slots.append({"i": i, "ask": ask, "live_host": live_host,
+        oos_host, why = _stock_evidence(dh, pd, ask)  # SV0c
+        if why:
+            reasons[i] = why
+            continue
+        slots.append({"i": i, "ask": ask, "live_host": live_host, "oos_host": oos_host,
                       "full_name": pd.get("full_name") or pd.get("name") or "",
                       "category": pd.get("category")})
     if not slots:
