@@ -3,12 +3,12 @@ the stored-price step refuses an out-of-stock hidden listing only against the sa
 
 ENABLE_SV0_SIZE_PEND_STOCK (default OFF, the house boolean idiom, read per call) lets the older
 size reconcile's pend (price_service ``_mark_size_pending``) keep, on the PRODUCT dict, a private
-stash ``_size_pend_hidden = {"in_stock": <bool or None>, "host": <the address's host or "">}`` of
+stash ``_size_pend_hidden = {"in_stock", "host", "size_ml"}`` of
 the dict price it hides. The stored-price step reads that stash only inside the SV0b case (a
-size pend, ENABLE_SV0_SIZE_PEND on): an out-of-stock hidden listing with a known shop is eligible
-with THAT shop as the live host, so the step's own same-shop rule refuses that shop's stored
-offer and serves another shop's; with no shop known it is refused as ``live_out_of_stock``; in
-stock, stock unknown or no stash: as SV0b. The step drops the stash after a serve, and the
+size pend, ENABLE_SV0_SIZE_PEND on): a hidden listing that was out of stock AT THE TYPED SIZE
+refuses the stored offer of that EXACT shop (``live_refused_same_shop``; a sister storefront or
+another shop is not refused); with no shop known the slot is refused as ``live_out_of_stock``; in
+stock, stock unknown, another listing size or no stash: as SV0b. The step drops the stash after a serve, and the
 response builder drops it always, so it never reaches the wire or the stored comparison.
 
 A STATED LIMIT (L1'): the same shop's fresher in-stock live price at the typed size is still
@@ -55,6 +55,13 @@ URL_200 = "https://" + HOST_A + "/products/testhouse-alpha-ember-nine-edp-200ml"
 URL_200_C = "https://" + HOST_C + "/products/testhouse-alpha-ember-nine-edp-200ml"
 URL_200_WWW = "https://www." + HOST_A + "/products/testhouse-alpha-ember-nine-edp-200ml"
 QUERY = "%s vs %s" % (ASK_200, OTHER)
+NAME_50 = "Testhouse Alpha Ember Nine Eau de Parfum 50ml"
+URL_50 = "https://" + HOST_A + "/products/testhouse-alpha-ember-nine-edp-50ml"
+SISTER_SUB = "https://bh." + HOST_A + "/products/testhouse-alpha-ember-nine-edp-200ml"
+SISTER_TLD = "https://shop-a.test/products/testhouse-alpha-ember-nine-edp-200ml"
+URL_SHAPES = (URL_200, URL_200_WWW, "https://user@" + HOST_A + "/p/x-200ml", "https://" + HOST_A + ":443/p/x-200ml",
+              "https://SHOP-A.EXAMPLE/p/x-200ml", "https://" + HOST_A + "./p/x-200ml", "https://[bad/x",
+              "not an address", SISTER_SUB)
 ON_VALUES = ("true", "TRUE", " on ", "1", "yes")
 OFF_VALUES = (None, "", "false", "0", "off", "garbage")
 PRIVATE_ENV = (SIZE_SWITCH, STASH_SWITCH, "ENABLE_PRICE_NOT_LOST")
@@ -153,19 +160,22 @@ def rule_c01b(mp, caplog, mod):
     assert out.r0 == "live_out_of_stock", out.lines
     _untouched(out, 0, before0)
     assert out.client.queries == [], out.client.queries
-    assert out.lines[0].startswith("[SV0] slots=0 served=0 r0=live_out_of_stock r1=- "), out.lines
+    assert out.lines[0].startswith("[SV0] slots=1 served=0 r0=live_out_of_stock r1=- "), out.lines
 
 
 def rule_c02(mp, caplog, mod):
     """The real reconcile writes the stash on the PRODUCT dict, never on the price."""
     _set(mp, STASH_SWITCH, "true")
     for live, want in (
-        (_live(url=URL_200_WWW, in_stock=False), {"in_stock": False, "host": HOST_A}),
-        (_live(in_stock=True), {"in_stock": True, "host": HOST_A}),
-        (_live(), {"in_stock": None, "host": HOST_A}),
-        (_live(in_stock="no"), {"in_stock": None, "host": HOST_A}),
-        (_live(url=_DROP, in_stock=False), {"in_stock": False, "host": ""}),
-        (_live(url="not an address", in_stock=False), {"in_stock": False, "host": ""}),
+        (_live(url=URL_200_WWW, in_stock=False), {"in_stock": False, "host": HOST_A, "size_ml": 200}),
+        (_live(in_stock=True), {"in_stock": True, "host": HOST_A, "size_ml": 200}),
+        (_live(), {"in_stock": None, "host": HOST_A, "size_ml": 200}),
+        (_live(in_stock="no"), {"in_stock": None, "host": HOST_A, "size_ml": 200}),
+        (_live(url=_DROP, in_stock=False), {"in_stock": False, "host": "", "size_ml": 200}),
+        (_live(url="not an address", in_stock=False), {"in_stock": False, "host": "", "size_ml": 200}),
+        (_live(url="https://[bad/x", in_stock=False), {"in_stock": False, "host": "", "size_ml": 200}),
+        (_live(url=URL_50, title=NAME_50, size="50ml", in_stock=False),
+         {"in_stock": False, "host": HOST_A, "size_ml": 50}),
     ):
         pd = _reconciled(live)
         assert pd[0].get(STASH) == want, (live, pd[0].get(STASH))
@@ -252,7 +262,7 @@ def rule_c06(mp, caplog, mod):
     for value in ON_VALUES:
         _set(mp, STASH_SWITCH, value)
         pd = _reconciled(_live(in_stock=False))
-        assert pd[0].get(STASH) == {"in_stock": False, "host": HOST_A}, (value, pd[0])
+        assert pd[0].get(STASH) == {"in_stock": False, "host": HOST_A, "size_ml": 200}, (value, pd[0])
 
 
 # ---------------------------------------------------------------------------
@@ -357,6 +367,46 @@ def rule_p09(mp, caplog, mod):
     assert resp["products"][0]["_prescoring_showable_rejected"] == "not_showable"
 
 
+def rule_c07(mp, caplog, mod):
+    """The stash's host reads every address shape exactly as the step reads hosts (_url_host)."""
+    _set(mp, STASH_SWITCH, "true")
+    dh = mod._dh()
+    for url in URL_SHAPES:
+        pd = _reconciled(_live(url=url, in_stock=False))
+        got = (pd[0].get(STASH) or {}).get("host")
+        assert got == mod._url_host(dh, url), (url, got, mod._url_host(dh, url))
+
+
+def rule_p10(mp, caplog, mod):
+    """A hidden listing of ANOTHER size at the same shop says nothing of the typed size: served."""
+    _set(mp, SIZE_SWITCH, "true")
+    _set(mp, STASH_SWITCH, "true")
+    out = _step(mp, caplog, mod, _reconciled(_live(url=URL_50, title=NAME_50, size="50ml", in_stock=False)))
+    _served(out, 0, _price_200())
+
+
+def rule_p11(mp, caplog, mod):
+    """A sister storefront's out-of-stock page (a subdomain, the same label under another ending)
+    never refuses the stored offer: only the exact shop's own listing does."""
+    _set(mp, SIZE_SWITCH, "true")
+    _set(mp, STASH_SWITCH, "true")
+    for url in (SISTER_SUB, SISTER_TLD):
+        out = _step(mp, caplog, mod, _reconciled(_live(url=url, in_stock=False)))
+        _served(out, 0, _price_200())
+
+
+def rule_p12(mp, caplog, mod):
+    """An order pin: with the size switch off a size pend that some other mark made eligible is
+    never judged by the stash (the pre-scoring guard skips pends today, so production does not
+    build this shape)."""
+    _set(mp, STASH_SWITCH, "true")
+    pd = [_pd(ASK_200, price=_size_pend(), _prescoring_showable_rejected="not_showable",
+              **{STASH: {"in_stock": False, "host": HOST_A, "size_ml": 200}}),
+          _pd(OTHER, price=copy.deepcopy(_shown_partner()))]
+    out = _step(mp, caplog, mod, pd)
+    _served(out, 0, _price_200())
+
+
 def rule_p06(mp, caplog, mod):
     """The main switch off: the step changes nothing and reads nothing."""
     _set(mp, SIZE_SWITCH, "true")
@@ -440,6 +490,27 @@ def test_c05_stash_switch_read_per_call(monkeypatch, caplog):
 def test_c06_stash_switch_on_values(monkeypatch, caplog):
     """C06: true, TRUE, " on ", 1 and yes keep the stash."""
     rule_c06(monkeypatch, caplog, _mod())
+
+
+def test_c07_stash_host_reads_as_the_step_reads_hosts(monkeypatch, caplog):
+    """C07: www, user info, a port, upper case, a trailing dot, an unreadable address and a
+    subdomain: the stash's host equals the step's own reading of the same address."""
+    rule_c07(monkeypatch, caplog, _mod())
+
+
+def test_p10_another_listing_size_is_served(monkeypatch, caplog):
+    """P10: the same shop's out-of-stock listing of another size: the stored offer is served."""
+    rule_p10(monkeypatch, caplog, _mod())
+
+
+def test_p11_sister_storefront_is_served(monkeypatch, caplog):
+    """P11: a subdomain or a same-label storefront out of stock: the stored offer is served."""
+    rule_p11(monkeypatch, caplog, _mod())
+
+
+def test_p12_size_switch_off_other_mark_ignores_the_stash(monkeypatch, caplog):
+    """P12: the size switch off, a size pend eligible by another mark: the stash is not read."""
+    rule_p12(monkeypatch, caplog, _mod())
 
 
 def test_p00_another_shop_out_of_stock_is_served(monkeypatch, caplog):

@@ -7,10 +7,11 @@ pend whose reason is size_mismatch and that carries neither guard's stash. Every
 eligibility is the step as built: exactly one typed size for the slot, a stored variant of
 exactly that size, and every match and offer rule. These stay refused: the projection
 stash, a guard's out-of-stock pend, a unit_mismatch pend, a pending_genuine pend with no
-stash, a price the builder shows and the scope rules. A STATED LIMIT (L1): the size pend
-keeps neither the hidden listing's shop nor its stock state, so with the switch on the step
-may show a stored in-stock price while the live page of the same shop was out of stock, or
-was fresher (row B09 pins the out-of-stock case as served).
+stash, a price the builder shows and the scope rules. A STATED LIMIT (L1): with
+ENABLE_SV0_SIZE_PEND_STOCK off the size pend keeps neither the hidden listing's shop nor its
+stock state, so with the switch on the step may show a stored in-stock price while the live
+page of the same shop was out of stock, or was fresher (row B09 pins the out-of-stock case as
+served; tests/test_sv0c_size_pend_stock.py covers the stock switch on).
 
 The harness (the in-memory store, the fake service-role client and the run) is the one of
 tests/test_sv0_match.py. Rule P: invented houses and names, made-up hosts under the reserved
@@ -400,8 +401,9 @@ def test_b08_real_reconcile_pend_is_served(monkeypatch, caplog):
 
 
 def test_b09_limit_l1_out_of_stock_listing_is_served(monkeypatch, caplog):
-    """B09 (limit L1, pinned as served): the same shop's live listing was out of stock; the real
-    reconcile pends it for size; with the switch on the step serves the stored in-stock price."""
+    """B09 (limit L1 with ENABLE_SV0_SIZE_PEND_STOCK off, pinned as served): the same shop's live
+    listing was out of stock; the real reconcile pends it for size; with the switch on the step
+    serves the stored in-stock price."""
     rule_b09(monkeypatch, caplog, _mod())
 
 
