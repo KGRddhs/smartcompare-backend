@@ -547,7 +547,8 @@ def test_r9_railway_config_and_hygiene():
     assert CONFIG.is_file(), "railway.kbcoverage.json does not exist (D17 not implemented)"
     cfg = json.loads(CONFIG.read_text(encoding="ascii"))
     assert cfg["build"]["watchPatterns"] == [
-        "scripts/cron_kb_coverage.py", "scripts/kb_seed_common.py", "railway.kbcoverage.json"], cfg
+        "scripts/cron_kb_coverage.py", "scripts/kb_seed_common.py", "scripts/kb_baseline.py",
+        "railway.kbcoverage.json"], cfg
     assert cfg["deploy"]["startCommand"] == "python -m scripts.cron_kb_coverage", cfg
     assert cfg["deploy"]["restartPolicyType"] == "NEVER", cfg
     assert SCRIPT.is_file(), "scripts/cron_kb_coverage.py does not exist (D17 not implemented)"
