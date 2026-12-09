@@ -1282,6 +1282,62 @@ def _seed_base(brand: str, line_name: str, index: Dict[str, Any]) -> Optional[st
     return None
 
 
+# INC-X4: the side words the typed core may state outside an accepted model line: the
+# matcher's _GENDER_LINE_MEN_WORDS / _GENDER_LINE_WOMEN_WORDS (read lazily through _ps())
+# plus the qualifier words they lack, and the Arabic forms the normaliser yields (built
+# from code points: the file stays ASCII); unisex in Latin or Arabic counts as both sides.
+_SIDE_EXTRA_MEN = frozenset({"male", "his"})
+_SIDE_EXTRA_WOMEN = frozenset({"lady", "female"})
+_SIDE_ARABIC_MEN = frozenset(
+    {
+        _cps(0x0631, 0x062C, 0x0627, 0x0644),
+        _cps(0x0631, 0x062C, 0x0627, 0x0644, 0x064A),
+        _cps(0x0631, 0x062C, 0x0627, 0x0644, 0x064A, 0x0647),
+    }
+)
+_SIDE_ARABIC_WOMEN = frozenset(
+    {
+        _cps(0x0646, 0x0633, 0x0627, 0x0621),
+        _cps(0x0646, 0x0633, 0x0627),
+        _cps(0x0646, 0x0633, 0x0627, 0x0626, 0x064A),
+        _cps(0x0646, 0x0633, 0x0627, 0x0626, 0x064A, 0x0647),
+    }
+)
+_SIDE_UNISEX = frozenset({"unisex", _cps(0x062C, 0x0646, 0x0633, 0x064A, 0x0646)})
+
+
+def _typed_side_line(name: str, brand: str, line: str) -> str:
+    """INC-X4 (no own switch: reached only through _accept, so only with
+    ENABLE_PRODUCT_RESOLVER on): the accepted line plus " for Men" or " for Women"
+    when the typed core states exactly ONE side outside the window _best_window gives
+    for the line (the whole core when it finds none), the answered brand's own tokens
+    not read, and the line holds no side word of its own. Both sides, unisex or an
+    empty line: the line as it is. The fixed words, never the typed spelling."""
+    if not line.strip():
+        return line
+    ps = _ps()
+    men = ps._GENDER_LINE_MEN_WORDS | _SIDE_EXTRA_MEN | _SIDE_ARABIC_MEN
+    women = ps._GENDER_LINE_WOMEN_WORDS | _SIDE_EXTRA_WOMEN | _SIDE_ARABIC_WOMEN
+    if set(_norm(line)) & (men | women):
+        return line
+    core = _core(name)
+    line_tokens = _strip_concentrations(_norm(line))
+    hit = _best_window(line_tokens, core) if line_tokens else None
+    start, end = (hit[1], hit[1] + len(line_tokens)) if hit is not None else (0, 0)
+    brand_tokens = set(_norm(brand))
+    words = {
+        token
+        for i, token in enumerate(core)
+        if not start <= i < end and token not in brand_tokens
+    }
+    if words & _SIDE_UNISEX:
+        return line
+    stated_men, stated_women = bool(words & men), bool(words & women)
+    if stated_men == stated_women:
+        return line
+    return line + (" for Men" if stated_men else " for Women")
+
+
 def accept_model_side(name: str, answer_side: Dict[str, Any], det_side: Side) -> Side:
     """The acceptance guard (spec 2.5 as amended): a lexicon-resolved side keeps its
     lexicon result; any other side takes the model's answer only when (a) it is a
@@ -1315,6 +1371,8 @@ def _accept(name: str, ans: Dict[str, Any], det: Side, index: Dict[str, Any]) ->
         concentration = _typed_concentration(name)
         if concentration is None:
             concentration = _seed_base(display, line, index)
+        # INC-X4: the typed side, after the seed look-up (it reads the model's own line).
+        line = _typed_side_line(name, brand, line)
         return Side(
             brand=display,
             line=line,
