@@ -110,6 +110,7 @@ import time
 from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import urljoin, urlparse, urlunparse
 
+from app.services import host_stop
 from app.services.robots_eval import QARENBOT_UA
 
 logger = logging.getLogger(__name__)
@@ -381,6 +382,9 @@ async def _fetch_once(js_url: str, domain: str) -> Tuple[Optional[int], Optional
                 return None, None
         elif live_robots.live_robots_enabled() and not live_robots.gate(current, "shopify"):
             return None, None
+        # INC-SH403: a stopped host is not asked (switch OFF: one env read).
+        if not await host_stop.admit(current):
+            return None, None
         await _await_domain_slot(domain)
         try:
             resp = await asyncio.to_thread(
@@ -398,6 +402,7 @@ async def _fetch_once(js_url: str, domain: str) -> Tuple[Optional[int], Optional
             live_robots.record_response("shopify", current, resp)
         if named:
             _ps.shopify_named_read_observe(current, resp)
+        await host_stop.observe_response(current, resp)
         if isinstance(status, int) and 300 <= status < 400:
             headers = getattr(resp, "headers", None) or {}
             location = headers.get("Location") or headers.get("location")
