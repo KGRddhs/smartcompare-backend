@@ -110,6 +110,9 @@ class _ExemptingPattern:
 
 @dataclass(frozen=True)
 class SafetyResult:
+    """S81-07m2: `answered` False is a result without an answer about the text. It is not allowed,
+    except from `moderate_vision_output`: there the names read from a photo go on (allowed True,
+    answered False, the reason word kept)."""
     allowed: bool
     reason: Optional[str] = None
     blocklist_match: Optional[str] = None
@@ -172,6 +175,12 @@ async def _claude_answer(text: str) -> SafetyResult:
     if not allowed and reason in _llm_router.MODERATION_NO_ANSWER:
         return _no_answer(reason)
     return SafetyResult(allowed=allowed, reason=reason)
+
+
+def _photo_names_on_claude() -> bool:
+    """S81-07m2: True while the moderation role decides anthropic for this request."""
+    from app.services import llm_router as _llm_router
+    return _llm_router.decide("moderation") == "anthropic"
 
 
 class ContentSafetyService:
@@ -361,7 +370,16 @@ class ContentSafetyService:
             f"{p.get('brand', '')} {p.get('name', '')} {p.get('size_or_count', '')}".strip()
             for p in products
         ).strip()
-        return await self.moderate_output(text)
+        # S81-07m2: while the moderation role decides anthropic, names that get no answer go on:
+        # allowed True, answered False and the reason word, with one constant log line. A flagged
+        # result is returned as it is.
+        if not _photo_names_on_claude():
+            return await self.moderate_output(text)
+        names_result = await self.moderate_output(text)
+        if names_result.answered:
+            return names_result
+        logger.info("[TEXT_CHECK] photo names no answer reason=%s", names_result.reason)
+        return SafetyResult(allowed=True, reason=names_result.reason, answered=False)
 
 
 _service: Optional[ContentSafetyService] = None

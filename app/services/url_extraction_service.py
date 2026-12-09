@@ -1763,6 +1763,73 @@ async def _url_fragrance_decision(
     return _category_gate.refusal_result(refused), category_used
 
 
+# S81-07m2: the seconds kept free at the end of a link's deadline after its text check.
+LINK_CHECK_MARGIN_SECONDS = 1.0
+
+
+def _link_check_limit(started: float) -> float:
+    """S81-07m2: the seconds the text check of a link may take: the link's deadline (the route's
+    constant, read at call time from the loaded route module, 25.0 when it is not loaded), less the
+    seconds since `started`, less LINK_CHECK_MARGIN_SECONDS. Under CHECK_MIN_SECONDS the check makes
+    no call and has no answer."""
+    import sys
+    import time
+    deadline = getattr(sys.modules.get("app.api.url_routes"), "_URL_COMPARE_DEADLINE_SECONDS", 25.0)
+    return deadline - (time.monotonic() - started) - LINK_CHECK_MARGIN_SECONDS
+
+
+def _link_check_names(products: List[Dict[str, Any]]) -> List[str]:
+    """S81-07m2: the names a link result shows: the display name of each product, then each page
+    title that differs from its display name."""
+    from app.services.structured_comparison_service import _display_product_names
+    names = _display_product_names(products)
+    titles = [p.get("full_name") for p in products]
+    return names + [title for title, name in zip(titles, names)
+                    if isinstance(title, str) and title.strip() and title.strip() != name]
+
+
+async def _link_write_up_check(comparison: Dict[str, Any], products: List[Dict[str, Any]], started: float,
+                               ) -> Tuple[Dict[str, Any], Optional[Dict[str, Any]]]:
+    """S81-07m2: the text check of a link's write-up and its names, once, within the link's deadline.
+    Clear: (the verdict, None). Flagged: (the verdict, the refusal of a comparison), one audit row.
+    No answer, also when the names, the text or the limit cannot be built: (the failed verdict,
+    None), one constant log line. Never raises a check failure."""
+    import hashlib
+    from app.services.audit_service import log_content_blocked
+    from app.services.content_safety_service import get_content_safety_service, write_up_text
+    from app.services.extraction_service import COMPARISON_GENERATION_ERROR
+    from app.utils.async_utils import fire_and_forget
+    try:
+        names = _link_check_names(products)
+        text = write_up_text(comparison, names)
+        limit = _link_check_limit(started)
+    except Exception:
+        reason = "unavailable"
+    else:
+        out = await get_content_safety_service().check_text(text, limit)
+        if out.allowed:
+            return comparison, None
+        if out.answered:
+            logger.info("[TEXT_CHECK] link write-up flagged")
+            query = " vs ".join(names[:2])
+            fire_and_forget(
+                log_content_blocked(
+                    layer="moderation_api",
+                    query_hash=hashlib.sha256(query.encode("utf-8")).hexdigest(),
+                ),
+                label="audit.url_moderation_blocked",
+            )
+            return comparison, {
+                "success": False,
+                "error": "We don't compare this category",
+                "code": "CONTENT_UNAVAILABLE",
+                "layer": "moderation_api",
+            }
+        reason = out.reason
+    logger.info("[TEXT_CHECK] link no answer reason=%s", reason)
+    return {"winner_index": 0, "error": COMPARISON_GENERATION_ERROR}, None
+
+
 async def compare_from_urls(
     url1: str,
     url2: str,
@@ -1805,6 +1872,8 @@ async def compare_from_urls(
     
     # Extract both products in parallel
     import asyncio
+    import time as _link_clock  # S81-07m2: the start of a link compare
+    link_check_started = _link_clock.monotonic()
     if link_result:
         # INC-U1: the hardened per-page path on V1 or V2 (passed only when ON).
         extractions = (extract_from_url(url1, url_mode_v2=url_mode_v2, link_result=True),
@@ -1937,6 +2006,17 @@ async def compare_from_urls(
         if not _llm_router.any_role_enabled():
             raise
         return _llm_unavailable_url_result("verdict")
+
+    # S81-07m2: while the link result is on and the moderation role decides anthropic, a
+    # verdict without an error is read once, with the product names, before anything is built
+    # from it. Flagged: the refusal of a comparison (the route refunds it and ships it as is).
+    # No answer: the failed verdict, which the arm below delivers as for a verdict that failed.
+    if (link_result and not comparison.get("error")
+            and _llm_router.decide("moderation") == "anthropic"):
+        comparison, link_check_refusal = await _link_write_up_check(
+            comparison, products, link_check_started)
+        if link_check_refusal is not None:
+            return link_check_refusal
 
     # R-METER (W2-1c), UNFLAGGED -- a live leak with no legitimate reader:
     # generate_comparison's except-branch returns
