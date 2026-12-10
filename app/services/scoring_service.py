@@ -1796,9 +1796,13 @@ class ScoringService:
             scores["price_raw"] = None
             scores["_price_missing"] = True
         # INC-PCT1: per-ml mode ranks the price per ml (price_cmp); price_raw stays the bottle
-        # price (price tiers, cross-tier, value badges and budget fit read it).
+        # price (price tiers, cross-tier, the value badge's tier and budget fit read it). The division
+        # is in Decimal so equal per-ml prices give equal floats (a float division split a true per-ml
+        # tie 100 / 30 by noise at size ratios such as 90 / 100: the fix round of the adversary's M1).
         if per_ml_size is not None and isinstance(scores["price_raw"], float) and scores["price_raw"] > 0:
-            scores["price_cmp"] = scores["price_raw"] / per_ml_size
+            from decimal import Decimal
+
+            scores["price_cmp"] = float(Decimal(str(scores["price_raw"])) / per_ml_size)
 
         # Spec signal (raw: category-specific aggregate)
         # B0-A v2.1: _score_specs may return None when scored_fields == 0
@@ -3404,9 +3408,12 @@ def _dim_value(products: list[dict], is_cross_tier: bool = False, price_basis: d
     vb = rb_f / pb
     sizes = _pct1_per_ml_sizes(products, price_basis)  # INC-PCT1: the per-ml view, else None (raw)
     if sizes is not None:
-        # INC-PCT1: rating per per-ml price (va = ra * sa / pa); the buckets below are unchanged
-        va = ra_f * sizes[0] / pa
-        vb = rb_f * sizes[1] / pb
+        # INC-PCT1: rating per per-ml price (va = ra * sa / pa) in Decimal, so equal per-ml values
+        # give equal floats; the buckets below are unchanged
+        from decimal import Decimal
+
+        va = float(Decimal(str(ra_f)) * sizes[0] / Decimal(str(pa)))
+        vb = float(Decimal(str(rb_f)) * sizes[1] / Decimal(str(pb)))
     hi = max(va, vb)
     if hi <= 0:
         # Defensive — both ratings zero or negative; should not happen for

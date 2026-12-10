@@ -2132,6 +2132,9 @@ def _format_line2(
     neutral 'still worth a look' phrasing."""
     if candidate is not None:
         label = candidate["label"] or "its strongest area"
+        if candidate.get("kind") in ("price", "value") and _pct1_per_ml_sizes(products, price_basis) is not None:
+            # INC-PCT1 (the adversary's M2): the Price and Value rows are per ml in the per-ml view: say so
+            return f"{runner_name} pulls ahead on {label} per ml."
         return f"{runner_name} pulls ahead on {label}."
     # Fallback to price — runner-up may be cheaper even if winner wins overall.
     pa = _safe_price_amount(products[0])
