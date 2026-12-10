@@ -10,13 +10,13 @@ Rows (RED: fail at base on an AssertionError only; CONTROL: green at base and
 after the build, each with a named mutation that turns it red):
   R01  the four candidate objects stand once each in the round-4 file, value for
        value, and in no other candidate file (data);
-  R02  the generated file holds 378 rows; each new row is frozen value for value,
+  R02  the generated file holds 381 rows; each new row is frozen value for value,
        at its frozen index, its keys in the generator's order (data);
   R03  the generator's consolidation emits each row and the merge with the prior
        file keeps it a provider-test-candidate;
   R04  the seed builds each row as a stored candidate with one catalogue entry;
-  R05  the seed's dry-run counts: 420 rows, 317 live, 102 candidate, 1 blocked,
-       1 collision, 421 entries;
+  R05  the seed's dry-run counts: 423 rows, 317 live, 105 candidate, 1 blocked,
+       1 collision, 424 entries;
   R06  the seed plan inserts exactly the four new hosts and its updates write only
        seed-owned columns;
   R07  the robots probe plan of each row: the bare origin, the sample path and the
@@ -121,10 +121,10 @@ MAIN_LIVE_COUNT = 275
 MAIN_LIVE_SHA = "dca781938ac802d308d99ee366fd8d82d5a0b6e31efa3f7e1d6c05f8eb1bba03"
 DESCRIPTORS_SHA = "cec5f6f97c483ad8efa2c133c49567e1d4d99cbe65035286c155ba439d32e528"
 #: sha256 of the generated file's rows other than this file's four, dumped as the generator
-#: dumps them (374 rows since SHOPS-3; the same computation over main's 368 gave 1d93fd7c).
-BASE_CATALOGUE_SHA = "6dc9cf445dc8e90b3443f02d2aa62ac3262519cad782f019dec57ae20de0e62f"
-BASE_CATALOGUE_ROWS = 374
-SEED_COUNTS = {"rows": 420, "live": 317, "candidate": 102, "blocked": 1, "collisions": 1, "entries": 421}
+#: dumps them (377 rows since SHOPS-4; the same computation over main's 368 gave 1d93fd7c).
+BASE_CATALOGUE_SHA = "a4a9cbe6b9aad7eac51b6906d994acd5a44012a90f7be960b0e41f93793bb167"
+BASE_CATALOGUE_ROWS = 377
+SEED_COUNTS = {"rows": 423, "live": 317, "candidate": 105, "blocked": 1, "collisions": 1, "entries": 424}
 SHARAF_HOST = "bahrain.sharafdg.com"
 GCC_HOSTS = ("stardustperfume.com", "mawazperfume.com", "azaherelteeb.com")
 ALLOW_BODY = "User-agent: *\nAllow: /\n"
@@ -233,7 +233,7 @@ def _check_r01(round4_path, other_paths):
 
 def _check_r02(path):
     rows = _catalogue_rows(path)
-    assert len(rows) == 378, "catalogue rows: %d" % len(rows)
+    assert len(rows) == 381, "catalogue rows: %d" % len(rows)
     for host in NEW_HOSTS:
         idx = [i for i, r in enumerate(rows) if isinstance(r, dict) and r.get("domain") == host]
         assert len(idx) == 1, "generated rows for %s: %d" % (host, len(idx))

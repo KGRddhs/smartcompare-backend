@@ -13,14 +13,14 @@ Rows (RED: fail at base on an AssertionError only; CONTROL: green at base and af
 build, each with a named mutation that turns it red):
   R01  the six candidate objects stand once each in the round-4 file, at indexes 22 to 27,
        value for value and in the file's key order, and in no other candidate file;
-  R02  the generated file holds 378 rows; each new row is frozen value for value, at its
+  R02  the generated file holds 381 rows; each new row is frozen value for value, at its
        frozen index, its keys in the generator's order (data);
   R03  the generator's consolidation emits each row and the merge with the prior file
        keeps it a provider-test-candidate;
   R04  the seed builds each row as a stored candidate with one catalogue entry (the
        WooCommerce form with its platform pair, the Shopify form with none);
-  R05  the seed's dry-run counts: 420 rows, 317 live, 102 candidate, 1 blocked,
-       1 collision, 421 entries;
+  R05  the seed's dry-run counts: 423 rows, 317 live, 105 candidate, 1 blocked,
+       1 collision, 424 entries;
   R06  the seed plan inserts exactly the six new hosts, as candidates, and its updates
        write only seed-owned columns;
   R07  the robots probe plan of each row: the bare origin and the sample path, and the
@@ -42,7 +42,7 @@ build, each with a named mutation that turns it red):
        selection equals the code registry's live domains minus denied ones;
   C03  the search descriptors are unchanged and name no new host and no host not in this unit, and no new
        row carries a search key;
-  C04  the catalogue rules hold for the whole file and the new rows; the nine hosts not in this unit
+  C04  the catalogue rules hold for the whole file and the new rows; the six hosts not in this unit
        have no candidate object, no catalogue row and no side entry;
   C05  the feed reader's host list over the D09 seed is unchanged;
   C06  a stored candidate is never fetched (both per-URL gates answer "not_live" on the
@@ -109,9 +109,9 @@ WOO_HOSTS = ("joud-perfume.com", "luluatalteib.com", "oud.summow.om", "oudarts.c
 SHOPIFY_HOSTS = ("dkhoun.com.sa", "opulent-perfumes.ae")
 GCC_HOSTS = ("dkhoun.com.sa", "joud-perfume.com", "luluatalteib.com", "opulent-perfumes.ae", "oud.summow.om")
 BH_HOST = "oudarts.com"
-#: Nine hosts not in this unit: no candidate object, no catalogue row, no side entry.
-ABSENT_HOSTS = ("primerakwoffical.com", "allwaa-alakhdar.com", "kiswahperfumes.com", "opf.sa", "nafaies.qa",
-                "bokhorstore.com", "amadaperfumes.net", "lrtperfumes.com", "fatmaperfume.com")
+#: Six hosts not in this unit: no candidate object, no catalogue row, no side entry.
+ABSENT_HOSTS = ("primerakwoffical.com", "allwaa-alakhdar.com", "opf.sa", "bokhorstore.com",
+                "lrtperfumes.com", "fatmaperfume.com")
 #: The untouched gcc row (its round-2 object and its dead catalogue row stay byte for byte).
 UNTOUCHED_HOST = "mamlakatoud.com"
 _WOO_ADAPTER = "fetch_woocommerce_store_api_price (mechanism=json_api, woo_store)"
@@ -158,18 +158,18 @@ FROZEN_ROWS = {
 ROW_KEY_ORDER = ["domain", "tier", "weight", "categories", "mechanism", "is_shopify", "is_algolia",
                  "is_render_only", "currency", "country", "genuine_method", "sample_url", "priority_rank",
                  "status"]
-FROZEN_INDEX = {"oudarts.com": 133, "dkhoun.com.sa": 373, "joud-perfume.com": 374, "luluatalteib.com": 375,
-                "opulent-perfumes.ae": 376, "oud.summow.om": 377}
-CATALOGUE_ROWS = 378
+FROZEN_INDEX = {"oudarts.com": 133, "dkhoun.com.sa": 374, "joud-perfume.com": 375, "luluatalteib.com": 377,
+                "opulent-perfumes.ae": 379, "oud.summow.om": 380}
+CATALOGUE_ROWS = 381
 WOO_PATH = "/wp-json/wc/store/products"
 FEED_PATH = "/products.json"
 MAIN_LIVE_COUNT = 275
 MAIN_LIVE_SHA = "dca781938ac802d308d99ee366fd8d82d5a0b6e31efa3f7e1d6c05f8eb1bba03"
 DESCRIPTORS_SHA = "cec5f6f97c483ad8efa2c133c49567e1d4d99cbe65035286c155ba439d32e528"
-#: sha256 of data/bh_gcc_sources.json at main 4de002ed (372 rows, the generator's dump).
-MAIN_CATALOGUE_SHA = "c9e8e23f29d0db5501d04825386ff61dbf4222a5d55558da7bf3b7e4963487da"
-MAIN_CATALOGUE_ROWS = 372
-SEED_COUNTS = {"rows": 420, "live": 317, "candidate": 102, "blocked": 1, "collisions": 1, "entries": 421}
+#: sha256 of the rows other than this file's six (375 rows since SHOPS-4; the generator's dump).
+MAIN_CATALOGUE_SHA = "c1fb9f4339c371602447a5d6c0e79e5e61e8cdb7ab5d7a8508c620a58422f5fa"
+MAIN_CATALOGUE_ROWS = 375
+SEED_COUNTS = {"rows": 423, "live": 317, "candidate": 105, "blocked": 1, "collisions": 1, "entries": 424}
 SIDE_COUNT = 27
 SIDE_OLD_COUNT = 25
 #: sha256 of the side file's "about" text (ASCII) and of its 25 older entries and of all 27 (canonical).

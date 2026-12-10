@@ -79,7 +79,7 @@ BASE_DIGEST_P2 = {
     ("on", "off"): "667dd91fb46f4dec9ae410eb16e099296195102284a04e3b51bb424c0abfdd5c",
     ("on", "on"): "667dd91fb46f4dec9ae410eb16e099296195102284a04e3b51bb424c0abfdd5c",
 }
-BASE_DIGEST_P3 = "80b4bbd5198088e45763415ae589c37f7e100797426dde0de3aaf6155fea8b3c"
+BASE_DIGEST_P3 = "0f8273f740e05906aad436187b59de0821262dfb18a142dc146b9150c650dc41"
 BASE_DIGEST_P4 = "e04c8fb25a05c41a948e55b6bf31d0a3ba4afe7051792d0ae970e685d603e98d"
 BASE_DIGEST_P9 = {
     ("off", "off"): "b8537d1cf237cba54db2361790813470dba69852d99ed270df5d42a6a4b334f8",
@@ -766,7 +766,7 @@ def test_hra_p02_routing_digest_catalog_on(monkeypatch):
 
 def test_hra_p03_other_seed_rows_identical():
     snap = _p3_snapshot()
-    assert snap["count"] == 420 and len(snap["others"]) == 417 and len(snap["targets_stripped"]) == 3
+    assert snap["count"] == 423 and len(snap["others"]) == 420 and len(snap["targets_stripped"]) == 3
     assert _digest(snap) == BASE_DIGEST_P3
 
 
