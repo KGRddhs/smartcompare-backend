@@ -563,3 +563,138 @@ def test_pin_the_helpers_the_rule_reads():
         assert tuple(sv._tokens(ps, house)) not in known, house
     members = {m for g in sv._alias_groups(ps) for m in g}
     assert not ({m for g in ALIAS_GROUPS for m in g} & members)
+
+
+# ======================================================================= FIX1: the adversary's rows (B1, B2, M1)
+# Their OWN small invented catalogue and their own Catalogue instance: the shared CATALOGUE and the 251 rows
+# above are untouched. B1: a stored name holding |, U+00BB or :: before its words (the house fold drops what
+# follows, so a stored product typed exactly was corrected to another house's product). B2: a typed word glued
+# to a letter the fold keeps (Greek, Cyrillic, U+00D8, U+00DF, the dotless i, an accented copy) was corrected on
+# its Latin part only. Outcomes MEASURED on the fixed rule (probe, 10 Dec); the GREEN rule c820a207 corrects
+# every red row wrongly or misses it. Invented names only; another script's letter is built by _x().
+ADV_CATALOGUE = tuple((_x(b), _x(n), c, tuple(s)) for b, n, c, s in (
+    ("Velkari", "Velkari | Fenvoral EDP 100ml", "EDP", (100,)),
+    ("Nuvela", "Nuvela <U:BB> Kestorel EDT 100ml", "EDT", (100,)),
+    ("Grevane", "Grevane :: Sorvane EDP 100ml", "EDP", (100,)),
+    ("Dorvan", "Fenvoril EDP 100ml", "EDP", (100,)),
+    ("Dorvan", "Kestorell EDT 100ml", "EDT", (100,)),
+    ("Dorvan", "Sorvana EDP 100ml", "EDP", (100,)),
+    ("Velkari", "Velkari Tirsana EDP 200ml", "EDP", (200,)),
+    ("Zorbel", "Irsana EDP 200ml", "EDP", (200,)),
+    ("Dorvan", "Ombrisca Extrait 50ml", "Extrait", (50,)),
+    ("Dorvan", "Kelmora Parfum 75ml", "Parfum", (75,)),
+))
+ADV_HOUSES = ("Velkari", "Dorvan", "Nuvela", "Grevane")
+
+# (id, finding, typed, MEASURED outcome, the corrected text or None)
+ADV_ROWS = (
+    ("b1_pipe_typed_exactly", "B1", "Fenvoral EDP 100ml", "all_known", None),
+    ("b1_guillemet_typed_exactly", "B1", "Kestorel EDT 100ml", "all_known", None),
+    ("b1_colons_typed_exactly", "B1", "Sorvane EDP 100ml", "all_known", None),
+    ("b1_one_step_from_both", "B1", "Fenvorel EDP 100ml", "several", None),
+    ("b1_typed_house", "B1", "Velkari Fenvorall EDP 100ml", "corrected", "Velkari Fenvoral EDP 100ml"),
+    ("b2_greek_capital_tau", "B2", "<U:3A4>irsena EDP 200ml", "not_plain", None),
+    ("b2_cyrillic_capital_te", "B2", "<U:422>irsena EDP 200ml", "not_plain", None),
+    ("b2_o_with_stroke", "B2", "<U:D8>mbrisca Extrait 50ml", "not_plain", None),
+    ("b2_sharp_s_after", "B2", "Tirsena<U:DF> EDP 200ml", "not_plain", None),
+    ("b2_sharp_s_before", "B2", "<U:DF>Tirsena EDP 200ml", "not_plain", None),
+    ("b2_dotless_i", "B2", "Kelmorr<U:131> Parfum 75ml", "not_plain", None),
+    ("b2_accented_copy", "B2", "Tirs<U:E9>na Tirsena EDP 200ml", "not_plain", None),
+    ("b2_copy_after_a_pipe", "B2", "Tirs<U:E9>na EDP 200ml | Tirsena", "not_plain", None),
+)
+# (id, typed, MEASURED outcome, the corrected text): held by the GREEN rule and by the fixed one
+ADV_CONTROLS = (
+    ("glued_to_its_size", "Tirsena200ml EDP", "corrected", "Tirsana200ml EDP"),
+    ("capitals", "TIRSENA EDP 200ML", "corrected", "TIRSANA EDP 200ML"),
+    ("plain_letters", "Kelmorra Parfum 75ml", "corrected", "Kelmora Parfum 75ml"),
+)
+
+
+# M1 (ruling ORCH-TYPO1-B): a typed listed run that is ONLY an alias member of the app's own lists (here
+# "paris", a word of the app's alias groups) names no house by itself: step 9 (one house group) runs too.
+# Its own catalogue on the app's lists alone (no injected house).
+M1_CATALOGUE = (
+    ("Velkari Paris", "Meltrava EDP 100ml", "EDP", (100,)),
+    ("Zorbel", "Paris Zandira EDP 100ml", "EDP", (100,)),
+    ("Velkari Paris", "Zandira EDT 50ml", "EDT", (50,)),
+)
+# (id, typed, MEASURED outcome, the corrected text or None)
+M1_ROWS = (("m1_alias_word_of_two_house_groups", "Paris Zandiro", "house_ambiguous", None),)
+M1_CONTROLS = (("m1_alias_word_of_one_house_group", "Paris Meltravo", "corrected", "Paris Meltrava"),)
+
+
+@functools.lru_cache(maxsize=None)
+def _adv_cat():
+    mod = _mod()
+    assert hasattr(mod, "Catalogue"), "typo_correction.Catalogue is absent"
+    return mod.Catalogue(ADV_CATALOGUE, extra_houses=ADV_HOUSES)
+
+
+def _adv_correct(text):
+    got = _adv_cat().correct(text)
+    assert isinstance(got, tuple) and len(got) == 2, got
+    return got
+
+
+@pytest.mark.parametrize("row", ADV_ROWS, ids=[r[0] for r in ADV_ROWS])
+def test_red_adversary_row(row):
+    """FIX1: B1, a stored product typed exactly is all_known (never corrected to another house's product);
+    B2, a word glued to a letter the fold keeps does not stand as a plain Latin word (not_plain)."""
+    rid, finding, typed, outcome, want = row
+    got = _adv_correct(_x(typed))
+    assert got == (outcome, _x(want)), (rid, finding, got)
+
+
+@pytest.mark.parametrize("row", ADV_CONTROLS, ids=[r[0] for r in ADV_CONTROLS])
+def test_pin_adversary_control(row):
+    """FIX1 controls: a word glued to its size, capitals and a plain misspelling are still corrected right."""
+    rid, typed, outcome, want = row
+    assert _adv_correct(_x(typed)) == (outcome, _x(want)), rid
+
+
+@functools.lru_cache(maxsize=None)
+def _m1_cat():
+    mod = _mod()
+    assert hasattr(mod, "Catalogue"), "typo_correction.Catalogue is absent"
+    return mod.Catalogue(M1_CATALOGUE)
+
+
+@pytest.mark.parametrize("row", M1_ROWS, ids=[r[0] for r in M1_ROWS])
+def test_red_m1_row(row):
+    """M1 (ruling ORCH-TYPO1-B): a word of two house groups, typed under a house that is only an alias member,
+    is not corrected (step 9 runs)."""
+    rid, typed, outcome, want = row
+    got = _m1_cat().correct(typed)
+    assert tuple(got) == (outcome, want), (rid, got)
+
+
+@pytest.mark.parametrize("row", M1_CONTROLS, ids=[r[0] for r in M1_CONTROLS])
+def test_pin_m1_control(row):
+    """M1 control: a word of one house group, typed under the same alias-only house with no facts, is still
+    corrected (the typed house stays the evidence)."""
+    rid, typed, outcome, want = row
+    assert tuple(_m1_cat().correct(typed)) == (outcome, want), rid
+
+
+def test_pin_m1_premise():
+    """The M1 rows rest on the app's own lists: "paris" is the run of an alias member and is in none of the
+    three house lists."""
+    from app.services import price_service as ps
+    from app.services import stored_price_fallback as sv
+
+    alias = {tuple(sv._tokens(ps, m)) for g in sv._alias_groups(ps) for m in g}
+    assert ("paris",) in alias
+    assert ("paris",) not in set(sv._known_runs(ps))
+
+
+def test_pin_the_adversary_tables():
+    """The FIX1 tables: their own catalogues (10 rows for B1 and B2, 3 for M1); the shared tables keep their
+    sizes; unique ids; outcome words of the prototype; a text exactly when corrected."""
+    assert len(ADV_CATALOGUE) == 10 and len(CATALOGUE) == 50 and len(ROWS) == 193 and len(STEP_ROWS) == 58
+    assert len(M1_CATALOGUE) == 3
+    ids = [r[0] for r in ADV_ROWS] + [r[0] for r in ADV_CONTROLS] + [r[0] for r in M1_ROWS + M1_CONTROLS]
+    assert len(ids) == len(set(ids))
+    assert all(r[3] in OUTCOMES and (r[4] is None) == (r[3] != "corrected") for r in ADV_ROWS)
+    assert all(r[2] in OUTCOMES and (r[3] is None) == (r[2] != "corrected") for r in M1_ROWS + M1_CONTROLS)
+    assert all(r[2] == "corrected" and r[3] for r in ADV_CONTROLS)
+    assert {r[1] for r in ADV_ROWS} == {"B1", "B2"}
