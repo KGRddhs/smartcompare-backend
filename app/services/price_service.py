@@ -7452,6 +7452,7 @@ class VariantDescriptor:
     generation_ints_annotated: FrozenSet[int]  # _generation_ints_annotated_of (parenthetical "(Nth gen)" release padding; IGNORED by ADD-check)
     # --- normalized token blob (whole-set subtractions: supplement type-add) ---
     fold_tokens: FrozenSet[str]          # re.findall([a-z0-9]+, _fold_identity(capped))
+    fold_words: Tuple[str, ...] = ()     # INC-FEM1: the same findall kept in order (fold_tokens is its set)
 
     @property
     def size(self) -> Optional[Tuple[float, str]]:
@@ -7539,7 +7540,8 @@ def _build_variant_descriptor(text: str, category: Optional[str],
     # descriptor.
     if cat == "supplements" and variant_descriptor_axes_enabled():
         fold_full = _apply_nutrient_digit_fold(fold_full)
-    fold_tokens = frozenset(re.findall(r"[a-z0-9]+", fold_full))
+    fold_words = tuple(re.findall(r"[a-z0-9]+", fold_full))  # INC-FEM1: the same words, in order
+    fold_tokens = frozenset(fold_words)
 
     # Brand token set — the same computation _identity_tokens_ps runs
     # internally (plain words + hyphen-collapsed multiword form + alias-group
@@ -7602,6 +7604,7 @@ def _build_variant_descriptor(text: str, category: Optional[str],
         generation_ints=_generation_ints_of(capped),
         generation_ints_annotated=_generation_ints_annotated_of(capped),
         fold_tokens=fold_tokens,
+        fold_words=fold_words,
     )
 
 
@@ -8754,6 +8757,172 @@ def _plain_line_twin_refused(query: str, c: VariantDescriptor, category: Optiona
     return False
 
 
+# INC-FEM1 WOMEN LINES (ENABLE_LISTING_MATCH_WOMEN_LINES, default OFF, read per call; fragrances only).
+# The femme asymmetry (_vd_feminine_query_unconfirmed) refuses, for a search that states the women's
+# side, every listing title that does not itself state women: to it a men's bottle and the women's
+# bottle of a line with no men's bottle look the same. Asked only where it would refuse (SELECTION
+# and EXACT; BACKSTOP never reaches it), two lifts stand that refusal down; they accept nothing by
+# themselves: identity and every other check still run. Never lifted: a search that holds a men word
+# (a pronoun too), a title that states the men's side alone, a twin line: the search's words with the
+# listing's brand words (and their alias forms) name a row of any of the four twin tables
+# (_GENDER_FLIP_LINES, _P2_GENDER_FLIP_EXTRA, _GENDER_FLIP_PLAIN_LINES, _M1CR_LINES), whatever their
+# own switches.
+#   F1 (any line of no twin table): a title with no men word holds "for her", or "ladies", RIGHT
+#      AFTER the search's last line word, with only concentration words between
+#      (_fem1_for_her_at_line). Only when a word of the listing's brand field is among the search's
+#      words: else the house word would count as a line word.
+#   F2 (a line of _WOMEN_SIDE_LINES): a title not stating the men's side alone, and only when one of
+#      the entry's line words is a word the identity check reads for this listing
+#      (_fem1_entry_read_words: not dropped as short, padding or generic, nor as one of the listing's
+#      brand words): an entry of short or padding words, or a brand field that names the line, lifts
+#      nothing.
+# Fail strict: a line in no entry keeps today's refusal, and any exception is a refusal.
+# An entry: house words (any one in the search), line words (all in the search), the line's side
+# (women or unisex). Each entry is product knowledge: no bottle sold for men has a name holding every
+# line word of the entry. The owner can veto each entry, one by one, before the switch window; a
+# vetoed entry leaves by a data-only change. tests/test_inc_fem1_women_lines.py checks that no entry
+# names a line of the four twin tables or holds a side word, and that each entry's own search keeps a
+# line word the identity check reads (_fem1_entry_read_words under the house's brand field).
+_WOMEN_SIDE_LINES: Tuple[Tuple[FrozenSet[str], FrozenSet[str], str], ...] = (
+    (frozenset({"lancome"}), frozenset({"la", "vie", "est", "belle"}), "women"),
+    (frozenset({"lancome"}), frozenset({"idole"}), "women"),
+    (frozenset({"lancome"}), frozenset({"tresor"}), "women"),
+    (frozenset({"ysl", "yves", "laurent"}), frozenset({"black", "opium"}), "women"),
+    (frozenset({"ysl", "yves", "laurent"}), frozenset({"mon", "paris"}), "women"),
+    (frozenset({"chanel"}), frozenset({"coco", "mademoiselle"}), "women"),
+    (frozenset({"chanel"}), frozenset({"chance"}), "women"),
+    (frozenset({"chanel"}), frozenset({"gabrielle"}), "women"),
+    (frozenset({"dior"}), frozenset({"miss", "dior"}), "women"),
+    (frozenset({"dior"}), frozenset({"adore"}), "women"),
+    (frozenset({"dior"}), frozenset({"jadore"}), "women"),
+    (frozenset({"dior"}), frozenset({"poison"}), "women"),
+    (frozenset({"carolina", "herrera"}), frozenset({"good", "girl"}), "women"),
+    (frozenset({"viktor", "rolf"}), frozenset({"flowerbomb"}), "women"),
+    (frozenset({"armani", "giorgio"}), frozenset({"my", "way"}), "women"),
+    (frozenset({"paco", "rabanne"}), frozenset({"olympea"}), "women"),
+    (frozenset({"paco", "rabanne"}), frozenset({"lady", "million"}), "women"),
+    (frozenset({"gucci"}), frozenset({"flora"}), "women"),
+    (frozenset({"gucci"}), frozenset({"bloom"}), "women"),
+    (frozenset({"jacobs"}), frozenset({"daisy"}), "women"),
+    (frozenset({"ariana", "grande"}), frozenset({"cloud"}), "women"),
+    (frozenset({"versace"}), frozenset({"bright", "crystal"}), "women"),
+    (frozenset({"prada"}), frozenset({"paradoxe"}), "women"),
+    (frozenset({"givenchy"}), frozenset({"interdit"}), "women"),
+    (frozenset({"malone"}), frozenset({"english", "pear"}), "unisex"),
+    (frozenset({"malone"}), frozenset({"wood", "sage"}), "unisex"),
+    (frozenset({"kurkdjian", "mfk"}), frozenset({"baccarat", "rouge"}), "unisex"),
+    (frozenset({"ford"}), frozenset({"oud", "wood"}), "unisex"),
+    (frozenset({"ford"}), frozenset({"tobacco", "vanille"}), "unisex"),
+    (frozenset({"ford"}), frozenset({"lost", "cherry"}), "unisex"),
+    (frozenset({"lattafa"}), frozenset({"khamrah"}), "unisex"),
+    (frozenset({"guerlain"}), frozenset({"musc", "noble"}), "unisex"),
+    (frozenset({"labo"}), frozenset({"santal"}), "unisex"),
+    (frozenset({"byredo"}), frozenset({"gypsy", "water"}), "unisex"),
+    (frozenset({"creed"}), frozenset({"silver", "mountain", "water"}), "unisex"),
+    (frozenset({"givenchy"}), frozenset({"linterdit"}), "women"),  # the fold joins a plain apostrophe
+)
+# The concentration words that may stand between the line and "for her": those of _CONCENTRATION_PATTERNS
+# except "intense" (Parfum Intense), so "<line> Parfum Intense for Her" keeps the refusal (fail strict).
+_FEM1_CONC_WORDS: FrozenSet[str] = frozenset(
+    {"edp", "edt", "edc", "eau", "de", "parfum", "toilette", "cologne", "extrait", "fraiche"})
+_FEM1_QUERY_DROP_WORDS: FrozenSet[str] = (
+    _GENDER_LINE_MEN_WORDS | _GENDER_LINE_WOMEN_WORDS | _FEM1_CONC_WORDS | frozenset({"for", "pour", "unisex"}))
+_FEM1_UNIT_WORDS: FrozenSet[str] = frozenset({"ml", "oz", "fl"})
+_FEM1_SIZE_RE = re.compile(r"\d+(?:\.\d+)?(?:ml|oz|g)")
+
+
+def listing_match_women_lines_enabled() -> bool:
+    """INC-FEM1: ENABLE_LISTING_MATCH_WOMEN_LINES, read per call (house idiom)."""
+    return os.getenv("ENABLE_LISTING_MATCH_WOMEN_LINES", "false").strip().lower() in ("true", "1", "yes", "on")
+
+
+def _fem1_names_twin_line(words: FrozenSet[str]) -> bool:
+    """INC-FEM1: the words name a row of any of the four twin tables (every table, whatever its switch)."""
+    return (any(line_words <= words for line_words, _side in _GENDER_FLIP_LINES + _P2_GENDER_FLIP_EXTRA)
+            or any(line_words <= words and bool(house_words & words)
+                   for house_words, line_words, _side in _GENDER_FLIP_PLAIN_LINES)
+            or any(row[1] <= words and bool(row[0] & words) for row in _M1CR_LINES))
+
+
+def _fem1_line_words(q: VariantDescriptor) -> List[str]:
+    """INC-FEM1: the search's line words, in order: its words without side words, for, pour, unisex,
+    concentration words, sizes and the listing's brand words (q.brand_tokens)."""
+    words, out = q.fold_words, []
+    for i, word in enumerate(words):
+        if (word in _FEM1_QUERY_DROP_WORDS or word in _FEM1_UNIT_WORDS or _FEM1_SIZE_RE.fullmatch(word)
+                or word in q.brand_tokens):
+            continue
+        if word.isdigit() and i + 1 < len(words) and words[i + 1] in _FEM1_UNIT_WORDS:
+            continue
+        out.append(word)
+    return out
+
+
+def _fem1_for_her_at_line(q: VariantDescriptor, c: VariantDescriptor) -> bool:
+    """INC-FEM1 F1: the title holds "for her" or "ladies" right after the search's last line word, with
+    only concentration words between them (read over c.fold_words, the title's words in order). No
+    line word: no F1."""
+    line = _fem1_line_words(q)
+    if not line:
+        return False
+    last, words = line[-1], c.fold_words
+    for i, word in enumerate(words):
+        if word != last:
+            continue
+        j = i + 1
+        while j < len(words) and words[j] in _FEM1_CONC_WORDS:
+            j += 1
+        if words[j:j + 2] == ("for", "her") or words[j:j + 1] == ("ladies",):
+            return True
+    return False
+
+
+def _fem1_entry_read_words(q: VariantDescriptor, line: FrozenSet[str]) -> FrozenSet[str]:
+    """INC-FEM1, F2's guard: the entry's line words that the identity check reads for this listing.
+    The identity tokenizer (_identity_tokens_ps) over the line words, less the listing's brand words
+    (q.brand_tokens, with their alias forms) and the selection step's padding and generic nouns
+    (_category_padding, _generic_for); what is left is compared with the title's identity words. It
+    reads the line words themselves, not the search's identity core, where the tokenizer can join a
+    line word to its neighbour (a curly apostrophe in "L'Interdit")."""
+    read = frozenset(_identity_tokens_ps(" ".join(sorted(line)), "", "fragrances"))
+    return line & (read - q.brand_tokens - _category_padding("fragrances") - _generic_for("fragrances"))
+
+
+def _vd_women_side_lifted(q: VariantDescriptor, c: VariantDescriptor, cat: str) -> bool:
+    """INC-FEM1: True when the femme asymmetry stands down for this pair; asked only where it refuses.
+    It accepts nothing by itself: identity and every other check still run. The switch read is the
+    FIRST statement, so switch OFF reads no descriptor field and never iterates a table. Then,
+    fragrances only, never for a search holding a men word, a title stating the men's side alone or a
+    twin line (the search's words with the listing's brand words name a twin-table row):
+      F1  the title holds no men word and holds "for her" or "ladies" right after the search's last
+          line word, with only concentration words between; only when a word of the listing's brand
+          field is among the search's words (else the house word would count as a line word);
+      F2  the search names an entry of _WOMEN_SIDE_LINES (a house word and every line word), and one
+          of the entry's line words is read by the identity check (_fem1_entry_read_words), so a
+          brand field that names the line or an entry of short or padding words lifts nothing.
+    The brand rule keeps main's refusal for a right "for Her" listing whose brand field shares no
+    word with the search: a house joined with "-" or "&" or run together, initials, another
+    script, an apostrophe written another way, a "D&G" search under "Dolce & Gabbana".
+    Fail strict: a line in no entry keeps the refusal, and any exception is a refusal (False)."""
+    if not listing_match_women_lines_enabled():
+        return False  # off reads nothing else
+    try:
+        if cat != "fragrances" or q.fold_tokens & _GENDER_LINE_MEN_WORDS:
+            return False
+        c_men = bool(c.fold_tokens & _GENDER_LINE_MEN_WORDS)
+        if c_men and not c.fold_tokens & _GENDER_LINE_WOMEN_WORDS:
+            return False  # the title states the men's side alone
+        if _fem1_names_twin_line(q.fold_tokens | q.brand_tokens):
+            return False  # a twin line, named in the search or the brand field: neither F1 nor F2
+        # F1 only when a word of the listing's brand field is in the search (else the house word is a line word).
+        if not c_men and q.brand_tokens & q.fold_tokens and _fem1_for_her_at_line(q, c):
+            return True  # F1
+        return any(line <= q.fold_tokens and house & q.fold_tokens and _fem1_entry_read_words(q, line)
+                   for house, line, _side in _WOMEN_SIDE_LINES)  # F2
+    except Exception:  # noqa: BLE001 -- fail strict: the refusal stands
+        return False
+
+
 def _vd_color_mismatch(q: VariantDescriptor, c: VariantDescriptor) -> bool:
     """Fashion colourway (_color_mismatch): the query's stated colours must
     ALL appear in the candidate (query-subset); one-sided tolerated."""
@@ -8956,7 +9125,8 @@ def _descriptor_axis_mismatch(q: VariantDescriptor, c: VariantDescriptor,
         if _vd_category_type_added(q, c, cat):
             return "category_type_added"
         if (cat in _FRAGRANCE_BEAUTY_CATEGORIES or cat == "fashion") and (
-                _vd_gender_mismatch(q, c) or _vd_feminine_query_unconfirmed(q, c)):
+                _vd_gender_mismatch(q, c) or (_vd_feminine_query_unconfirmed(q, c)
+                                              and not _vd_women_side_lifted(q, c, cat))):
             return "gender"
         if cat == "fragrances" and _vd_gender_line_flip(q, c):  # INC-X10 H1
             return "gender"
