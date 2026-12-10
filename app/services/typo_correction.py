@@ -24,7 +24,10 @@ THE RULE (R3; one typed side, the SANITISED Step-1 name; any failed step leaves 
     such that some stored product holds every other typed identity word and owns each typed listed
     house; a typed word that the product's own brand run holds counts as held by that product only.
  6. exactly one near word, letters only, 6 letters or more.
- 7. evidence: a typed listed house, or a typed concentration AND a typed size a product states.
+ 7. evidence: a typed listed house, or a typed concentration AND a typed size a product states, or,
+    with ENABLE_TYPO_SIZE_EVIDENCE also on, a typed size alone (no concentration) a product states,
+    under rule (c): another typed identity word besides u, and every product left holds exactly the
+    typed identity words with the near word for u, none of them through its own brand.
  8. a typed concentration or size is stated by the product, or the product states none.
  9. with no typed listed house, or when every typed listed run is only an alias member (ruling
     ORCH-TYPO1-B), the products passing 7 and 8 are of one house group.
@@ -84,6 +87,7 @@ logger = logging.getLogger(__name__)
 
 # --------------------------------------------------------------------------- the switch and the constants
 TYPO_SWITCH = "ENABLE_TYPO_CORRECTION"
+TYPO_SIZE_SWITCH = "ENABLE_TYPO_SIZE_EVIDENCE"  # INC-TYPO2: read only inside rule R3's step 7
 _TRUTHY = ("true", "1", "yes", "on")
 
 #: The confirmation window: a memo confirmed less than this ago is used without a marker read.
@@ -122,6 +126,12 @@ _DISPLAY_RE = re.compile(r"(?<![^\W\d_])[A-Za-z]+(?![^\W\d_])")
 def typo_correction_enabled() -> bool:
     """True iff ENABLE_TYPO_CORRECTION is truthy. Read PER CALL (the house idiom)."""
     return os.getenv(TYPO_SWITCH, "").strip().lower() in _TRUTHY
+
+
+def typo_size_evidence_enabled() -> bool:
+    """True iff ENABLE_TYPO_SIZE_EVIDENCE is truthy. Read PER CALL (the house idiom); INC-TYPO2 reads it
+    only inside rule R3's step 7, for a side with no typed listed house, one size and no concentration."""
+    return os.getenv(TYPO_SIZE_SWITCH, "").strip().lower() in _TRUTHY
 
 
 # --------------------------------------------------------------------------- seams (tests patch these)
@@ -456,12 +466,21 @@ class Catalogue:
         if not (_LETTERS_RE.match(w) and len(w) >= TYPO_MIN_LEN):
             return "short_target", None, None
         if not named:  # STEP 7: the evidence of a side with no typed listed house
-            if not concs or not sizes:
-                return "nohouse_needs_conc_size", None, None
-            c, s = next(iter(concs)), next(iter(sizes))
-            prods = [i for i in prods if c in self.prods[i]["concs"] and s in self.prods[i]["sizes"]]
-            if not prods:
-                return "nohouse_not_stated", None, None
+            if sizes and not concs and typo_size_evidence_enabled():  # INC-TYPO2: a typed size alone
+                s = next(iter(sizes))
+                prods = [i for i in prods if s in self.prods[i]["sizes"]]
+                if not prods:
+                    return "nohouse_not_stated", None, None
+                if not rest or any(self.prods[i]["core_set"] != rest | {w} or rest & self.prods[i]["own_words"]
+                                   for i in prods):
+                    return "nohouse_needs_conc_size", None, None  # INC-TYPO2 rule (c)
+            else:
+                if not concs or not sizes:
+                    return "nohouse_needs_conc_size", None, None
+                c, s = next(iter(concs)), next(iter(sizes))
+                prods = [i for i in prods if c in self.prods[i]["concs"] and s in self.prods[i]["sizes"]]
+                if not prods:
+                    return "nohouse_not_stated", None, None
         if concs:  # STEP 8
             c = next(iter(concs))
             prods = [i for i in prods if _agrees(self.prods[i]["concs"], c)]
