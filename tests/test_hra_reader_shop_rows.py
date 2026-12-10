@@ -766,7 +766,7 @@ def test_hra_p02_routing_digest_catalog_on(monkeypatch):
 
 def test_hra_p03_other_seed_rows_identical():
     snap = _p3_snapshot()
-    assert snap["count"] == 414 and len(snap["others"]) == 411 and len(snap["targets_stripped"]) == 3
+    assert snap["count"] == 420 and len(snap["others"]) == 417 and len(snap["targets_stripped"]) == 3
     assert _digest(snap) == BASE_DIGEST_P3
 
 
