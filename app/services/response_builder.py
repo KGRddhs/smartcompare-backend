@@ -1544,7 +1544,8 @@ def _rt_apply(plan: Dict[str, Any], comparison: Dict[str, Any], product_data: Li
 
 
 def _rt_scoring_step(dimensions: Any, factual_verdict: Any, winner_evidence: Any, rt: Dict[str, Any],
-                     product_data: List[Dict[str, Any]], winner_index: int) -> tuple:
+                     product_data: List[Dict[str, Any]], winner_index: int,
+                     price_basis: Any = None) -> tuple:  # INC-PCT1: the stamp the caller read
     """INC-RT1 S1 step 6 (spec V3 2.2), the scoring_v2 half of the plan, on copies. With an
     unidentified side: every non-core dim ships caption_key limited_data and winner None,
     the factual verdict is rebuilt with no dims (line1 falls to the price / rating /
@@ -1559,8 +1560,11 @@ def _rt_scoring_step(dimensions: Any, factual_verdict: Any, winner_evidence: Any
             if isinstance(dim, dict) and not dim.get("is_core"):
                 dim["caption_key"] = "limited_data"
                 dim["winner"] = None
-        # The verdict reads no scoring_result field; the rebuild ranks no dim.
-        verdict = _build_factual_verdict(product_data, {}, winner_index, [], dim_truth=False)
+        # The verdict reads no scoring_result field but INC-PCT1's stamp (the caller's price_basis,
+        # handed on only when a dict); the rebuild ranks no dim.
+        verdict = _build_factual_verdict(
+            product_data, {"price_basis": price_basis} if isinstance(price_basis, dict) else {},
+            winner_index, [], dim_truth=False)
         if isinstance(verdict, dict) and (1 - winner_index) in unidentified:
             verdict["line2"] = ""
         return dims, verdict, []
@@ -1790,7 +1794,78 @@ def _safe_rating(p: Dict[str, Any]) -> Optional[float]:
     return r if r is not None else None
 
 
-def _price_candidate(products: List[Dict[str, Any]], winner_index: int) -> Optional[Dict[str, Any]]:
+def _pct1_per_ml_sizes(products, price_basis):
+    """INC-PCT1 (the per-ml view of the sentences): the stamped sizes [sa, sb] when the stamp is
+    per_ml, both stamped sizes are valid ints and both shown amounts (float of each price's amount)
+    equal the stamped amounts exactly; else None (raw: a stamp that no longer describes the shown
+    prices is never used for per-ml text)."""
+    if not isinstance(price_basis, dict) or price_basis.get("mode") != "per_ml" or len(products) < 2:
+        return None
+    sizes, amounts = price_basis.get("sizes_ml"), price_basis.get("amounts")
+    if not (isinstance(sizes, (list, tuple)) and isinstance(amounts, (list, tuple))
+            and len(sizes) == 2 and len(amounts) == 2):
+        return None
+    for i in (0, 1):
+        size = sizes[i]
+        if isinstance(size, bool) or not isinstance(size, int) or not 1 <= size <= 9999:
+            return None
+        price = products[i].get("price") if isinstance(products[i], dict) else None
+        try:
+            shown = float(price["amount"])
+        except (KeyError, TypeError, ValueError):
+            return None
+        if shown != amounts[i]:
+            return None  # the stamp no longer describes this shown price: raw
+    return [sizes[0], sizes[1]]
+
+
+def _pct1_half_up(value) -> int:
+    """INC-PCT1: a Decimal rounded half up to a whole number (49.5 -> 50, where a float round of the
+    per-ml division gives 49)."""
+    from decimal import Decimal, ROUND_HALF_UP
+
+    return int(value.quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+
+
+def _pct1_price_candidate(products, winner_index, price_basis, w, r) -> Dict[str, Any]:
+    """INC-PCT1: the price candidate under a stamp (R1-R4, R7). w, r = the winner's and the runner's
+    shown amounts. The per-ml view compares per ml (W * sr <= R * sw: the winner is cheaper); any
+    other stamp is raw (W <= R). "stated" = 100 * |W' - R'| / R' rounded half up, the base ALWAYS
+    the runner's basis amount (the dearer one for a saving, the cheaper one for a premium);
+    "magnitude" and "pct" stay (hi - lo) / hi over the basis amounts, so the race against the
+    rating and dim candidates keeps its scale."""
+    from decimal import Decimal
+
+    sizes = _pct1_per_ml_sizes(products, price_basis)
+    sw, sr = (1, 1) if sizes is None else (sizes[winner_index], sizes[1 - winner_index])
+    w_dec, r_dec = Decimal(str(w)) * sr, Decimal(str(r)) * sw
+    w_basis, r_basis = w / sw, r / sr
+    lo, hi = min(w_basis, r_basis), max(w_basis, r_basis)
+    pct = (hi - lo) / hi
+    stated = _pct1_half_up(abs(w_dec - r_dec) * 100 / r_dec)
+    return {"magnitude": pct, "kind": "price", "winner_cheaper": w_dec <= r_dec, "pct": pct,
+            "stated": stated, "per_ml": sizes is not None}
+
+
+def _pct1_line2_saving(products, winner_index, sizes) -> Optional[int]:
+    """INC-PCT1 (R6): the runner's per-ml saving on the winner's per-ml amount,
+    100 * (W * sr - R * sw) / (W * sr) rounded half up; None unless the runner is cheaper per ml."""
+    from decimal import Decimal
+
+    w = _safe_price_amount(products[winner_index])
+    r = _safe_price_amount(products[1 - winner_index])
+    if w is None or r is None:
+        return None
+    sw, sr = sizes[winner_index], sizes[1 - winner_index]
+    w_dec, r_dec = Decimal(str(w)) * sr, Decimal(str(r)) * sw
+    if not r_dec < w_dec:
+        return None
+    return _pct1_half_up((w_dec - r_dec) * 100 / w_dec)
+
+
+# INC-PCT1: price_basis (a stamp) adds the stated number on the runner's amount; None: today's dict.
+def _price_candidate(products: List[Dict[str, Any]], winner_index: int,
+                     price_basis: Optional[Dict[str, Any]] = None) -> Optional[Dict[str, Any]]:
     """Build the price-gap candidate fact. Magnitude is the % difference
     between the two prices (0.0–1.0). Returns None if either price missing."""
     if len(products) < 2:
@@ -1806,6 +1881,9 @@ def _price_candidate(products: List[Dict[str, Any]], winner_index: int) -> Optio
     winner_price = (pa, pb)[winner_index]
     runner_price = (pa, pb)[1 - winner_index]
     winner_is_cheaper = winner_price <= runner_price
+    if isinstance(price_basis, dict):
+        # INC-PCT1: a stamp (raw or per_ml) states the percentage on the runner's amount
+        return _pct1_price_candidate(products, winner_index, price_basis, winner_price, runner_price)
     return {
         "magnitude": pct,
         "kind": "price",
@@ -2017,6 +2095,16 @@ def _format_line1(
         cite = f", led by {ch}" if ch else ""
         return f"{winner_name} draws far more reviewer attention (~{views} YouTube views{cite})."
     if kind == "price":
+        if "stated" in candidate:
+            # INC-PCT1 (R1-R4): the stated number is taken on the runner's amount (a stamp only)
+            n = candidate["stated"]
+            if candidate.get("per_ml"):
+                if candidate["winner_cheaper"]:
+                    return f"{winner_name} comes in {n}% cheaper per ml."
+                return f"{winner_name} carries a {n}% price premium per ml."
+            if candidate["winner_cheaper"]:
+                return f"{winner_name} comes in {n}% cheaper."
+            return f"{winner_name} carries a {n}% price premium for the upgrade."
         pct = round(candidate["pct"] * 100)
         if candidate["winner_cheaper"]:
             return f"{winner_name} comes in {pct}% cheaper."
@@ -2037,17 +2125,28 @@ def _format_line2(
     candidate: Optional[Dict[str, Any]],
     products: List[Dict[str, Any]],
     winner_index: int,
+    price_basis: Optional[Dict[str, Any]] = None,  # INC-PCT1: the stamp (None: today's code)
 ) -> str:
     """Render the runner-up counter-fact. If a dim candidate exists, anchor
     on it. Otherwise fall back to price (if runner-up is cheaper) or a
     neutral 'still worth a look' phrasing."""
     if candidate is not None:
         label = candidate["label"] or "its strongest area"
+        if candidate.get("kind") in ("price", "value") and _pct1_per_ml_sizes(products, price_basis) is not None:
+            # INC-PCT1 (the adversary's M2): the Price and Value rows are per ml in the per-ml view: say so
+            return f"{runner_name} pulls ahead on {label} per ml."
         return f"{runner_name} pulls ahead on {label}."
     # Fallback to price — runner-up may be cheaper even if winner wins overall.
     pa = _safe_price_amount(products[0])
     pb = _safe_price_amount(products[1])
-    if pa is not None and pb is not None:
+    per_ml_sizes = _pct1_per_ml_sizes(products, price_basis)  # INC-PCT1: None = raw (today's code)
+    if per_ml_sizes is not None:
+        # INC-PCT1 (R6): a per-ml pair states only a per-ml saving, and only when the runner is
+        # cheaper per ml; never a raw saving claim (the rating and neutral lines below as today).
+        saving = _pct1_line2_saving(products, winner_index, per_ml_sizes)
+        if saving is not None:
+            return f"{runner_name} stays {saving}% lighter on the wallet per ml."
+    elif pa is not None and pb is not None:
         runner_price = (pa, pb)[1 - winner_index]
         winner_price = (pa, pb)[winner_index]
         if runner_price < winner_price:
@@ -2091,6 +2190,11 @@ def _build_factual_verdict(
         return None
     dimensions = dimensions or []
     skip_null_winner = bool(dim_winner_truth_enabled() if dim_truth is None else dim_truth)
+    # INC-PCT1: the price basis compute_scores stamped (kept only when a dict); the sentences
+    # follow the stamp and never read the switch.
+    price_basis = scoring_result.get("price_basis") if isinstance(scoring_result, dict) else None
+    if not isinstance(price_basis, dict):
+        price_basis = None
 
     winner_name = _product_name(products[winner_index])
     runner_name = _product_name(products[1 - winner_index])
@@ -2101,7 +2205,7 @@ def _build_factual_verdict(
     # a decisive review-attention gap can anchor line1, otherwise the existing
     # price/rating/dim facts win.
     candidates = [c for c in (
-        _price_candidate(products, winner_index),
+        _price_candidate(products, winner_index, price_basis=price_basis),  # INC-PCT1
         _rating_candidate(products, winner_index),
         _top_dim_candidate(dimensions, winner_index, skip_null_winner=skip_null_winner),
         _review_density_candidate(products, winner_index),
@@ -2117,7 +2221,7 @@ def _build_factual_verdict(
 
     # line2 — runner-up's strongest counter-fact.
     runner_dim = _runner_up_dim_candidate(dimensions, winner_index, skip_null_winner=skip_null_winner)
-    line2 = _format_line2(runner_name, runner_dim, products, winner_index)
+    line2 = _format_line2(runner_name, runner_dim, products, winner_index, price_basis=price_basis)  # INC-PCT1
 
     return {"line1": line1, "line2": line2}
 
@@ -2284,7 +2388,8 @@ def _build_scoring_v2(
         # the flag-OFF dims, verdict and evidence and marks _rt for the builder.
         try:
             dimensions, factual_verdict, winner_evidence = _rt_scoring_step(
-                dimensions, factual_verdict, winner_evidence, _rt, product_data, winner_index)
+                dimensions, factual_verdict, winner_evidence, _rt, product_data, winner_index,
+                price_basis=scoring_result.get("price_basis"))  # INC-PCT1: the stamp it read
         except Exception as _rt_exc:  # noqa: BLE001 -- the flag-OFF scoring_v2 ships
             logger.warning("RESULT_TRUTH scoring skipped: %s", type(_rt_exc).__name__)
             _rt["scoring_fault"] = True
