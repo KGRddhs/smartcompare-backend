@@ -7678,6 +7678,24 @@
   "status": "provider-test-candidate"
  },
  {
+  "domain": "amadaperfumes.net",
+  "tier": "gcc",
+  "weight": 1.5,
+  "categories": [
+   "fragrances"
+  ],
+  "mechanism": "woo_store_json",
+  "is_shopify": false,
+  "is_algolia": false,
+  "is_render_only": false,
+  "currency": "QAR",
+  "country": "QA",
+  "genuine_method": "woo_store_api",
+  "sample_url": "https://amadaperfumes.net/product/zaharoff-accord/",
+  "priority_rank": 901,
+  "status": "provider-test-candidate"
+ },
+ {
   "domain": "dkhoun.com.sa",
   "tier": "gcc",
   "weight": 1.5,
@@ -7714,6 +7732,24 @@
   "status": "provider-test-candidate"
  },
  {
+  "domain": "kiswahperfumes.com",
+  "tier": "gcc",
+  "weight": 1.5,
+  "categories": [
+   "fragrances"
+  ],
+  "mechanism": "woo_store_json",
+  "is_shopify": false,
+  "is_algolia": false,
+  "is_render_only": false,
+  "currency": "AED",
+  "country": "UAE",
+  "genuine_method": "woo_store_api",
+  "sample_url": "https://kiswahperfumes.com/product/oud-al-hayl/",
+  "priority_rank": 901,
+  "status": "provider-test-candidate"
+ },
+ {
   "domain": "luluatalteib.com",
   "tier": "gcc",
   "weight": 1.5,
@@ -7728,6 +7764,24 @@
   "country": "QA",
   "genuine_method": "woo_store_api",
   "sample_url": "https://luluatalteib.com/product/%d8%b4%d8%b0%d9%8e%d8%a7-%d8%a7%d9%84%d8%b7%d9%8a%d8%a8/",
+  "priority_rank": 901,
+  "status": "provider-test-candidate"
+ },
+ {
+  "domain": "nafaies.qa",
+  "tier": "gcc",
+  "weight": 1.5,
+  "categories": [
+   "fragrances"
+  ],
+  "mechanism": "woo_store_json",
+  "is_shopify": false,
+  "is_algolia": false,
+  "is_render_only": false,
+  "currency": "QAR",
+  "country": "QA",
+  "genuine_method": "woo_store_api",
+  "sample_url": "https://nafaies.qa/product/%d8%b9%d8%b7%d8%b1-%d8%a5%d8%ae%d8%aa%d9%8a%d8%a7%d8%b1%d9%83-100-%d9%85%d9%84/",
   "priority_rank": 901,
   "status": "provider-test-candidate"
  },
