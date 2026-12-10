@@ -12,17 +12,18 @@ two lifts stand that refusal down in the SELECTION and EXACT modes, for fragranc
       house word would otherwise count as a line word);
   F2  a line of _WOMEN_SIDE_LINES (36 entries: house words, any one in the search; line words,
       all in the search; the line's side, women or unisex): a title not stating the men's side
-      alone.
+      alone, and only when one of the entry's line words is read by the identity check
+      (_fem1_entry_read_words, FIX2).
 The lifts accept nothing by themselves: identity and every other check still run. Never lifted: a
 search holding a men word (the pronouns too), a title stating the men's side alone, a twin line
 (the search's words with the listing's brand words name a row of any of the four in-code twin
 tables), whatever their switches. A fault in the lift is a refusal. VariantDescriptor gains fold_words, the fold's words in order
 (fold_tokens is their set); the descriptor memo key does not change.
 
-  test_red_*  RED at main 8dc7f4f3 (68 nodes): each fails there on an AssertionError only;
+  test_red_*  RED at main 8dc7f4f3 (71 nodes): each fails there on an AssertionError only;
               a name the change adds is fetched through _api() or _fold_words(), which assert
               that it exists.
-  test_pin_*  PIN (161 nodes): green at main and after the change. GOLDEN holds main's
+  test_pin_*  PIN (166 nodes): green at main and after the change. GOLDEN holds main's
               verdict of every verdict row under each of the twelve switch mixes, recorded at
               main 8dc7f4f3 by the RED author.
 
@@ -52,7 +53,8 @@ CAT = "fragrances"
 TABLE = "_WOMEN_SIDE_LINES"
 READER = "listing_match_women_lines_enabled"
 LIFT = "_vd_women_side_lifted"
-HELPERS = ("_fem1_names_twin_line", "_fem1_for_her_at_line", "_fem1_line_words")
+READ_HELPER = "_fem1_entry_read_words"
+HELPERS = ("_fem1_names_twin_line", "_fem1_for_her_at_line", "_fem1_line_words", READ_HELPER)
 TABLE_SIZE = 36
 
 
@@ -132,6 +134,7 @@ MISROW_DYLAN = (("versace",), ("dylan", "blue"), "women")
 MISROW_ETERNITY = (("calvin",), ("eternity",), "women")
 MISROW_LEGEND = (("montblanc",), ("legend",), "women")
 MISROW_HAWAS = (("rasasi",), ("hawas",), "women")
+TWO_LETTER = (("orvanne",), ("vo",), "women")  # invented: a line word the identity check drops
 GLOWRA = (
     (("glowra",), ("silk", "serum"), "women"),
     (("glowra",), ("velvet", "tint"), "women"),
@@ -260,13 +263,29 @@ E_ROWS = [
     R("e_real_black_opium_vs_opium_pour_homme", "YSL Black Opium for Women", "YSL", "YSL Opium pour Homme EDT 100ml",
       False, False),
     R("e_real_black_opium_vs_opium", "YSL Black Opium for Women", "YSL", "YSL Opium EDP 90ml", False, False),
-    # FIX1: a two-letter line word is no identity word; an entry made of one lifted any title of its house
-    R("e_real_si_men_letter", "Giorgio Armani Si for Women", "Giorgio Armani", "Giorgio Armani EDT 100ml (M)",
+    # FIX1 and FIX2: a two-letter line word is no identity word; an entry made of one lifts nothing
+    R("e_inv_two_letter_entry_men_letter", "Orvanne Vo for Women", "Orvanne", "Orvanne EDT 100ml (M)", False,
+      False, INV + (TWO_LETTER,)),
+    R("e_inv_two_letter_entry_house_concentration_size", "Orvanne Vo for Women", "Orvanne",
+      "Orvanne Eau de Toilette 100ml", False, False, INV + (TWO_LETTER,)),
+    R("e_inv_two_letter_entry_men_line", "Orvanne Vo for Women", "Orvanne", "Orvanne Ze Eau de Toilette 100ml",
+      False, False, INV + (TWO_LETTER,)),
+    # FIX2: a brand field that names the entry's line leaves no line word to the identity check
+    R("e_real_line_named_brand_field_thin_title", "Chanel Chance for Women", "Chanel Chance", "Chanel EDT 100ml",
       False, False),
-    R("e_real_si_house_concentration_size", "Giorgio Armani Si for Women", "Giorgio Armani",
-      "Giorgio Armani Eau de Toilette 100ml", False, False),
-    R("e_real_si_two_letter_men_line", "Giorgio Armani Si for Women", "Giorgio Armani",
-      "Giorgio Armani Ze Eau de Toilette 100ml", False, False),
+    R("e_real_line_named_brand_field_other_line", "Chanel Chance for Women", "Chanel Chance",
+      "Chanel Ze EDT 100ml", False, False),
+    R("e_inv_line_named_brand_field_thin_title", L_Q, "Lirelle Rose Sonnet", "Lirelle EDT 100ml", False, False,
+      INV),
+    R("e_inv_line_named_brand_field_other_line", L_Q, "Lirelle Rose Sonnet", "Lirelle Ze EDT 100ml", False,
+      False, INV),
+    # FIX2 keeps: a brand field holding a line word with another left; both mixed-apostrophe pairs
+    R("e_real_mon_paris_brand_field_holds_paris", "YSL Mon Paris for Women", "Yves Saint Laurent Paris",
+      "Yves Saint Laurent Mon Paris EDP 50ml", False, True),
+    R("e_real_linterdit_plain_search_curly_title", "Givenchy L'Interdit for Women", "Givenchy",
+      "Givenchy L" + RSQ + "Interdit EDP 50ml", False, True),
+    R("e_real_linterdit_curly_search_plain_title", "Givenchy L" + RSQ + "Interdit for Women", "Givenchy",
+      "Givenchy L'Interdit EDP 50ml", False, True),
 ]
 
 # f. TWIN LINES: neither F1 nor F2, whatever the twin tables' own switches; a wrong entry naming a
@@ -498,9 +517,16 @@ GOLDEN = {
     "e_real_lady_million_vs_a_men_million_line": "000010000000",
     "e_real_black_opium_vs_opium_pour_homme": "000010000000",
     "e_real_black_opium_vs_opium": "000010000000",
-    "e_real_si_men_letter": "000010000000",
-    "e_real_si_house_concentration_size": "000010000000",
-    "e_real_si_two_letter_men_line": "000010000000",
+    "e_inv_two_letter_entry_men_letter": "000010000000",
+    "e_inv_two_letter_entry_house_concentration_size": "000010000000",
+    "e_inv_two_letter_entry_men_line": "000010000000",
+    "e_real_line_named_brand_field_thin_title": "000010000000",
+    "e_real_line_named_brand_field_other_line": "000010000000",
+    "e_inv_line_named_brand_field_thin_title": "000010000000",
+    "e_inv_line_named_brand_field_other_line": "000010000000",
+    "e_real_mon_paris_brand_field_holds_paris": "000010000000",
+    "e_real_linterdit_plain_search_curly_title": "000010000000",
+    "e_real_linterdit_curly_search_plain_title": "000010000000",
     "h7a_twin_eros_forwomen": "000010000000",
     "h7b_twin_eros_pourfemme": "000010000000",
     "h7c_twin_eros_wrong_row": "000010000000",
@@ -837,13 +863,15 @@ def _well_formed(table):
 
 
 def _identity_problems(table):
-    """FIX1: every entry keeps a line word the identity check reads: the search "<house words> <line
-    words> for Women" under the brand field "<house words>" holds one in _identity_tokens_ps."""
+    """FIX1, FIX2: every entry keeps a line word the identity check reads: the code's own guard
+    (_fem1_entry_read_words) on the entry's search "<house words> <line words> for Women" under the
+    brand field "<house words>" (short, padding and generic words and the brand words removed)."""
+    read_words = _api(READ_HELPER)
     problems = []
     for house, line, _side in _well_formed(table):
         house_text = " ".join(sorted(house))
         search = "%s %s for Women" % (house_text, " ".join(sorted(line)))
-        if not frozenset(ps._identity_tokens_ps(search, house_text, CAT)) & line:
+        if not read_words(ps.extract_variant_descriptor(search, CAT, house_text), line):
             problems.append("entry %s %s keeps no line word the identity check reads" % (sorted(house),
                                                                                        sorted(line)))
     return problems
@@ -1284,6 +1312,7 @@ FAULTS = [
     ("_fem1_names_twin_line", "h4a_women_sideless"),
     ("_fem1_for_her_at_line", "h1d_incident_for_her"),
     ("_fem1_line_words", "h1d_incident_for_her"),
+    (READ_HELPER, "h4a_women_sideless"),
 ]
 
 
