@@ -3268,6 +3268,10 @@ def build_comparison_response(
         # W4-7 Part B (R5) — the orchestrator's listing-count stash never
         # reaches the wire (unconditional: a no-op when absent).
         pd.pop("_shopping_listing_count", None)
+        # SV0c: the size pend's private stash of the hidden listing (price_service
+        # _mark_size_pending) never reaches the wire or the stored comparison
+        # (unconditional: a no-op when absent).
+        pd.pop("_size_pend_hidden", None)
     if _p2_wire:
         # INC-P2 (flag ON only): the pair marker, and the legacy alias as shallow
         # COPIES carrying the wire prices with every private _p2 key dropped, so
