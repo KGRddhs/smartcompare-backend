@@ -4,6 +4,15 @@ Switch: ``ENABLE_SV0_STORED_PRICE`` (default OFF, the house boolean idiom, read 
 CALL as the first statement of :func:`fill_missing_prices`). Off returns before any
 other work: no import, no clock, no log, no read.
 
+SV0-MKT: ``ENABLE_SV0_MARKET_BOUND`` (default OFF, the same idiom, read PER CALL and only
+where the shop bound would refuse a slot, so never with the main switch off). On, a slot
+whose shops of every market are more than the bound keeps only the shops of the served
+market before the hosts are counted: a shop with an offer in market BH and currency BHD
+whose shop row names BH or is missing (a doubt counts against the bound). A kept shop keeps
+all its offers, its rows of other markets too. No such shop left refuses ``market``; the
+shop read reaching its row bound refuses ``too_many``; more than the bound kept refuses
+``too_many`` as before. Within the bound the step is unchanged and the switch is not read.
+
 What it does. For a Bahrain fragrance comparison, ONE step after the fairness
 reconcile and the two pre-scoring guards (and before scoring and any yield) looks
 at each product slot whose price the user would NOT see, decided by the builder's
@@ -76,6 +85,9 @@ _TRUTHY = ("true", "1", "yes", "on")
 #: SV0b: a pend of the fairness reconcile for a size mismatch may get a stored price at the
 #: typed size (default OFF; read per call, only where the eligibility reaches that pend).
 SV0_SIZE_PEND_SWITCH = "ENABLE_SV0_SIZE_PEND"
+#: SV0-MKT: over the shop bound only the served market's shops are counted (default OFF;
+#: read per call, only where the shop bound would refuse a slot).
+SV0_MARKET_BOUND_SWITCH = "ENABLE_SV0_MARKET_BOUND"
 
 # --------------------------------------------------------------------------- the relations
 SV0_PRODUCTS_TABLE = "kb_products"
@@ -200,6 +212,12 @@ def _size_pend_on() -> bool:
     """SV0b: True iff the size pend switch is truthy. Read PER CALL, and only by the
     eligibility's size pend case (never with the main switch off)."""
     return os.getenv(SV0_SIZE_PEND_SWITCH, "").strip().lower() in _TRUTHY
+
+
+def _market_bound_on() -> bool:
+    """SV0-MKT: True iff the market bound switch is truthy. Read PER CALL, and only where the
+    shop bound would refuse a slot (never with the main switch off)."""
+    return os.getenv(SV0_MARKET_BOUND_SWITCH, "").strip().lower() in _TRUTHY
 
 
 def _now() -> datetime:
@@ -999,6 +1017,29 @@ def _parse_offer(raw: Any) -> Optional[Dict[str, Any]]:
     }
 
 
+def _served_market(client: Any, offers: List[Dict[str, Any]]
+                   ) -> Tuple[List[Dict[str, Any]], List[str], Dict[str, Dict[str, Any]]]:
+    """SV0-MKT: (the offers of the served market's shops, their hosts, the shop rows read).
+
+    A shop is of the served market when one of its offers is market BH in BHD and its shop row
+    names Bahrain or is missing (a doubt counts against the bound): the fields of the offer
+    test's market step. A kept shop keeps ALL its offers, so its newest walk is unchanged."""
+    bh = sorted({o["host"] for o in offers
+                 if o["market"] == SV0_MARKET and o["currency"] == SV0_CURRENCY})
+    if not bh:
+        raise _Refused("market")
+    q5 = _data(client.table(SV0_MERCHANTS_TABLE).select(SV0_MERCHANT_COLUMNS)
+               .in_("host", bh).limit(SV0_MERCHANT_ROWS_LIMIT).execute())
+    if len(q5) >= SV0_MERCHANT_ROWS_LIMIT:
+        raise _Refused("too_many")
+    shops = {s["host"]: s for s in q5 if isinstance(s, dict) and isinstance(s.get("host"), str)}
+    hosts = [h for h in bh if h not in shops or shops[h].get("country") == SV0_MARKET]
+    if not hosts:
+        raise _Refused("market")
+    kept = set(hosts)
+    return [o for o in offers if o["host"] in kept], hosts, shops
+
+
 def _judge_slot(ps: Any, dh: Any, client: Any, slot: Dict[str, Any], now: datetime) -> Tuple[Optional[Dict[str, Any]], str]:
     """One eligible slot: the queries Q1 to Q6 and the rules. (the price or None,
     the reason). A malformed response raises (the whole read is then a fault)."""
@@ -1060,11 +1101,15 @@ def _judge_slot(ps: Any, dh: Any, client: Any, slot: Dict[str, Any], now: dateti
         if not offers:
             raise _Refused("no_offer")
         hosts = sorted({o["host"] for o in offers})
+        shops: Optional[Dict[str, Dict[str, Any]]] = None
+        if len(hosts) > SV0_MAX_SHOPS and _market_bound_on():
+            offers, hosts, shops = _served_market(client, offers)  # SV0-MKT
         if len(hosts) > SV0_MAX_SHOPS:
             raise _Refused("too_many")
-        q5 = _data(client.table(SV0_MERCHANTS_TABLE).select(SV0_MERCHANT_COLUMNS)
-                   .in_("host", hosts).limit(SV0_MERCHANT_ROWS_LIMIT).execute())
-        shops = {s["host"]: s for s in q5 if isinstance(s, dict) and isinstance(s.get("host"), str)}
+        if shops is None:
+            q5 = _data(client.table(SV0_MERCHANTS_TABLE).select(SV0_MERCHANT_COLUMNS)
+                       .in_("host", hosts).limit(SV0_MERCHANT_ROWS_LIMIT).execute())
+            shops = {s["host"]: s for s in q5 if isinstance(s, dict) and isinstance(s.get("host"), str)}
         shop_newest: Dict[str, Optional[datetime]] = {}
         for host in hosts:
             q6 = _data(client.table(SV0_OFFERS_TABLE).select(SV0_SEEN_COLUMN).eq("merchant_id", host)
