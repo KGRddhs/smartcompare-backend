@@ -37,7 +37,7 @@ build, each with a named mutation that turns it red):
        unit, and no new row carries a search key;
   C04  the catalogue rules hold for the whole file and the new rows; the hosts not in this
        unit have no candidate object, no catalogue row and no side entry;
-  C05  the feed reader's host list over the D09 seed is unchanged (27 hosts; 52 with the
+  C05  the feed reader's host list over the D09 seed is unchanged (27 hosts; 61 with the
        reader-only switch on);
   C06  a stored candidate is never fetched (both per-URL gates answer "not_live" on each
        row's Store API path);
@@ -137,8 +137,8 @@ DESCRIPTORS_SHA = "cec5f6f97c483ad8efa2c133c49567e1d4d99cbe65035286c155ba439d32e
 BASE_CATALOGUE_SHA = "f69a81ef4074d0c2a9bc9666712663ef7d7496536aeaa23ccf92e1ea30e9b97e"
 BASE_CATALOGUE_ROWS = 378
 SEED_COUNTS = {"rows": 423, "live": 317, "candidate": 105, "blocked": 1, "collisions": 1, "entries": 424}
-#: sha256 of the reader-only side file's bytes at base 798835a1 (LF line ends).
-SIDE_SHA = "6e9043e9d82bcc08c92b12597e5d5dec8a2d3e4f10aad84d3f9845d621c31d8f"
+#: sha256 of the reader-only side file's bytes (36 entries since SHOPS-5; LF line ends).
+SIDE_SHA = "e3a94877f7311c2fdf4584828843800305dfb7e0fb1e28eeac6c6c1851112887"
 ROUND4_OLD_COUNT = 28
 #: sha256 of the 28 older round-4 objects at base 798835a1 (canonical JSON, one per line).
 ROUND4_OLD_SHA = "61b80fe2715a68d980d94017dd546d0267e8c24595ccd331105c719b43021239"
@@ -557,8 +557,8 @@ def _check_c05(monkeypatch, rows):
         hosts = [r["host"] for r, _ in picked]
         hits = sorted(set(hosts) & set(NEW_HOSTS))
         assert hits == [], (state, "new hosts in the feed list: %r" % hits)
-        # off: the 27 feed hosts; on: the same 27 plus the 25 older side-file views
-        assert len(hosts) == {None: 27, "true": 52}[state], (state, "feed hosts: %d" % len(hosts))
+        # off: the 27 feed hosts; on: the same 27 plus the 34 older side-file views
+        assert len(hosts) == {None: 27, "true": 61}[state], (state, "feed hosts: %d" % len(hosts))
         if state is None:
             assert _sha("\n".join(hosts)) == d09.FEED_HOSTS_SHA256, (state, "the feed host list moved")
     monkeypatch.delenv(RO_FLAG, raising=False)
