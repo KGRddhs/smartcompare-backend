@@ -1712,6 +1712,20 @@ class ScoringService:
             result["price_basis"] = basis
             if per_ml:
                 _pct1_log_basis(basis)
+            # PCT-F1 (ENABLE_VERDICT_PRICE_FACTS, default OFF): read ONCE here and only with the stamp; the
+            # facts ride on the result as price_facts and the summary follows that key. A fault inside logs
+            # ONE WARNING with the exception type only and stamps nothing.
+            if verdict_price_facts_enabled():
+                try:
+                    facts, reason = pair_price_facts(products_data, basis)
+                except Exception as exc:  # noqa: BLE001 -- no facts: the result as with the switch off
+                    logger.warning("PRICE_FACTS skipped type=%s", type(exc).__name__)
+                else:
+                    if facts is not None:
+                        result["price_facts"] = facts
+                        logger.info("PRICE_FACTS mode=%s", facts["mode"])
+                    else:
+                        logger.info("PRICE_FACTS none reason=%s", reason)
         return result
 
     def _compute_weights(self, preferences: Optional[Dict[str, Any]], category: str = "other") -> Dict[str, float]:
@@ -3075,6 +3089,7 @@ class ScoringService:
 
         # Qualitative relatives only — NEVER emit raw scores/points to the GPT verdict.
         # The verdict must reason on facts, not internal numbers (score-leak backstop).
+        # PCT-F1: the Price facts block at the end states shown prices, not scores; the rule above holds.
         top_overall = max(
             (scores[f"product_{i}"]["overall"] for i in range(len(product_names))
              if f"product_{i}" in scores),
@@ -3141,6 +3156,15 @@ class ScoringService:
 
         if scoring_result.get("is_cross_tier"):
             lines.append("  Note: Products are in different price tiers — value scoring adjusted for tier expectations.")
+
+        # PCT-F1: the Price facts block, rendered from the price_facts stamp of compute_scores alone (never
+        # the switch); no key: no block and the summary byte-identical; a fault ships the summary without it.
+        facts = scoring_result.get("price_facts")
+        if facts is not None:
+            try:
+                lines.extend(_pf_block_lines(facts, product_names))
+            except Exception as exc:  # noqa: BLE001 -- the summary ships without the block
+                logger.warning("PRICE_FACTS block skipped type=%s", type(exc).__name__)
 
         return "\n".join(lines)
 
@@ -4023,6 +4047,136 @@ def _pct1_log_basis(basis: dict) -> None:
 
     logger.info("PRICE_BASIS mode=per_ml sizes_ml=%d,%d raw_winner=%s per_ml_winner=%s",
                 sa, sb, lower(raw_a, raw_b), lower(raw_a * sb, raw_b * sa))
+
+
+# PCT-F1 PRICE FACTS (ENABLE_VERDICT_PRICE_FACTS, default OFF). The switch is read ONCE per compute_scores
+# call and only where the INC-PCT1 stamp is present; the decision rides on the result as `price_facts` and
+# build_scores_summary follows that key, never the switch. OFF, or no stamp: no key, no block, no log line;
+# every output byte-identical. Prices are not scores: the block states the prices the user sees and the
+# percentages between them, never a score, point or margin.
+def verdict_price_facts_enabled() -> bool:
+    """PCT-F1: ENABLE_VERDICT_PRICE_FACTS, read per call (the house idiom)."""
+    return os.getenv("ENABLE_VERDICT_PRICE_FACTS", "false").strip().lower() in ("true", "1", "yes", "on")
+
+
+def pair_price_facts(products, basis) -> tuple:
+    """PCT-F1: (facts, reason) for the verdict's Price facts block. The first failing check names the reason:
+    "pair" unless products is a list or tuple of exactly two dicts; "unpriced" unless each price is a dict,
+    not marked unavailable, with an int or float amount (not a bool) > 0; "currency" unless both currencies
+    are the same non-empty code (strip, upper); "not_shown" unless BOTH prices pass the verdict payload's own
+    test, is_price_showable(full_name or name, price, the product's category, enforce_correctness=True), each
+    run on a SHALLOW COPY of the price so no product dict is written. Else facts = {"mode": "raw",
+    "currency": code, "amounts": [pa, pb]}; with a per_ml stamp {"mode": "per_ml", ..., "sizes_ml": the
+    stamp's [sa, sb]}: plain JSON types, the amounts floats in slot order, reason "". The test is imported
+    here, as pair_price_basis imports from price_service, so a test can patch the module attribute."""
+    from app.services.price_service import is_price_showable
+
+    if not isinstance(products, (list, tuple)) or len(products) != 2 or not all(
+            isinstance(product, dict) for product in products):
+        return None, "pair"
+    amounts, currencies = [], []
+    for product in products:
+        price = product.get("price")
+        if not isinstance(price, dict) or price.get("unavailable") is True:
+            return None, "unpriced"
+        amount = price.get("amount")
+        if isinstance(amount, bool) or not isinstance(amount, (int, float)) or not amount > 0:
+            return None, "unpriced"
+        currency = price.get("currency")
+        amounts.append(float(amount))
+        currencies.append(currency.strip().upper() if isinstance(currency, str) else "")
+    if not currencies[0] or currencies[0] != currencies[1]:
+        return None, "currency"
+    for product in products:
+        name = product.get("full_name") or product.get("name") or ""
+        if not is_price_showable(name, dict(product["price"]), product.get("category"), enforce_correctness=True):
+            return None, "not_shown"
+    if isinstance(basis, dict) and basis.get("mode") == "per_ml":
+        return {"mode": "per_ml", "currency": currencies[0], "amounts": amounts,
+                "sizes_ml": list(basis["sizes_ml"])}, ""
+    return {"mode": "raw", "currency": currencies[0], "amounts": amounts}, ""
+
+
+def _pf_half_up(value) -> int:
+    """PCT-F1: a Decimal rounded half up to a whole number (as response_builder._pct1_half_up)."""
+    from decimal import Decimal, ROUND_HALF_UP
+
+    return int(value.quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+
+
+def _pf_percent(value, top: bool) -> str:
+    """PCT-F1: a whole percentage in words: 0 gives "under 1%"; with top, 100 gives "over 99%"; else "N%"."""
+    whole = _pf_half_up(value)
+    if whole == 0:
+        return "under 1%"
+    if top and whole >= 100:
+        return "over 99%"
+    return "%d%%" % whole
+
+
+def _pf_shape_ok(facts) -> bool:
+    """PCT-F1: facts has exactly the shape pair_price_facts stamps: mode raw or per_ml; a non-empty str
+    currency; two int or float amounts > 0 (no bool); per ml also two int sizes 1..9999 that differ."""
+    if not isinstance(facts, dict) or facts.get("mode") not in ("raw", "per_ml"):
+        return False
+    per_ml = facts["mode"] == "per_ml"
+    if set(facts) != ({"mode", "currency", "amounts", "sizes_ml"} if per_ml else {"mode", "currency", "amounts"}):
+        return False
+    currency, amounts = facts["currency"], facts["amounts"]
+    if not isinstance(currency, str) or not currency or not isinstance(amounts, (list, tuple)) or len(amounts) != 2:
+        return False
+    if any(isinstance(a, bool) or not isinstance(a, (int, float)) or not a > 0 for a in amounts):
+        return False
+    if per_ml:
+        sizes = facts["sizes_ml"]
+        if not isinstance(sizes, (list, tuple)) or len(sizes) != 2 or sizes[0] == sizes[1]:
+            return False
+        if any(isinstance(s, bool) or not isinstance(s, int) or not 1 <= s <= 9999 for s in sizes):
+            return False
+    return True
+
+
+def _pf_block_lines(facts, names) -> list:
+    """PCT-F1: the Price facts block of build_scores_summary, rendered from price_facts alone: [] unless
+    names holds exactly two entries and facts has exactly the stamped shape. Amounts are
+    Decimal(str(float(a))) printed by _pct1_plain; per ml each side also states its size and its amount per
+    100 ml (0.01 half up, the price row's unit and rounding). The sides compare by cross products in Decimal
+    (per ml a * sb against b * sa, raw a against b: the INC-PCT1 comparison); an exact tie says so; else both
+    percentages with their bases, each half up to a whole number: MORE on the cheaper side's base, LESS on
+    the dearer side's base. Pure ASCII; a two-space header and four-space facts, as the summary indents."""
+    from decimal import Decimal, ROUND_HALF_UP
+
+    if not isinstance(names, (list, tuple)) or len(names) != 2 or not _pf_shape_ok(facts):
+        return []
+    currency = facts["currency"]
+    a, b = (Decimal(str(float(amount))) for amount in facts["amounts"])
+    lines = ["  Price facts (the prices the user sees; these are not scores):"]
+    if facts["mode"] == "per_ml":
+        sa, sb = facts["sizes_ml"]
+        for name, amount, size in ((names[0], a, sa), (names[1], b, sb)):
+            per_100 = (amount * 100 / size).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            lines.append("    %s: %s %s for %d ml (%s %s per 100 ml)" % (
+                name, currency, _pct1_plain(amount), size, currency, _pct1_plain(per_100)))
+        cost_a, cost_b, basis = a * sb, b * sa, "Per ml"
+    else:
+        lines.append("    %s: %s %s" % (names[0], currency, _pct1_plain(a)))
+        lines.append("    %s: %s %s" % (names[1], currency, _pct1_plain(b)))
+        cost_a, cost_b, basis = a, b, "On the shown prices"
+    if cost_a == cost_b:
+        lines.append("    %s, the two cost the same." % basis)
+    else:
+        if cost_a > cost_b:
+            dear, cheap, high, low = names[0], names[1], cost_a, cost_b
+        else:
+            dear, cheap, high, low = names[1], names[0], cost_b, cost_a
+        more = _pf_percent(100 * (high - low) / low, False)
+        less = _pf_percent(100 * (high - low) / high, True)
+        lines.append("    %s, %s costs %s more than %s; %s costs %s less than %s." % (
+            basis, dear, more, cheap, cheap, less, dear))
+    if facts["mode"] == "per_ml":
+        lines.append("    The two bottle sizes differ: compare price and value per ml, never on the bottle prices alone.")
+    lines.append("    Use only these figures for any price, saving or price percentage; work out no other price percentage.")
+    return lines
 
 
 # The first number of a longevity fact, then optionally a hyphen, an en dash, an em dash,
