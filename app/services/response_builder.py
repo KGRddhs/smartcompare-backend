@@ -2150,6 +2150,12 @@ def _format_line2(
         runner_price = (pa, pb)[1 - winner_index]
         winner_price = (pa, pb)[winner_index]
         if runner_price < winner_price:
+            if isinstance(price_basis, dict):
+                # PCT-F1b: under a stamp (raw here) the saving is line2's per-ml rule with sizes 1 and 1,
+                # as _pct1_price_candidate does with sizes (1, 1): Decimal half up on the winner's dearer amount (the block's LESS).
+                saving = _pct1_line2_saving(products, winner_index, (1, 1))
+                if saving is not None:  # always: Decimal(str(x)) keeps the order of the two floats
+                    return f"{runner_name} stays {saving}% lighter on the wallet."
             pct = round((winner_price - runner_price) / winner_price * 100)
             return f"{runner_name} stays {pct}% lighter on the wallet."
     # Fallback to rating mention
