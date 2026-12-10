@@ -118,11 +118,11 @@ _WOO_ADAPTER = "fetch_woocommerce_store_api_price (mechanism=json_api, woo_store
 _SHOPIFY_ADAPTER = "fetch_shopify_price (is_shopify=True)"
 _SAMPLES = {
     "dkhoun.com.sa": "https://dkhoun.com.sa/products/myrld-wd",
-    "joud-perfume.com": "https://joud-perfume.com/product/%d8%a3%d9%84%d9%83%d8%b3%d9%86%d8%af%d8%b1%d9%8a%d8%a7-2/",
+    "joud-perfume.com": "https://joud-perfume.com/product/%d9%85%d8%ac%d9%85%d9%88%d8%b9%d8%a9-%d8%b9%d8%a8%d9%82-%d8%a7%d9%84%d8%b9%d9%88%d8%af/",
     "luluatalteib.com": "https://luluatalteib.com/product/%d8%b4%d8%b0%d9%8e%d8%a7-%d8%a7%d9%84%d8%b7%d9%8a%d8%a8/",
     "opulent-perfumes.ae": "https://opulent-perfumes.ae/products/old-tree-perfume-uae",
     "oud.summow.om": "https://oud.summow.om/product/%d9%88%d8%b4%d8%a7%d8%ad/",
-    "oudarts.com": "https://oudarts.com/product/amber-%d8%b9%d9%86%d8%a8%d8%b1/",
+    "oudarts.com": "https://oudarts.com/product/blue-oud/",
 }
 _COUNTRY = {"dkhoun.com.sa": "KW", "joud-perfume.com": "QA", "luluatalteib.com": "QA",
             "opulent-perfumes.ae": "UAE", "oud.summow.om": "OM", "oudarts.com": "BH"}
