@@ -698,3 +698,105 @@ def test_pin_the_adversary_tables():
     assert all(r[2] in OUTCOMES and (r[3] is None) == (r[2] != "corrected") for r in M1_ROWS + M1_CONTROLS)
     assert all(r[2] == "corrected" and r[3] for r in ADV_CONTROLS)
     assert {r[1] for r in ADV_ROWS} == {"B1", "B2"}
+
+
+# ======================================================================= FIX2: the re-check's rows (R1, R5)
+# Their OWN small invented catalogue: the shared tables, the FIX1 tables and the 269 rows above are untouched.
+# R1: the house fold drops the trade, registered and copyright marks, lower-cases, NFKD-folds and drops the
+# combining marks BEFORE it cuts at |, U+00BB or ::, so it also cuts at U+FF5C, at a pair of U+FF1A, U+FE55 or
+# U+FE13, at U+2A74 (NFKD "::="), at ":" + a combining mark + ":" and at ":" + U+2122 + ":". FIX1's rule read
+# none of them: a stored product behind one, typed exactly, was corrected to another house's product, and a
+# typed copy after one was edited. R5: a combining mark right after the typed word is glued to it (the
+# decomposed accent moved onto the new letter). Outcomes MEASURED on the fixed rule (probe, 10 Dec); FIX1's
+# rule 522ef44b corrects every red row. Invented names only; another script's character is built by _x().
+R1_CATALOGUE = tuple((_x(b), _x(n), c, tuple(s)) for b, n, c, s in (
+    ("Velkari", "Velkari <U:FF5C> Fenvoral EDP 100ml", "EDP", (100,)),
+    ("Grevane", "Grevane <U:FF1A,FF1A> Sorvane EDP 100ml", "EDP", (100,)),
+    ("Ostrel", "Ostrel <U:FE55,FE55> Marvenis EDP 100ml", "EDP", (100,)),
+    ("Pellavo", "Pellavo <U:FE13,FE13> Quintera EDT 100ml", "EDT", (100,)),
+    ("Brisane", "Brisane <U:2A74> Lumerio EDP 100ml", "EDP", (100,)),
+    ("Nuvela", "Nuvela :<U:301>: Kestorel EDT 100ml", "EDT", (100,)),
+    ("Halvore", "Halvore :<U:2122>: Tamberos EDP 100ml", "EDP", (100,)),
+    ("Dorvan", "Fenvoril EDP 100ml", "EDP", (100,)),
+    ("Dorvan", "Sorvana EDP 100ml", "EDP", (100,)),
+    ("Dorvan", "Marvenil EDP 100ml", "EDP", (100,)),
+    ("Dorvan", "Quintero EDT 100ml", "EDT", (100,)),
+    ("Dorvan", "Lumeria EDP 100ml", "EDP", (100,)),
+    ("Dorvan", "Kestorell EDT 100ml", "EDT", (100,)),
+    ("Dorvan", "Tamberas EDP 100ml", "EDP", (100,)),
+    ("Velkari", "Velkari Tirsana EDP 200ml", "EDP", (200,)),
+))
+R1_HOUSES = ("Velkari", "Dorvan", "Grevane", "Ostrel", "Pellavo", "Brisane", "Nuvela", "Halvore")
+
+# (id, finding, typed, MEASURED outcome, the corrected text or None)
+R1_ROWS = (
+    ("r1_fullwidth_bar_typed_exactly", "R1", "Fenvoral EDP 100ml", "all_known", None),
+    ("r1_fullwidth_colons_typed_exactly", "R1", "Sorvane EDP 100ml", "all_known", None),
+    ("r1_small_colons_typed_exactly", "R1", "Marvenis EDP 100ml", "all_known", None),
+    ("r1_vertical_colons_typed_exactly", "R1", "Quintera EDT 100ml", "all_known", None),
+    ("r1_double_colon_equals_typed_exactly", "R1", "Lumerio EDP 100ml", "all_known", None),
+    ("r1_colon_mark_colon_typed_exactly", "R1", "Kestorel EDT 100ml", "all_known", None),
+    ("r1_colon_trade_mark_colon_typed_exactly", "R1", "Tamberos EDP 100ml", "all_known", None),
+    ("r1_copy_after_a_fullwidth_bar", "R1", "Tirs<U:E9>na EDP 200ml <U:FF5C> Tirsena", "not_plain", None),
+    ("r1_copy_after_fullwidth_colons", "R1", "Tirs<U:E9>na EDP 200ml <U:FF1A,FF1A> Tirsena", "not_plain", None),
+    ("r1_copy_after_double_colon_equals", "R1", "Tirs<U:E9>na EDP 200ml <U:2A74> Tirsena", "not_plain", None),
+    ("r1_copy_after_colon_mark_colon", "R1", "Tirs<U:E9>na EDP 200ml :<U:301>: Tirsena", "not_plain", None),
+    ("r1_copy_after_colon_trade_mark_colon", "R1", "Tirs<U:E9>na EDP 200ml :<U:2122>: Tirsena", "not_plain", None),
+)
+R5_ROWS = (
+    ("r5_decomposed_acute_after", "R5", "Tirsena<U:301> EDP 200ml", "not_plain", None),
+    ("r5_enclosing_mark_after", "R5", "Tirsena<U:20DD> EDP 200ml", "not_plain", None),
+)
+# (id, typed, MEASURED outcome, the corrected text or None): held by FIX1's rule and by the fixed one
+R1_CONTROLS = (
+    ("r1_plain_misspelling", "Tirsena EDP 200ml", "corrected", "Tirsana EDP 200ml"),
+    ("r1_next_to_a_name_behind_a_bar", "Fenvorill EDP 100ml", "corrected", "Fenvoril EDP 100ml"),
+    ("r1_one_colon_typed", "Tirsena: EDP 200ml", "corrected", "Tirsana: EDP 200ml"),
+)
+R5_CONTROLS = (
+    ("r5_precomposed_acute", "Tirsen<U:E1> EDP 200ml", "not_plain", None),
+    ("r5_mark_before_the_word", "<U:301>Tirsena EDP 200ml", "corrected", "<U:301>Tirsana EDP 200ml"),
+)
+
+
+@functools.lru_cache(maxsize=None)
+def _r1_cat():
+    mod = _mod()
+    assert hasattr(mod, "Catalogue"), "typo_correction.Catalogue is absent"
+    return mod.Catalogue(R1_CATALOGUE, extra_houses=R1_HOUSES)
+
+
+@pytest.mark.parametrize("row", R1_ROWS + R5_ROWS, ids=[r[0] for r in R1_ROWS + R5_ROWS])
+def test_red_recheck_row(row):
+    """FIX2: R1, a stored product behind any separator the house fold cuts at, typed exactly, is all_known, and a
+    typed copy after such a separator is never edited (not_plain); R5, a word with a combining mark glued after
+    it does not stand as a plain Latin word (not_plain)."""
+    rid, finding, typed, outcome, want = row
+    got = _r1_cat().correct(_x(typed))
+    assert tuple(got) == (outcome, _x(want)), (rid, finding, got)
+
+
+@pytest.mark.parametrize("row", R1_CONTROLS + R5_CONTROLS, ids=[r[0] for r in R1_CONTROLS + R5_CONTROLS])
+def test_pin_recheck_control(row):
+    """FIX2 controls: a plain misspelling, a misspelling next to a name behind a full-width bar, one colon, a
+    precomposed accent and a mark before the word are decided as before."""
+    rid, typed, outcome, want = row
+    assert tuple(_r1_cat().correct(_x(typed))) == (outcome, _x(want)), rid
+
+
+def test_pin_the_recheck_tables():
+    """The FIX2 tables: their own catalogue (15 rows) and houses, none of them in the app's lists; the shared and
+    FIX1 tables keep their sizes; unique ids; outcome words of the prototype; a text exactly when corrected."""
+    from app.services import price_service as ps
+    from app.services import stored_price_fallback as sv
+
+    assert len(R1_CATALOGUE) == 15 and len(ADV_CATALOGUE) == 10 and len(M1_CATALOGUE) == 3
+    assert len(CATALOGUE) == 50 and len(ROWS) == 193 and len(STEP_ROWS) == 58
+    rows, controls = R1_ROWS + R5_ROWS, R1_CONTROLS + R5_CONTROLS
+    ids = [r[0] for r in rows + controls] + [r[0] for r in ADV_ROWS + ADV_CONTROLS + M1_ROWS + M1_CONTROLS]
+    assert len(ids) == len(set(ids))
+    assert all(r[3] in OUTCOMES and (r[4] is None) == (r[3] != "corrected") for r in rows)
+    assert all(r[2] in OUTCOMES and (r[3] is None) == (r[2] != "corrected") for r in controls)
+    assert {r[1] for r in rows} == {"R1", "R5"} and len(R1_ROWS) == 12 and len(R5_ROWS) == 2
+    known = set(sv._known_runs(ps))
+    assert not [h for h in R1_HOUSES if tuple(sv._tokens(ps, h)) in known]

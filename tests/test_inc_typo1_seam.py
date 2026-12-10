@@ -26,9 +26,10 @@ THE API THESE ROWS FIX (app/services/typo_correction.py, new; ASCII; nothing hea
                       SV0_VARIANTS_TABLE (product_id, size_ml), ordered by id, TYPO_PAGE_ROWS rows a page
                       (.range), at most TYPO_MAX_PAGES pages a table (reaching it = overflow, raised);
                       returns [(brand, name, concentration, sizes)]
-  _read_marker()      the marker seam (runs in the worker): ONE request through _admin_client() on the
-                      table named by SV0_PRODUCTS_TABLE, select("updated_at", count="exact"), newest first,
-                      limit 1; returns (the row count, the newest change time or None); no names
+  _read_marker()      the marker seam (runs in the worker; FIX2 R4, relay M): TWO requests through ONE
+                      _admin_client() call, on the tables named by SV0_PRODUCTS_TABLE then
+                      SV0_VARIANTS_TABLE, each select("updated_at", count="exact"), newest first, limit 1;
+                      returns (products count, products newest, variants count, variants newest); no names
   _admin_client()     database_service.get_admin_supabase_client, imported at call time
   _refresh()          the full refresh: _read_marker() FIRST, then _load_rows(), a sha256 snapshot of the rows
                       (an equal snapshot skips the index build and renews the build time), Catalogue(rows),
@@ -41,11 +42,13 @@ THE API THESE ROWS FIX (app/services/typo_correction.py, new; ASCII; nothing hea
   submit time); the job mark is set before the submit and cleared only when that worker ends.
   _reset_for_tests()  clears the memo, the job mark and every warning memory
   logger = logging.getLogger(__name__)
-  Per compare: no memo = no correction and the refresh starts (no job running); built more than
-  TYPO_MAX_AGE_SECONDS ago = never used (one WARNING per memo window) and the refresh starts; confirmed less
-  than TYPO_MEMO_SECONDS ago = used; a job running = "busy", no correction, no wait; else ONE marker job,
-  awaited at most TYPO_MARKER_WAIT_SECONDS and never cancelled. At import with the switch on the first load
-  is submitted to the module's executor; with the switch off nothing is.
+  Per compare: within TYPO_MEMO_SECONDS of a failed or overflowed refresh (the startup load counts) =
+  "backoff", no correction and no job (FIX2 R3); no memo = no correction and the refresh starts (no job
+  running); built more than TYPO_MAX_AGE_SECONDS ago = never used (one WARNING per memo window) and the
+  refresh starts; confirmed less than TYPO_MEMO_SECONDS ago = used; a job running = "busy", no correction, no
+  wait; else ONE marker job, whose ANSWER (set when the job settles, before any refresh; FIX2 R2) is awaited
+  at most TYPO_MARKER_WAIT_SECONDS, cancelling neither. At import with the switch on the first load is
+  submitted to the module's executor; with the switch off nothing is.
 
 RED = fails at the base on an AssertionError only (the module is reached through _mod() inside each test
 body; the source rows assert the text). PIN = green at the base and after the unit. A spy attributes a
@@ -994,9 +997,11 @@ def test_red_startup_load_only_with_the_switch_on(monkeypatch, cleanup, on):
         time.sleep(0.05)
     assert fixed is not None, "the startup load made no memo"
     # FIX1 M2 (rewritten): the load reads the marker first (one more factory call) and confirms the memo
-    # itself, so the first compare after it corrects with no marker read of its own
+    # itself, so the first compare after it corrects with no marker read of its own. FIX2 R4 (rewritten): the
+    # marker is two requests through that one factory call, the products table's then the variants table's
     assert fake.factory_calls == 2, fake.factory_calls
-    assert len(fake.marker_requests) == 1, fake.marker_requests
+    tables = [r["table"] for r in fake.marker_requests]
+    assert tables == [sv0.SV0_PRODUCTS_TABLE, sv0.SV0_VARIANTS_TABLE], fake.marker_requests
     assert threading.get_ident() not in fake.threads
     assert {e[0] for e in fake.executes} == {sv0.SV0_PRODUCTS_TABLE, sv0.SV0_VARIANTS_TABLE}
 
@@ -1346,25 +1351,28 @@ def test_pin_switch_off_reads_no_marker(monkeypatch, caplog, cleanup, kind):
     assert _typo_lines(caplog) == []
 
 
-def test_red_the_marker_read_is_one_request_with_the_count_and_no_names(monkeypatch):
-    """The marker read: ONE request through database_service.get_admin_supabase_client on the table named by
-    SV0_PRODUCTS_TABLE: select("updated_at", count="exact"), newest first, limit 1; no name column. It returns
-    (the row count, the newest change time); an empty table gives (0, None)."""
+def test_red_the_marker_read_is_two_requests_with_the_count_and_no_names(monkeypatch):
+    """FIX2 R4 (rewritten, relay M): the marker read is TWO requests through ONE
+    database_service.get_admin_supabase_client call, on the table named by SV0_PRODUCTS_TABLE and then the one
+    named by SV0_VARIANTS_TABLE: each select("updated_at", count="exact"), newest first, limit 1; no name
+    column. It returns (products count, products newest, variants count, variants newest); empty tables give
+    (0, None, 0, None)."""
     mod = _mod()
     reader = getattr(mod, "_read_marker", None)
     assert callable(reader), "typo_correction._read_marker is absent"
-    fake = _FakeDb(monkeypatch, rule.CATALOGUE)
+    fake = _FakeDbV(monkeypatch, rule.CATALOGUE)
     got = reader()
     assert fake.factory_calls == 1 and fake.executes == [], (fake.factory_calls, fake.executes)
-    assert len(fake.marker_requests) == 1, fake.marker_requests
-    req = fake.marker_requests[0]
-    assert req["table"] == sv0.SV0_PRODUCTS_TABLE, req
-    assert {c.strip() for c in str(req["cols"]).split(",")} == {"updated_at"}, req
-    assert req["count"] == "exact" and req["limit"] == 1 and req["window"] is None, req
-    assert req["orders"] == ("updated_at",) and dict(req["order_kwargs"][0]).get("desc") is True, req
-    assert tuple(got) == (len(fake.products), fake.newest()), got
-    _FakeDb(monkeypatch, ())
-    assert tuple(reader()) == (0, None)
+    tables = [r["table"] for r in fake.marker_requests]
+    assert tables == [sv0.SV0_PRODUCTS_TABLE, sv0.SV0_VARIANTS_TABLE], fake.marker_requests
+    for req in fake.marker_requests:
+        assert {c.strip() for c in str(req["cols"]).split(",")} == {"updated_at"}, req
+        assert req["count"] == "exact" and req["limit"] == 1 and req["window"] is None, req
+        assert req["orders"] == ("updated_at",) and dict(req["order_kwargs"][0]).get("desc") is True, req
+    want = (len(fake.products), fake.newest(), len(fake.variants), fake.newest_variant())
+    assert want[2] > 0 and want[3] is not None and tuple(got) == want, (got, want)
+    _FakeDbV(monkeypatch, ())
+    assert tuple(reader()) == (0, None, 0, None)
 
 
 def test_red_claude_md_block_names_the_marker_contract():
@@ -1381,6 +1389,202 @@ def test_red_claude_md_block_names_the_marker_contract():
         block.append(ln)
     text = "\n".join(block)
     for needle in ("marker", "400 ms", "await", "confirmed"):
+        assert needle in text, needle
+    assert len([ln for ln in block if ln.strip()]) <= 10, len(block)
+    assert all(ord(ch) < 128 for ch in text)
+
+
+# ======================================================================= FIX2: the re-check's rows (R2, R3, R4)
+# The adversary's re-check of FIX1 (10 Dec 2026). R2: a changed or failed marker answers the compare when its job
+# settles, never after the job's full refresh. R3: no job within TYPO_MEMO_SECONDS of a failed or overflowed
+# refresh ("backoff"; the startup load counts as a refresh). R4 (relay M: YES): the marker also reads the variants
+# table (its row count and newest change time), so a size stored after a confirmation is seen.
+class _FakeDbV(_FakeDb):
+    """FIX2 R4: the fake store whose variant rows carry their own change time and answer the marker request too
+    (their row count and newest change time); a size can be stored later."""
+
+    def __init__(self, monkeypatch, catalogue, **kwargs):
+        super().__init__(monkeypatch, catalogue, **kwargs)
+        for k, row in enumerate(self.variants):
+            row["updated_at"] = "2026-12-09T%02d:%02d:30+00:00" % (k // 60 % 24, k % 60)
+
+    def newest_variant(self):
+        return max((v["updated_at"] for v in self.variants), default=None)
+
+    def add_size(self, index, size, when):
+        with self.lock:
+            self.variants.append({"id": "v%06d" % len(self.variants), "product_id": self.products[index]["id"],
+                                  "size_ml": size, "updated_at": when})
+
+    def marker(self, table):
+        if table != sv0.SV0_VARIANTS_TABLE:
+            return super().marker(table)
+        newest = self.newest_variant()
+        return types.SimpleNamespace(data=[{"updated_at": newest}] if newest else [], count=len(self.variants))
+
+
+@pytest.mark.parametrize("word", ("changed", "failed"))
+def test_red_a_changed_or_failed_marker_answers_before_its_refresh(monkeypatch, caplog, cleanup, word):
+    """FIX2 R2: a marker read in 20 ms that is changed (or fails) while its job's full read stalls: the compare
+    gets the job's answer when the job settles and returns at once ([TYPO] ms under 150, marker_ms under 100),
+    with no correction; the job's ONE full refresh runs on after it."""
+    mod, store = _primed(monkeypatch, cleanup)
+    _logs_on(caplog)
+    monkeypatch.setenv(SWITCH, "true")
+    store.now = T0 + 16 * 60
+    if word == "changed":
+        store.marker_value = MARKER_1
+    else:
+        store.marker_mode = "raise_once"
+    store.mode = "block"
+    plain = store._marker
+
+    def _marker_in_20_ms():
+        time.sleep(0.02)
+        return plain()
+
+    monkeypatch.setattr(mod, "_read_marker", _marker_in_20_ms)
+    reads, runs = len(store.reads), len(store.runs)
+    products, pair = _pair_inputs(TYPED_A, TYPED_B)
+    assert tuple(store.call(products, pair)) == pair
+    m = LINE.match(_typo_lines(caplog)[-1])
+    want = ("changed", "changed") if word == "changed" else ("marker_failed", "failed")
+    assert m and (m.group(1), m.group(3), m.group(8)) == (want[0], "-", want[1]), _typo_lines(caplog)
+    assert int(m.group(7)) < 150 and int(m.group(9)) < 100, _typo_lines(caplog)[-1]
+    assert store.entered.wait(5), "the job started no full read"
+    store.gate.set()
+    assert store.wait_idle(5)
+    assert len(store.reads) == reads + 1 and len(store.runs) == runs + 1, (store.reads, store.runs)
+
+
+@pytest.mark.parametrize("how", ("failed", "overflow"))
+def test_red_no_job_for_15_minutes_after_a_failed_refresh(monkeypatch, caplog, cleanup, how):
+    """FIX2 R3: a failed (or overflowed) full refresh starts a back-off of TYPO_MEMO_SECONDS: six compares in it
+    get "backoff" (no correction, no wait, names=0) and start no job, so the 15 minutes hold ONE job, the failed
+    one; the first compare past it starts ONE new job."""
+    mod = _mod()
+    _logs_on(caplog)
+    if how == "overflow":
+        _FakeDb(monkeypatch, rule.CATALOGUE, fillers=500, always_full=True)
+    store = _Store(monkeypatch, cleanup, mod, loader=(how != "overflow"))
+    monkeypatch.setenv(SWITCH, "true")
+    store.mode = "raise"
+    first, first_pair = _pair_inputs(TYPED_A, TYPED_B)
+    assert tuple(store.call(first, first_pair)) == first_pair  # no memo: the refresh starts, and fails
+    assert store.wait_idle(5)
+    assert len(store.runs) == 1, store.runs
+    failed_at = store.now
+    words = []
+    for k in range(1, 7):
+        store.now = failed_at + 140 * k  # the sixth at 14 minutes
+        products, pair = _pair_inputs(TYPED_A, TYPED_B)
+        assert tuple(store.call(products, pair)) == pair
+        m = LINE.match(_typo_lines(caplog)[-1])
+        words.append((m.group(1), m.group(2), m.group(5), m.group(8)) if m else None)
+    assert store.wait_idle(5)
+    assert words == [("backoff", "backoff", "0", "-")] * 6, words
+    assert len(store.runs) == 1, store.runs
+    store.now = failed_at + mod.TYPO_MEMO_SECONDS + 1
+    products, pair = _pair_inputs(TYPED_A, TYPED_B)
+    assert tuple(store.call(products, pair)) == pair
+    assert store.wait_idle(5)
+    assert len(store.runs) == 2, store.runs
+
+
+def test_red_a_failed_startup_load_starts_the_back_off(monkeypatch, caplog, cleanup):
+    """FIX2 R3: the startup load counts as a refresh. Imported with the switch on and no service-role client, the
+    module's startup load fails; six compares then get "backoff" and submit nothing; past TYPO_MEMO_SECONDS a
+    compare submits ONE new job."""
+    _mod()
+    _logs_on(caplog)
+    name = "inc_typo1_startup_copy_backoff"
+    monkeypatch.setenv(SWITCH, "true")
+    calls = []
+
+    def _no_client(*_a, **_k):
+        calls.append(1)
+        return None
+
+    monkeypatch.setattr(dbs, "get_admin_supabase_client", _no_client)
+    spies = Spies(monkeypatch, name=name)
+    spec = importlib.util.spec_from_file_location(name, str(MOD_PATH))
+    module = importlib.util.module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, name, module)
+    cleanup.append(lambda: _shutdown_executors(module))
+    spec.loader.exec_module(module)
+    assert spies.submits == [1], spies.submits
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline and not any("refresh failed" in r.getMessage() for r in caplog.records):
+        time.sleep(0.02)
+    assert calls, "the startup load asked for no client"
+    words = []
+    for _ in range(6):
+        products, pair = _pair_inputs(TYPED_A, TYPED_B)
+        assert tuple(_call_bounded(module.correct_explicit_pair, products, pair)) == pair
+        m = LINE.match(_typo_lines(caplog)[-1])
+        words.append(m.group(1) if m else None)
+    assert words == ["backoff"] * 6, words
+    assert spies.submits == [1], spies.submits
+    real = module._monotonic
+    monkeypatch.setattr(module, "_monotonic", lambda: real() + module.TYPO_MEMO_SECONDS + 1)
+    products, pair = _pair_inputs(TYPED_A, TYPED_B)
+    assert tuple(_call_bounded(module.correct_explicit_pair, products, pair)) == pair
+    assert spies.submits == [1, 1], spies.submits
+
+
+# A memo of Tirsana: Velkari's states 200 ml, Dorvan's no size (so a typed EDP 200 ml names Velkari's alone).
+R4_CATALOGUE = (
+    ("Velkari", "Tirsana EDP 200ml", "EDP", (200,)),
+    ("Dorvan", "Tirsana EDP", "EDP", ()),
+    ("Dorvan", "Kalindra EDT 100ml", "EDT", (100,)),
+)
+
+
+def test_red_a_size_stored_after_the_confirmation_changes_the_marker(monkeypatch, caplog, cleanup):
+    """FIX2 R4 (relay M: YES): a memo confirmed by an unchanged marker; then a 200 ml size of Dorvan's Tirsana is
+    stored (the products table untouched). Past the window the marker gives "changed": no correction and ONE
+    full refresh; after it the current rows decide (two house groups state the size: house_ambiguous)."""
+    mod = _mod()
+    _logs_on(caplog)
+    fake = _FakeDbV(monkeypatch, R4_CATALOGUE)
+    store = _Store(monkeypatch, cleanup, mod, loader=False)
+    monkeypatch.setenv(SWITCH, "true")
+    mod._refresh()
+    assert len(store.built) == 1, store.built
+    typed = ("Tirsena EDP 200ml", "Kalindra EDT 100ml")
+    store.now = T0 + 16 * 60
+    products, pair = _pair_inputs(*typed)
+    assert tuple(store.call(products, pair)) == ("Tirsana EDP 200ml", "Kalindra EDT 100ml")
+    m = LINE.match(_typo_lines(caplog)[-1])
+    assert m and (m.group(1), m.group(8)) == ("corrected", "confirmed"), _typo_lines(caplog)
+    fake.add_size(1, 200, "2026-12-10T01:00:00+00:00")
+    store.now += 16 * 60
+    products, pair = _pair_inputs(*typed)
+    assert tuple(store.call(products, pair)) == pair
+    m = LINE.match(_typo_lines(caplog)[-1])
+    assert m and (m.group(1), m.group(3), m.group(8)) == ("changed", "-", "changed"), _typo_lines(caplog)
+    assert store.wait_idle(5)
+    assert len(store.runs) == 2 and len(store.built) == 2, (store.runs, store.built)
+    products, pair = _pair_inputs(*typed)
+    assert tuple(store.call(products, pair)) == pair
+    m = LINE.match(_typo_lines(caplog)[-1])
+    assert m and (m.group(1), m.group(8)) == ("house_ambiguous", "-"), _typo_lines(caplog)
+
+
+def test_red_claude_md_block_names_the_fix2_contract():
+    """FIX2: the INC-TYPO1 block of CLAUDE.md states the back-off, the variants half of the marker and the NFKD
+    reading of separators, in at most 10 lines, pure ASCII."""
+    lines = (ROOT / "CLAUDE.md").read_text(encoding="utf-8").splitlines()
+    starts = [i for i, ln in enumerate(lines) if ln.startswith("**INCIDENT LANE unit (INC-TYPO1")]
+    tests_at = [i for i, ln in enumerate(lines) if ln.startswith("## Tests")]
+    assert len(starts) == 1 and len(tests_at) == 1, (starts, tests_at)
+    block = []
+    for ln in lines[starts[0]:tests_at[0]]:
+        if block and (ln.startswith("**SESSION") or ln.startswith("**INCIDENT")):
+            break
+        block.append(ln)
+    text = "\n".join(block)
+    for needle in ("backoff", "variants", "NFKD"):
         assert needle in text, needle
     assert len([ln for ln in block if ln.strip()]) <= 10, len(block)
     assert all(ord(ch) < 128 for ch in text)
