@@ -31,7 +31,7 @@ build, each with a named mutation that turns it red):
   R09  a promoted copy of each WooCommerce-form row is selected by the feed reader and
        walked only on its own origin's Store API path (D09 rig, invented product);
   R10  the BH-locale known-domain set grows by exactly the six hosts;
-  R11  the reader-only side file: 27 entries in the frozen form, its "about" and its 25
+  R11  the reader-only side file: 36 entries in the frozen form, its "about" and its 34
        older entries unchanged, the two new entries exact;
   R12  with the reader-only switch on and the repository's side file, a promoted copy of
        each Shopify-form seed row is picked as a Shopify view with the side file's
@@ -170,12 +170,12 @@ DESCRIPTORS_SHA = "cec5f6f97c483ad8efa2c133c49567e1d4d99cbe65035286c155ba439d32e
 MAIN_CATALOGUE_SHA = "c1fb9f4339c371602447a5d6c0e79e5e61e8cdb7ab5d7a8508c620a58422f5fa"
 MAIN_CATALOGUE_ROWS = 375
 SEED_COUNTS = {"rows": 423, "live": 317, "candidate": 105, "blocked": 1, "collisions": 1, "entries": 424}
-SIDE_COUNT = 27
-SIDE_OLD_COUNT = 25
-#: sha256 of the side file's "about" text (ASCII) and of its 25 older entries and of all 27 (canonical).
-SIDE_ABOUT_SHA = "0b29ddfb32182239442fd0384ed67581b7c12ce2c2a346347045b3e7ff0a763d"
-SIDE_OLD_ENTRIES_SHA = "d6b90439673deb73258ff4e43c384f8ead7c35b943451f1644b2b343ec532604"
-SIDE_ENTRIES_SHA = "231629302e94948b5561466bb526328f9c366010c06b1dfa52c06e2b9181dd6c"
+SIDE_COUNT = 36
+SIDE_OLD_COUNT = 34
+#: sha256 of the side file's "about" text (ASCII) and of its 34 older entries and of all 36 (canonical).
+SIDE_ABOUT_SHA = "206951a1039593e43aab5086d282fbc8814deb8fd6ef62f9d85a7ef96891457f"
+SIDE_OLD_ENTRIES_SHA = "f2268bc057ae8f8759306424e37a5631d8b6f83bf5e33e10de12210279b24c16"
+SIDE_ENTRIES_SHA = "e8685a0206531cad9e1613a1841c52507dc52f71bdb35c2fd25f682c0ef80134"
 UNTOUCHED_OBJECT_SHA = "f135136862f775b5e1cd1d09edf5c225f06a8c97a6c9cfeb110bdc015967f9e4"
 UNTOUCHED_ROW_SHA = "cb36eed198e082e3fa4151398b4404ced7476ce7381cb1c3d4857a0b1494337d"
 ROUND4_OLD_COUNT = 22
@@ -628,9 +628,9 @@ def _check_c05(monkeypatch, rows):
         hosts = [r["host"] for r, _ in picked]
         hits = sorted(set(hosts) & set(NEW_HOSTS))
         assert hits == [], (state, "new hosts in the feed list: %r" % hits)
-        # off: the 27 feed hosts; on: the same 27 plus the 25 older side-file views (the two new entries
+        # off: the 27 feed hosts; on: the same 27 plus the 34 older side-file views (the two new entries
         # stay out while their stored rows are candidates)
-        assert len(hosts) == {None: 27, "true": 52}[state], (state, "feed hosts: %d" % len(hosts))
+        assert len(hosts) == {None: 27, "true": 61}[state], (state, "feed hosts: %d" % len(hosts))
         if state is None:
             assert _sha("\n".join(hosts)) == d09.FEED_HOSTS_SHA256, (state, "the feed host list moved")
     monkeypatch.delenv(RO_FLAG, raising=False)
