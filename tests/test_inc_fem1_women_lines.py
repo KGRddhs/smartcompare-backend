@@ -20,7 +20,7 @@ fault in the lift is a refusal. VariantDescriptor gains fold_words, the fold's w
   test_red_*  RED at main 8dc7f4f3 (67 nodes): each fails there on an AssertionError only;
               a name the change adds is fetched through _api() or _fold_words(), which assert
               that it exists.
-  test_pin_*  PIN (137 nodes): green at main and after the change. GOLDEN holds main's
+  test_pin_*  PIN (138 nodes): green at main and after the change. GOLDEN holds main's
               verdict of every verdict row under each of the twelve switch mixes, recorded at
               main 8dc7f4f3 by the RED author.
 
@@ -305,6 +305,9 @@ G_ROWS = [
       False, False, INV),
     R("g_title_gents_alone_f1_line", H_Q, HA, "Halden Ardent Stone Gents EDT 100ml", False, False, INV),
     R("g_title_him_alone_table_line", L_Q, "Lirelle", "Lirelle Rose Sonnet for Him EDT 50ml", False, False, INV),
+    # a men word in the title and "for Her" right after the line: F1 never acts on a title holding a men word
+    R("g_title_men_word_and_for_her", H_Q, HA, "Halden Ardent Stone for Her and Him EDT 100ml", False, False,
+      INV),
     R("h1e_incident_him_and_her", C_Q, MC, "Maison Corvo Night Pilot for Him and Her EDT 100ml", False, False, INV),
     R("v2_m3_other_house_same_line", "Orvanne Rose Sonnet for Women", "Orvanne", "Orvanne Rose Sonnet EDP 50ml",
       False, False, INV),
@@ -467,6 +470,7 @@ GOLDEN = {
     "g_search_gents_f1_shape": "000010000000",
     "g_title_gents_alone_f1_line": "000010000000",
     "g_title_him_alone_table_line": "000010000000",
+    "g_title_men_word_and_for_her": "000010000000",
     "h1e_incident_him_and_her": "000010000000",
     "v2_m3_other_house_same_line": "000010000000",
     "v2_m4_some_line_words": "000010000000",
