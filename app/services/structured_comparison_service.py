@@ -4787,7 +4787,7 @@ class StructuredComparisonService:
                 # INC-TYPO1 TYPO-CORRECTION (ENABLE_TYPO_CORRECTION, read first): one word typed one
                 # letter off becomes the one stored product's word, in the Step-1 dict and the pair.
                 if _typo_correction.typo_correction_enabled():  # INC-TYPO1 sync hook
-                    explicit_pair = _typo_correction.correct_explicit_pair(products, explicit_pair)
+                    explicit_pair = await _typo_correction.correct_explicit_pair(products, explicit_pair)
                 # INC-R1 RESOLVE-OR-ASK (ENABLE_PRODUCT_RESOLVER, read FIRST): resolve both typed
                 # names once, before the pair category; an ask refusal returns here, before the
                 # fragrance gate, the profile task, the KB task and any fetch.
@@ -5533,7 +5533,7 @@ class StructuredComparisonService:
                 # INC-TYPO1 TYPO-CORRECTION (ENABLE_TYPO_CORRECTION, read first): one word typed one
                 # letter off becomes the one stored product's word, in the Step-1 dict and the pair.
                 if _typo_correction.typo_correction_enabled():  # INC-TYPO1 stream hook
-                    explicit_pair = _typo_correction.correct_explicit_pair(products, explicit_pair)
+                    explicit_pair = await _typo_correction.correct_explicit_pair(products, explicit_pair)
                 # INC-R1 RESOLVE-OR-ASK (ENABLE_PRODUCT_RESOLVER, read FIRST): the stream twin;
                 # an ask refusal is the terminal `error` event, before any fetch.
                 if _product_resolver.product_resolver_enabled():  # INC-R1 stream hook

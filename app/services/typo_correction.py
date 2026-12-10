@@ -5,9 +5,9 @@ the two explicit-pair Step-1 points of structured_comparison_service (the sync e
 twin), after the Step-1 dicts are built and BEFORE the INC-R1 resolver hook:
 
     if _typo_correction.typo_correction_enabled():
-        explicit_pair = _typo_correction.correct_explicit_pair(products, explicit_pair)
+        explicit_pair = await _typo_correction.correct_explicit_pair(products, explicit_pair)
 
-Switch off: the first statement is false and nothing else runs (no memo task, no read, no line).
+Switch off: the first statement is false and nothing else runs (no job, no read, no line).
 
 THE RULE (R3; one typed side, the SANITISED Step-1 name; any failed step leaves the side as typed):
  1. text present; no Arabic-script letter in it.
@@ -15,38 +15,51 @@ THE RULE (R3; one typed side, the SANITISED Step-1 name; any failed step leaves 
     SV0's _core in order: the house fold, concentration phrases and sizes removed, the named LISTED
     house runs removed, audience, for, pour and padding words dropped).
  3. exactly one UNKNOWN identity word u (in no stored name, no stored brand, no house list).
- 4. u is letters only, 6 letters or more, stands once as a plain Latin word, and is not one step
-    from a house word (a listed house, an alias word or a stored brand word: none is ever edited).
+ 4. u is letters only, 6 letters or more, stands once as a plain Latin word (no other letter glued to
+    it, once in the fold's tokens, no separator |, U+00BB or :: in the side), and is not one step from
+    a house word (a listed house, an alias word or a stored brand word: none is ever edited).
  5. NEAR words: every stored identity word one step from u (optimal string alignment distance 1)
     such that some stored product holds every other typed identity word and owns each typed listed
     house; a typed word that the product's own brand run holds counts as held by that product only.
  6. exactly one near word, letters only, 6 letters or more.
  7. evidence: a typed listed house, or a typed concentration AND a typed size a product states.
  8. a typed concentration or size is stated by the product, or the product states none.
- 9. with no typed listed house, the products passing 7 and 8 are of one house group.
+ 9. with no typed listed house, or when every typed listed run is only an alias member (ruling
+    ORCH-TYPO1-B), the products passing 7 and 8 are of one house group.
 10. the near word is a plain ASCII word of a passing product's display name, and no passing product
     comes from a marked row (a mis-decoded letter, an HTML entity or a backslash escape).
 11. u is replaced by that display word in the typed word's case pattern; nothing else changes.
 A LISTED house is a run of the app's three house lists or a member of an alias group of the price
-service; any other stored brand string is no house for this rule.
+service; any other stored brand string is no house for this rule. A stored brand or name is read with
+|, U+00BB and :: replaced by a space (the house fold drops everything after them).
 
-THE NAMES MEMO (per process): two paged reads of the tables named by SV0's own constants through
-the service-role client, on the module's OWN one-thread executor (the worker also builds the index).
-A memo older than TYPO_MEMO_SECONDS, or none, makes the caller start ONE refresh (single flight until
-the worker ends) and get what the memo holds or nothing: the caller never waits. A memo older than
-TYPO_MAX_AGE_SECONDS is never used. A read past TYPO_MAX_PAGES pages of TYPO_PAGE_ROWS rows is an
-overflow: no memo. An equal sha256 snapshot of the rows skips the index build and renews the memo's
-age. One WARNING per memo window names the reason (an exception type or a constant). With the switch
-on at import, the first load is submitted at once (the startup load); with it off nothing is.
+THE NAMES MEMO (per process; ruling ORCH-TYPO1-B: a memo corrects only when CONFIRMED CURRENT). The full
+refresh reads the products MARKER first (the table's row count and its newest change time: one request,
+no names), then the two paged reads of the tables named by SV0's own constants through the service-role
+client, the sha256 snapshot and the index build, all on the module's OWN one-thread executor; one job at
+a time. Per compare:
+- no memo: no correction ("no_memo"); the refresh starts when no job runs;
+- built more than TYPO_MAX_AGE_SECONDS ago: never used ("too_old", one WARNING per memo window); the
+  refresh starts when no job runs;
+- confirmed less than TYPO_MEMO_SECONDS ago: used;
+- a job running: no correction ("busy") and no wait;
+- else ONE marker job, awaited on the loop at most TYPO_MARKER_WAIT_SECONDS and never cancelled: in time
+  and unchanged, the memo is confirmed and used; changed ("changed"), failed ("marker_failed") or late
+  ("late"): no correction, and that job runs the full refresh at once.
+A read past TYPO_MAX_PAGES pages of TYPO_PAGE_ROWS rows is an overflow: no memo. An equal snapshot skips the
+index build and renews the build time. With the switch on at import the first load is submitted at once
+(the startup load); with it off nothing is. Stated limit: the change time is the start time of the
+writing transaction, so a long transaction can write rows older than a marker already read.
 
 One INFO line per call: [TYPO] a=<outcome> b=<outcome> fix_a=<stored word|-> fix_b=<stored word|->
-names=<n> age_s=<n> ms=<n>. The typed text is never logged. Any fault restores both Step-1 dicts and
-the pair; one WARNING per exception type. Nothing heavy is imported at the top of this module: the
-price service, the stored-price step, the database service and the extraction service are imported
-inside the functions that need them.
+names=<n> age_s=<n> ms=<n> marker=<-|confirmed|changed|late|failed> marker_ms=<n>. The typed text is never
+logged. Any fault restores both Step-1 dicts and the pair; one WARNING per exception type. Nothing heavy is
+imported at the top of this module: the price service, the stored-price step, the database service and the
+extraction service are imported inside the functions that need them.
 """
 from __future__ import annotations
 
+import asyncio
 import concurrent.futures
 import hashlib
 import json
@@ -64,8 +77,10 @@ logger = logging.getLogger(__name__)
 TYPO_SWITCH = "ENABLE_TYPO_CORRECTION"
 _TRUTHY = ("true", "1", "yes", "on")
 
-#: A memo older than this starts one refresh on demand (the caller never waits).
+#: The confirmation window: a memo confirmed less than this ago is used without a marker read.
 TYPO_MEMO_SECONDS = 900
+#: The longest a compare awaits a marker read (ruling ORCH-TYPO1-B); the read is never cancelled.
+TYPO_MARKER_WAIT_SECONDS = 0.4
 #: A memo older than this is never used (ruling ORCH-TYPO1-A: 26 hours).
 TYPO_MAX_AGE_SECONDS = 26 * 3600
 #: Rows per page of the paged reads.
@@ -79,11 +94,14 @@ _PRODUCT_COLUMNS = "id,brand,name,concentration"
 _VARIANT_COLUMNS = "product_id,size_ml"
 
 _LETTERS_RE = re.compile(r"[a-z]+\Z")
-_PLAIN_RE = re.compile(r"[A-Za-z]+")
+# FIX1 B2: a typed span is a plain ASCII run with no other letter glued to either side (the display pattern)
+_PLAIN_RE = re.compile(r"(?<![^\W\d_])[A-Za-z]+(?![^\W\d_])")
 _BSL = chr(92)
 _MARK_CHARS = (chr(0xC3), chr(0xC2), chr(0xFFFD))
 _ENTITY_RE = re.compile(r"&#?[A-Za-z0-9]+;")
 _ESCAPE_RE = re.compile(re.escape(_BSL) + "[A-Za-z0-9]")
+# FIX1: |, U+00BB and :: (the house fold drops everything after the first of them)
+_SEP_RE = re.compile("[|" + chr(0xBB) + "]|::")
 # a plain ASCII token: a run of ASCII letters with no other letter glued to either side
 _DISPLAY_RE = re.compile(r"(?<![^\W\d_])[A-Za-z]+(?![^\W\d_])")
 
@@ -209,6 +227,12 @@ def _dels(words: Iterable[str], min_len: int) -> Dict[str, set]:
     return out
 
 
+def _unsep(text: Any) -> Any:
+    """FIX1 B1: a stored brand or name with |, U+00BB and :: replaced by a space, so that the words after
+    a separator stay known words and neighbours."""
+    return _SEP_RE.sub(" ", text) if isinstance(text, str) else text
+
+
 def _agrees(stated: Any, value: Any) -> bool:
     """Step 8: the product states the typed value, or states none."""
     return not stated or value in stated
@@ -245,6 +269,7 @@ class Catalogue:
                 run = tuple(sv._tokens(ps, member))
                 if run:
                     alias_runs.add(run)
+        self.alias_only_runs = frozenset(alias_runs - listed)  # ORCH-TYPO1-B: only an alias member
         self.listed_runs = sorted(listed | alias_runs, key=lambda t: (-len(t), t))
         self.listed_rank = {run: k for k, run in enumerate(self.listed_runs)}
         self.listed_by_first: Dict[str, List[Tuple[str, ...]]] = defaultdict(list)
@@ -254,6 +279,7 @@ class Catalogue:
         self.prods: List[Dict[str, Any]] = []
         for row in rows:
             brand, name, conc, sizes = _row_fields(row)
+            brand, name = _unsep(brand), _unsep(name)  # FIX1 B1
             if not (isinstance(brand, str) and brand.strip() and isinstance(name, str) and name.strip()):
                 continue
             whole, head, group = sv._brand_parts(ps, brand)
@@ -364,8 +390,8 @@ class Catalogue:
         if len(u) < TYPO_MIN_LEN:
             return "short", None, None
         spans = [m for m in _PLAIN_RE.finditer(text) if m.group(0).lower() == u]
-        if len(spans) != 1:
-            return "not_plain", None, None
+        if len(spans) != 1 or _SEP_RE.search(text) or self._sv._tokens(self._ps, text).count(u) > 1:
+            return "not_plain", None, None  # FIX1 B2: u stands once, as a plain Latin word
         if self._near_house(u):
             return "house_like", None, None
         rest = frozenset(t for t in core if t != u)
@@ -405,7 +431,8 @@ class Catalogue:
             prods = [i for i in prods if _agrees(self.prods[i]["sizes"], s)]
             if not prods:
                 return "size_disagrees", None, None
-        if not named and len({self.prods[i]["group"] for i in prods}) > 1:  # STEP 9
+        alias_only = bool(named) and all(run in self.alias_only_runs for run in named)
+        if (not named or alias_only) and len({self.prods[i]["group"] for i in prods}) > 1:  # STEP 9, ORCH-TYPO1-B
             return "house_ambiguous", None, None
         if any(self.prods[i]["marked"] for i in prods):  # STEP 10: no marked row
             return "marked_row", None, None
@@ -428,9 +455,10 @@ def _empty_state() -> Dict[str, Any]:
     return {
         "catalogue": None,       # the last good Catalogue (None: no usable load)
         "snapshot": None,        # the sha256 of the rows of the last good load
-        "good_at": None,         # monotonic time of the last good load (an equal snapshot renews it)
-        "tried_at": None,        # monotonic time of the newest refresh, good or failed
-        "inflight": False,       # set before the submit; cleared only when the worker ends
+        "marker": None,          # the products marker that load read first
+        "good_at": None,         # monotonic time of the last good full refresh (the 26-hour bound counts from it)
+        "confirmed_at": None,    # monotonic time the memo was last confirmed current
+        "job": None,             # None, "marker" or "refresh": set before the submit, cleared when the worker ends
         "warned_refresh": None,  # monotonic time of the last refresh WARNING
         "warned_age": None,      # monotonic time of the last age WARNING
         "warned_types": set(),   # exception types the hook warned about
@@ -441,7 +469,7 @@ _STATE: Dict[str, Any] = _empty_state()
 
 
 def _reset_for_tests() -> None:
-    """Clear the memo, the in-flight mark and every warning memory (the executor stays)."""
+    """Clear the memo, the job mark and every warning memory (the executor stays)."""
     with _LOCK:
         fresh = _empty_state()
         _STATE.clear()
@@ -513,6 +541,30 @@ def _load_rows() -> List[Tuple[Any, Any, Any, Tuple[int, ...]]]:
     return out
 
 
+def _read_marker() -> Tuple[int, Optional[str]]:
+    """The products MARKER (in the worker thread): ONE request, the table's row count and its newest change
+    time; no names. An empty table gives (0, None); a count that is not an int is a failure."""
+    sv = _sv()
+    client = _admin_client()
+    if client is None:
+        raise RuntimeError("no service-role client")
+    result = (
+        client.table(sv.SV0_PRODUCTS_TABLE)
+        .select("updated_at", count="exact")
+        .order("updated_at", desc=True)
+        .limit(1)
+        .execute()
+    )
+    count = getattr(result, "count", None)
+    if isinstance(count, bool) or not isinstance(count, int):
+        raise ValueError("no count")
+    data = getattr(result, "data", None)
+    if not isinstance(data, list):
+        raise ValueError("not a list")
+    newest = data[0].get("updated_at") if data and isinstance(data[0], dict) else None
+    return count, (None if newest is None else str(newest))
+
+
 def _snapshot(rows: Sequence[Any]) -> str:
     digest = hashlib.sha256()
     for row in rows:
@@ -525,11 +577,9 @@ def _snapshot(rows: Sequence[Any]) -> str:
 def _record_failure(reason: str, drop: bool = False) -> None:
     now = _monotonic()
     with _LOCK:
-        _STATE["tried_at"] = now
         if drop:
-            _STATE["catalogue"] = None
-            _STATE["snapshot"] = None
-            _STATE["good_at"] = None
+            for key in ("catalogue", "snapshot", "marker", "good_at", "confirmed_at"):
+                _STATE[key] = None
         last = _STATE["warned_refresh"]
         warn = last is None or (now - last) >= TYPO_MEMO_SECONDS
         if warn:
@@ -538,33 +588,43 @@ def _record_failure(reason: str, drop: bool = False) -> None:
         logger.warning("[TYPO_MEMO] refresh failed reason=%s", reason)
 
 
-def _refresh() -> None:
-    """The worker body: the two reads, the sha256 snapshot, the index build (only when the snapshot
-    changed), the memo. Never raises; clears the in-flight mark when it ends."""
+def _rebuild() -> None:
+    """A full refresh: the marker FIRST, then the two paged reads, the sha256 snapshot and the index build
+    (only when the snapshot changed). The memo keeps the marker, its build time and, as its confirmation
+    time, the time of that marker read. Never raises."""
+    started = time.perf_counter()
     try:
-        started = time.perf_counter()
-        try:
-            rows = _load_rows()
-            snap = _snapshot(rows)
-            with _LOCK:
-                same = _STATE["snapshot"] == snap and _STATE["catalogue"] is not None
-            catalogue = None if same else Catalogue(rows)
-        except _Overflow:
-            _record_failure("overflow", drop=True)
-            return
-        except Exception as exc:  # noqa: BLE001 - a failed read or build is a failed refresh
-            _record_failure(type(exc).__name__)
-            return
-        now = _monotonic()
+        read_at = _monotonic()
+        marker = _read_marker()
+        rows = _load_rows()
+        snap = _snapshot(rows)
         with _LOCK:
-            if catalogue is not None:
-                _STATE["catalogue"] = catalogue
-                _STATE["snapshot"] = snap
-            _STATE["good_at"] = now
-            _STATE["tried_at"] = now
+            same = _STATE["snapshot"] == snap and _STATE["catalogue"] is not None
+        catalogue = None if same else Catalogue(rows)
+    except _Overflow:
+        _record_failure("overflow", drop=True)
+        return
+    except Exception as exc:  # noqa: BLE001 - a failed read or build is a failed refresh
+        _record_failure(type(exc).__name__)
+        return
+    now = _monotonic()
+    with _LOCK:
         if catalogue is not None:
-            logger.info("[TYPO_MEMO] built names=%d ms=%d", len(catalogue.prods),
-                        int((time.perf_counter() - started) * 1000))
+            _STATE["catalogue"] = catalogue
+            _STATE["snapshot"] = snap
+        _STATE["marker"] = marker
+        _STATE["good_at"] = now
+        _STATE["confirmed_at"] = read_at
+    if catalogue is not None:
+        logger.info("[TYPO_MEMO] built names=%d ms=%d", len(catalogue.prods),
+                    int((time.perf_counter() - started) * 1000))
+
+
+def _refresh() -> None:
+    """The worker body of a full refresh (a job of its own, or the tail of a marker job). Never raises;
+    clears the job mark when it ends."""
+    try:
+        _rebuild()
     except Exception as exc:  # noqa: BLE001 - the worker never raises
         try:
             _record_failure(type(exc).__name__)
@@ -572,22 +632,88 @@ def _refresh() -> None:
             pass
     finally:
         with _LOCK:
-            _STATE["inflight"] = False
+            _STATE["job"] = None
+
+
+def _confirm(record: Dict[str, Any]) -> None:
+    """The worker body of a marker job: ONE marker read, settled with the waiting compare under the lock
+    (either it sees this job's word, or this job sees its late mark). In time and unchanged: the memo is
+    confirmed. Changed, failed or late: the full refresh at once, in this worker."""
+    refresh = False
+    try:
+        try:
+            marker = _read_marker()
+            with _LOCK:
+                word = "confirmed" if marker == _STATE["marker"] else "changed"
+        except Exception:  # noqa: BLE001 - a failed marker read
+            word = "failed"
+        now = _monotonic()
+        with _LOCK:
+            if record["late"]:
+                refresh = True
+            else:
+                record["word"] = word
+                record["done"] = True
+                if word == "confirmed":
+                    _STATE["confirmed_at"] = now
+                else:
+                    refresh = True
+            if refresh:
+                _STATE["job"] = "refresh"
+    except Exception:  # noqa: BLE001 - the worker never raises
+        refresh = False
+    finally:
+        if not refresh:
+            with _LOCK:
+                _STATE["job"] = None
+    if refresh:
+        _refresh()
 
 
 def _start_refresh() -> bool:
-    """Submit ONE refresh to the module's own executor unless one is in flight; never waits."""
+    """Submit ONE full refresh to the module's own executor unless a job runs; never waits."""
     with _LOCK:
-        if _STATE["inflight"]:
+        if _STATE["job"] is not None:
             return False
-        _STATE["inflight"] = True
+        _STATE["job"] = "refresh"
     try:
         _executor().submit(_refresh)
         return True
     except Exception:  # noqa: BLE001 - an executor that takes no work: no refresh
         with _LOCK:
-            _STATE["inflight"] = False
+            _STATE["job"] = None
         return False
+
+
+def _start_marker() -> Tuple[Optional[Dict[str, Any]], Any]:
+    """Submit ONE marker job unless a job runs: (its record, its future), else (None, None)."""
+    record: Dict[str, Any] = {"done": False, "word": None, "late": False}
+    with _LOCK:
+        if _STATE["job"] is not None:
+            return None, None
+        _STATE["job"] = "marker"
+    try:
+        return record, _executor().submit(_confirm, record)
+    except Exception:  # noqa: BLE001 - an executor that takes no work: no marker
+        with _LOCK:
+            _STATE["job"] = None
+        return None, None
+
+
+async def _await_marker(record: Dict[str, Any], future: Any) -> Tuple[str, int]:
+    """Await the marker job on the loop, at most TYPO_MARKER_WAIT_SECONDS, never cancelling it; then settle
+    under the lock: the job's word, or the late mark (the job then runs the full refresh)."""
+    started = time.perf_counter()
+    try:
+        await asyncio.wait({asyncio.wrap_future(future)}, timeout=TYPO_MARKER_WAIT_SECONDS)
+    except Exception:  # noqa: BLE001 - a wait that fails is a late marker
+        pass
+    waited = int((time.perf_counter() - started) * 1000)
+    with _LOCK:
+        if record["done"]:
+            return record["word"], waited
+        record["late"] = True
+    return "late", waited
 
 
 def _warn_age(now: float) -> None:
@@ -600,22 +726,34 @@ def _warn_age(now: float) -> None:
         logger.warning("[TYPO_MEMO] memo past the age bound: not used")
 
 
-def _memo(now: float) -> Tuple[Optional[Catalogue], float, str]:
-    """(the usable catalogue or None, its age in seconds, a state word). A memo that is missing or
-    older than TYPO_MEMO_SECONDS starts ONE refresh; the caller never waits."""
+async def _usable_memo() -> Tuple[str, Optional[Catalogue], float, str, int]:
+    """(state word, the usable catalogue or None, its age in seconds, the marker word, the marker wait in
+    ms). A memo corrects only when CONFIRMED CURRENT (ruling ORCH-TYPO1-B)."""
+    now = _monotonic()
     with _LOCK:
-        catalogue = _STATE["catalogue"]
-        good_at = _STATE["good_at"]
-        tried_at = _STATE["tried_at"]
-    if tried_at is None or (now - tried_at) >= TYPO_MEMO_SECONDS:
-        _start_refresh()
+        catalogue, good_at = _STATE["catalogue"], _STATE["good_at"]
+        confirmed_at, job = _STATE["confirmed_at"], _STATE["job"]
     if catalogue is None or good_at is None:
-        return None, 0.0, "no_memo"
+        if job is None:
+            _start_refresh()
+        return "no_memo", None, 0.0, "-", 0
     age = max(0.0, now - good_at)
     if age > TYPO_MAX_AGE_SECONDS:
         _warn_age(now)
-        return None, age, "too_old"
-    return catalogue, age, "ok"
+        if job is None:
+            _start_refresh()
+        return "too_old", None, age, "-", 0
+    if confirmed_at is not None and (now - confirmed_at) < TYPO_MEMO_SECONDS:
+        return "ok", catalogue, age, "-", 0
+    if job is not None:
+        return "busy", None, age, "-", 0
+    record, future = _start_marker()
+    if record is None:
+        return "busy", None, age, "-", 0
+    word, waited = await _await_marker(record, future)
+    if word == "confirmed":
+        return "ok", catalogue, age, word, waited
+    return {"changed": "changed", "failed": "marker_failed"}.get(word, "late"), None, age, word, waited
 
 
 # --------------------------------------------------------------------------- the hook
@@ -648,14 +786,12 @@ def _warn_fault(exc: BaseException) -> None:
         logger.warning("[TYPO_HOOK] correction failed type=%s", name)
 
 
-def _correct_pair(products: Any, explicit_pair: Any):
-    catalogue, age, state = _memo(_monotonic())
-    if catalogue is None:
-        return explicit_pair, [state, state], ["-", "-"], 0, int(age)
+def _apply(catalogue: Catalogue, products: Any, explicit_pair: Any):
+    """Rule R3 once per side with a confirmed memo: (the pair, outcomes, fixes, names)."""
     names = len(catalogue.prods)
     if not (isinstance(products, list) and len(products) >= 2
             and isinstance(explicit_pair, (tuple, list)) and len(explicit_pair) >= 2):
-        return explicit_pair, ["no_pair", "no_pair"], ["-", "-"], names, int(age)
+        return explicit_pair, ["no_pair", "no_pair"], ["-", "-"], names
     pair = list(explicit_pair)
     outcomes, fixes, changed = [], [], False
     for i in (0, 1):
@@ -675,27 +811,34 @@ def _correct_pair(products: Any, explicit_pair: Any):
         pair[i] = fixed
         changed = True
     if not changed:
-        return explicit_pair, outcomes, fixes, names, int(age)
-    result = tuple(pair) if isinstance(explicit_pair, tuple) else pair
-    return result, outcomes, fixes, names, int(age)
+        return explicit_pair, outcomes, fixes, names
+    return (tuple(pair) if isinstance(explicit_pair, tuple) else pair), outcomes, fixes, names
 
 
-def correct_explicit_pair(products: Any, explicit_pair: Any) -> Any:
-    """The hook body (spec 3.1): rule R3 once per side on the Step-1 name (the sanitised text). A
-    corrected side gets that one text in name and search_query, its category classified again,
-    and the same text in its side of the pair; a side left alone keeps its dict and its raw text.
-    Returns the pair. TOTAL: any fault restores both Step-1 dicts and the pair. Never waits."""
+async def correct_explicit_pair(products: Any, explicit_pair: Any) -> Any:
+    """The hook body (spec 3.1, ruling ORCH-TYPO1-B): rule R3 once per side on the Step-1 name (the
+    sanitised text), only with a memo CONFIRMED CURRENT. A corrected side gets that one text in name and
+    search_query, its category classified again, and the same text in its side of the pair; a side left
+    alone keeps its dict and its raw text. Returns the pair. TOTAL: any fault restores both Step-1 dicts and
+    the pair. Waits on the loop at most TYPO_MARKER_WAIT_SECONDS (a marker read), never blocking it."""
     started = time.perf_counter()
     held = _hold(products)
+    marker, marker_ms = "-", 0
     try:
-        result, outcomes, fixes, names, age = _correct_pair(products, explicit_pair)
+        state, catalogue, age, marker, marker_ms = await _usable_memo()
+        if catalogue is None:
+            result, outcomes, fixes, names = explicit_pair, [state, state], ["-", "-"], 0
+        else:
+            result, outcomes, fixes, names = _apply(catalogue, products, explicit_pair)
+        age_s = int(age)
     except Exception as exc:  # noqa: BLE001 - today's dicts and pair on any fault
         _restore(products, held)
         _warn_fault(exc)
-        result, outcomes, fixes, names, age = explicit_pair, ["fault", "fault"], ["-", "-"], 0, 0
+        result, outcomes, fixes, names, age_s = explicit_pair, ["fault", "fault"], ["-", "-"], 0, 0
     try:
-        logger.info("[TYPO] a=%s b=%s fix_a=%s fix_b=%s names=%d age_s=%d ms=%d", outcomes[0], outcomes[1],
-                    fixes[0], fixes[1], names, age, int((time.perf_counter() - started) * 1000))
+        logger.info("[TYPO] a=%s b=%s fix_a=%s fix_b=%s names=%d age_s=%d ms=%d marker=%s marker_ms=%d",
+                    outcomes[0], outcomes[1], fixes[0], fixes[1], names, age_s,
+                    int((time.perf_counter() - started) * 1000), marker, marker_ms)
     except Exception:  # noqa: BLE001 - a log line never breaks the compare
         pass
     return result
