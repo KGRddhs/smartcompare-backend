@@ -379,5 +379,38 @@
     "integration_adapter": "fetch_woocommerce_store_api_price (mechanism=json_api, woo_store)",
     "sample_pdp_url": "https://oudarts.com/product/blue-oud/",
     "priority_rank": 901
+  },
+  {
+    "domain": "amadaperfumes.net",
+    "country": "QA",
+    "currency": "QAR",
+    "categories": ["fragrances"],
+    "platform": "WooCommerce",
+    "mechanism": "json_api",
+    "integration_adapter": "fetch_woocommerce_store_api_price (mechanism=json_api, woo_store)",
+    "sample_pdp_url": "https://amadaperfumes.net/product/zaharoff-accord/",
+    "priority_rank": 901
+  },
+  {
+    "domain": "kiswahperfumes.com",
+    "country": "UAE",
+    "currency": "AED",
+    "categories": ["fragrances"],
+    "platform": "WooCommerce",
+    "mechanism": "json_api",
+    "integration_adapter": "fetch_woocommerce_store_api_price (mechanism=json_api, woo_store)",
+    "sample_pdp_url": "https://kiswahperfumes.com/product/oud-al-hayl/",
+    "priority_rank": 901
+  },
+  {
+    "domain": "nafaies.qa",
+    "country": "QA",
+    "currency": "QAR",
+    "categories": ["fragrances"],
+    "platform": "WooCommerce",
+    "mechanism": "json_api",
+    "integration_adapter": "fetch_woocommerce_store_api_price (mechanism=json_api, woo_store)",
+    "sample_pdp_url": "https://nafaies.qa/product/%d8%b9%d8%b7%d8%b1-%d8%a5%d8%ae%d8%aa%d9%8a%d8%a7%d8%b1%d9%83-100-%d9%85%d9%84/",
+    "priority_rank": 901
   }
 ]
