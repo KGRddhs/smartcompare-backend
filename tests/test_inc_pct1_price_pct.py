@@ -1,5 +1,5 @@
 """INC-PCT1: the price percentage, the price row and the value row tell the truth about a pair
-of two bottle sizes (spec INC-PCT1 V1.1, section 6: RED rows B01-B18, pins P01-P09).
+of two bottle sizes (spec INC-PCT1 V1.1, section 6: RED rows B01-B20, pins P01-P09; B19 and B20 from the fix round).
 
 ENABLE_PRICE_PCT_TRUTH (default OFF, the house boolean idiom, read ONCE per compute_scores call)
 stamps scoring_result["price_basis"]: {"mode": "per_ml", "sizes_ml": [sa, sb], "amounts": [pa, pb]}
@@ -217,6 +217,8 @@ NEW_TEXTS = (
     N0 + " carries a 50% price premium per ml.",            # R4
     N1 + " stays 67% lighter on the wallet.",               # R5 (form unchanged)
     N1 + " stays 33% lighter on the wallet per ml.",        # R6
+    N0 + " pulls ahead on Price per ml.",                   # line2 anchor, per-ml view (fix round)
+    N0 + " pulls ahead on Value per ml.",                   # line2 anchor, per-ml view (fix round)
     "BHD 4.95 less per 100 ml", "BHD 4 less per 100 ml", "BHD 0.5 less per 100 ml",
 ) + VALUE_WORDS_PER_ML + tuple(CROSS_TIER_PREFIX + w[0].lower() + w[1:] for w in VALUE_WORDS_PER_ML)
 DIM_FIELDS = ("key", "label", "score_a", "score_b", "delta_text", "confidence", "is_core")
@@ -472,18 +474,14 @@ def test_b11_volume_not_counted_twice_winner(monkeypatch):
     fragrance fields hold scent_family, longevity, volume, concentration (coverage 0.4, no
     penalty). Weights: character .25, longevity .25, projection .15, versatility .15,
     wear_value .10, presentation .10; projection / versatility / presentation are 50 on both sides.
-    V1.1 (volume a present field): spec sums (1 + 8 + 1 + 1)/4 = 2.75 and (1 + 9 + 1 + 1)/4 = 3.00;
-      rel gap 0.25/3.00 = 0.0833 > 0.08: excess 0.00362 -> character 64.9 / 65.1 (spec_secondary
-      the same, no reviews; hours 8 < 9 agree, no swap); price per ml 0.1 = 0.1 -> 75 / 75;
-      value 0.7*64.9 + 0.3*75 = 67.9 / 68.1; overall 59.24 -> 59.2 against 59.36 -> 59.4: winner 1.
-    W08 (volume merit kept): sums (1 + 8 + 200 + 1)/4 = 52.5 and (1 + 9 + 100 + 1)/4 = 27.75;
-      character 73.5 / 56.5, longevity swapped to the 9 hours side 56.5 / 73.5, value 74.0 / 62.0;
-      overall 59.9 against 58.7: winner 0.
-    LANE (S118, 10 Dec): the second side's longevity was raised from 9 to 12 hours to widen that
-      thin margin: V1.1 sums 2.75 and (1 + 12 + 1 + 1)/4 = 3.75 (gap 1.0/3.75 = 0.27, well past
-      the 0.08 tie band); W08 sums 52.5 and (1 + 12 + 100 + 1)/4 = 28.5: character still leans
-      to the 200 ml, longevity swaps to the 12 hours side, value leans to the 200 ml: winner 0.
-      The 8 / 9 hours figures above are the helper's first design. Base: no stamp."""
+    V1.1 (volume a present field): spec sums (1 + 8 + 1 + 1)/4 = 2.75 and (1 + 12 + 1 + 1)/4 = 3.75
+      (gap 1.0/3.75 = 0.27, well past the 0.08 tie band); price per ml 0.1 = 0.1 -> 75 / 75; the
+      12 hours side leads character, longevity and value: winner 1 (the adversary read 57.0 against
+      61.6).
+    W08 (volume merit kept): sums (1 + 8 + 200 + 1)/4 = 52.5 and (1 + 12 + 100 + 1)/4 = 28.5:
+      character leans to the 200 ml, longevity swaps to the 12 hours side, value leans to the
+      200 ml: winner 0 (the helper's first design used 9 hours, a 0.2 margin; the lane widened it).
+    Base: no stamp (the base winner is 1 as well)."""
     _switch(monkeypatch, "true")
     result = _score(pair_v())
     observed = {"stamp": result.get("price_basis"), "winner_index": result.get("winner_index")}
@@ -599,7 +597,58 @@ def test_b18_stale_stamp_falls_back_to_raw():
     assert observed == expected, _why("B18", observed, expected)
 
 
+def test_b19_true_per_ml_tie_is_a_tie(monkeypatch, caplog):
+    """B19 (the adversary's M1; W19 the float division back). 10.800 BHD for 90 ml against 12.000 BHD
+    for 100 ml: both exactly 0.120 BHD per ml (10.8 * 100 = 1080 = 12.0 * 90). A float division gives
+    10.8 / 90 = 0.12000000000000001 against 12.0 / 100 = 0.12, and the min-max price score splits
+    100 / 30 on that noise; the Decimal division gives equal floats: 75 / 75, and with no specs the
+    value score is the price alone: wear_value 75 / 75. The log line says per_ml_winner=tie (raw:
+    10.8 < 12.0, slot 0). The value row with real ratings 4.0 / 4.0: 4.0 * 90 / 10.8 = 4.0 * 100 / 12.0,
+    "Comparable value per ml". Base (GREEN e347e2ad): wear_value 30.0 / 100.0."""
+    caplog.set_level(logging.INFO)
+    _switch(monkeypatch, "true")
+    names = ("Testhouse Alpha Ember Nine EDP 90ml", N1)
+    products = pair(10.8, 12.0, sizes=("90ml", "100ml"), names=names)
+    caplog.clear()
+    result = _score(products)
+    rated = pair(10.8, 12.0, sizes=("90ml", "100ml"), names=names, ratings=(4.0, 4.0))
+    stamp = {"mode": "per_ml", "sizes_ml": [90, 100], "amounts": [10.8, 12.0]}
+    value = ss._dim_value(rated, price_basis=stamp) if "price_basis" in _params(ss._dim_value) else {}
+    observed = {
+        "stamp": result.get("price_basis"),
+        "wear_value": (_bd(result, 0).get("wear_value_score"), _bd(result, 1).get("wear_value_score")),
+        "log": _records(caplog, "PRICE_BASIS"),
+        "value words": value.get("delta_text"),
+    }
+    expected = {
+        "stamp": stamp,
+        "wear_value": (75.0, 75.0),
+        "log": ["PRICE_BASIS mode=per_ml sizes_ml=90,100 raw_winner=0 per_ml_winner=tie"],
+        "value words": "Comparable value per ml",
+    }
+    assert observed == expected, _why("B19", observed, expected)
+
+
+def test_b20_line2_price_anchor_says_per_ml(monkeypatch):
+    """B20 (the adversary's M2; W20 the per-ml label removed). F (25.000 / 200 ml, 15.000 / 100 ml)
+    with real ratings 4.0 / 4.9, the switch on, the 100 ml as the winner (index 1). Per ml the 200 ml is
+    cheaper (0.125 against 0.150): the price row gives it 85 against calibrate(50 + 30 * 0.833) = 82, a
+    lead of 3; the value row per ml (32.0 against 32.7) and the reviews favour the 100 ml. So line2
+    anchors on the Price row, which is per ml, and must say so: "N0 pulls ahead on Price per ml."
+    Base (GREEN e347e2ad): "N0 pulls ahead on Price." (true per ml only, not said)."""
+    _switch(monkeypatch, "true")
+    products = pair(25.0, 15.0, ratings=(4.0, 4.9))
+    result = _score(products)
+    dims = ss.build_dimensions_v2(products, result, "fragrances")
+    observed = {"stamp": result.get("price_basis"),
+                "line2": _verdict(products, result, winner=1, dims=dims).get("line2")}
+    expected = {"stamp": STAMP_F, "line2": N0 + " pulls ahead on Price per ml."}
+    assert observed == expected, _why("B20", observed, expected)
+
+
 # ====================================================================== PINS (pass at the base and after)
+
+
 def test_p01_switch_off_values_change_nothing(monkeypatch):
     """P01 (any build that acts with the switch off). Absent, "", "false", "0", "off", "garbage",
     each under SFN off and on: no price_basis key; today's line1 (67 for the upgrade), today's
