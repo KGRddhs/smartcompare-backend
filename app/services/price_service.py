@@ -8761,21 +8761,25 @@ def _plain_line_twin_refused(query: str, c: VariantDescriptor, category: Optiona
 # The femme asymmetry (_vd_feminine_query_unconfirmed) refuses, for a search that states the women's
 # side, every listing title that does not itself state women: to it a men's bottle and the women's
 # bottle of a line with no men's bottle look the same. Asked only where it would refuse (SELECTION
-# and EXACT; BACKSTOP never reaches it), two lifts stand it down. Never lifted: a search that holds a
-# men word (a pronoun too), a title that states the men's side alone, a search that names a row of
-# any of the four twin tables (_GENDER_FLIP_LINES, _P2_GENDER_FLIP_EXTRA, _GENDER_FLIP_PLAIN_LINES,
-# _M1CR_LINES), whatever their own switches.
+# and EXACT; BACKSTOP never reaches it), two lifts stand that refusal down; they accept nothing by
+# themselves: identity and every other check still run. Never lifted: a search that holds a men word
+# (a pronoun too), a title that states the men's side alone, a twin line: the search's words with the
+# listing's brand words (and their alias forms) name a row of any of the four twin tables
+# (_GENDER_FLIP_LINES, _P2_GENDER_FLIP_EXTRA, _GENDER_FLIP_PLAIN_LINES, _M1CR_LINES), whatever their
+# own switches.
 #   F1 (any line of no twin table): a title with no men word holds "for her", or "ladies", RIGHT
 #      AFTER the search's last line word, with only concentration words between
-#      (_fem1_for_her_at_line). Never with an empty brand field: the house word would count as a
-#      line word.
+#      (_fem1_for_her_at_line). Only when a word of the listing's brand field is among the search's
+#      words: else the house word would count as a line word.
 #   F2 (a line of _WOMEN_SIDE_LINES): a title not stating the men's side alone.
 # Fail strict: a line in no entry keeps today's refusal, and any exception is a refusal.
 # An entry: house words (any one in the search), line words (all in the search), the line's side
 # (women or unisex). Each entry is product knowledge: no bottle sold for men has a name holding every
-# line word of the entry. The owner can veto each entry, one by one, before the switch window; a
-# vetoed entry leaves by a data-only change. No entry names a line of the four twin tables or holds
-# a side word (tests/test_inc_fem1_women_lines.py checks both).
+# line word of the entry. Every entry keeps a line word the identity check reads (it drops words of
+# one or two letters): an entry without one would let any title of its house through. The owner can
+# veto each entry, one by one, before the switch window; a vetoed entry leaves by a data-only change.
+# No entry names a line of the four twin tables or holds a side word (tests/test_inc_fem1_women_lines.py
+# checks these three rules).
 _WOMEN_SIDE_LINES: Tuple[Tuple[FrozenSet[str], FrozenSet[str], str], ...] = (
     (frozenset({"lancome"}), frozenset({"la", "vie", "est", "belle"}), "women"),
     (frozenset({"lancome"}), frozenset({"idole"}), "women"),
@@ -8791,7 +8795,6 @@ _WOMEN_SIDE_LINES: Tuple[Tuple[FrozenSet[str], FrozenSet[str], str], ...] = (
     (frozenset({"dior"}), frozenset({"poison"}), "women"),
     (frozenset({"carolina", "herrera"}), frozenset({"good", "girl"}), "women"),
     (frozenset({"viktor", "rolf"}), frozenset({"flowerbomb"}), "women"),
-    (frozenset({"armani", "giorgio"}), frozenset({"si"}), "women"),
     (frozenset({"armani", "giorgio"}), frozenset({"my", "way"}), "women"),
     (frozenset({"paco", "rabanne"}), frozenset({"olympea"}), "women"),
     (frozenset({"paco", "rabanne"}), frozenset({"lady", "million"}), "women"),
@@ -8815,7 +8818,8 @@ _WOMEN_SIDE_LINES: Tuple[Tuple[FrozenSet[str], FrozenSet[str], str], ...] = (
     (frozenset({"creed"}), frozenset({"silver", "mountain", "water"}), "unisex"),
     (frozenset({"givenchy"}), frozenset({"linterdit"}), "women"),  # the fold joins a plain apostrophe
 )
-# The concentration words (those of _CONCENTRATION_PATTERNS) that may stand between the line and "for her".
+# The concentration words that may stand between the line and "for her": those of _CONCENTRATION_PATTERNS
+# except "intense" (Parfum Intense), so "<line> Parfum Intense for Her" keeps the refusal (fail strict).
 _FEM1_CONC_WORDS: FrozenSet[str] = frozenset(
     {"edp", "edt", "edc", "eau", "de", "parfum", "toilette", "cologne", "extrait", "fraiche"})
 _FEM1_QUERY_DROP_WORDS: FrozenSet[str] = (
@@ -8872,12 +8876,13 @@ def _fem1_for_her_at_line(q: VariantDescriptor, c: VariantDescriptor) -> bool:
 
 def _vd_women_side_lifted(q: VariantDescriptor, c: VariantDescriptor, cat: str) -> bool:
     """INC-FEM1: True when the femme asymmetry stands down for this pair; asked only where it refuses.
-    The switch read is the FIRST statement, so switch OFF reads no descriptor field and never iterates
-    a table. Then, fragrances only, never for a search holding a men word, a title stating the men's
-    side alone or a search naming a twin-table line:
+    It accepts nothing by itself: identity and every other check still run. The switch read is the
+    FIRST statement, so switch OFF reads no descriptor field and never iterates a table. Then,
+    fragrances only, never for a search holding a men word, a title stating the men's side alone or a
+    twin line (the search's words with the listing's brand words name a twin-table row):
       F1  the title holds no men word and holds "for her" or "ladies" right after the search's last
-          line word, with only concentration words between; never with an empty brand field (the
-          house word would count as a line word);
+          line word, with only concentration words between; only when a word of the listing's brand
+          field is among the search's words (else the house word would count as a line word);
       F2  the search names an entry of _WOMEN_SIDE_LINES (a house word and every line word).
     Fail strict: a line in no entry keeps the refusal, and any exception is a refusal (False)."""
     if not listing_match_women_lines_enabled():
@@ -8888,10 +8893,10 @@ def _vd_women_side_lifted(q: VariantDescriptor, c: VariantDescriptor, cat: str) 
         c_men = bool(c.fold_tokens & _GENDER_LINE_MEN_WORDS)
         if c_men and not c.fold_tokens & _GENDER_LINE_WOMEN_WORDS:
             return False  # the title states the men's side alone
-        if _fem1_names_twin_line(q.fold_tokens):
-            return False  # twin lines: neither F1 nor F2
-        # No F1 with an empty brand field: the house word would count as a line word.
-        if not c_men and q.brand_tokens and _fem1_for_her_at_line(q, c):
+        if _fem1_names_twin_line(q.fold_tokens | q.brand_tokens):
+            return False  # a twin line, named in the search or the brand field: neither F1 nor F2
+        # F1 only when a word of the listing's brand field is in the search (else the house word is a line word).
+        if not c_men and q.brand_tokens & q.fold_tokens and _fem1_for_her_at_line(q, c):
             return True  # F1
         return any(line <= q.fold_tokens and house & q.fold_tokens
                    for house, line, _side in _WOMEN_SIDE_LINES)  # F2
