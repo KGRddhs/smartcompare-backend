@@ -106,6 +106,12 @@ WOO_BRAND_ATTR_FLAG = "ENABLE_FEED_WALKER_WOO_BRAND_ATTR"
 READER_ONLY_FLAG = "ENABLE_FEED_WALKER_SHOPIFY_READER_ONLY"
 #: SHOPS-2: the reader-only Shopify entries (host -> ISO-2 country), relative to the repository root.
 READER_ONLY_FILE = "data/shopify_reader_only.json"
+#: CK2a: the cleaner's switch (common.run_mode; in this walker it only counts).
+PARSER_V2_FLAG = "ENABLE_KB_PARSER_V2"
+#: CK2a: every count key of one host, in the order of its log line (E7).
+CLEAN_LOG_KEYS = tuple("clean_%s_%s" % (side, kind) for side in ("title", "brand") for kind in (
+    "changed", "entity", "entity_unknown", "entity_invalid", "line_break", "control", "format",
+    "space", "nfc", "entity_left", "emptied", "over_bound")) + ("clean_error",)
 #: the Arabic-script blocks: Arabic, Arabic Supplement, Arabic Extended-A and the two presentation-form blocks
 _ARABIC_BLOCKS = ((0x0600, 0x06FF), (0x0750, 0x077F), (0x08A0, 0x08FF), (0xFB50, 0xFDFF), (0xFE70, 0xFEFF))
 _FOLD_RUN = re.compile(r"[\W_]+")
@@ -136,6 +142,11 @@ def woo_brand_attr_enabled() -> bool:
 def shopify_reader_only_enabled() -> bool:
     """ENABLE_FEED_WALKER_SHOPIFY_READER_ONLY with the house idiom, read per call."""
     return common.house_flag(READER_ONLY_FLAG)
+
+
+def clean_mode() -> str:
+    """ENABLE_KB_PARSER_V2 with common.run_mode, read per call (CK2a: counts only)."""
+    return common.run_mode(PARSER_V2_FLAG)
 
 
 def reader_only_hosts() -> Dict[str, str]:
@@ -293,6 +304,7 @@ class HostWalk:
         self.woo_attr = False
         self.houses: Optional[FrozenSet[str]] = None
         self.broad_houses: FrozenSet[Tuple[str, ...]] = frozenset()
+        self.clean_mode = common.MODE_OFF
 
     def bump(self, key: str) -> None:
         common.bump(self.counts, key)
@@ -328,6 +340,34 @@ def _guards(walk: HostWalk, title: str, surface: str) -> bool:
     return True
 
 
+def _count_clean(walk: HostWalk, brand: str, title: str) -> None:
+    """CK2a, switch not OFF: what the cleaner would change in the stored name and the
+    stored brand of one kept product, as counts only. Nothing built or stored changes;
+    any fault is counted clean_error and never reaches the host walk."""
+    try:
+        from app.services import kb_text_clean as ktc
+
+        keys = []
+        # bounds: build_product_row's name 1..256 and brand 1..128 (app/services/kb_service.py:543, :541)
+        for side, text, bound in (("title", title, 256), ("brand", brand, 128)):
+            kinds = ktc.changes(text)
+            shown = ktc.display_text(text)
+            if shown != text:
+                keys.append("clean_%s_changed" % side)
+            keys.extend("clean_%s_%s" % (side, k) for k in ktc.CHANGE_KINDS if k in kinds)
+            if re.search(ktc.ENTITY_PATTERN, shown):
+                keys.append("clean_%s_entity_left" % side)
+            if text and not shown:
+                keys.append("clean_%s_emptied" % side)
+            if len(shown) > bound:
+                keys.append("clean_%s_over_bound" % side)
+    except Exception:  # noqa: BLE001 - a count never ends a host
+        walk.bump("clean_error")
+        return
+    for key in keys:
+        walk.bump(key)
+
+
 def _product(walk: HostWalk, brand: Any, title: str, gtins: List[Optional[str]], observed: Any) -> Optional[str]:
     """The juice id through the S81-14 identity helper; never a guessed brand."""
     kb = common.kb_leaf()
@@ -345,6 +385,8 @@ def _product(walk: HostWalk, brand: Any, title: str, gtins: List[Optional[str]],
         return None
     walk.product_rows.setdefault(pid, row)
     walk.pids.add(pid)
+    if walk.clean_mode != common.MODE_OFF:
+        _count_clean(walk, brand.strip(), title)
     return pid
 
 
@@ -757,6 +799,7 @@ async def walk_host(walk: HostWalk, fetcher: Any, now: Any) -> None:
     strict switch ON a Shopify host also needs an ISO-2 row country and a
     ``/meta.json`` answer naming the row's currency before page 1, and every
     request to it waits the Shopify floor."""
+    walk.clean_mode = clean_mode()
     mech = walk.entry.get("mechanism")
     walk.strict = mech == "shopify" and shopify_strict_enabled()
     walk.woo_attr = mech == "woo_store_json" and woo_brand_attr_enabled()
@@ -882,6 +925,14 @@ async def _run(args: argparse.Namespace, mode: str, client: Any) -> int:
                         walk.counts.get("brand_attr_wait", 0), walk.counts.get("brand_attr_missing", 0),
                         walk.counts.get("brand_attr_ambiguous", 0), walk.counts.get("brand_attr_unresolved", 0),
                         walk.counts.get("brand_attr_conflict", 0))
+        if walk.clean_mode != common.MODE_OFF:
+            logger.info("%s clean host=%s title_changed=%d title_entity=%d title_entity_unknown=%d "
+                        "title_entity_invalid=%d title_line_break=%d title_control=%d title_format=%d "
+                        "title_space=%d title_nfc=%d title_entity_left=%d title_emptied=%d title_over_bound=%d "
+                        "brand_changed=%d brand_entity=%d brand_entity_unknown=%d brand_entity_invalid=%d "
+                        "brand_line_break=%d brand_control=%d brand_format=%d brand_space=%d brand_nfc=%d "
+                        "brand_entity_left=%d brand_emptied=%d brand_over_bound=%d error=%d",
+                        PREFIX, walk.host, *[walk.counts.get(k, 0) for k in CLEAN_LOG_KEYS])
         common.bump(totals, walk.reason)
         report["hosts"].append({"host": walk.host, "reason": walk.reason, "pages": walk.pages,
                                 "products": walk.products, "kept": walk.kept, "offers": len(walk.offer_rows),
