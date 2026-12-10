@@ -8771,15 +8771,18 @@ def _plain_line_twin_refused(query: str, c: VariantDescriptor, category: Optiona
 #      AFTER the search's last line word, with only concentration words between
 #      (_fem1_for_her_at_line). Only when a word of the listing's brand field is among the search's
 #      words: else the house word would count as a line word.
-#   F2 (a line of _WOMEN_SIDE_LINES): a title not stating the men's side alone.
+#   F2 (a line of _WOMEN_SIDE_LINES): a title not stating the men's side alone, and only when one of
+#      the entry's line words is a word the identity check reads for this listing
+#      (_fem1_entry_read_words: not dropped as short, padding or generic, nor as one of the listing's
+#      brand words): an entry of short or padding words, or a brand field that names the line, lifts
+#      nothing.
 # Fail strict: a line in no entry keeps today's refusal, and any exception is a refusal.
 # An entry: house words (any one in the search), line words (all in the search), the line's side
 # (women or unisex). Each entry is product knowledge: no bottle sold for men has a name holding every
-# line word of the entry. Every entry keeps a line word the identity check reads (it drops words of
-# one or two letters): an entry without one would let any title of its house through. The owner can
-# veto each entry, one by one, before the switch window; a vetoed entry leaves by a data-only change.
-# No entry names a line of the four twin tables or holds a side word (tests/test_inc_fem1_women_lines.py
-# checks these three rules).
+# line word of the entry. The owner can veto each entry, one by one, before the switch window; a
+# vetoed entry leaves by a data-only change. tests/test_inc_fem1_women_lines.py checks that no entry
+# names a line of the four twin tables or holds a side word, and that each entry's own search keeps a
+# line word the identity check reads (_fem1_entry_read_words under the house's brand field).
 _WOMEN_SIDE_LINES: Tuple[Tuple[FrozenSet[str], FrozenSet[str], str], ...] = (
     (frozenset({"lancome"}), frozenset({"la", "vie", "est", "belle"}), "women"),
     (frozenset({"lancome"}), frozenset({"idole"}), "women"),
@@ -8874,6 +8877,17 @@ def _fem1_for_her_at_line(q: VariantDescriptor, c: VariantDescriptor) -> bool:
     return False
 
 
+def _fem1_entry_read_words(q: VariantDescriptor, line: FrozenSet[str]) -> FrozenSet[str]:
+    """INC-FEM1, F2's guard: the entry's line words that the identity check reads for this listing.
+    The identity tokenizer (_identity_tokens_ps) over the line words, less the listing's brand words
+    (q.brand_tokens, with their alias forms) and the selection step's padding and generic nouns
+    (_category_padding, _generic_for); what is left is compared with the title's identity words. It
+    reads the line words themselves, not the search's identity core, where the tokenizer can join a
+    line word to its neighbour (a curly apostrophe in "L'Interdit")."""
+    read = frozenset(_identity_tokens_ps(" ".join(sorted(line)), "", "fragrances"))
+    return line & (read - q.brand_tokens - _category_padding("fragrances") - _generic_for("fragrances"))
+
+
 def _vd_women_side_lifted(q: VariantDescriptor, c: VariantDescriptor, cat: str) -> bool:
     """INC-FEM1: True when the femme asymmetry stands down for this pair; asked only where it refuses.
     It accepts nothing by itself: identity and every other check still run. The switch read is the
@@ -8883,7 +8897,12 @@ def _vd_women_side_lifted(q: VariantDescriptor, c: VariantDescriptor, cat: str) 
       F1  the title holds no men word and holds "for her" or "ladies" right after the search's last
           line word, with only concentration words between; only when a word of the listing's brand
           field is among the search's words (else the house word would count as a line word);
-      F2  the search names an entry of _WOMEN_SIDE_LINES (a house word and every line word).
+      F2  the search names an entry of _WOMEN_SIDE_LINES (a house word and every line word), and one
+          of the entry's line words is read by the identity check (_fem1_entry_read_words), so a
+          brand field that names the line or an entry of short or padding words lifts nothing.
+    The brand rule keeps main's refusal for a right "for Her" listing whose brand field shares no
+    word with the search: a house joined with "-" or "&" or run together, initials, another
+    script, an apostrophe written another way, a "D&G" search under "Dolce & Gabbana".
     Fail strict: a line in no entry keeps the refusal, and any exception is a refusal (False)."""
     if not listing_match_women_lines_enabled():
         return False  # off reads nothing else
@@ -8898,7 +8917,7 @@ def _vd_women_side_lifted(q: VariantDescriptor, c: VariantDescriptor, cat: str) 
         # F1 only when a word of the listing's brand field is in the search (else the house word is a line word).
         if not c_men and q.brand_tokens & q.fold_tokens and _fem1_for_her_at_line(q, c):
             return True  # F1
-        return any(line <= q.fold_tokens and house & q.fold_tokens
+        return any(line <= q.fold_tokens and house & q.fold_tokens and _fem1_entry_read_words(q, line)
                    for house, line, _side in _WOMEN_SIDE_LINES)  # F2
     except Exception:  # noqa: BLE001 -- fail strict: the refusal stands
         return False
