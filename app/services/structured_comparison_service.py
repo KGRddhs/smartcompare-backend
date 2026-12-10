@@ -1887,6 +1887,48 @@ def _bahrain_discovery_only_sources(category: str) -> list:
     return out
 
 
+# INC-SLOW1 (ENABLE_EARLY_SITE_DISCOVERY, default OFF, read per call): the categories in
+# which a category with an Algolia store may still start a local site search with the
+# shopping stage. One category by ruling; a wider set is a later unit.
+_EARLY_SITE_DISCOVERY_CATEGORIES = frozenset({"fragrances"})
+
+
+def _early_site_discovery(category: str, is_supplement: bool, has_algolia: bool,
+                          has_discovery_only: bool) -> bool:
+    """INC-SLOW1: True when the switch starts a local site search early for a category
+    whose Algolia store suppressed it. The switch is read LAST, only when every
+    other condition holds; never at import."""
+    return (
+        category in _EARLY_SITE_DISCOVERY_CATEGORIES
+        and not is_supplement
+        and has_algolia
+        and has_discovery_only
+        and ENABLE_PAGE_SCRAPE
+        and _flag_on("ENABLE_EARLY_SITE_DISCOVERY")
+    )
+
+
+def _early_bahrain_site_query(full_name: str, category: str,
+                              limit: int = 8) -> Tuple[str, int, int]:
+    """INC-SLOW1: the Bahraini query of a local site search with the shops reachable
+    ONLY through it first (registry order), then the other Bahraini price rows; at
+    most `limit` hosts. Returns (query, hosts, discovery_only); ("", 0, 0) on an
+    empty or failed read, so the caller keeps its own query. Never raises."""
+    try:
+        only = [s.domain for s in _bahrain_discovery_only_sources(category)]
+        rest = [
+            s.domain for s in get_sources_for_category(category, usage="price")
+            if getattr(s, "tier", "") == "bahrain" and s.domain not in only
+        ]
+    except Exception:  # noqa: BLE001 - a registry read never breaks the price race
+        return "", 0, 0
+    domains = (only + rest)[:limit]
+    if not domains:
+        return "", 0, 0
+    query = f"{full_name} " + " OR ".join(f"site:{d}" for d in domains)
+    return query, len(domains), sum(1 for d in domains if d in only)
+
+
 SERPER_API_KEY = os.getenv("SERPER_API_KEY")
 
 logger = logging.getLogger(__name__)
@@ -2507,6 +2549,9 @@ async def _firecrawl_scraper(
         )
         return None
     _elapsed_ms = int((time.perf_counter() - _t0) * 1000)
+    if _debug_timings_enabled():  # INC-SLOW1: one log-only line per returned paid render call
+        logger.info("RENDER_CALL_DONE stage=firecrawl host=%s ms=%d outcome=%s",
+                    retailer_domain, _elapsed_ms, status)
     _html_kb = (len(html) // 1024) if html else 0
     _detected_cf = _detect_cf_interstitial(html)
     if status == 200:
@@ -2603,6 +2648,9 @@ async def _scrapedo_scraper(
         )
         return None
     _elapsed_ms = int((time.perf_counter() - _t0) * 1000)
+    if _debug_timings_enabled():  # INC-SLOW1: one log-only line per returned paid render call
+        logger.info("RENDER_CALL_DONE stage=scrapedo host=%s ms=%d outcome=%s",
+                    retailer_domain, _elapsed_ms, status)
     _html_kb = (len(html) // 1024) if html else 0
     _detected_cf = _detect_cf_interstitial(html)
     # A7 — meter the REAL credit cost Scrape.do billed (header-derived, fallback
@@ -8063,6 +8111,27 @@ class StructuredComparisonService:
                 or _has_discovery_only_bh_sources
             )
         )
+        # INC-SLOW1 (ENABLE_EARLY_SITE_DISCOVERY, default OFF, read per call): an
+        # Algolia store suppresses the speculative local site search above; in the
+        # categories of _EARLY_SITE_DISCOVERY_CATEGORIES that also have Bahraini
+        # shops reachable only through that search, the switch starts it with the
+        # shopping stage and lists those shops first. Off: nothing below changes.
+        _early_bh_q = ""
+        _slow1_early = False  # INC-SLOW1: the switch started the local site search here
+        _slow1_hold = False  # INC-SLOW1 (B1): ... and the escalation consumed it
+        _slow1_not_before = 0.0  # INC-SLOW1 (B1): the later stages' earliest start
+        if not _pf_eligible and _early_site_discovery(
+            category, is_supplement, _has_algolia, _has_discovery_only_bh_sources,
+        ):
+            _pf_eligible = True
+            _slow1_early = True
+            _slow1_not_before = time.monotonic() + _PRICE_RACE_TIMEOUT
+            _early_bh_q, _early_hosts, _early_only = _early_bahrain_site_query(
+                full_name, category)
+            logger.info(
+                "[PRICE] early site discovery: category=%s hosts=%d discovery_only=%d",
+                category, _early_hosts, _early_only,
+            )
         _prefetched_discovery: List[Tuple[str, Any]] = []
         if _pf_eligible:
             _pf_official = get_official_domain(full_name)
@@ -8072,6 +8141,8 @@ class StructuredComparisonService:
                 full_name, category, tier="gcc", limit=8) or full_name
             _pf_bh_q = build_site_discovery_query(
                 full_name, category, tier="bahrain", limit=8)
+            if _early_bh_q:  # INC-SLOW1: the shops reachable only through this search first
+                _pf_bh_q = _early_bh_q
             if _pf_bh_q:
                 _prefetched_discovery.append(
                     ("bahrain", asyncio.ensure_future(search_web(_pf_bh_q))))
@@ -9009,6 +9080,8 @@ class StructuredComparisonService:
                 # Fall back to firing inline only if the prefetch was skipped (it
                 # gates on the SAME not-supplement+ENABLE_PAGE_SCRAPE condition as
                 # this escalation block, so in practice it's always populated here).
+                # INC-SLOW1 (B1): the early tasks are handed to the harvest below.
+                _slow1_hold = _slow1_early and bool(_prefetched_discovery)
                 if _prefetched_discovery:
                     discovery_tasks = list(_prefetched_discovery)
                     _prefetched_discovery.clear()  # ownership transferred; don't cancel
@@ -9439,6 +9512,17 @@ class StructuredComparisonService:
             # prefetch (escalation didn't fire, or fired-then-fell-through). Cancel
             # any still-pending prefetch tasks so they don't orphan into Tier 2/3.
             _cancel_prefetched_discovery()
+
+            # INC-SLOW1 (B1): the early local site search let the page reading run
+            # and miss sooner than before. The later stages (a paid search, model
+            # calls, cache writes, the no-price marker) keep their old start: not
+            # before the race limit, so the caller's cut ends a race cut today as before. A
+            # caller without a cut runs them after the wait.
+            if _slow1_hold:
+                _slow1_wait = _slow1_not_before - time.monotonic()
+                if _slow1_wait > 0:
+                    logger.info("[PRICE] early site discovery hold")
+                    await asyncio.sleep(_slow1_wait)
 
             # --- Tier 2: GPT extraction from search context ---
             if is_supplement:
