@@ -21,6 +21,12 @@ rows (``test_pin_*``) pass at base and after. WHITE-BOX rows (``test_red_w_*``)
 read ``_CLEAR`` and ``_MEMORY`` directly: every stop this process holds outlives
 any clear mark, so these drops cannot be seen from outside.
 
+The U rows (``test_pin_u1_*`` to ``test_pin_u5_*``, INC-SH403b-T) came after
+the merge and pin it: each fails under one of the five mutants that survived
+its adversary (U1 the cap's guard for a new host, U2 the mark after a stale
+value, U3 the lock, U4 the clock of a fault's mark, U5 the bound in fractions
+of a second).
+
 The harness is the INC-SH403 file's own, imported: the fake clock on
 ``time.time``, the in-memory redis of cache_service, the recorded
 ``curl_cffi.requests.get``, the stubbed slot and validator, and the
@@ -31,8 +37,10 @@ site. Synthetic hosts only; pure ASCII.
 """
 from __future__ import annotations
 
+import ast
 import asyncio
 import threading
+from pathlib import Path
 
 import pytest
 
@@ -397,3 +405,208 @@ def test_red_w_no_clear_mark_when_the_recheck_finds_a_stop(h):
     assert (stopped_meanwhile, allowed) == (True, False), (stopped_meanwhile, allowed)
     assert HOST not in _clear_of(h), _clear_of(h)
     assert entered == [HOST], entered
+
+
+# ---------------------------------------------------------------------------
+# (U) INC-SH403b-T: one PIN row for each mutant that survived the adversary
+# ---------------------------------------------------------------------------
+
+def test_pin_u1_a_held_host_marked_again_at_the_cap_keeps_every_mark(h):
+    """U1: at the cap a host ``_CLEAR`` already holds is marked again in place;
+    only a host it does not hold clears it."""
+    hs = _need_mod(h)
+    _on(h)
+    _need_b(hs, "_CLEAR_CAP")
+    h.mp.setattr(hs, "_CLEAR_CAP", 2)
+    assert _seq([_adm(h, PAGE)], bind=False) == [True]
+    h.clock.t = CLOCK0 + 30
+    assert _seq([_adm(h, PAGE_SUB)], bind=False) == [True]
+    assert _clear_of(h) == {HOST: CLOCK0 + 60, SUB: CLOCK0 + 90}, _clear_of(h)
+    h.clock.t = CLOCK0 + 60  # the host's mark has run out; the memory is at the cap
+    assert _seq([_adm(h, PAGE), _adm(h, PAGE_SUB)], bind=False) == [True, True]
+    assert _clear_of(h) == {HOST: CLOCK0 + 120, SUB: CLOCK0 + 90}, _clear_of(h)
+    assert [_key_reads(h), _key_reads(h, KEY_SUB)] == [2, 1], h.redis.ops
+    assert _seq([_adm(h, PAGE_THIRD)], bind=False) == [True]
+    assert _clear_of(h) == {THIRD: CLOCK0 + 120}, _clear_of(h)
+
+
+@pytest.mark.parametrize("raw", [str(CLOCK0 - 1), "NaN"], ids=["expired_deadline", "nan"])
+def test_pin_u2_a_key_with_no_live_stop_is_read_once_a_minute(h, raw):
+    """U2: an expired deadline or a value that is not a finite number marks the
+    host clear, as a missing key does."""
+    _need_mod(h)
+    _on(h)
+    h.redis.data[KEY] = [raw, CLOCK0 + 3600]
+    assert _seq([_adm(h, PAGE)], bind=False) == [True]
+    h.clock.t = CLOCK0 + 59
+    assert _seq([_adm(h, PAGE)], bind=False) == [True]
+    assert _key_reads(h) == 1, h.redis.ops
+    h.clock.t = CLOCK0 + 60
+    assert _seq([_adm(h, PAGE)], bind=False) == [True]
+    assert _key_reads(h) == 2, h.redis.ops
+    assert h.logs.hs() == [], h.logs.rows
+
+
+_LOCKED = ("_MEMORY", "_CLEAR", "_UNBOUND_SKIPS")
+_LOCK = "_MEMORY_LOCK"
+_RUNS_LATER = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef, ast.GeneratorExp)
+
+
+def _takes_the_lock(node):
+    """True iff ``node`` is a ``with`` one of whose items is the bare lock (no ``as``)."""
+    return isinstance(node, ast.With) and any(
+        isinstance(item.context_expr, ast.Name) and item.context_expr.id == _LOCK
+        and item.optional_vars is None for item in node.items)
+
+
+def _inside_the_lock(node, parents):
+    """True iff ``node`` sits in the body of a ``with`` that takes the lock, with
+    no def, lambda, class or generator expression between (each runs later)."""
+    child, up = node, parents.get(node)
+    while up is not None and not isinstance(up, _RUNS_LATER):
+        if _takes_the_lock(up) and any(stmt is child for stmt in up.body):
+            return True
+        child, up = up, parents.get(up)
+    return False
+
+
+def _a_plain_touch(node, parent):
+    """True iff the touch is a subscript, a method or attribute, ``in``, ``len``,
+    or the name itself assigned or deleted: nothing that hands the dict on."""
+    if isinstance(node, ast.Name) and isinstance(node.ctx, (ast.Store, ast.Del)):
+        return True
+    if isinstance(parent, (ast.Subscript, ast.Attribute)):
+        return parent.value is node
+    if isinstance(parent, ast.Compare):
+        return any(c is node and isinstance(op, (ast.In, ast.NotIn))
+                   for op, c in zip(parent.ops, parent.comparators, strict=True))
+    return (isinstance(parent, ast.Call) and isinstance(parent.func, ast.Name)
+            and parent.func.id == "len" and parent.args == [node] and not parent.keywords)
+
+
+def _lock_findings(source):
+    """(findings, the names touched under the lock) for one module's source. A
+    touch of _MEMORY or _CLEAR is a name, or an attribute, so spelled anywhere
+    but its first module-level binding (the definition): it must be inside the
+    lock and plain. _MEMORY_LOCK must be bound to ``threading.Lock()`` and used
+    only as a plain ``with`` item; an import of any of the three is a finding."""
+    tree = ast.parse(source)
+    parents = {kid: node for node in ast.walk(tree) for kid in ast.iter_child_nodes(node)}
+    defined = {}
+    for stmt in tree.body:
+        if isinstance(stmt, (ast.Assign, ast.AnnAssign)):
+            for target in getattr(stmt, "targets", [getattr(stmt, "target", None)]):
+                if isinstance(target, ast.Name):
+                    defined.setdefault(target.id, (target, stmt.value))
+    findings, held = [], set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.alias) and node.name in _LOCKED + (_LOCK,):
+            findings.append("line %d: %s imported" % (node.lineno, node.name))
+            continue
+        name = node.id if isinstance(node, ast.Name) else getattr(node, "attr", None)
+        if name not in _LOCKED + (_LOCK,) or defined.get(name, (None,))[0] is node:
+            continue
+        parent = parents.get(node)
+        if name == _LOCK:
+            if not (isinstance(parent, ast.withitem) and parent.context_expr is node
+                    and parent.optional_vars is None):
+                findings.append("line %d: %s used outside a plain with" % (node.lineno, name))
+        elif not _inside_the_lock(node, parents):
+            findings.append("line %d: %s outside the lock" % (node.lineno, name))
+        elif not _a_plain_touch(node, parent):
+            findings.append("line %d: %s handed on (alias, return, argument)" % (node.lineno, name))
+        else:
+            held.add(name)
+    lock = defined.get(_LOCK, (None, None))[1]
+    if lock is None or ast.unparse(lock) != "threading.Lock()":
+        findings.append("%s is not threading.Lock()" % _LOCK)
+    return findings, held
+
+
+_U3_DEFINITIONS = "import threading\n_MEMORY = {}\n_CLEAR = {}\n_MEMORY_LOCK = threading.Lock()\n"
+_U3_PLAIN = ["with _MEMORY_LOCK:", "    return _CLEAR.pop(host, None)"]
+_U3_TRICKS = {  # the reader must see each one; the plain hold above is clean
+    "a def in the with": ["with _MEMORY_LOCK:", "    def later():", "        _CLEAR.pop(host, None)"],
+    "a lambda in the with": ["with _MEMORY_LOCK:", "    later = lambda: _CLEAR.pop(host, None)"],
+    "a generator in the with": ["with _MEMORY_LOCK:", "    later = (x for x in hosts if x in _CLEAR)"],
+    "an alias made outside": ["m = _CLEAR", "with _MEMORY_LOCK:", "    m.pop(host, None)"],
+    "an alias made inside": ["with _MEMORY_LOCK:", "    m = _CLEAR", "m.pop(host, None)"],
+    "another lock": ["with _OTHER_LOCK:", "    _CLEAR.pop(host, None)"],
+    "the lock let go inside": ["with _MEMORY_LOCK:", "    _MEMORY_LOCK.release()",
+                               "    _CLEAR.pop(host, None)"],
+    "the lock bound to a name": ["with _MEMORY_LOCK as held:", "    _CLEAR.pop(host, None)"],
+    "the module's attribute": ["sys.modules[__name__]._CLEAR.pop(host, None)"],
+    "an import of the name": ["from app.services.host_stop import _CLEAR as c", "c.pop(host, None)"],
+}
+
+
+def _u3_module(body, lock="threading.Lock()"):
+    """The three definitions (the lock as given) and one function made of ``body``."""
+    head = _U3_DEFINITIONS.replace("threading.Lock()", lock)
+    return head + "def f(host, hosts):\n" + "".join("    %s\n" % line for line in body)
+
+
+def test_pin_u3_every_touch_of_the_two_memories_holds_the_lock(h):
+    """U3: every read or write of ``_MEMORY``, ``_CLEAR`` and ``_UNBOUND_SKIPS`` in
+    host_stop.py (a subscript, a method, ``in``, ``len``, the name assigned or
+    deleted) sits in
+    the body of a ``with _MEMORY_LOCK:`` of its own function, the module-level
+    definitions aside. A def, lambda, class or generator expression in that
+    body does not count as inside (it runs later); an alias (``m = _CLEAR``),
+    a return, or the dict handed to a call other than ``len`` is a finding even
+    inside; the lock is ``threading.Lock()`` and appears only as a plain
+    ``with`` item. The reader is first proved on small modules (_U3_TRICKS).
+    OUT OF REACH: a name the code spells as a string
+    (``getattr(sys.modules[__name__], "_CLEAR")``, ``globals()["_CLEAR"]``), an
+    access from another module, a bound method or live view handed out of the
+    hold (``pop = _CLEAR.pop``, ``_CLEAR.items()`` read after it, a timer holding
+    ``_CLEAR.clear``), the lock name shadowed by a parameter or an ``import ... as``,
+    a second name bound to the same dict at its definition, and one hold split in
+    two (each touch held, the one-hold atomicity of a helper lost)."""
+    hs = _need_mod(h)
+    assert _lock_findings(_u3_module(_U3_PLAIN)) == ([], {"_CLEAR"})
+    unseen = [name for name, body in _U3_TRICKS.items() if not _lock_findings(_u3_module(body))[0]]
+    assert unseen == [], unseen
+    assert _lock_findings(_u3_module(_U3_PLAIN, lock="contextlib.nullcontext()"))[0] != []
+    findings, held = _lock_findings(Path(hs.__file__).read_text(encoding="utf-8"))
+    assert findings == [], findings
+    assert held == set(_LOCKED), held
+
+
+def test_pin_u4_a_read_fault_marks_from_the_clock_before_the_read(h):
+    """U4: a fault's mark counts from admit's clock before the read (as an
+    answer's does), not from when the read raised."""
+    hs = _need_mod(h)
+    _on(h)
+    tries = []
+
+    def _late_fault(host):
+        tries.append(host)
+        if len(tries) == 1:
+            h.clock.t = CLOCK0 + 45  # the read raises 45 seconds after admit took its clock
+        raise SyntheticCacheError("synthetic read fault")
+
+    h.mp.setattr(hs, "_read_key", _late_fault)
+    assert _seq([_adm(h, PAGE)], bind=False) == [True]
+    h.clock.t = CLOCK0 + 59
+    assert _seq([_adm(h, PAGE)], bind=False) == [True]
+    assert tries == [HOST], tries
+    h.clock.t = CLOCK0 + 61
+    assert _seq([_adm(h, PAGE)], bind=False) == [True]
+    assert tries == [HOST, HOST], tries  # a mark from when the read raised would last to +105
+    assert h.logs.hs() == [], h.logs.rows
+
+
+def test_pin_u5_a_half_second_step_back_reads_the_key_again(h):
+    """U5: a mark counts only while ``until - now <= CLEAR_SECONDS``, to the
+    fraction of a second."""
+    _need_mod(h)
+    _on(h)
+    assert _seq([_adm(h, PAGE)], bind=False) == [True]
+    h.clock.t = CLOCK0 + 0.5
+    assert _seq([_adm(h, PAGE)], bind=False) == [True]
+    assert _key_reads(h) == 1, h.redis.ops
+    h.clock.t = CLOCK0 - 0.5  # half a second back: the mark is 60.5 seconds away
+    assert _seq([_adm(h, PAGE)], bind=False) == [True]
+    assert _key_reads(h) == 2, h.redis.ops
+    assert h.logs.hs() == [], h.logs.rows

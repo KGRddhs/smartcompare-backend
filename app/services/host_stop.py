@@ -202,7 +202,8 @@ def _stop_or_clear(host: str, now: float) -> Tuple[Optional[float], bool]:
     """INC-SH403b, ONE hold of the lock: the stop memory first (a live stop this
     process holds always wins: its deadline, False), then the clear memory (None,
     True while the host's mark counts: ``0 < until - now <= CLEAR_SECONDS``, so a
-    backward step of the clock cannot stretch it); else (None, False). Calls
+    backward step of the clock never leaves a mark more than ``CLEAR_SECONDS`` to
+    run; a smaller step lengthens it by the step); else (None, False). Calls
     neither ``_memory_deadline`` nor ``_remember`` (the lock is a plain Lock)."""
     with _MEMORY_LOCK:
         deadline = _MEMORY.get(host)
