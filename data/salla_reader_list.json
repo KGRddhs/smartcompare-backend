@@ -1,0 +1,17 @@
+{
+ "about": "Salla reader list (unit SHOPS-6): hosts the nightly walker reads with the Salla reader. Read only by scripts/cron_feed_walker.py while ENABLE_FEED_WALKER_SALLA_LIST is on and ENABLE_FEED_WALKER_SALLA is not off. Each host is a live catalogue row of a Salla shop whose fragrance entry has no mechanism or the mechanism salla_api; the walker walks it with a copy of that entry whose mechanism is salla_pages, and the catalogue, the stored row and the live path are not changed. An entry reads nothing by itself: the stored row must be live and hold the terms verdict and a robots allow record. The walker pins this list's entry count (SALLA_LIST_ENTRIES in scripts/cron_feed_walker.py): a unit that adds or drops a host changes that number in the same commit.",
+ "hosts": [
+  "3saf.com",
+  "banafaforoud.com",
+  "bh.arabianoud.com",
+  "bh.oudelite.com",
+  "kw.oudelite.com",
+  "laverne.com",
+  "om.oudelite.com",
+  "reefperfumes.com",
+  "rend-bahrain.com",
+  "sa.abdulsamadalqurashi.com",
+  "sa.oudelite.com",
+  "store.rasasi.com.sa"
+ ]
+}
