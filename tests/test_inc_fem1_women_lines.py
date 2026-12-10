@@ -7,20 +7,22 @@ bottle of a line with no men's bottle look the same. Behind a NEW switch,
 ENABLE_LISTING_MATCH_WOMEN_LINES (default off, read per call as the first statement of the lift),
 two lifts stand that refusal down in the SELECTION and EXACT modes, for fragrances only:
   F1  a line of no twin table: the title holds no men word and holds "for her", or "ladies", right
-      after the search's last line word, with only concentration words between; never with an
-      empty brand field (ruling ORCH-FEM1-A: the house word would count as a line word);
-  F2  a line of _WOMEN_SIDE_LINES (37 entries: house words, any one in the search; line words,
+      after the search's last line word, with only concentration words between; only when a word
+      of the listing's brand field is among the search's words (ruling ORCH-FEM1-A and FIX1: the
+      house word would otherwise count as a line word);
+  F2  a line of _WOMEN_SIDE_LINES (36 entries: house words, any one in the search; line words,
       all in the search; the line's side, women or unisex): a title not stating the men's side
       alone.
-Never lifted: a search holding a men word (the pronouns too), a title stating the men's side
-alone, a search naming a row of any of the four in-code twin tables whatever their switches. A
-fault in the lift is a refusal. VariantDescriptor gains fold_words, the fold's words in order
+The lifts accept nothing by themselves: identity and every other check still run. Never lifted: a
+search holding a men word (the pronouns too), a title stating the men's side alone, a twin line
+(the search's words with the listing's brand words name a row of any of the four in-code twin
+tables), whatever their switches. A fault in the lift is a refusal. VariantDescriptor gains fold_words, the fold's words in order
 (fold_tokens is their set); the descriptor memo key does not change.
 
-  test_red_*  RED at main 8dc7f4f3 (67 nodes): each fails there on an AssertionError only;
+  test_red_*  RED at main 8dc7f4f3 (68 nodes): each fails there on an AssertionError only;
               a name the change adds is fetched through _api() or _fold_words(), which assert
               that it exists.
-  test_pin_*  PIN (138 nodes): green at main and after the change. GOLDEN holds main's
+  test_pin_*  PIN (161 nodes): green at main and after the change. GOLDEN holds main's
               verdict of every verdict row under each of the twelve switch mixes, recorded at
               main 8dc7f4f3 by the RED author.
 
@@ -51,7 +53,7 @@ TABLE = "_WOMEN_SIDE_LINES"
 READER = "listing_match_women_lines_enabled"
 LIFT = "_vd_women_side_lifted"
 HELPERS = ("_fem1_names_twin_line", "_fem1_for_her_at_line", "_fem1_line_words")
-TABLE_SIZE = 37
+TABLE_SIZE = 36
 
 
 def _cp(*points):
@@ -194,7 +196,8 @@ C_ROWS = [
     R("c_size_between_the_line_and_for_her", C_Q, MC, "Maison Corvo Night Pilot 50ml for Her", False, False, INV),
 ]
 
-# d. F1 with an EMPTY brand field (ruling ORCH-FEM1-A): F1 never acts; F2 still does.
+# d. F1 and the listing's brand field: F1 acts only when a word of the field is among the search's
+# words (ruling ORCH-FEM1-A, narrowed by FIX1); F2 does not read the field.
 D_ROWS = [
     R("v2_nb_f1a_woman_vs_forher_line", "Brennard Woman", "", "Brennard For Her EDP 100ml", False, False, INV),
     R("v2_nb_f1d_herline_vs_forherline", "Brennard Her for Women", "", "Brennard For Her EDP 100ml", False, False,
@@ -207,6 +210,15 @@ D_ROWS = [
     R("d_nb_ladies_title", H_Q, "", "Halden Ardent Stone Ladies EDT 100ml", False, False, INV),
     R("d_h1d_shape_with_the_brand_field", C_Q, MC, C_FOR_HER, False, True, INV),
     R("d_f2_with_an_empty_brand_field", L_Q, "", "Lirelle Rose Sonnet EDP 50ml", False, True, INV),
+    # FIX1: a brand field whose words are not in the search (a mark, a placeholder, a shop, another house)
+    R("d_brand_field_dash", "Brennard Woman", "-", "Brennard For Her EDP 100ml", False, False, INV),
+    R("d_brand_field_n_a", "Brennard Woman", "N/A", "Brennard For Her EDP 100ml", False, False, INV),
+    R("d_brand_field_generic", "Brennard Woman", "Generic", "Brennard For Her EDP 100ml", False, False, INV),
+    R("d_brand_field_unknown", "Brennard Woman", "Unknown", "Brennard For Her EDP 100ml", False, False, INV),
+    R("d_brand_field_a_shop", "Brennard Woman", "Halden Perfume Shop", "Brennard For Her EDP 100ml", False,
+      False, INV),
+    R("d_brand_field_another_house", "Brennard Woman", "Orvanne", "Brennard For Her EDP 100ml", False, False,
+      INV),
 ]
 
 # e. F2: an invented table, then the real one.
@@ -243,11 +255,18 @@ E_ROWS = [
       "Givenchy L'Interdit Eau de Parfum 80ml", False, True),
     R("e_real_linterdit_right_single_quote", "Givenchy L" + RSQ + "Interdit for Women", "Givenchy",
       "Givenchy L" + RSQ + "Interdit Eau de Parfum 80ml", False, True),
-    R("e_real_lady_million_vs_1_million", "Paco Rabanne Lady Million for Women", "Paco Rabanne",
-      "Paco Rabanne 1 Million EDT 100ml", False, False),
+    R("e_real_lady_million_vs_a_men_million_line", "Paco Rabanne Lady Million for Women", "Paco Rabanne",
+      "Paco Rabanne Million Cedar EDT 100ml", False, False),
     R("e_real_black_opium_vs_opium_pour_homme", "YSL Black Opium for Women", "YSL", "YSL Opium pour Homme EDT 100ml",
       False, False),
     R("e_real_black_opium_vs_opium", "YSL Black Opium for Women", "YSL", "YSL Opium EDP 90ml", False, False),
+    # FIX1: a two-letter line word is no identity word; an entry made of one lifted any title of its house
+    R("e_real_si_men_letter", "Giorgio Armani Si for Women", "Giorgio Armani", "Giorgio Armani EDT 100ml (M)",
+      False, False),
+    R("e_real_si_house_concentration_size", "Giorgio Armani Si for Women", "Giorgio Armani",
+      "Giorgio Armani Eau de Toilette 100ml", False, False),
+    R("e_real_si_two_letter_men_line", "Giorgio Armani Si for Women", "Giorgio Armani",
+      "Giorgio Armani Ze Eau de Toilette 100ml", False, False),
 ]
 
 # f. TWIN LINES: neither F1 nor F2, whatever the twin tables' own switches; a wrong entry naming a
@@ -292,6 +311,33 @@ F_ROWS = [
       INV),
     # tests/test_correctness_review_pr9_fixes.py's femme guard row, switch on
     R("f_pr9_eros_pour_femme_vs_eros", "Versace Eros Pour Femme", "Versace", "Versace Eros", False, False, INV),
+    # FIX1: the house only in the brand field or spelled short, F1's shapes and the gift words right after
+    # the line; the twin check reads the search's words with the listing's brand words
+    R("f_short_legend_for_her", "Legend for Women", "Montblanc", "Montblanc Legend for Her EDP 100ml", False,
+      False, INV),
+    R("f_short_legend_ladies_gift", "Legend for Women", "Montblanc", "Montblanc Legend Ladies Gift EDT 100ml",
+      False, False, INV),
+    R("f_short_mb_legend_ladies", "MB Legend for Women", "Montblanc", "Montblanc Legend Ladies EDT", False,
+      False, INV),
+    R("f_short_eros_for_her_gift", "Eros pour Femme", "Versace", "Versace Eros for Her Gift EDT 100ml", False,
+      False, INV),
+    R("f_short_dylan_blue_for_her", "Dylan Blue for Women", "Versace", "Versace Dylan Blue for Her EDT 100ml",
+      False, False, INV),
+    R("f_short_aventus_ladies_gift", "Aventus for Women", "Creed", "Creed Aventus Ladies Gift EDT 100ml", False,
+      False, INV),
+    R("f_short_hawas_for_her", "Hawas for Women", "Rasasi", "Rasasi Hawas for Her EDP 100ml", False, False,
+      INV),
+    R("f_short_eternity_for_her", "Eternity for Women", "Calvin Klein", "Calvin Klein Eternity for Her EDP 100ml",
+      False, False, INV),
+    R("f_short_pr_black_xs_ladies_gift", "PR Black XS for Women", "Paco Rabanne",
+      "Paco Rabanne Black XS Ladies Gift EDT 100ml", False, False, INV),
+    R("f_short_dg_light_blue_for_her", "D&G Light Blue for Women", "Dolce & Gabbana",
+      "Dolce & Gabbana Light Blue for Her EDT 100ml", False, False, INV),
+    R("f_short_ga_acqua_di_gio_ladies", "GA Acqua di Gio for Women", "Giorgio Armani",
+      "Giorgio Armani Acqua di Gio Ladies EDT", False, False, INV),
+    # an alias form in the search (gianni) and the house in the brand field: only the brand words name the line
+    R("f_alias_gianni_dylan_blue_for_her", "Gianni Dylan Blue for Women", "Versace",
+      "Versace Dylan Blue for Her EDT 100ml", False, False, INV),
 ]
 TWIN_LOOP_ROWS = F_ROWS + [r for r in D_ROWS if "_twin_" in r.rid]
 
@@ -422,6 +468,12 @@ GOLDEN = {
     "d_nb_ladies_title": "000010000000",
     "d_h1d_shape_with_the_brand_field": "000010000000",
     "d_f2_with_an_empty_brand_field": "000010000000",
+    "d_brand_field_dash": "000010000000",
+    "d_brand_field_n_a": "000010000000",
+    "d_brand_field_generic": "000010000000",
+    "d_brand_field_unknown": "000010000000",
+    "d_brand_field_a_shop": "000010000000",
+    "d_brand_field_another_house": "000010000000",
     "h3a_unisex_sideless": "000010000000",
     "h3b_unisex_word": "000010000000",
     "h3c_unisex_both": "000010000000",
@@ -443,9 +495,12 @@ GOLDEN = {
     "e_real_unisex_line_sideless": "000010000000",
     "e_real_linterdit_plain_apostrophe": "000010000000",
     "e_real_linterdit_right_single_quote": "000010000000",
-    "e_real_lady_million_vs_1_million": "000010000000",
+    "e_real_lady_million_vs_a_men_million_line": "000010000000",
     "e_real_black_opium_vs_opium_pour_homme": "000010000000",
     "e_real_black_opium_vs_opium": "000010000000",
+    "e_real_si_men_letter": "000010000000",
+    "e_real_si_house_concentration_size": "000010000000",
+    "e_real_si_two_letter_men_line": "000010000000",
     "h7a_twin_eros_forwomen": "000010000000",
     "h7b_twin_eros_pourfemme": "000010000000",
     "h7c_twin_eros_wrong_row": "000010000000",
@@ -465,6 +520,18 @@ GOLDEN = {
     "f_eternity_for_her": "000010000000",
     "f_legend_ladies": "000010000000",
     "f_pr9_eros_pour_femme_vs_eros": "000010000000",
+    "f_short_legend_for_her": "000010000000",
+    "f_short_legend_ladies_gift": "000010000000",
+    "f_short_mb_legend_ladies": "000010000000",
+    "f_short_eros_for_her_gift": "000010000000",
+    "f_short_dylan_blue_for_her": "000010000000",
+    "f_short_aventus_ladies_gift": "000010000000",
+    "f_short_hawas_for_her": "000010000000",
+    "f_short_eternity_for_her": "000010000000",
+    "f_short_pr_black_xs_ladies_gift": "000010000000",
+    "f_short_dg_light_blue_for_her": "000010000000",
+    "f_short_ga_acqua_di_gio_ladies": "000010000000",
+    "f_alias_gianni_dylan_blue_for_her": "000010000000",
     "v2_m1_search_men_word": "000010000000",
     "g_search_him_word": "000010000000",
     "g_search_gents_f1_shape": "000010000000",
@@ -769,6 +836,19 @@ def _well_formed(table):
             and isinstance(entry[0], frozenset) and isinstance(entry[1], frozenset)]
 
 
+def _identity_problems(table):
+    """FIX1: every entry keeps a line word the identity check reads: the search "<house words> <line
+    words> for Women" under the brand field "<house words>" holds one in _identity_tokens_ps."""
+    problems = []
+    for house, line, _side in _well_formed(table):
+        house_text = " ".join(sorted(house))
+        search = "%s %s for Women" % (house_text, " ".join(sorted(line)))
+        if not frozenset(ps._identity_tokens_ps(search, house_text, CAT)) & line:
+            problems.append("entry %s %s keeps no line word the identity check reads" % (sorted(house),
+                                                                                       sorted(line)))
+    return problems
+
+
 def _check2_twin_table_problems(table):
     """(i) no entry's words hold the line words of a row of the four twin tables, whatever the house."""
     problems = []
@@ -990,6 +1070,18 @@ def test_pin_g_never_lifted(monkeypatch, row):
     _check(monkeypatch, row)
 
 
+AXES_OFF_RIDS = ("h3e_unisex_gents", "g_title_him_alone_table_line")
+
+
+@pytest.mark.parametrize("rid", AXES_OFF_RIDS)
+def test_pin_g_men_alone_title_refused_with_the_axes_off(monkeypatch, rid):
+    """With ENABLE_VARIANT_DESCRIPTOR_AXES unset a title whose only men word is a pronoun is no gender
+    contradiction, so only the lift's own men-alone check keeps it refused (the prod-axes mix)."""
+    _mix(monkeypatch, MIXES["prod-axes"])
+    _switch(monkeypatch, "true")
+    assert _verdict(ROW[rid]) is False, rid
+
+
 @pytest.mark.parametrize("variant", ["mens", "side_free"])
 def test_pin_g_mens_and_side_free_text_unchanged_over_the_catalogue(monkeypatch, variant):
     changed = []
@@ -1099,6 +1191,11 @@ def test_pin_paths_the_asymmetry_itself_is_unchanged(monkeypatch):
 def test_red_h_table_shape_words_sides():
     table = _api(TABLE)
     assert _table_shape_problems(table) == []
+
+
+def test_red_h_every_entry_keeps_a_line_word_the_identity_check_reads():
+    table = _api(TABLE)
+    assert _identity_problems(table) == []
 
 
 def test_red_h_check2_no_entry_holds_a_twin_table_line():
