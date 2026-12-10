@@ -1410,10 +1410,18 @@ class ScoringService:
                 label_by_effect and _weights_differ(weights, before_session)
             )
 
+        # INC-PCT1 (ENABLE_PRICE_PCT_TRUTH, default OFF): the switch is read ONCE here, per call;
+        # the pair's price basis is stamped on the result below and every later reader follows it.
+        basis = pair_price_basis(products_data, category) if price_pct_truth_enabled() else None
+        per_ml = basis is not None and basis.get("mode") == "per_ml"
+
         # Compute raw dimension scores for each product
         raw_scores = []
-        for product in products_data:
-            raw_scores.append(self._compute_raw_scores(product, category))
+        for i, product in enumerate(products_data):
+            if per_ml:  # INC-PCT1: the size of this slot's price reaches its raw scores
+                raw_scores.append(self._compute_raw_scores(product, category, per_ml_size=basis["sizes_ml"][i]))
+            else:
+                raw_scores.append(self._compute_raw_scores(product, category))
 
         # Normalize scores relative to each other (0-100 scale).
         # Bundle C § 4a: pass `preferences` so the value-formula can read
@@ -1699,6 +1707,11 @@ class ScoringService:
             # (price provenance + signal strength). Surfaced in scoring_v2 by L3.4.
             "winner_evidence": winner_evidence,
         }
+        if basis is not None:
+            # INC-PCT1: the stamp (raw or per_ml) only with the switch on; OFF: no key at all
+            result["price_basis"] = basis
+            if per_ml:
+                _pct1_log_basis(basis)
         return result
 
     def _compute_weights(self, preferences: Optional[Dict[str, Any]], category: str = "other") -> Dict[str, float]:
@@ -1757,11 +1770,17 @@ class ScoringService:
     def _is_cross_tier(tiers: List[str]) -> bool:
         return len(set(tiers)) > 1
 
-    def _compute_raw_scores(self, product: Dict[str, Any], category: str) -> Dict[str, Any]:
+    def _compute_raw_scores(
+        self, product: Dict[str, Any], category: str, per_ml_size: Optional[int] = None
+    ) -> Dict[str, Any]:
         """Compute raw (un-normalized) signal scores for a product.
 
         Extracts 5 universal signals: price, spec, review, reliability, popularity.
         These are then mapped to category-specific dimensions in _normalize_scores.
+
+        INC-PCT1: `per_ml_size` (an int, per-ml mode of compute_scores only) adds
+        price_cmp = price_raw / per_ml_size for the price ranking and scores the bottle
+        volume as a plain present spec field; None: unchanged.
         """
         scores: Dict[str, Any] = {}
 
@@ -1776,6 +1795,14 @@ class ScoringService:
         else:
             scores["price_raw"] = None
             scores["_price_missing"] = True
+        # INC-PCT1: per-ml mode ranks the price per ml (price_cmp); price_raw stays the bottle
+        # price (price tiers, cross-tier, the value badge's tier and budget fit read it). The division
+        # is in Decimal so equal per-ml prices give equal floats (a float division split a true per-ml
+        # tie 100 / 30 by noise at size ratios such as 90 / 100: the fix round of the adversary's M1).
+        if per_ml_size is not None and isinstance(scores["price_raw"], float) and scores["price_raw"] > 0:
+            from decimal import Decimal
+
+            scores["price_cmp"] = float(Decimal(str(scores["price_raw"])) / per_ml_size)
 
         # Spec signal (raw: category-specific aggregate)
         # B0-A v2.1: _score_specs may return None when scored_fields == 0
@@ -1784,7 +1811,10 @@ class ScoringService:
         # flag and the flag-aware tie guard fires uniformly.
         specs = product.get("specs")
         if specs and isinstance(specs, dict):
-            spec_score = self._score_specs(specs, category)
+            # INC-PCT1 (Q3): per-ml mode scores the bottle volume as a plain present field in both
+            # spec scorers (no size merit on top of the per-ml price); None: the calls as before.
+            spec_kw = {} if per_ml_size is None else {"volume_merit": False}
+            spec_score = self._score_specs(specs, category, **spec_kw)
             scores["spec_raw"] = spec_score
             if spec_score is None:
                 scores["_spec_missing"] = True
@@ -1794,7 +1824,7 @@ class ScoringService:
                 # pair-relatively. Additive private key; nothing reads it when
                 # the flag is OFF, and _score_specs_fields returns None on
                 # exactly the same zero-coverage condition as _score_specs.
-                scores["_spec_fields"] = self._score_specs_fields(specs, category)
+                scores["_spec_fields"] = self._score_specs_fields(specs, category, **spec_kw)  # INC-PCT1
         else:
             scores["spec_raw"] = None
             scores["_spec_missing"] = True
@@ -1888,7 +1918,9 @@ class ScoringService:
 
         return scores
 
-    def _score_specs(self, specs: Dict[str, Any], category: str) -> Optional[float]:
+    def _score_specs(
+        self, specs: Dict[str, Any], category: str, volume_merit: bool = True  # INC-PCT1 (Q3)
+    ) -> Optional[float]:
         """Score specs on a 0-1 scale based on category-specific logic.
 
         B0-A v2.1 site #4: return None when scored_fields == 0 (zero
@@ -1911,6 +1943,9 @@ class ScoringService:
         ]
 
         higher = HIGHER_IS_BETTER_BY_CATEGORY.get(category, set())
+        if not volume_merit:
+            # INC-PCT1 (Q3): per-ml mode; a populated volume counts as present (legacy sum)
+            higher = higher - {"volume"}
         lower = LOWER_IS_BETTER_BY_CATEGORY.get(category, set())
 
         total_score = 0.0
@@ -1949,7 +1984,7 @@ class ScoringService:
         return total_score / scored_fields
 
     def _score_specs_fields(
-        self, specs: Dict[str, Any], category: str
+        self, specs: Dict[str, Any], category: str, volume_merit: bool = True  # INC-PCT1 (Q3)
     ) -> Optional[Tuple[Dict[str, float], int, int]]:
         """M26 #100 — per-field signed numerics for pair-relative spec scoring.
 
@@ -1970,6 +2005,9 @@ class ScoringService:
         ]
 
         higher = HIGHER_IS_BETTER_BY_CATEGORY.get(category, set())
+        if not volume_merit:
+            # INC-PCT1 (Q3): per-ml mode; a populated volume takes the presence credit (per-field map)
+            higher = higher - {"volume"}
         lower = LOWER_IS_BETTER_BY_CATEGORY.get(category, set())
 
         field_values: Dict[str, float] = {}
@@ -2448,13 +2486,16 @@ class ScoringService:
 
     def _normalize_price(self, raw_scores: List[Dict], idx: int) -> float:
         """Normalize price score: lower price = higher score."""
+        # INC-PCT1: the per-ml price (price_cmp, per-ml mode only) ranks only when EVERY entry
+        # carries one; else price_raw exactly as before.
+        key = "price_cmp" if raw_scores and all(rs.get("price_cmp") is not None for rs in raw_scores) else "price_raw"
         prices = []
         for rs in raw_scores:
-            p = rs.get("price_raw")
+            p = rs.get(key)
             if p is not None:
                 prices.append(p)
 
-        current = raw_scores[idx].get("price_raw")
+        current = raw_scores[idx].get(key)
         if current is None or not prices:
             return MISSING_SCORE
 
@@ -3237,7 +3278,8 @@ def _dim_winner(
     return 0 if a > b else 1
 
 
-def _dim_price(products: list[dict]) -> dict:
+# INC-PCT1: price_basis (compute_scores' stamp) gives the per-ml view of the row; None or raw: today's row.
+def _dim_price(products: list[dict], price_basis: dict | None = None) -> dict:
     a, b = products[0], products[1]
     pa, pb = _get_price(a) or 0.0, _get_price(b) or 0.0
     caption_key = None  # Bundle C § 2b A.4.4 — limited_data marker for missing-data path
@@ -3258,6 +3300,10 @@ def _dim_price(products: list[dict]) -> dict:
         diff = round(abs(pa - pb), 2)
         currency = _get_currency(a) if pa <= pb else _get_currency(b)
         delta = f"{currency} {diff:g} less"
+        sizes = _pct1_per_ml_sizes(products, price_basis)  # INC-PCT1: the per-ml view, else None (raw)
+        if sizes is not None:
+            # INC-PCT1: per ml (the cheaper side, the scores and the caption per 100 ml)
+            score_a, score_b, delta = _pct1_price_row(a, b, pa, pb, sizes)
         confidence = "high"
     result = {
         "key": "price", "label": "Price",
@@ -3311,7 +3357,8 @@ def _dim_reviews(products: list[dict]) -> dict:
     return result
 
 
-def _dim_value(products: list[dict], is_cross_tier: bool = False) -> dict:
+# INC-PCT1: price_basis (compute_scores' stamp) gives the per-ml view of the row; None or raw: today's row.
+def _dim_value(products: list[dict], is_cross_tier: bool = False, price_basis: dict | None = None) -> dict:
     """Bundle C § 2g — kill the `rating or 4.0` fabricated default. When
     either rating OR price is missing on either side, the value ratio
     cannot be computed honestly; short-circuit to a neutral display
@@ -3359,6 +3406,14 @@ def _dim_value(products: list[dict], is_cross_tier: bool = False) -> dict:
     ra_f, rb_f = float(ra), float(rb)
     va = ra_f / pa
     vb = rb_f / pb
+    sizes = _pct1_per_ml_sizes(products, price_basis)  # INC-PCT1: the per-ml view, else None (raw)
+    if sizes is not None:
+        # INC-PCT1: rating per per-ml price (va = ra * sa / pa) in Decimal, so equal per-ml values
+        # give equal floats; the buckets below are unchanged
+        from decimal import Decimal
+
+        va = float(Decimal(str(ra_f)) * sizes[0] / Decimal(str(pa)))
+        vb = float(Decimal(str(rb_f)) * sizes[1] / Decimal(str(pb)))
     hi = max(va, vb)
     if hi <= 0:
         # Defensive — both ratings zero or negative; should not happen for
@@ -3403,12 +3458,14 @@ def _dim_value(products: list[dict], is_cross_tier: bool = False) -> dict:
                 "Substantially stronger value ratio"
                 if winner_va else "Substantially stronger value on the other side"
             )
+    if sizes is not None:
+        delta = _PCT1_VALUE_WORDS.get(delta, delta)  # INC-PCT1: the per-ml words
     # Bundle D A.6.3 — cross-tier framing prefix. When the two products
     # sit in different price tiers (budget vs mid vs premium vs luxury vs
     # top_tier), the value-ratio comparison is happening across market
     # positions, not within one tier. Prefix the delta so the user
     # understands the framing.
-    if is_cross_tier and delta != "Comparable value":
+    if is_cross_tier and delta not in ("Comparable value", "Comparable value per ml"):  # INC-PCT1
         delta = f"Across tiers — {delta.lower()[0]}{delta[1:]}" if delta else delta
     return {
         "key": "value", "label": "Value",
@@ -3841,6 +3898,133 @@ def dim_winner_truth_enabled() -> bool:
     return os.getenv("ENABLE_DIM_WINNER_TRUTH", "false").strip().lower() in ("true", "1", "yes", "on")
 
 
+# INC-PCT1 PRICE PERCENT TRUTH (ENABLE_PRICE_PCT_TRUTH, default OFF). The switch is read ONCE per
+# compute_scores call and nowhere else; the decision rides on the result as `price_basis` (raw or
+# per_ml) and the price row, the value row and the factual verdict follow that stamp. OFF: no stamp,
+# every output byte-identical.
+def price_pct_truth_enabled() -> bool:
+    """INC-PCT1: ENABLE_PRICE_PCT_TRUTH, read per call (the house idiom)."""
+    return os.getenv("ENABLE_PRICE_PCT_TRUTH", "false").strip().lower() in ("true", "1", "yes", "on")
+
+
+def pair_price_basis(products, category) -> dict:
+    """INC-PCT1: the pair's price basis. {"mode": "per_ml", "sizes_ml": [sa, sb], "amounts": [pa, pb]}
+    when exactly two products of the canonical category fragrances each carry a dict price with
+    float(amount) > 0 that is not marked unavailable, the two currencies are the same non-empty code
+    (strip, upper), each price carries a known size (the INC-RT1 reader's order: the price's own
+    size_ml, else listing_size_ml of the price; never the typed size, the name or specs.volume) and
+    the two sizes differ; else {"mode": "raw"}. Amounts are floats and sizes ints, in slot order."""
+    from app.services.price_service import _sz_valid_size_ml, listing_size_ml
+
+    if not isinstance(products, (list, tuple)) or len(products) != 2 or category != "fragrances":
+        return {"mode": "raw"}
+    amounts, currencies, sizes = [], [], []
+    for product in products:
+        price = product.get("price") if isinstance(product, dict) else None
+        if not isinstance(price, dict) or price.get("unavailable") is True:
+            return {"mode": "raw"}
+        try:
+            amount = float(price["amount"])
+        except (KeyError, TypeError, ValueError):
+            return {"mode": "raw"}
+        if not amount > 0:
+            return {"mode": "raw"}
+        currency = price.get("currency")
+        currency = currency.strip().upper() if isinstance(currency, str) else ""
+        size = _sz_valid_size_ml(price.get("size_ml"))
+        if size is None:
+            size = listing_size_ml(price)
+        if not currency or size is None:
+            return {"mode": "raw"}
+        amounts.append(amount)
+        currencies.append(currency)
+        sizes.append(size)
+    if currencies[0] != currencies[1] or sizes[0] == sizes[1]:
+        return {"mode": "raw"}
+    return {"mode": "per_ml", "sizes_ml": sizes, "amounts": amounts}
+
+
+def _pct1_per_ml_sizes(products, price_basis):
+    """INC-PCT1 (the per-ml view of the price and value rows): the stamped sizes [sa, sb] when the
+    stamp is per_ml, both stamped sizes are valid ints and both shown amounts (float of each
+    price's amount) equal the stamped amounts exactly; else None (raw: a stamp that no longer
+    describes the shown prices is never used for per-ml text)."""
+    if not isinstance(price_basis, dict) or price_basis.get("mode") != "per_ml" or len(products) < 2:
+        return None
+    sizes, amounts = price_basis.get("sizes_ml"), price_basis.get("amounts")
+    if not (isinstance(sizes, (list, tuple)) and isinstance(amounts, (list, tuple))
+            and len(sizes) == 2 and len(amounts) == 2):
+        return None
+    for i in (0, 1):
+        size = sizes[i]
+        if isinstance(size, bool) or not isinstance(size, int) or not 1 <= size <= 9999:
+            return None
+        price = products[i].get("price") if isinstance(products[i], dict) else None
+        try:
+            shown = float(price["amount"])
+        except (KeyError, TypeError, ValueError):
+            return None
+        if shown != amounts[i]:
+            return None  # the stamp no longer describes this shown price: raw
+    return [sizes[0], sizes[1]]
+
+
+def _pct1_plain(value) -> str:
+    """INC-PCT1: a Decimal printed without trailing zeros ("4.95", "4", "0.5")."""
+    return format(value.normalize(), "f")
+
+
+def _pct1_price_row(a, b, pa, pb, sizes) -> tuple:
+    """INC-PCT1: (score_a, score_b, delta_text) of the price row in the per-ml view. The cheaper side
+    is the lower per-ml amount (cross-multiplied: pa * sb <= pb * sa means slot 0, as pa <= pb does in
+    the raw row); the scores come from the per-ml ratio exactly as the raw row's; the caption is the
+    gap per 100 ml in the cheaper side's currency (Decimal of each amount, 0.01 ROUND_HALF_UP)."""
+    from decimal import Decimal, ROUND_HALF_UP
+
+    sa, sb = sizes
+    cross_a, cross_b = Decimal(str(float(pa))) * sb, Decimal(str(float(pb))) * sa
+    per_ml_a, per_ml_b = float(pa) / sa, float(pb) / sb
+    ratio = min(per_ml_a, per_ml_b) / max(per_ml_a, per_ml_b)
+    winner_raw = 80
+    loser_raw = 50 + 30 * ratio
+    if cross_a <= cross_b:
+        score_a, score_b = calibrate_score(winner_raw), calibrate_score(loser_raw)
+    else:
+        score_a, score_b = calibrate_score(loser_raw), calibrate_score(winner_raw)
+    gap = (abs(cross_a - cross_b) * 100 / (sa * sb)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    currency = _get_currency(a) if cross_a <= cross_b else _get_currency(b)
+    return score_a, score_b, f"{currency} {_pct1_plain(gap)} less per 100 ml"
+
+
+#: INC-PCT1: the value row's words in the per-ml view (the same buckets, read on the per-ml ratio).
+_PCT1_VALUE_WORDS = {
+    "Comparable value": "Comparable value per ml",
+    "Nearly identical value": "Nearly identical value per ml",
+    "Slightly higher value here": "Slightly higher value per ml here",
+    "Slightly higher value on the other side": "Slightly higher value per ml on the other side",
+    "Noticeably more per dinar here": "Noticeably more value per ml here",
+    "Noticeably more per dinar on the other side": "Noticeably more value per ml on the other side",
+    "Substantially stronger value ratio": "Substantially stronger value per ml",
+    "Substantially stronger value on the other side": "Substantially stronger value per ml on the other side",
+}
+
+
+def _pct1_log_basis(basis: dict) -> None:
+    """INC-PCT1: the ONE INFO line of a per-ml compute_scores call, plain words (Railway filters break
+    on brackets): the sizes, the slot with the lower raw amount and the slot with the lower per-ml
+    amount (cross-multiplied, no division); tie when equal."""
+    from decimal import Decimal
+
+    (sa, sb), (pa, pb) = basis["sizes_ml"], basis["amounts"]
+    raw_a, raw_b = Decimal(str(pa)), Decimal(str(pb))
+
+    def lower(x, y):
+        return "0" if x < y else ("1" if y < x else "tie")
+
+    logger.info("PRICE_BASIS mode=per_ml sizes_ml=%d,%d raw_winner=%s per_ml_winner=%s",
+                sa, sb, lower(raw_a, raw_b), lower(raw_a * sb, raw_b * sa))
+
+
 # The first number of a longevity fact, then optionally a hyphen, an en dash, an em dash,
 # "to" or "~" and a second number (the dashes are built with chr(): ASCII source).
 _DIM_TRUTH_RANGE_RE = re.compile(
@@ -4025,10 +4209,15 @@ def build_dimensions_v2(
     # Bundle D A.6.3 — pass is_cross_tier so _dim_value can prefix its
     # delta_text with cross-tier framing when products span price tiers.
     is_cross_tier = bool(scoring_result.get("is_cross_tier", False))
+    # INC-PCT1: the price basis compute_scores stamped (kept only when a dict); the price and value
+    # rows follow the stamp, never the switch.
+    price_basis = scoring_result.get("price_basis")
+    if not isinstance(price_basis, dict):
+        price_basis = None
     dims: list[dict] = [
-        _dim_price(products_data),
+        _dim_price(products_data, price_basis=price_basis),
         _dim_reviews(products_data),
-        _dim_value(products_data, is_cross_tier=is_cross_tier),
+        _dim_value(products_data, is_cross_tier=is_cross_tier, price_basis=price_basis),
     ]
     # KEYSTONE FIX: canonicalize both product categories AND the passed-in
     # `category` so a capital-cased / synonym category ("Fragrances") routes to

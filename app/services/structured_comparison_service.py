@@ -89,6 +89,9 @@ from app.services import category_gate as _category_gate
 # INC-R1 RESOLVE-OR-ASK (ENABLE_PRODUCT_RESOLVER): the explicit-pair resolver, reached
 # through the module attribute (a test patch sees every call).
 from app.services import product_resolver as _product_resolver
+# INC-TYPO1 TYPO-CORRECTION (ENABLE_TYPO_CORRECTION): a name typed one letter off, corrected to the
+# one stored product before the INC-R1 hook (module attribute: a test patch sees every call).
+from app.services import typo_correction as _typo_correction
 # R-W18 (W1-8c) — the SLOW-MISS threshold keys on the same inner ceiling the
 # adapters clamp to. adapter_timeouts imports nothing from app (no cycle).
 from app.services.adapter_timeouts import adapter_inner_ceiling
@@ -4781,6 +4784,10 @@ class StructuredComparisonService:
                         "category": category, "search_query": safe, "_explicit": True,
                     })
                 parsed = {"comparison_type": "value"}
+                # INC-TYPO1 TYPO-CORRECTION (ENABLE_TYPO_CORRECTION, read first): one word typed one
+                # letter off becomes the one stored product's word, in the Step-1 dict and the pair.
+                if _typo_correction.typo_correction_enabled():  # INC-TYPO1 sync hook
+                    explicit_pair = await _typo_correction.correct_explicit_pair(products, explicit_pair)
                 # INC-R1 RESOLVE-OR-ASK (ENABLE_PRODUCT_RESOLVER, read FIRST): resolve both typed
                 # names once, before the pair category; an ask refusal returns here, before the
                 # fragrance gate, the profile task, the KB task and any fetch.
@@ -5523,6 +5530,10 @@ class StructuredComparisonService:
                         "category": category, "search_query": safe, "_explicit": True,
                     })
                 parsed = {"comparison_type": "value"}
+                # INC-TYPO1 TYPO-CORRECTION (ENABLE_TYPO_CORRECTION, read first): one word typed one
+                # letter off becomes the one stored product's word, in the Step-1 dict and the pair.
+                if _typo_correction.typo_correction_enabled():  # INC-TYPO1 stream hook
+                    explicit_pair = await _typo_correction.correct_explicit_pair(products, explicit_pair)
                 # INC-R1 RESOLVE-OR-ASK (ENABLE_PRODUCT_RESOLVER, read FIRST): the stream twin;
                 # an ask refusal is the terminal `error` event, before any fetch.
                 if _product_resolver.product_resolver_enabled():  # INC-R1 stream hook

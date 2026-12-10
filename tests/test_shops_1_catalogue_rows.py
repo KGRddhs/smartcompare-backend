@@ -10,13 +10,13 @@ Rows (RED: fail at base on an AssertionError only; CONTROL: green at base and
 after the build, each with a named mutation that turns it red):
   R01  the four candidate objects stand once each in the round-4 file, value for
        value, and in no other candidate file (data);
-  R02  the generated file holds 372 rows; each new row is frozen value for value,
+  R02  the generated file holds 378 rows; each new row is frozen value for value,
        at its frozen index, its keys in the generator's order (data);
   R03  the generator's consolidation emits each row and the merge with the prior
        file keeps it a provider-test-candidate;
   R04  the seed builds each row as a stored candidate with one catalogue entry;
-  R05  the seed's dry-run counts: 414 rows, 317 live, 96 candidate, 1 blocked,
-       1 collision, 415 entries;
+  R05  the seed's dry-run counts: 420 rows, 317 live, 102 candidate, 1 blocked,
+       1 collision, 421 entries;
   R06  the seed plan inserts exactly the four new hosts and its updates write only
        seed-owned columns;
   R07  the robots probe plan of each row: the bare origin, the sample path and the
@@ -114,17 +114,17 @@ FROZEN_ROWS = {
 ROW_KEY_ORDER = ["domain", "tier", "weight", "categories", "mechanism", "is_shopify", "is_algolia",
                  "is_render_only", "currency", "country", "genuine_method", "sample_url", "priority_rank",
                  "status"]
-FROZEN_INDEX = {"glow.bh": 132, "azaherelteeb.com": 369, "mawazperfume.com": 370, "stardustperfume.com": 371}
+FROZEN_INDEX = {"glow.bh": 132, "azaherelteeb.com": 370, "mawazperfume.com": 371, "stardustperfume.com": 372}
 WOO_PATH = "/wp-json/wc/store/products"
 SHARAF_CANDIDATE_SHA = "01012fed517e73729a668447a4624f46ae4bfd68e5b6513b12190d449bccf081"
 MAIN_LIVE_COUNT = 275
 MAIN_LIVE_SHA = "dca781938ac802d308d99ee366fd8d82d5a0b6e31efa3f7e1d6c05f8eb1bba03"
 DESCRIPTORS_SHA = "cec5f6f97c483ad8efa2c133c49567e1d4d99cbe65035286c155ba439d32e528"
-#: sha256 of data/bh_gcc_sources.json at the branch base a64245b8 (368 rows; recomputed
-#: from git at the base by the build's probe; equal to the spec's 2.1 value).
-BASE_CATALOGUE_SHA = "1d93fd7c2db405958dd921e9bd1790a55861045123033e65fdda9fd5235bf64c"
-BASE_CATALOGUE_ROWS = 368
-SEED_COUNTS = {"rows": 414, "live": 317, "candidate": 96, "blocked": 1, "collisions": 1, "entries": 415}
+#: sha256 of the generated file's rows other than this file's four, dumped as the generator
+#: dumps them (374 rows since SHOPS-3; the same computation over main's 368 gave 1d93fd7c).
+BASE_CATALOGUE_SHA = "e8c0d2fe86a740c79699a71aa375203f8d92d2338d3de85bae8896808d7ca74e"
+BASE_CATALOGUE_ROWS = 374
+SEED_COUNTS = {"rows": 420, "live": 317, "candidate": 102, "blocked": 1, "collisions": 1, "entries": 421}
 SHARAF_HOST = "bahrain.sharafdg.com"
 GCC_HOSTS = ("stardustperfume.com", "mawazperfume.com", "azaherelteeb.com")
 ALLOW_BODY = "User-agent: *\nAllow: /\n"
@@ -233,7 +233,7 @@ def _check_r01(round4_path, other_paths):
 
 def _check_r02(path):
     rows = _catalogue_rows(path)
-    assert len(rows) == 372, "catalogue rows: %d" % len(rows)
+    assert len(rows) == 378, "catalogue rows: %d" % len(rows)
     for host in NEW_HOSTS:
         idx = [i for i, r in enumerate(rows) if isinstance(r, dict) and r.get("domain") == host]
         assert len(idx) == 1, "generated rows for %s: %d" % (host, len(idx))
