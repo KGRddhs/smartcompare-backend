@@ -36,8 +36,8 @@ LOGGER = "cron_feed_walker"
 FLAG = "ENABLE_FEED_WALKER_SHOPIFY_READER_ONLY"
 STRICT = "ENABLE_FEED_WALKER_SHOPIFY_STRICT"
 SIDE_FILE = ROOT / "data" / "shopify_reader_only.json"
-ENTRY_COUNT = 27
-ENTRIES_SHA256 = "231629302e94948b5561466bb526328f9c366010c06b1dfa52c06e2b9181dd6c"
+ENTRY_COUNT = 36
+ENTRIES_SHA256 = "e8685a0206531cad9e1613a1841c52507dc52f71bdb35c2fd25f682c0ef80134"
 SET_COUNT = 113
 SET_SHA256 = "8919721c6b3b603ada5ca51049152f6a7eefb583416ce2f59ed3217ce3f77789"
 SET_ROWS_SHA256 = "15e850ad98d033e65985a92cbc5a34b6c78533656edac3f71899fec57dce72a2"
@@ -46,8 +46,12 @@ LIVE_SHA = "dca781938ac802d308d99ee366fd8d82d5a0b6e31efa3f7e1d6c05f8eb1bba03"
 DESCRIPTORS_SHA = "cec5f6f97c483ad8efa2c133c49567e1d4d99cbe65035286c155ba439d32e528"
 ISO2_TABLE = {"UAE": "AE", "AE": "AE", "KSA": "SA", "SA": "SA", "KW": "KW", "QA": "QA", "OM": "OM"}
 CURRENCY_OF = {"AE": "AED", "SA": "SAR", "KW": "KWD", "QA": "QAR", "OM": "OMR"}
-EXCLUDED_HOSTS = ("ghawali.com", "sa.ghawali.com", "samawa.ae", "mhgboutique.com", "myperfumes.ae",
-                  "omanluxury.store", "om.asgharali.com", "om.junaidperfumes.com")
+EXCLUDED_HOSTS = ("ghawali.com", "sa.ghawali.com", "samawa.ae", "om.asgharali.com",
+                  "om.junaidperfumes.com")
+#: SHOPS-5: entries the relay added that the rule cannot decide (no written country, or not a
+#: Shopify-marked candidate), with the country the relay ruled or, where one is written, the candidate's.
+RELAY_ENTRIES = {"albayanperfumes.com": "SA", "ardalzaafaranshop.com": "AE", "letoile.ae": "AE",
+                 "parisgallery.ae": "AE", "rasasistore.com": "AE", "swissarabian.com": "AE"}
 RO_HOST = "shop-ro.example.test"          # invented
 RO_ORIGIN = "https://" + RO_HOST
 
@@ -244,7 +248,7 @@ def test_shops_2_r02_entries_are_rows_of_the_set():
     side = sorted(_side_hosts())
     the_set = _the_set()
     gen = {r["domain"]: r for r in _gen_rows()}
-    outside = [i for i, h in enumerate(side) if h not in the_set]
+    outside = [i for i, h in enumerate(side) if h not in the_set and h not in RELAY_ENTRIES]
     assert not outside, "side entries (sorted index) that are not rows of the set: %s" % outside
     bad = []
     for i, host in enumerate(side):
@@ -297,6 +301,7 @@ def test_shops_2_r03_side_file_is_the_rule():
         if not why:
             expected[host] = code
     assert no_row == 0, "%d hosts of the set have no catalogue row" % no_row
+    expected.update(RELAY_ENTRIES)
     side = sorted(hosts)
     kept_out = [(i, ",".join(rules.get(h) or ["not in the set"])) for i, h in enumerate(side) if h not in expected]
     assert not kept_out, "side entries (sorted index, rule) that the rule keeps out: %s" % kept_out
