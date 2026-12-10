@@ -44,7 +44,9 @@ previous daily run read, and once the first pass is done no record is older than
   (ruling Option A); a candidate is never blocked: it names its first failing
   promotion gate (robots, tos, pdp, platform) and becomes live only when robots
   allow AND ``tos.verdict == "allowed"`` AND one validated PDP with a priced
-  extraction AND a known platform; a challenged host is parked
+  extraction AND a known platform (a failed PDP gate names ONE word of
+  ``PDP_GATE_REASONS``, from what the run already holds, under
+  ``health.promotion.reason`` and in the host's INFO line); a challenged host is parked
   (``challenge.parked_until``); rows blocked for deny / owner / tos, and every
   deny_hosts host, are never fetched and never written (``probe_host`` and
   ``classify_host`` refuse a deny_hosts host by name before any request, so the
@@ -141,6 +143,21 @@ _REQUEST_HEADERS: Dict[str, str] = {"User-Agent": QARENBOT_UA, "Accept": "*/*"}
 _EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 _TITLE_RE = re.compile(r"<title[^>]*>(.*?)</title>", re.I | re.S)
 _TRUTHY = ("true", "1", "yes", "on")
+#: PROMO-WHY (ruling ORCH-GROW-S): the ONE reason word a failed PDP gate records,
+#: in the gate's own order, under health.promotion.reason and in the host's INFO
+#: line; "status" also records page_status (the int status, None when the fetch got
+#: no status). Constants only: never page text, a price or an address.
+PDP_GATE_NO_SAMPLE = "no_sample"
+PDP_GATE_SAMPLE_REFUSED = "sample_refused"
+PDP_GATE_STATUS = "status"
+PDP_GATE_WALLED = "walled"
+PDP_GATE_EMPTY_SHELL = "empty_shell"
+PDP_GATE_NO_PRICE = "no_price"
+PDP_GATE_NO_CURRENCY = "no_currency"
+PDP_GATE_REASONS: Tuple[str, ...] = (
+    PDP_GATE_NO_SAMPLE, PDP_GATE_SAMPLE_REFUSED, PDP_GATE_STATUS, PDP_GATE_WALLED,
+    PDP_GATE_EMPTY_SHELL, PDP_GATE_NO_PRICE, PDP_GATE_NO_CURRENCY,
+)
 
 
 # ---------------------------------------------------------------------------
@@ -626,6 +643,9 @@ def next_row_update(row: Dict[str, Any], verdict: Any, now: datetime, gates: Opt
     updated) or rejoins ``pre_block_status`` on an allow (Option A); a candidate
     is never blocked: a robots failure names ``failing_gate`` robots, an allow runs
     the promotion gates (``gates``; None = not evaluated: the robots record only).
+    A failed PDP gate also records ONE word of ``PDP_GATE_REASONS`` under
+    ``health.promotion.reason`` (and ``page_status`` beside ``status``), from what
+    the run already holds.
     A challenge parks the host for ``ROBOTS_CHALLENGE_PARK_DAYS``. A residential or
     operator record younger than 30 days is never replaced by a datacenter read
     (``health.last_datacenter_result`` records it, GATE GC-5, and
@@ -704,6 +724,11 @@ def next_row_update(row: Dict[str, Any], verdict: Any, now: datetime, gates: Opt
             payload["platform_confidence"] = "probe"
         return payload
     health["promotion"] = {"failing_gate": gate, "checked_at": stamp}
+    word, page_status = _pdp_gate_reason(gates) if gate == "pdp" else (None, None)
+    if word is not None:
+        health["promotion"]["reason"] = word
+        if word == PDP_GATE_STATUS:
+            health["promotion"]["page_status"] = page_status
     if gate == "pdp" and gates.get("pdp_challenge"):
         payload["challenge"] = {"vendor": gates["pdp_challenge"],
                                 "parked_until": _iso(now + timedelta(days=challenge_park_days()))}
@@ -846,14 +871,45 @@ def _price_ok(price: Any) -> bool:
             and amount > 0 and isinstance(currency, str) and bool(currency.strip()))
 
 
+def _price_reason(price: Any) -> Optional[str]:
+    """PROMO-WHY: why _price_ok refused price; None when it passes. Not a dict, or no
+    usable amount (a finite number above 0, not a bool): no_price; a usable amount
+    without a currency string: no_currency. _price_ok stays the decider."""
+    if _price_ok(price):
+        return None
+    amount = price.get("amount") if isinstance(price, dict) else None
+    if not (isinstance(amount, (int, float)) and not isinstance(amount, bool)
+            and math.isfinite(amount) and amount > 0):
+        return PDP_GATE_NO_PRICE
+    return PDP_GATE_NO_CURRENCY
+
+
+def _pdp_gate_reason(gates: Any) -> Tuple[Optional[str], Optional[int]]:
+    """PROMO-WHY: (word, page status) of a failed PDP gate in gates, else (None, None).
+    A word only when ToS passed and the PDP gate did not, and only one of
+    PDP_GATE_REASONS; the status only beside "status" (an int, else None). The record
+    and the host's line both read it, so they always carry the same word."""
+    if not isinstance(gates, dict) or not gates.get("tos") or gates.get("pdp"):
+        return None, None
+    word = gates.get("pdp_reason")
+    if word not in PDP_GATE_REASONS:
+        return None, None
+    if word != PDP_GATE_STATUS:
+        return word, None
+    status = gates.get("pdp_status")
+    return word, (status if isinstance(status, int) and not isinstance(status, bool) else None)
+
+
 async def _promotion_gates(row: Dict[str, Any], plan: ProbePlan, verdict: RobotsVerdict, robots_body: str,
                            fetch: Any, validate: Any, polite: Politeness) -> Dict[str, Any]:
     """The candidate gates after a robots allow, in order (R-S15-18): ToS (no fetch
     before it passes), one PDP (``validate_scrape_url``, robots allow on every hop,
     2xx, not walled, not an empty shell, and a price WITH a currency from
-    ``extract_price_from_html``), then a known platform."""
+    ``extract_price_from_html``), then a known platform. A failed PDP gate names ONE
+    word of ``PDP_GATE_REASONS`` in ``pdp_reason`` (beside ``status``, the int status
+    or None in ``pdp_status``), from what the run already holds: no new request."""
     gates: Dict[str, Any] = {"tos": False, "pdp": False, "platform": None, "platform_probed": None,
-                             "pdp_challenge": None}
+                             "pdp_challenge": None, "pdp_reason": None, "pdp_status": None}
     tos = row.get("tos") if isinstance(row.get("tos"), dict) else {}
     if tos.get("verdict") != "allowed":
         return gates
@@ -861,23 +917,32 @@ async def _promotion_gates(row: Dict[str, Any], plan: ProbePlan, verdict: Robots
     sample = plan.sample_url
     from app.services import price_service as _ps
 
-    if not sample or not _ps.validate_scrape_url(sample):
+    if not sample:
+        gates["pdp_reason"] = PDP_GATE_NO_SAMPLE
+        return gates
+    if not _ps.validate_scrape_url(sample):
+        gates["pdp_reason"] = PDP_GATE_SAMPLE_REFUSED
         return gates
     page = await _fetch_following(sample, fetch, validate, polite, verdict.crawl_delay,
                                   PDP_TIMEOUT_SECONDS, may_fetch=_pdp_may_fetch(plan.origin, robots_body))
     if page.status is None or not 200 <= page.status < 300:
+        gates["pdp_reason"] = PDP_GATE_STATUS
+        gates["pdp_status"] = page.status
         return gates
     outcome = _ps.classify_capture(page.body, None, page.status)
     if outcome == _ps.CAPTURE_WALLED:
         gates["pdp_challenge"] = challenge_vendor(page.status, page.headers, page.body)
+        gates["pdp_reason"] = PDP_GATE_WALLED
         return gates
     if outcome == _ps.CAPTURE_EMPTY_SHELL:
+        gates["pdp_reason"] = PDP_GATE_EMPTY_SHELL
         return gates
     # The extractor builds BeautifulSoup trees: run it off the event loop (the W0-4c rule
     # for every async def in app/services).
     price = await asyncio.to_thread(_ps.extract_price_from_html, page.body, pdp_product_name(page.body),
                                     _row_currency(row), _host_of(page.url), page.url)
     if not _price_ok(price):
+        gates["pdp_reason"] = _price_reason(price)
         return gates
     gates["pdp"] = True
     from app.services import platform_router as _pr
@@ -1054,7 +1119,13 @@ async def run_cron(client: Any, fetch: Any, sleep: Any, now_clock: Any, validate
         label = "challenge" if verdict.challenge_vendor else verdict.state
         counts["probed"] += 1
         counts[label] = counts.get(label, 0) + 1
-        logger.info("[ROBOTS_CRON] host=%s state=%s", host, label)
+        word, page_status = _pdp_gate_reason(result.get("gates"))
+        if word == PDP_GATE_STATUS:
+            logger.info("[ROBOTS_CRON] host=%s state=%s pdp=%s page_status=%s", host, label, word, page_status)
+        elif word is not None:
+            logger.info("[ROBOTS_CRON] host=%s state=%s pdp=%s", host, label, word)
+        else:
+            logger.info("[ROBOTS_CRON] host=%s state=%s", host, label)
         if not update:
             continue
         try:
@@ -1173,5 +1244,5 @@ __all__ = [
     "challenge_vendor", "decide_robots", "robots_record", "probe_plan", "next_row_update", "probe_host",
     "classify_host", "due_rows", "write_update", "run_cron", "pdp_product_name", "utc_now", "default_fetch", "default_validate",
     "MAX_BODY_BYTES", "VALIDATE_OK", "VALIDATE_SSRF", "VALIDATE_DNS", "DENY_REFUSAL", "due_slack_seconds",
-    "entry_refusal",
+    "entry_refusal", "PDP_GATE_REASONS",
 ]
