@@ -106,6 +106,10 @@ WOO_BRAND_ATTR_FLAG = "ENABLE_FEED_WALKER_WOO_BRAND_ATTR"
 READER_ONLY_FLAG = "ENABLE_FEED_WALKER_SHOPIFY_READER_ONLY"
 #: SHOPS-2: the reader-only Shopify entries (host -> ISO-2 country), relative to the repository root.
 READER_ONLY_FILE = "data/shopify_reader_only.json"
+#: RDR-PIN: the entry count of READER_ONLY_FILE as committed (the keys of its "hosts" object). A unit that
+#: adds or drops an entry changes this number in the same commit, so the reader job's build trigger, which
+#: watches this file and not the list, rebuilds the job. Only logged beside the loaded count, never acted on.
+READER_ONLY_ENTRIES = 36
 #: CK2a: the cleaner's switch (common.run_mode; in this walker it only counts).
 PARSER_V2_FLAG = "ENABLE_KB_PARSER_V2"
 #: CK2a: every count key of one host, in the order of its log line (E7).
@@ -225,6 +229,8 @@ def select_hosts(rows: List[Any]) -> List[Tuple[Dict[str, Any], Dict[str, Any]]]
     extra = extra_mechanisms_on()
     ro_on = shopify_reader_only_enabled()
     ro = reader_only_hosts() if ro_on else {}
+    if ro_on:
+        logger.info("%s reader_list loaded=%d pinned=%d", PREFIX, len(ro), READER_ONLY_ENTRIES)
     ro_picked = 0
 
     picked = []
