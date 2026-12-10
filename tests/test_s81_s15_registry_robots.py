@@ -1385,12 +1385,12 @@ RESIDENTIAL_HOSTS = ("klinq.com", "nazih.qa", "numberc.com")
 
 def test_r22_seed_rows_counts_and_contract(kb):
     rows = _seed_rows(kb)
-    assert len(rows) == 414
+    assert len(rows) == 420
     st = {}
     for r in rows:
         st[r["status"]] = st.get(r["status"], 0) + 1
-    assert st == {"live": 317, "candidate": 96, "blocked": 1}
-    assert sum(len(r["registry"]) for r in rows) == 415
+    assert st == {"live": 317, "candidate": 102, "blocked": 1}
+    assert sum(len(r["registry"]) for r in rows) == 421
     frag = [r for r in rows if r["host"] == "fragrantica.com"][0]
     assert frag["deny"] is True and frag["status"] == "blocked" and frag["blocked_reason"] == "deny"
     foot = [r for r in rows if r["host"] == "footlocker.com.bh"][0]
@@ -1403,7 +1403,7 @@ def test_r22_seed_rows_counts_and_contract(kb):
         call = {k: v for k, v in r.items() if k not in ("created_at",)}
         call["updated_at"] = NOW
         assert kb.build_merchant_row(**call) is not None, r["host"]
-    assert len({r["host"] for r in rows}) == 414
+    assert len({r["host"] for r in rows}) == 420
     for h in RESIDENTIAL_HOSTS:
         r = [x for x in rows if x["host"] == h][0]
         assert r["status"] == "live"
@@ -1484,7 +1484,7 @@ def test_r24_plan_seed_idempotent_and_non_clobbering(kb):
     ins, upd = plan(rows, existing)
     ins2, upd2 = plan(rows, existing)
     assert ins == ins2 and upd == upd2
-    assert len(ins) == 411 and {r["host"] for r in ins} == {r["host"] for r in rows} - set(existing)
+    assert len(ins) == 417 and {r["host"] for r in ins} == {r["host"] for r in rows} - set(existing)
     byhost = {r["host"]: r for r in rows}
     for r in ins:
         assert set(r) == set(byhost[r["host"]])
@@ -1511,22 +1511,22 @@ def test_r25_seed_script_dry_run_writes_nothing_and_apply_batches(kb, capsys):
     fake = FakeClient([])
     _run(main([], client=fake))
     out = capsys.readouterr().out
-    assert "rows=414 live=317 candidate=96 blocked=1 collisions=1 entries=415" in out
+    assert "rows=420 live=317 candidate=102 blocked=1 collisions=1 entries=421" in out
     assert fake.writes() == []
     fake2 = FakeClient([])
     _run(main(["--apply"], client=fake2))
     ops = [c[0] for c in fake2.calls if c[0] in ("select", "insert", "upsert", "update")]
     assert ops[0] == "select" and ops.count("select") == 1
     batches = [c[2] for c in fake2.calls if c[0] in ("insert", "upsert")]
-    assert batches and all(b <= 100 for b in batches) and sum(batches) == 414
-    assert len(fake2.rows) == 414
+    assert batches and all(b <= 100 for b in batches) and sum(batches) == 420
+    assert len(fake2.rows) == 420
     rows = _seed_rows(kb)
     pre = {r["host"]: copy.deepcopy(r) for r in rows if r["host"] in ("bh.jashanmal.com", "en-bh.ajmal.com")}
     pre["bh.jashanmal.com"].update(status="blocked", blocked_reason="owner", robots={"state": "allow"})
     pre = list(pre.values())
     fake3 = FakeClient(pre)
     _run(main(["--apply"], client=fake3))
-    assert len(fake3.rows) == 414
+    assert len(fake3.rows) == 420
     j = fake3.row("bh.jashanmal.com")
     assert (j["status"], j["blocked_reason"], j["robots"]) == ("blocked", "owner", {"state": "allow"})
 
