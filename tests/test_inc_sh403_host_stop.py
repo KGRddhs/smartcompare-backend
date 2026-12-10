@@ -754,6 +754,9 @@ def test_red_a_cache_read_fails_open(h):
     _on(h)
     h.redis.fail_read = True
     got = _seq([_adm(h, PAGE)], bind=False)
+    h.clock.t = CLOCK0 + 30  # INC-SH403b-T: inside the 60-second clear mark: no second key read
+    assert _seq([_adm(h, PAGE)], bind=False) == [True]
+    assert h.redis.ops.count(("get", KEY)) == 1, h.redis.ops  # INC-SH403b-T: a missing mark fails here
     h.clock.t = CLOCK0 + 61  # INC-SH403b: past the 60-second clear mark
     got += _seq([_adm(h, HOST)], bind=False)
     assert got == [True, True], got
@@ -1431,6 +1434,9 @@ def test_f2_d_m2_key_not_finite_fails_open(h, raw):
     h.redis.data[KEY] = [raw, CLOCK0 + 3600]
     assert _seq([_adm(h, PAGE)], bind=False) == [True]
     h.redis.fail_read = True
+    h.clock.t = CLOCK0 + 30  # INC-SH403b-T: inside the 60-second clear mark: no second key read
+    assert _seq([_adm(h, PAGE)], bind=False) == [True]
+    assert h.redis.ops.count(("get", KEY)) == 1, h.redis.ops  # INC-SH403b-T: a missing mark fails here
     h.clock.t = CLOCK0 + 61  # INC-SH403b: past the 60-second clear mark
     assert _seq([_adm(h, PAGE)], bind=False) == [True]
     assert h.redis.ops.count(("get", KEY)) == 2, h.redis.ops  # INC-SH403b-T: the second admit read the key

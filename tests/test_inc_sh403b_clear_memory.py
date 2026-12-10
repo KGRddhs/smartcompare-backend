@@ -447,7 +447,7 @@ def test_pin_u2_a_key_with_no_live_stop_is_read_once_a_minute(h, raw):
     assert h.logs.hs() == [], h.logs.rows
 
 
-_LOCKED = ("_MEMORY", "_CLEAR")
+_LOCKED = ("_MEMORY", "_CLEAR", "_UNBOUND_SKIPS")
 _LOCK = "_MEMORY_LOCK"
 _RUNS_LATER = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef, ast.GeneratorExp)
 
@@ -547,8 +547,9 @@ def _u3_module(body, lock="threading.Lock()"):
 
 
 def test_pin_u3_every_touch_of_the_two_memories_holds_the_lock(h):
-    """U3: every read or write of ``_MEMORY`` and ``_CLEAR`` in host_stop.py (a
-    subscript, a method, ``in``, ``len``, the name assigned or deleted) sits in
+    """U3: every read or write of ``_MEMORY``, ``_CLEAR`` and ``_UNBOUND_SKIPS`` in
+    host_stop.py (a subscript, a method, ``in``, ``len``, the name assigned or
+    deleted) sits in
     the body of a ``with _MEMORY_LOCK:`` of its own function, the module-level
     definitions aside. A def, lambda, class or generator expression in that
     body does not count as inside (it runs later); an alias (``m = _CLEAR``),
@@ -556,8 +557,12 @@ def test_pin_u3_every_touch_of_the_two_memories_holds_the_lock(h):
     inside; the lock is ``threading.Lock()`` and appears only as a plain
     ``with`` item. The reader is first proved on small modules (_U3_TRICKS).
     OUT OF REACH: a name the code spells as a string
-    (``getattr(sys.modules[__name__], "_CLEAR")``, ``globals()["_CLEAR"]``) and
-    an access from another module."""
+    (``getattr(sys.modules[__name__], "_CLEAR")``, ``globals()["_CLEAR"]``), an
+    access from another module, a bound method or live view handed out of the
+    hold (``pop = _CLEAR.pop``, ``_CLEAR.items()`` read after it, a timer holding
+    ``_CLEAR.clear``), the lock name shadowed by a parameter or an ``import ... as``,
+    a second name bound to the same dict at its definition, and one hold split in
+    two (each touch held, the one-hold atomicity of a helper lost)."""
     hs = _need_mod(h)
     assert _lock_findings(_u3_module(_U3_PLAIN)) == ([], {"_CLEAR"})
     unseen = [name for name, body in _U3_TRICKS.items() if not _lock_findings(_u3_module(body))[0]]
