@@ -56,9 +56,9 @@ NOW = datetime(2026, 11, 6, 21, 0, 0, tzinfo=timezone.utc)
 HAIKU = "claude-haiku-5-5"
 SONNET = "claude-sonnet-5-5"
 SYN_VALUE = "s22-synthetic-value"
-# the G2 scripts at base 18cb9e04 (git blob ids over the LF text, as base64 of the 20 bytes)
+# the G2 scripts at base 18cb9e04; kb_seed_common.py at RDR-ROBOTS (git blob ids over the LF text, as base64 of the 20 bytes)
 G2_BLOBS = {"scripts/seed_kb_batch.py": "ZMVCnF1/8infig5oGrxfImMhvM8=",
-            "scripts/kb_seed_common.py": "xeJwKi4lm3lYyH5RAzjdtnv0bVY="}
+            "scripts/kb_seed_common.py": "CXtbsDOTRb2M4NaRm2nWg9z2Rhw="}
 REPORT_KEYS = {"mode", "web_search", "runs_read", "consent_skipped", "judgeable", "recompare_marked",
                "programmatic_fail", "self_produced", "no_independent_judge", "batch", "resume", "escalation",
                "judgements_written", "judged_at_set", "unjudged_expired", "pruned", "evidence_bytes",
