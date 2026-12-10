@@ -122,7 +122,7 @@ MAIN_LIVE_SHA = "dca781938ac802d308d99ee366fd8d82d5a0b6e31efa3f7e1d6c05f8eb1bba0
 DESCRIPTORS_SHA = "cec5f6f97c483ad8efa2c133c49567e1d4d99cbe65035286c155ba439d32e528"
 #: sha256 of the generated file's rows other than this file's four, dumped as the generator
 #: dumps them (374 rows since SHOPS-3; the same computation over main's 368 gave 1d93fd7c).
-BASE_CATALOGUE_SHA = "e8c0d2fe86a740c79699a71aa375203f8d92d2338d3de85bae8896808d7ca74e"
+BASE_CATALOGUE_SHA = "6dc9cf445dc8e90b3443f02d2aa62ac3262519cad782f019dec57ae20de0e62f"
 BASE_CATALOGUE_ROWS = 374
 SEED_COUNTS = {"rows": 420, "live": 317, "candidate": 102, "blocked": 1, "collisions": 1, "entries": 421}
 SHARAF_HOST = "bahrain.sharafdg.com"
