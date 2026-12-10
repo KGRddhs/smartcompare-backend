@@ -300,12 +300,23 @@ class FetchResult(NamedTuple):
     gate: Optional[str]
 
 
+def _also_allows(also: Any, url: str) -> bool:
+    """An extra per-URL predicate of a caller: True only when it answers True; an
+    error refuses (fail-closed)."""
+    try:
+        return also(url) is True
+    except Exception:  # noqa: BLE001 - a failing predicate never allows
+        return False
+
+
 class PoliteFetcher:
     """One run's sequential fetcher over robots_registry: ``Politeness`` (the
     stored crawl delay per host), the named request headers of
     ``default_fetch``, ``allow_redirects=False`` with each hop followed by
     ``_fetch_following`` only after the SSRF validator passes it and, with
-    ``gate``, the per-URL robots gate on the first URL and on every hop."""
+    ``gate``, the per-URL robots gate on the first URL and on every hop.
+    ``also``, an optional predicate, is asked with the gate on the first URL and on
+    every hop; unset changes nothing."""
 
     def __init__(self, fetch: Any = None, validate: Any = None, sleep: Any = None,
                  require_tos: bool = False) -> None:
@@ -323,14 +334,20 @@ class PoliteFetcher:
             return url_gate(row, u, now, require_tos=self.require_tos) is None
         return may
 
+    def _may_also(self, row: Any, now: Any, also: Any) -> Any:
+        def may(u: str) -> bool:
+            return url_gate(row, u, now, require_tos=self.require_tos) is None and _also_allows(also, u)
+        return may
+
     async def get(self, url: str, row: Any = None, now: Any = None, *, gate: bool = True,
-                  timeout: float = 20.0, delay: Any = None) -> FetchResult:
+                  timeout: float = 20.0, delay: Any = None, also: Any = None) -> FetchResult:
         may = None
         if gate:
             reason = url_gate(row, url, now, require_tos=self.require_tos)
+            if reason is None and also is not None and not _also_allows(also, url): reason = "robots"
             if reason is not None:
                 return FetchResult(None, {}, "", url, "gate", reason)
-            may = self._may(row, now)
+            may = self._may(row, now) if also is None else self._may_also(row, now, also)
         if delay is None and isinstance(row, dict):
             delay = self._rr._stored_crawl_delay(row)
         self.requests += 1

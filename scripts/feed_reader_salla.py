@@ -19,12 +19,20 @@ one polite fetcher (the named agent, today's two request headers, redirects by h
 the per-URL gate on the first URL and on every hop): the shop's ``/robots.txt``
 once, the sitemaps that file declares on the same site (at most MAX_DECLARED), their
 child sitemaps (at most MAX_CHILDREN in all; only the children whose address holds
-CHILD_MARKER when there are any), and product pages: a path whose last segment is
+CHILD_MARKER after the host (the path and the query), never the host, when there are
+any), and product pages: a path whose last segment is
 ``p<digits>`` (PRODUCT_ID_RE), or any page listed by a product child. From each page
 it reads the JSON-LD ``Product`` node and the OG price tags and builds rows through
 the walker's own guards and builders. Nothing else: never the platform's own host or
 interface, no search page, no form, no JSON interface, no key, no token, no sign-in.
 An address that fails the gate is dropped with no request.
+
+ENTRIES AND PAGES (RDR-ROBOTS): only the ``<loc>`` of a ``<url>`` or ``<sitemap>`` entry
+is read, never a nested one (an image's). A page address whose last path segment ends in
+one of NON_PAGE_EXTENSIONS names a file and is never requested. At most MAX_LD_BLOCKS
+JSON-LD blocks of a page are read, in one forward pass that a hostile page cannot
+stretch. Its OG price tags are read from at most MAX_META_TAGS meta tags, in one forward
+pass as well.
 
 A page whose offers hold more than one price is counted ``salla_multi_offer``; a
 page without a JSON-LD Product ``salla_no_jsonld``; a JSON-LD price that equals
@@ -40,6 +48,17 @@ refusal, 429 or 503, a challenge at any status, any other non-2xx). Only a plain
 Every other stop ends the host at once with the walker's reason; nothing of a
 stopped host is written that night. The reader asks no address twice in a run;
 there is no second try.
+
+THE FRESH VERDICT (RDR-ROBOTS): every address after the robots file, every redirect hop
+included, is requested only when the stored robots record allows it AND both rule lists
+of the robots file fetched in this walk allow it (the named agent's and every agent's,
+judged as the stored lists are); a fresh allow never lifts a stored refusal, and an
+address the fresh file disallows is dropped with no request (counted
+``salla_fresh_disallowed``). A fresh file that disallows the whole site ends the host
+``robots_fresh_disallow``, one that cannot be read in full ends it
+``robots_fresh_unreadable``, and a redirect hop it refuses ends it ``robots_fresh_hop``.
+When the fresh file dropped every declared sitemap, the host ends
+``robots_fresh_disallow`` too; no request changes.
 
 THE TWO KNOBS: FEED_WALKER_SALLA_DELAY_SECONDS (the wait before every request;
 default 10, clamped 2..60; a larger stored crawl delay wins) and
@@ -79,16 +98,32 @@ PREFIX = "[FEED_WALKER]"
 SKU_MAX = 128
 GRAPH_DEPTH = 3
 
-_LD_BLOCK = re.compile(r"<script\b[^>]*\btype\s*=\s*[\"']?application/ld\+json[\"']?[^>]*>(.*?)</script\s*>",
-                       re.IGNORECASE | re.DOTALL)
-_META_TAG = re.compile(r"<meta\b[^>]*>", re.IGNORECASE | re.DOTALL)
-_ATTR = re.compile(r"([a-zA-Z_:][-a-zA-Z0-9_:.]*)\s*=\s*(?:\"([^\"]*)\"|'([^']*)')", re.DOTALL)
+MAX_LD_BLOCKS = 32
+_SCRIPT_OPEN = re.compile(r"<script\b", re.IGNORECASE)
+_SCRIPT_CLOSE = re.compile(r"</script\s*>", re.IGNORECASE)
+_LD_TYPE = re.compile(r"\btype\s*=\s*[\"']?application/ld\+json", re.IGNORECASE)
+MAX_META_TAGS = 256
+_META_OPEN = re.compile(r"<meta\b", re.IGNORECASE)
+_ATTR_NAME = re.compile(r"[a-zA-Z_:][-a-zA-Z0-9_:.]*")
+_ATTR_EQ = re.compile(r"\s*=\s*")
 OG_LIST = "product:price:amount"
 OG_LIST_CURRENCY = "product:price:currency"
 OG_SALE = "product:sale_price:amount"
 OG_SALE_CURRENCY = "product:sale_price:currency"
 OG_PRICE_KEYS = (OG_LIST, OG_LIST_CURRENCY, OG_SALE, OG_SALE_CURRENCY)
 GTIN_KEYS = ("gtin13", "gtin12", "gtin8", "gtin14", "gtin")
+#: RDR-ROBOTS M3: the sitemap elements whose own <loc> is an address of the shop.
+ENTRY_TAGS = ("url", "sitemap")
+#: RDR-ROBOTS M3: a last path segment ending so names a file, never a page.
+NON_PAGE_EXTENSIONS = (".jpg", ".jpeg", ".png", ".gif", ".webp", ".avif", ".svg", ".bmp", ".ico", ".tif",
+                       ".tiff", ".pdf", ".mp4", ".webm", ".mov", ".mp3", ".css", ".js", ".json", ".txt",
+                       ".zip", ".xml")
+#: RDR-ROBOTS M4: the host's reasons from the robots file fetched in this walk.
+FRESH_DISALLOW = "robots_fresh_disallow"
+FRESH_UNREADABLE = "robots_fresh_unreadable"
+FRESH_HOP = "robots_fresh_hop"
+#: RDR-ROBOTS M4: the host count of the addresses the fresh file dropped with no request.
+FRESH_DROPPED = "salla_fresh_disallowed"
 
 
 def delay_seconds() -> float:
@@ -139,6 +174,7 @@ def product_urls(locs: List[Tuple[str, bool]], row: Dict[str, Any], now: Any, ba
             if any(m in url.lower() for m in sds._NON_PDP_MARKERS):
                 continue
             path = urlsplit(url).path
+            if _non_page(path): continue
             key = _product_key(path, bool(from_child))
             if not key:
                 continue
@@ -160,6 +196,151 @@ def window(urls: List[str], slots: int, day: int) -> List[str]:
         return list(urls)
     start = (day * slots) % len(urls)
     return [urls[(start + i) % len(urls)] for i in range(slots)]
+
+
+def _after_host(url: Any) -> str:
+    """An address without its scheme and host: the path, then "?" and the query and
+    "#" and the fragment when present; the child marker is read here, never on the host."""
+    try:
+        parts = urlsplit(url) if isinstance(url, str) else None
+    except ValueError:
+        return ""
+    if parts is None:
+        return ""
+    return parts.path + ("?" + parts.query if parts.query else "") + ("#" + parts.fragment if parts.fragment else "")
+
+
+def _non_page(path: str) -> bool:
+    return path.rsplit("/", 1)[-1].lower().endswith(NON_PAGE_EXTENSIONS)
+
+
+def _entry_locs(body: Any) -> List[str]:
+    """The <loc> of each <url> or <sitemap> entry, in order; never a nested <loc>
+    (an image's); [] when the body does not parse."""
+    from app.services import sitemap_discovery_service as sds
+
+    out: List[str] = []
+    try:
+        root = sds.ET.fromstring(body)
+        for parent in root.iter():
+            if sds._local_tag(parent) not in ENTRY_TAGS:
+                continue
+            for child in parent:
+                if sds._local_tag(child) == "loc":
+                    text = (child.text or "").strip()
+                    if text:
+                        out.append(text)
+    except Exception:  # noqa: BLE001 - an unreadable sitemap lists nothing
+        return []
+    return out
+
+
+def fresh_rules(body: Any) -> Optional[Dict[str, List[List[str]]]]:
+    """The two rule lists (the named agent's, and every agent's) of the robots body
+    fetched in this walk, built as the robots job builds the stored ones; None when
+    the body is not text, is longer than the evaluator reads, or a list was cut."""
+    from app.services import robots_eval
+    from app.services import robots_registry as rr
+
+    if not isinstance(body, str) or len(body) > robots_eval.MAX_ROBOTS_CHARS:
+        return None
+    try:
+        rules, truncated = rr._rules_of(body)
+    except Exception:  # noqa: BLE001 - an unreadable body is not an allow
+        return None
+    if truncated or not isinstance(rules, dict) or len(rules) != 2:
+        return None
+    return rules
+
+
+def fresh_allows(rules: Dict[str, List[List[str]]], url: str) -> bool:
+    """Both fresh lists allow ``url`` (the stored gate's own evaluator; fail-closed)."""
+    from app.services import jsonld_widen as jw
+
+    return all(jw.rules_allow(listed, url) for listed in rules.values())
+
+
+def _every_path(pattern: Any) -> bool:
+    """A rule pattern that matches every path: with a final ``$`` removed only after
+    a ``*``, and every ``*`` removed, nothing or ``/`` is left."""
+    if not isinstance(pattern, str):
+        return False
+    core = pattern[:-1] if pattern.endswith("*$") else pattern
+    return core.replace("*", "") in ("", "/")
+
+
+def whole_site_disallowed(rules: Dict[str, List[List[str]]]) -> bool:
+    """A fresh list holds no allow rule and a disallow rule that matches every path."""
+    for listed in rules.values():
+        if any(r[0] == "allow" for r in listed):
+            continue
+        if any(r[0] == "disallow" and _every_path(r[1]) for r in listed):
+            return True
+    return False
+
+
+def _ld_blocks(body: str) -> List[str]:
+    """The text of each JSON-LD script block, in page order, at most MAX_LD_BLOCKS;
+    one forward pass (linear in the page; a hostile page cannot stretch it)."""
+    out: List[str] = []
+    pos = 0
+    while len(out) < MAX_LD_BLOCKS:
+        m = _SCRIPT_OPEN.search(body, pos)
+        if m is None:
+            break
+        start = m.start()
+        gt = body.find(">", start)
+        if gt < 0:
+            break
+        if _LD_TYPE.search(body, start, gt) is None:
+            pos = gt + 1
+            continue
+        close = _SCRIPT_CLOSE.search(body, gt + 1)
+        if close is None:
+            break
+        out.append(body[gt + 1:close.start()])
+        pos = close.end()
+    return out
+
+
+def _meta_tags(body: str) -> List[str]:
+    """Each <meta ...> tag of the page up to its first ">", in page order, at most
+    MAX_META_TAGS; one forward pass (linear in the page; a hostile page cannot stretch it)."""
+    out: List[str] = []
+    pos = 0
+    while len(out) < MAX_META_TAGS:
+        m = _META_OPEN.search(body, pos)
+        if m is None:
+            break
+        gt = body.find(">", m.start())
+        if gt < 0:
+            break
+        out.append(body[m.start():gt + 1])
+        pos = gt + 1
+    return out
+
+
+def _tag_attrs(tag: str) -> Dict[str, str]:
+    """The quoted attributes of one tag, names lower-cased, the first of each name
+    winning, as the old attribute pattern read them; one forward pass."""
+    attrs: Dict[str, str] = {}
+    pos = 0
+    while True:
+        m = _ATTR_NAME.search(tag, pos)
+        if m is None:
+            return attrs
+        pos = m.end()
+        eq = _ATTR_EQ.match(tag, pos)
+        if eq is None or eq.end() >= len(tag) or tag[eq.end()] not in "\"'":
+            continue
+        quote = eq.end()
+        close = tag.find(tag[quote], quote + 1)
+        if close < 0:
+            continue
+        key = m.group().lower()
+        if key not in attrs:
+            attrs[key] = tag[quote + 1:close]
+        pos = close + 1
 
 
 def _type_is_product(node: Dict[str, Any]) -> bool:
@@ -220,7 +401,7 @@ def parse_product_page(body: Any) -> Optional[Dict[str, Any]]:
         if not isinstance(body, str) or not body:
             return None
         node = None
-        for block in _LD_BLOCK.findall(body):
+        for block in _ld_blocks(body):
             try:
                 data = json.loads(block)
             except Exception:  # noqa: BLE001 - an unreadable block is skipped
@@ -277,12 +458,8 @@ def og_prices(body: Any) -> Dict[str, str]:
     if not isinstance(body, str):
         return out
     try:
-        for tag in _META_TAG.findall(body):
-            attrs: Dict[str, str] = {}
-            for m in _ATTR.finditer(tag):
-                key = m.group(1).lower()
-                if key not in attrs:
-                    attrs[key] = m.group(2) if m.group(2) is not None else (m.group(3) or "")
+        for tag in _meta_tags(body):
+            attrs = _tag_attrs(tag)
             prop = attrs.get("property", "").strip().lower()
             if prop in OG_PRICE_KEYS and prop not in out and "content" in attrs:
                 out[prop] = attrs["content"].strip()
@@ -390,10 +567,7 @@ def _is_xml(loc: Any) -> bool:
 
 
 def _locs(sds: Any, body: Any) -> List[str]:
-    try:
-        return [loc for loc in sds._iter_locs(body) if isinstance(loc, str)]
-    except Exception:  # noqa: BLE001 - an unreadable sitemap lists nothing
-        return []
+    return [loc for loc in _entry_locs(body) if isinstance(loc, str)]
 
 
 async def walk(hw: Any, fetcher: Any, now: Any, origin: str, row_cur: str, fw: Any) -> None:
@@ -407,6 +581,7 @@ async def walk(hw: Any, fetcher: Any, now: Any, origin: str, row_cur: str, fw: A
     delay = max(rr._stored_crawl_delay(hw.row) or 0.0, delay_seconds())
     state = {"used": 0, "sitemaps": 0, "urls": 0, "read": 0}
     seen = set()
+    fresh: Optional[Dict[str, List[List[str]]]] = None
 
     async def get(url: str) -> Optional[Any]:
         """One request through the walker's fetcher (gate on), or None when the
@@ -418,7 +593,18 @@ async def walk(hw: Any, fetcher: Any, now: Any, origin: str, row_cur: str, fw: A
             return None
         seen.add(url)
         state["used"] += 1
-        return await fetcher.get(url, hw.row, now, timeout=fw.FEED_TIMEOUT, delay=delay)
+        if fresh is None:
+            return await fetcher.get(url, hw.row, now, timeout=fw.FEED_TIMEOUT, delay=delay)
+        if common.url_gate(hw.row, url, now, require_tos=True) is None and not fresh_allows(fresh, url):
+            hw.bump(FRESH_DROPPED)
+            return None
+        res = await fetcher.get(url, hw.row, now, timeout=fw.FEED_TIMEOUT, delay=delay,
+                                also=lambda u: fresh_allows(fresh, u))
+        if (res.refused == "robots" and isinstance(res.url, str)
+                and common.url_gate(hw.row, res.url, now, require_tos=True) is None
+                and not fresh_allows(fresh, res.url)):
+            return res._replace(refused=None, gate=FRESH_HOP)
+        return res
 
     try:
         bare = sds._bare_host(origin)
@@ -433,6 +619,13 @@ async def walk(hw: Any, fetcher: Any, now: Any, origin: str, row_cur: str, fw: A
         if verdict != "ok":
             hw.reason = verdict
             return
+        fresh = fresh_rules(res.body)
+        if fresh is None:
+            hw.reason = FRESH_UNREADABLE
+            return
+        if whole_site_disallowed(fresh):
+            hw.reason = FRESH_DISALLOW
+            return
         declared = [u for u in robots_eval.sitemaps(res.body)
                     if sds._same_site(u, bare) and common.url_gate(hw.row, u, now, require_tos=True) is None]
         declared = declared[:MAX_DECLARED]
@@ -441,9 +634,14 @@ async def walk(hw: Any, fetcher: Any, now: Any, origin: str, row_cur: str, fw: A
             return
         locs: List[Tuple[str, bool]] = []
         children_taken = 0
+        declared_dropped = 0
         for sitemap_url in declared:
+            dropped = hw.counts.get(FRESH_DROPPED, 0)
             res = await get(sitemap_url)
             if res is None:
+                if hw.counts.get(FRESH_DROPPED, 0) > dropped:
+                    children_taken = MAX_CHILDREN
+                    declared_dropped += 1
                 continue
             state["sitemaps"] += 1
             verdict = _judge(res, fw)
@@ -460,7 +658,7 @@ async def walk(hw: Any, fetcher: Any, now: Any, origin: str, row_cur: str, fw: A
                         children.append(loc)
                 else:
                     locs.append((loc, False))
-            named = [c for c in children if CHILD_MARKER in c.lower()]
+            named = [c for c in children if CHILD_MARKER in _after_host(c).lower()]
             if named:
                 children = named
             from_child = bool(named)
@@ -479,6 +677,9 @@ async def walk(hw: Any, fetcher: Any, now: Any, origin: str, row_cur: str, fw: A
                     hw.reason = verdict
                     return
                 locs.extend((loc, from_child) for loc in _locs(sds, res.body) if not _is_xml(loc))
+        if declared_dropped == len(declared):
+            hw.reason = FRESH_DISALLOW
+            return
         urls = product_urls(locs, hw.row, now, bare)
         state["urls"] = len(urls)
         if not urls:
@@ -511,7 +712,7 @@ async def walk(hw: Any, fetcher: Any, now: Any, origin: str, row_cur: str, fw: A
     finally:
         logger.info("%s salla host=%s requests=%d sitemaps=%d urls=%d read=%d gone=%d no_jsonld=%d "
                     "multi_offer=%d price_disagrees=%d offers=%d unread=%d budget_spent=%d", PREFIX, hw.host,
-                    state["used"], state["sitemaps"], state["urls"], state["read"], hw.counts.get("salla_gone", 0),
+                    state["used"] - hw.counts.get(FRESH_DROPPED, 0), state["sitemaps"], state["urls"], state["read"], hw.counts.get("salla_gone", 0),
                     hw.counts.get("salla_no_jsonld", 0), hw.counts.get("salla_multi_offer", 0),
                     hw.counts.get("salla_price_disagrees", 0), len(hw.offer_rows),
                     hw.counts.get("salla_unread", 0), hw.counts.get("salla_budget_spent", 0))
