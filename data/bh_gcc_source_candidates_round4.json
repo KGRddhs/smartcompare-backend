@@ -313,5 +313,71 @@
     "integration_adapter": "fetch_woocommerce_store_api_price (mechanism=json_api, woo_store)",
     "sample_pdp_url": "https://glow.bh/product/swiss-arabian-vanilla-01-extrait-de-parfum-50ml/",
     "priority_rank": 900
+  },
+  {
+    "domain": "dkhoun.com.sa",
+    "country": "KW",
+    "currency": "KWD",
+    "categories": ["fragrances"],
+    "platform": "Shopify",
+    "mechanism": "shopify_products_json",
+    "integration_adapter": "fetch_shopify_price (is_shopify=True)",
+    "sample_pdp_url": "https://dkhoun.com.sa/products/myrld-wd",
+    "priority_rank": 901
+  },
+  {
+    "domain": "joud-perfume.com",
+    "country": "QA",
+    "currency": "QAR",
+    "categories": ["fragrances"],
+    "platform": "WooCommerce",
+    "mechanism": "json_api",
+    "integration_adapter": "fetch_woocommerce_store_api_price (mechanism=json_api, woo_store)",
+    "sample_pdp_url": "https://joud-perfume.com/product/%d8%a3%d9%84%d9%83%d8%b3%d9%86%d8%af%d8%b1%d9%8a%d8%a7-2/",
+    "priority_rank": 901
+  },
+  {
+    "domain": "luluatalteib.com",
+    "country": "QA",
+    "currency": "QAR",
+    "categories": ["fragrances"],
+    "platform": "WooCommerce",
+    "mechanism": "json_api",
+    "integration_adapter": "fetch_woocommerce_store_api_price (mechanism=json_api, woo_store)",
+    "sample_pdp_url": "https://luluatalteib.com/product/%d8%b4%d8%b0%d9%8e%d8%a7-%d8%a7%d9%84%d8%b7%d9%8a%d8%a8/",
+    "priority_rank": 901
+  },
+  {
+    "domain": "opulent-perfumes.ae",
+    "country": "UAE",
+    "currency": "AED",
+    "categories": ["fragrances"],
+    "platform": "Shopify",
+    "mechanism": "shopify_products_json",
+    "integration_adapter": "fetch_shopify_price (is_shopify=True)",
+    "sample_pdp_url": "https://opulent-perfumes.ae/products/old-tree-perfume-uae",
+    "priority_rank": 901
+  },
+  {
+    "domain": "oud.summow.om",
+    "country": "OM",
+    "currency": "OMR",
+    "categories": ["fragrances"],
+    "platform": "WooCommerce",
+    "mechanism": "json_api",
+    "integration_adapter": "fetch_woocommerce_store_api_price (mechanism=json_api, woo_store)",
+    "sample_pdp_url": "https://oud.summow.om/product/%d9%88%d8%b4%d8%a7%d8%ad/",
+    "priority_rank": 901
+  },
+  {
+    "domain": "oudarts.com",
+    "country": "BH",
+    "currency": "BHD",
+    "categories": ["fragrances"],
+    "platform": "WooCommerce",
+    "mechanism": "json_api",
+    "integration_adapter": "fetch_woocommerce_store_api_price (mechanism=json_api, woo_store)",
+    "sample_pdp_url": "https://oudarts.com/product/amber-%d8%b9%d9%86%d8%a8%d8%b1/",
+    "priority_rank": 901
   }
 ]
