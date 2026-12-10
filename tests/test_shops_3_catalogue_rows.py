@@ -617,14 +617,23 @@ def _check_c04(catalogue_path, candidate_paths, side_path):
     assert held == [], "side entries for hosts not in this unit: %r" % held
 
 
-def _check_c05(rows):
+def _check_c05(monkeypatch, rows):
     _common, fw = d09._mods()
-    picked = d09._attr(fw, "select_hosts")(rows)
-    hosts = [r["host"] for r, _ in picked]
-    hits = sorted(set(hosts) & set(NEW_HOSTS))
-    assert hits == [], "new hosts in the feed list: %r" % hits
-    assert len(hosts) == 27, "feed hosts: %d" % len(hosts)
-    assert _sha("\n".join(hosts)) == d09.FEED_HOSTS_SHA256, "the feed host list moved"
+    for state in (None, "true"):  # the reader-only switch is on for the reader job
+        if state is None:
+            monkeypatch.delenv(RO_FLAG, raising=False)
+        else:
+            monkeypatch.setenv(RO_FLAG, state)
+        picked = d09._attr(fw, "select_hosts")(rows)
+        hosts = [r["host"] for r, _ in picked]
+        hits = sorted(set(hosts) & set(NEW_HOSTS))
+        assert hits == [], (state, "new hosts in the feed list: %r" % hits)
+        # off: the 27 feed hosts; on: the same 27 plus the 25 older side-file views (the two new entries
+        # stay out while their stored rows are candidates)
+        assert len(hosts) == {None: 27, "true": 52}[state], (state, "feed hosts: %d" % len(hosts))
+        if state is None:
+            assert _sha("\n".join(hosts)) == d09.FEED_HOSTS_SHA256, (state, "the feed host list moved")
+    monkeypatch.delenv(RO_FLAG, raising=False)
 
 
 def _check_c06(frozen_rows):
@@ -700,12 +709,20 @@ def _check_c08(monkeypatch):
     from app.services import price_service as ps
     from app.services import stored_price_fallback as spf
 
+    def full(host, market, currency):  # every field the step reads, so a dropped check meets an assertion
+        return {"id": "invented-offer", "variant_id": "invented-variant", "host": host,
+                "url": "https://" + host + "/product/invented-item/", "market": market, "currency": currency,
+                "rung": "platform_api", "in_stock": True, "lvs": "unknown", "amount": 10.0, "seen": d09.NOW}
+
     for host, market, currency in refused:
         shop = _frozen_seed_row(host)
         if market != _COUNTRY[host]:
             shop = dict(shop, country=market)  # the reader's view of a side-file host
-        got = spf._offer_reason(ps, dh, {"market": market, "currency": currency}, shop, {"now": d09.NOW}, True)
+        got = spf._offer_reason(ps, dh, full(host, market, currency), shop, {"now": d09.NOW}, True)
         assert got == "market", (host, market, "stored-price step", got)
+    for host in GCC_HOSTS:  # a Bahrain-market offer at a shop whose own country is not Bahrain
+        got = spf._offer_reason(ps, dh, full(host, "BH", "BHD"), _frozen_seed_row(host), {"now": d09.NOW}, True)
+        assert got == "market", (host, "BH at a non-BH shop", got)
 
 
 def _check_c09(path):
@@ -809,8 +826,8 @@ def test_shops_3_c04_catalogue_rules_hold():
     _check_c04(CATALOGUE_PATH, _candidate_files(), SIDE_PATH)
 
 
-def test_shops_3_c05_feed_hosts_unchanged():
-    _check_c05(d09._seed_rows())
+def test_shops_3_c05_feed_hosts_unchanged(monkeypatch):
+    _check_c05(monkeypatch, d09._seed_rows())
 
 
 def test_shops_3_c06_candidate_never_fetched():
