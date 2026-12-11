@@ -2714,6 +2714,7 @@ def build_comparison_response(
     # _dim_value (built below via _build_scoring_v2) take their honest
     # missing-data path, so no cross-price delta is asserted on a pending price.
     _guard_rejected_diag = []  # B7 — gate-rejection reasons go to METADATA, not price
+    _region_guard_on = _prescoring_guard_on = False  # PCT-F3: bound before the try
     try:
         from app.services.price_service import (
             is_price_showable, make_pending_price, _infer_category_from_query,
@@ -3395,6 +3396,22 @@ def build_comparison_response(
         # INC-P2 F1: a wire fault (or a flag flip after the reconcile) never ships a
         # private _p2 key; flag OFF carries none, so this is product_data itself.
         result["products"] = _p2_strip_private(product_data)
+    # PCT-F3: the two OLDER private marks price_service stashes on the PRODUCT dict
+    # (the pre-scoring showable guard's and the region guard's) never reach the legacy
+    # alias, so never the stored history row either. The harvest above is their last
+    # reader in this build. Each goes only under the switch that writes and harvests it
+    # (both default OFF: the alias stays today's object). The harvest's try binds the two
+    # switch locals from the switches once per build (both pre-bound to False just before
+    # that try); this block reads the locals, never the switches, so a fault in that try
+    # before the reads leaves both False and no mark goes, as today. New dicts, never
+    # product_data: a later build on the same dicts (the hard-cap partial) still
+    # harvests them.
+    _f3_marks = tuple(k for k, on in (("_prescoring_showable_rejected", _prescoring_guard_on),
+                                       ("_region_guard_rejected", _region_guard_on)) if on)
+    if _f3_marks and any(isinstance(p, dict) and any(k in p for k in _f3_marks)
+                         for p in result["products"] or []):
+        result["products"] = [{k: v for k, v in p.items() if k not in _f3_marks}
+                              if isinstance(p, dict) else p for p in result["products"]]
     # WS-A review-gate fix — the BC `comparison` alias ships in the payload and
     # carried the raw winner_reason/key_tradeoff/winner_declaration (a real leak
     # even though the FE renders the scrubbed overview/recommendation). Scrub the
