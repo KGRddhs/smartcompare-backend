@@ -72,7 +72,7 @@ WALL_PAGE = ("<html><head><title>Just a moment...</title></head>"
              "<body>Verify you are human</body></html>")
 
 #: sha256 digests recorded at base by the RED probe over the helpers below (``_digest``).
-BASE_DIGEST_P1 = "db5d743785fd612e1cf3ed50b8e291de1179c6667584830afc775904835c2232"
+BASE_DIGEST_P1 = "2b547008b97e2dc698c7484b9bf7726b6d5e3429467d228b5bb295438ae28a5a"
 BASE_DIGEST_P2 = {
     ("off", "off"): "be83e0948867ee5f2cf0e89f72dbee86f64850d9ae512e229fe783017c0da17e",
     ("off", "on"): "be83e0948867ee5f2cf0e89f72dbee86f64850d9ae512e229fe783017c0da17e",

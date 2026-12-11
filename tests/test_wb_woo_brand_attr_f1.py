@@ -205,7 +205,7 @@ def test_attr_p4_off_identity_with_these_inputs(monkeypatch, tmp_path, caplog):
     msgs = [r.getMessage() for r in caplog.records[start:] if r.name in rows.G2_LOGGERS]
     assert not [m for m in msgs if "attr" in m or rows._six(m) is not None]
     assert [m for m in msgs if rows._names_host(m, WOO_A)] == [
-        "%s host=%s reason=ok pages=1 products=%d kept=0 offers=0 no_brand=%d" % (prefix, WOO_A, n, n)]
+        "%s host=%s reason=ok pages=1 products=%d kept=0 offers=0 no_brand=%d no_jsonld=0 multi_offer=0 non_fragrance=0 counterfeit=0 accessory=0 variable_spread=0 no_identity=0 refused_product=0 no_variant=0 no_price=0 price_disagrees=0 off_host=0 refused_row=0 page_cap=0" % (prefix, WOO_A, n, n)]
 
 
 def test_attr_p5_premises():
