@@ -196,6 +196,14 @@ PARSER_V2_FLAG = "ENABLE_KB_PARSER_V2"
 CLEAN_LOG_KEYS = tuple("clean_%s_%s" % (side, kind) for side in ("title", "brand") for kind in (
     "changed", "entity", "entity_unknown", "entity_invalid", "line_break", "control", "format",
     "space", "nfc", "entity_left", "emptied", "over_bound")) + ("clean_error",)
+#: RDR-WHY: the fourteen drop counts the host line carries after no_brand, in line order (fixed words,
+#: integers only): why a product read was not kept (no_jsonld to refused_product; with no_brand they add up
+#: to products minus kept), why a kept product has no offer (no_variant to refused_row, per variant or offer
+#: attempt), and page_cap (1 when the Shopify or Woo page loop stopped at FEED_WALKER_MAX_PAGES after a full
+#: page). Log only: no count key, no row and no request comes of them.
+DROP_LOG_KEYS = ("no_jsonld", "multi_offer", "non_fragrance", "counterfeit", "accessory", "variable_spread",
+                 "no_identity", "refused_product", "no_variant", "no_price", "price_disagrees", "off_host",
+                 "refused_row", "page_cap")
 #: the Arabic-script blocks: Arabic, Arabic Supplement, Arabic Extended-A and the two presentation-form blocks
 _ARABIC_BLOCKS = ((0x0600, 0x06FF), (0x0750, 0x077F), (0x08A0, 0x08FF), (0xFB50, 0xFDFF), (0xFE70, 0xFEFF))
 _FOLD_RUN = re.compile(r"[\W_]+")
@@ -561,6 +569,10 @@ class HostWalk:
         self.products = 0
         self.kept = 0
         self.counts: Dict[str, int] = {}
+        # RDR-WHY, for the host line only: the product rows the builder refused (refused_by_builder also counts
+        # the variant and offer rows), and 1 when the page loop stopped at the cap after a full page.
+        self.refused_products = 0
+        self.page_cap = 0
         self.product_rows: Dict[str, Dict[str, Any]] = {}
         self.variant_rows: Dict[str, Dict[str, Any]] = {}
         self.offer_rows: List[Dict[str, Any]] = []
@@ -657,6 +669,7 @@ def _product(walk: HostWalk, brand: Any, title: str, gtins: List[Optional[str]],
                                identity_confidence="high" if any(gtins) else "medium", updated_at=observed)
     if row is None:
         walk.bump("refused_by_builder")
+        walk.refused_products += 1
         return None
     walk.product_rows.setdefault(pid, row)
     walk.pids.add(pid)
@@ -1286,6 +1299,9 @@ async def walk_host(walk: HostWalk, fetcher: Any, now: Any) -> None:
                 map_woo(walk, product, row_cur, observed)
         if len(items) < page_size:
             return
+    # RDR-WHY: every page up to FEED_WALKER_MAX_PAGES was full, so the walk stopped at the cap; the host stays
+    # ok, its rows are written as before, and only the host line says so.
+    walk.page_cap = 1
 
 
 def _parse_args(argv: Optional[List[str]]) -> argparse.Namespace:
@@ -1302,6 +1318,23 @@ def _write_host(writer: Any, walk: HostWalk) -> None:
         writer.offers(walk.offer_rows)
     except Exception as exc:  # noqa: BLE001 - one host's write never ends the run
         logger.warning("%s host=%s write failed (%s)", PREFIX, walk.host, type(exc).__name__)
+
+
+def _drop_counts(walk: HostWalk) -> List[int]:
+    """RDR-WHY: the fourteen integers of DROP_LOG_KEYS for the host line, in that order: the Salla and Zid
+    counts of one name summed, refused_by_builder split into the product rows refused (refused_product) and the
+    variant and offer rows refused (refused_row), page_cap as the page loop set it, and every other field the
+    count of its own name. Integers only, never a product text."""
+    counts = walk.counts
+    own = {
+        "no_jsonld": counts.get("salla_no_jsonld", 0) + counts.get("zid_no_jsonld", 0),
+        "multi_offer": counts.get("salla_multi_offer", 0) + counts.get("zid_multi_offer", 0),
+        "refused_product": walk.refused_products,
+        "price_disagrees": counts.get("salla_price_disagrees", 0),
+        "refused_row": counts.get("refused_by_builder", 0) - walk.refused_products,
+        "page_cap": walk.page_cap,
+    }
+    return [own[key] if key in own else counts.get(key, 0) for key in DROP_LOG_KEYS]
 
 
 async def _run(args: argparse.Namespace, mode: str, client: Any) -> int:
@@ -1329,9 +1362,12 @@ async def _run(args: argparse.Namespace, mode: str, client: Any) -> int:
             _write_host(writer, walk)
         for pid in walk.pids if ok else ():
             carriers.setdefault(pid, set()).add(walk.host)
-        logger.info("%s host=%s reason=%s pages=%d products=%d kept=%d offers=%d no_brand=%d", PREFIX,
-                    walk.host, walk.reason, walk.pages, walk.products, walk.kept, len(walk.offer_rows),
-                    walk.counts.get("no_brand", 0))
+        logger.info("%s host=%s reason=%s pages=%d products=%d kept=%d offers=%d no_brand=%d no_jsonld=%d "
+                    "multi_offer=%d non_fragrance=%d counterfeit=%d accessory=%d variable_spread=%d "
+                    "no_identity=%d refused_product=%d no_variant=%d no_price=%d price_disagrees=%d "
+                    "off_host=%d refused_row=%d page_cap=%d", PREFIX, walk.host, walk.reason, walk.pages,
+                    walk.products, walk.kept, len(walk.offer_rows), walk.counts.get("no_brand", 0),
+                    *_drop_counts(walk))
         if walk.strict:
             logger.info("%s strict host=%s meta=%s size_collision=%d size_collision_variants=%d", PREFIX,
                         walk.host, walk.meta, walk.counts.get("size_collision", 0),

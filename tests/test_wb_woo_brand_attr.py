@@ -80,7 +80,7 @@ COUNT_NAMES = ("brand_from_attr", "brand_attr_wait", "brand_attr_missing", "bran
                "brand_attr_unresolved", "brand_attr_conflict")
 SHORT_NAMES = ("from_attr", "wait", "missing", "ambiguous", "unresolved", "conflict")
 TABLES = ("kb_products", "kb_variants", "kb_offers")
-PER_HOST_LINE = re.compile(r"^\S+ host=\S+ reason=\S+ pages=\d+ products=\d+ kept=\d+ offers=\d+ no_brand=\d+$")
+PER_HOST_LINE = re.compile(r"^\S+ host=\S+ reason=\S+ pages=\d+ products=\d+ kept=\d+ offers=\d+ no_brand=\d+ no_jsonld=\d+ multi_offer=\d+ non_fragrance=\d+ counterfeit=\d+ accessory=\d+ variable_spread=\d+ no_identity=\d+ refused_product=\d+ no_variant=\d+ no_price=\d+ price_disagrees=\d+ off_host=\d+ refused_row=\d+ page_cap=\d+$")
 #: two Arabic-script terms, built from code points (the file stays ASCII): the
 #: lexicon's own spelling of Dior (the brief's example of a term that waits
 #: unresolved) and Tom Ford (absent from list A in any script)
@@ -890,9 +890,9 @@ def test_wb_p04_off_no_new_line_and_today_per_host_lines(monkeypatch, tmp_path, 
     common, fw = d09._mods()
     prefix = d09._attr(fw, "PREFIX")
     want = {
-        WOO_A: "%s host=%s reason=ok pages=1 products=7 kept=1 offers=1 no_brand=5" % (prefix, WOO_A),
-        WOO_B: "%s host=%s reason=ok pages=1 products=2 kept=0 offers=0 no_brand=2" % (prefix, WOO_B),
-        SHOP_C: "%s host=%s reason=ok pages=1 products=1 kept=1 offers=1 no_brand=0" % (prefix, SHOP_C),
+        WOO_A: "%s host=%s reason=ok pages=1 products=7 kept=1 offers=1 no_brand=5 no_jsonld=0 multi_offer=0 non_fragrance=0 counterfeit=1 accessory=0 variable_spread=0 no_identity=0 refused_product=0 no_variant=0 no_price=0 price_disagrees=0 off_host=0 refused_row=0 page_cap=0" % (prefix, WOO_A),
+        WOO_B: "%s host=%s reason=ok pages=1 products=2 kept=0 offers=0 no_brand=2 no_jsonld=0 multi_offer=0 non_fragrance=0 counterfeit=0 accessory=0 variable_spread=0 no_identity=0 refused_product=0 no_variant=0 no_price=0 price_disagrees=0 off_host=0 refused_row=0 page_cap=0" % (prefix, WOO_B),
+        SHOP_C: "%s host=%s reason=ok pages=1 products=1 kept=1 offers=1 no_brand=0 no_jsonld=0 multi_offer=0 non_fragrance=0 counterfeit=0 accessory=0 variable_spread=0 no_identity=0 refused_product=0 no_variant=0 no_price=0 price_disagrees=0 off_host=0 refused_row=0 page_cap=0" % (prefix, SHOP_C),
     }
     caplog.set_level(logging.INFO)
     for n, value in enumerate((None, "false", "garbage")):
