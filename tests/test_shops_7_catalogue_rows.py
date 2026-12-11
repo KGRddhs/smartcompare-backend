@@ -1,5 +1,5 @@
 """SHOPS-7 CATALOGUE-ROWS: twelve more catalogue rows entered as stored candidates, with the reader entries
-they can carry, and the catalogue's row count pinned in the walker (12 RED rows, 10 CONTROL rows).
+they can carry, and the walker's two list pins moved with them (11 RED rows, 10 CONTROL rows).
 
 The rows enter through ``data/bh_gcc_source_candidates_round4.json`` (twelve objects appended at indexes 31
 to 42: six in the Shopify form, one in the WooCommerce form, three Zid and two Salla objects in the plain
