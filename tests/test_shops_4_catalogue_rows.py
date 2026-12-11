@@ -11,14 +11,14 @@ Rows (RED: fail at base on an AssertionError only; CONTROL: green at base and af
 build, each with a named mutation that turns it red):
   R01  the three candidate objects stand once each in the round-4 file, at indexes 28 to 30,
        value for value and in the file's key order, and in no other candidate file;
-  R02  the generated file holds 381 rows; each new row is frozen value for value, at its
+  R02  the generated file holds 393 rows; each new row is frozen value for value, at its
        frozen index, its keys in the generator's order (data);
   R03  the generator's consolidation emits each row and the merge with the prior file
        keeps it a provider-test-candidate;
   R04  the seed builds each row as a stored candidate with one catalogue entry and the
        WooCommerce platform pair;
-  R05  the seed's dry-run counts: 423 rows, 317 live, 105 candidate, 1 blocked,
-       1 collision, 424 entries;
+  R05  the seed's dry-run counts: 435 rows, 317 live, 117 candidate, 1 blocked,
+       1 collision, 436 entries;
   R06  the seed plan inserts exactly the three new hosts, as candidates, and its updates
        write only seed-owned columns (and the platform pair);
   R07  the robots probe plan of each row: the bare origin, the sample path and the Store
@@ -127,18 +127,18 @@ FROZEN_ROWS = {
 ROW_KEY_ORDER = ["domain", "tier", "weight", "categories", "mechanism", "is_shopify", "is_algolia",
                  "is_render_only", "currency", "country", "genuine_method", "sample_url", "priority_rank",
                  "status"]
-FROZEN_INDEX = {"amadaperfumes.net": 373, "kiswahperfumes.com": 376, "nafaies.qa": 378}
-CATALOGUE_ROWS = 381
+FROZEN_INDEX = {"amadaperfumes.net": 376, "kiswahperfumes.com": 383, "nafaies.qa": 388}
+CATALOGUE_ROWS = 393
 WOO_PATH = "/wp-json/wc/store/products"
 MAIN_LIVE_COUNT = 275
 MAIN_LIVE_SHA = "dca781938ac802d308d99ee366fd8d82d5a0b6e31efa3f7e1d6c05f8eb1bba03"
 DESCRIPTORS_SHA = "cec5f6f97c483ad8efa2c133c49567e1d4d99cbe65035286c155ba439d32e528"
-#: sha256 of data/bh_gcc_sources.json at base 798835a1 (378 rows, the generator's dump).
-BASE_CATALOGUE_SHA = "f69a81ef4074d0c2a9bc9666712663ef7d7496536aeaa23ccf92e1ea30e9b97e"
-BASE_CATALOGUE_ROWS = 378
-SEED_COUNTS = {"rows": 423, "live": 317, "candidate": 105, "blocked": 1, "collisions": 1, "entries": 424}
-#: sha256 of the reader-only side file's bytes (36 entries since SHOPS-5; LF line ends).
-SIDE_SHA = "e3a94877f7311c2fdf4584828843800305dfb7e0fb1e28eeac6c6c1851112887"
+#: sha256 of the rows other than this file's three (390 rows since SHOPS-7; the generator's dump).
+BASE_CATALOGUE_SHA = "e097237001fc324366b7feddd5e1009a2bda6cad752e83122e507bec369ab84a"
+BASE_CATALOGUE_ROWS = 390
+SEED_COUNTS = {"rows": 435, "live": 317, "candidate": 117, "blocked": 1, "collisions": 1, "entries": 436}
+#: sha256 of the reader-only side file's bytes (41 entries since SHOPS-7; LF line ends).
+SIDE_SHA = "3be30864cd7d9ef7c8d0d89e6bf77a4c554b1cf91ba0a8d682ad79468e11d2ab"
 ROUND4_OLD_COUNT = 28
 #: sha256 of the 28 older round-4 objects at base 798835a1 (canonical JSON, one per line).
 ROUND4_OLD_SHA = "61b80fe2715a68d980d94017dd546d0267e8c24595ccd331105c719b43021239"
