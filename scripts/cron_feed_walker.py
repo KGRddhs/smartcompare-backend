@@ -90,6 +90,27 @@ catalogue are never changed; the base gates (live, ToS, currency, robots
 record) and the per-URL gate apply as to every host. One INFO line per run
 gives the hosts loaded from that file, the entry count pinned in
 ZID_LIST_ENTRIES and the hosts picked.
+
+ENABLE_FEED_WALKER_BRAND_SPELLINGS (WB2; common.run_mode, read once at the top
+of each Woo host walk whose ENABLE_FEED_WALKER_WOO_BRAND_ATTR is on, never
+memoised; never read with that switch off or for any other host): OFF (unset,
+blank, garbage, false, 0, no, off and the word dry) changes nothing. Dry (a
+truthy value) changes no request, count, row or report entry and never opens
+the file: a product whose attribute term waits brand_attr_unresolved because
+its fold is no Latin house of the list (a term holding a format or control
+character is never recorded) is recorded under that fold, and once per run,
+right after the totals line, one INFO line per fold gives its count, a 0/1
+conflict flag (the title names another house of the list), the suggested house
+(as the list writes it, or -) and the fold cut to TERM_CUT characters: the most
+frequent first, at most TERM_LINES_MAX lines, no other page text. Apply (the
+word apply) uses BRAND_SPELLINGS_FILE, reviewed rows only, refused whole with
+one WARNING per walk and a reason word when a row breaks a rule: a waiting term
+whose fold is a spelling's is kept under that row's house
+(brand_from_spelling), one whose fold is a new house's under the term as
+written (brand_from_new_house), when the title names no other house of the list
+or the file (else spelling_conflict, nothing stored); the file's houses also
+join the attribute rule's conflict tests. One INFO line per Woo host walk gives
+the three counts, one more the file's loaded and pinned entry counts.
 """
 from __future__ import annotations
 
@@ -151,6 +172,24 @@ ZID_LIST_FILE = "data/zid_reader_list.json"
 #: adds or drops an entry changes this number in the same commit, so the reader job's build trigger, which
 #: watches this file and not the list, rebuilds the job. Only logged beside the loaded count, never acted on.
 ZID_LIST_ENTRIES = 3
+#: WB2: the reviewed brand spellings' switch (common.run_mode: a truthy value is dry and writes the term lines, the
+#: word apply uses the file), read once per Woo host walk whose WOO_BRAND_ATTR_FLAG is on.
+BRAND_SPELLINGS_FLAG = "ENABLE_FEED_WALKER_BRAND_SPELLINGS"
+#: WB2: the reviewed spellings and new houses (rows enter by a data-only change under its own gate), relative to
+#: the repository root; read only in the apply mode.
+BRAND_SPELLINGS_FILE = "data/feed_walker_brand_spellings.json"
+#: WB2: the entry count of BRAND_SPELLINGS_FILE as committed (the items of its "spellings" and "houses" lists). A
+#: unit that adds or drops an entry changes this number in the same commit, so the reader job's build trigger,
+#: which watches this file and not the spellings file, rebuilds the job. Only logged beside the loaded count, never
+#: acted on.
+BRAND_SPELLINGS_ENTRIES = 0
+#: WB2, dry mode: at most TERM_LINES_MAX term lines a run, each fold cut to its first TERM_CUT characters.
+TERM_LINES_MAX = 200
+TERM_CUT = 40
+#: WB2: a text of the spellings file holds 1..SPELLING_TEXT_MAX characters (the stored brand's bound); a row's
+#: review date is YYYY-MM-DD.
+SPELLING_TEXT_MAX = 128
+_REVIEWED = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 #: CK2a: the cleaner's switch (common.run_mode; in this walker it only counts).
 PARSER_V2_FLAG = "ENABLE_KB_PARSER_V2"
 #: CK2a: every count key of one host, in the order of its log line (E7).
@@ -204,6 +243,12 @@ def clean_mode() -> str:
     return common.run_mode(PARSER_V2_FLAG)
 
 
+def brand_spellings_mode() -> str:
+    """ENABLE_FEED_WALKER_BRAND_SPELLINGS with common.run_mode, read per call (WB2: dry writes the term lines,
+    apply uses the reviewed file; read only at the top of a Woo host walk whose WB switch is on)."""
+    return common.run_mode(BRAND_SPELLINGS_FLAG)
+
+
 def reader_only_hosts() -> Dict[str, str]:
     """SHOPS-2: host -> ISO-2 country from READER_ONLY_FILE. A missing, unreadable or
     malformed file gives {} (no host gains a reader); a value that is not two
@@ -254,6 +299,85 @@ def zid_list_hosts() -> FrozenSet[str]:
     if not isinstance(hosts, list):
         return frozenset()
     return frozenset(h.strip().lower() for h in hosts if isinstance(h, str) and h.strip())
+
+
+def _spelling_text(value: Any) -> Optional[str]:
+    """WB2: a text of the spellings file, stripped, when it holds 1..SPELLING_TEXT_MAX characters, no format or
+    control character and a fold that is not empty; else None."""
+    if not isinstance(value, str) or any(unicodedata.category(ch) in ("Cf", "Cc") for ch in value):
+        return None
+    text = value.strip()
+    if not text or len(text) > SPELLING_TEXT_MAX or not _fold(text):
+        return None
+    return text
+
+
+def _row_reason(row: Any, houses: FrozenSet[str], spellings: Dict[str, str], new_houses: Dict[str, str],
+                spelling: bool) -> Optional[str]:
+    """WB2: None when one row of the spellings file is valid (it is then taken into ``spellings`` or
+    ``new_houses``), else the reason word that refuses the whole file."""
+    if not isinstance(row, dict):
+        return "shape"
+    house = _spelling_text(row.get("house"))
+    term = _spelling_text(row.get("term")) if spelling else house
+    if house is None or term is None:
+        return "text"
+    reviewed = row.get("reviewed")
+    if not (isinstance(reviewed, str) and _REVIEWED.fullmatch(reviewed)):
+        return "date"
+    fold = _fold(term)
+    if not spelling:
+        if fold in houses:
+            return "house"
+        if fold in new_houses:
+            return "repeat"
+        new_houses[fold] = house
+        return None
+    if fold in houses:
+        return "term"
+    if fold in spellings or fold in new_houses:
+        return "repeat"
+    if _fold(house) not in houses and _fold(house) not in new_houses:
+        return "house"
+    spellings[fold] = house
+    return None
+
+
+def brand_spellings(houses: FrozenSet[str]) -> Tuple[Dict[str, str], Dict[str, str], Optional[str]]:
+    """WB2, apply mode: (term fold -> the spelling row's house, new house fold -> the house as written, None)
+    from BRAND_SPELLINGS_FILE, every text stripped; or ({}, {}, a reason word) when the file is refused whole,
+    so nothing resolves from it: missing; unreadable; shape (not an object, "spellings" or "houses" not a list,
+    a row not an object); version (not 1); text (empty, over SPELLING_TEXT_MAX characters, a format or control
+    character, a fold that is empty); date (not YYYY-MM-DD); term (a term folds to a Latin house of
+    ``houses``); repeat (a term or a new house repeats a fold, or a new house equals a term's fold); house (a
+    spelling's house folds to neither a Latin house of ``houses`` nor a new house, or a new house folds to a
+    Latin house of ``houses``). The new houses are read first; the first reason found refuses the file."""
+    from pathlib import Path
+
+    try:
+        data = json.loads((Path(__file__).resolve().parent.parent / BRAND_SPELLINGS_FILE).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}, {}, "missing"
+    except Exception:  # noqa: BLE001 - an unreadable file resolves nothing
+        return {}, {}, "unreadable"
+    if not isinstance(data, dict):
+        return {}, {}, "shape"
+    version = data.get("version")
+    if type(version) is not int or version != 1:
+        return {}, {}, "version"
+    rows, house_rows = data.get("spellings"), data.get("houses")
+    if not isinstance(rows, list) or not isinstance(house_rows, list):
+        return {}, {}, "shape"
+    spellings: Dict[str, str] = {}
+    new_houses: Dict[str, str] = {}
+    reason = None
+    for row in house_rows:
+        reason = reason or _row_reason(row, houses, spellings, new_houses, False)
+    for row in rows:
+        reason = reason or _row_reason(row, houses, spellings, new_houses, True)
+    if reason is not None:
+        return {}, {}, reason
+    return spellings, new_houses, None
 
 
 def _reader_only_view(row: Dict[str, Any], country: str) -> Optional[Tuple[Dict[str, Any], Dict[str, Any]]]:
@@ -449,6 +573,13 @@ class HostWalk:
         self.houses: Optional[FrozenSet[str]] = None
         self.broad_houses: FrozenSet[Tuple[str, ...]] = frozenset()
         self.clean_mode = common.MODE_OFF
+        self.spell_mode = common.MODE_OFF
+        self.spellings: Dict[str, str] = {}
+        self.new_houses: Dict[str, str] = {}
+        self.new_broad: FrozenSet[Tuple[str, ...]] = frozenset()
+        self.spell_loaded: Optional[int] = None
+        self.spell_refused: Optional[str] = None
+        self.waiting: List[Tuple[str, str, str]] = []
 
     def bump(self, key: str) -> None:
         common.bump(self.counts, key)
@@ -808,18 +939,157 @@ def _woo_attr_brand(product: Dict[str, Any], title: str, houses: FrozenSet[str],
     return text.strip(), "brand_from_attr"
 
 
+def _load_spellings(walk: HostWalk) -> None:
+    """WB2, apply mode, once per Woo host walk when its house lists are built: the reviewed file (a refused file
+    resolves nothing; its reason word is logged once at the end of the walk)."""
+    spellings, new_houses, reason = brand_spellings(walk.houses or frozenset())
+    walk.spellings, walk.new_houses, walk.spell_refused = spellings, new_houses, reason
+    walk.new_broad = frozenset(f for f in (tuple(_broad_words(h)) for h in new_houses.values()) if f)
+    walk.spell_loaded = len(spellings) + len(new_houses)
+
+
+def _waiting_term(product: Dict[str, Any]) -> Optional[str]:
+    """WB2: the first brand attribute's first term as the shop wrote it, for a product that waits
+    brand_attr_unresolved; None when it holds a format or control character (that test stays first)."""
+    attrs = product.get("attributes")
+    picked = [a for a in (attrs if isinstance(attrs, list) else []) if _brand_attribute(a)]
+    terms = picked[0].get("terms") if picked else None
+    term = terms[0] if isinstance(terms, list) and terms else None
+    text = term.get("name") if isinstance(term, dict) else None
+    if not isinstance(text, str) or not text.strip():
+        return None
+    if any(unicodedata.category(ch) in ("Cf", "Cc") for ch in text):
+        return None
+    return text
+
+
+def _names_new_house(walk: HostWalk, title: str, own: str) -> bool:
+    """WB2: the attribute rule's two conflict tests over the reviewed file's houses, ``own`` standing as the
+    product's own house (its fold for the folded test, its text for the broad test)."""
+    return (_names_other_house(title, _fold(own), frozenset(walk.new_houses))
+            or _broad_other_house(title, own, walk.new_broad))
+
+
+def _spelling_brand(walk: HostWalk, product: Dict[str, Any], title: str) -> Optional[str]:
+    """WB2, apply mode, a product that waits brand_attr_unresolved: the house of the spelling row whose term
+    has the term's fold (brand_from_spelling), or the term as written, stripped, when its fold is a new
+    house's (brand_from_new_house), if the title names no other house of the list or of the file with that
+    house as the product's own; another house named: None, counted spelling_conflict."""
+    text = _waiting_term(product)
+    fold = _fold(text) if text is not None else ""
+    if fold in walk.spellings:
+        house, count = walk.spellings[fold], "brand_from_spelling"
+    elif fold in walk.new_houses:
+        house, count = text.strip(), "brand_from_new_house"
+    else:
+        return None
+    if (_names_other_house(title, _fold(house), walk.houses or frozenset())
+            or _broad_other_house(title, house, walk.broad_houses) or _names_new_house(walk, title, house)):
+        walk.bump("spelling_conflict")
+        return None
+    walk.bump(count)
+    return house
+
+
+def _record_term(walk: HostWalk, product: Dict[str, Any], title: str) -> None:
+    """WB2, dry mode: a waiting term under its fold, with the title for the conflict flag (log only: no count,
+    no row, no report entry)."""
+    text = _waiting_term(product)
+    if text is not None:
+        walk.waiting.append((_fold(text), text, title))
+
+
 def _take_attr_brand(walk: HostWalk, product: Dict[str, Any], title: str) -> Optional[str]:
     """Switch ON, a Woo product whose ``brands`` field names no brand: the
     attribute's brand, counted ``brand_from_attr``; or None, counted
-    ``brand_attr_wait`` and its reason (``_product`` then counts ``no_brand``)."""
+    ``brand_attr_wait`` and its reason (``_product`` then counts ``no_brand``).
+    WB2: in the apply mode the reviewed file's houses join the conflict tests and a
+    product that waits brand_attr_unresolved may take a reviewed brand; in the dry
+    mode its term is recorded for the run's term lines."""
     if walk.houses is None:
         walk.houses = _attr_houses()
         walk.broad_houses = _broad_houses()
+        if walk.spell_mode == common.MODE_APPLY:
+            _load_spellings(walk)
     brand, outcome = _woo_attr_brand(product, title, walk.houses, walk.broad_houses)
+    if brand is not None and walk.new_houses and _names_new_house(walk, title, brand):
+        brand, outcome = None, "brand_attr_conflict"
     walk.bump(outcome)
     if brand is None:
         walk.bump("brand_attr_wait")
+        if outcome == "brand_attr_unresolved" and walk.spell_mode == common.MODE_APPLY:
+            return _spelling_brand(walk, product, title)
+        if outcome == "brand_attr_unresolved" and walk.spell_mode == common.MODE_DRY:
+            _record_term(walk, product, title)
     return brand
+
+
+def _suggest_houses() -> List[Tuple[List[str], str]]:
+    """WB2, dry mode: the Latin houses of the list as it writes them, each with its broad form, in the order a
+    suggestion prints them: the lexicon's houses in file order, then the fragrance brand keywords by code
+    point."""
+    from app.services import category_gate as cg
+    from app.services import price_service as ps
+
+    try:
+        names = list(json.loads(cg.lexicon_path().read_text(encoding="utf-8"))["fragrance"]["houses"])
+    except Exception:  # noqa: BLE001 - an unreadable lexicon suggests from the keywords only
+        names = []
+    names.extend(sorted(k for k in ps.FRAGRANCE_BRAND_KEYWORDS if isinstance(k, str)))
+    out = []
+    for name in names:
+        if isinstance(name, str) and not _arabic_script(name):
+            form = _broad_words(name)
+            if form:
+                out.append((form, name))
+    return out
+
+
+def _suggested_house(text: str, cands: List[Tuple[List[str], str]]) -> Optional[str]:
+    """WB2, dry mode: the house a waiting term suggests, as the list writes it: the Latin house whose broad
+    form equals the term's; failing that, the one maximal Latin house that the term's broad form holds as a
+    run of whole words (a held house inside another held house is that house); else None."""
+    words = _broad_words(text)
+    for form, name in cands:
+        if form == words:
+            return name
+    held = [form for form, _ in cands if _run_in(words, form)]
+    top = {tuple(form) for form in held if not any(other != form and _run_in(other, form) for other in held)}
+    if len(top) != 1:
+        return None
+    (only,) = top
+    return next(name for form, name in cands if tuple(form) == only)
+
+
+def _flag_conflict(walk: HostWalk, title: str, house: Optional[str]) -> int:
+    """WB2, dry mode: 1 when the title names a house of the list other than the suggested house under the
+    attribute rule's two tests (no suggestion: any house of the list), else 0."""
+    own = house or ""
+    named = (_names_other_house(title, _fold(own), walk.houses or frozenset())
+             or _broad_other_house(title, own, walk.broad_houses))
+    return 1 if named else 0
+
+
+def _add_terms(terms: Dict[str, List[Any]], walk: HostWalk) -> None:
+    """WB2, dry mode: one Woo host walk's waiting terms into the run's table (fold -> [count, the suggested
+    house or None, the conflict flag]); the suggestion is the first term's recorded under the fold in the
+    run."""
+    cands = _suggest_houses() if walk.waiting else []
+    for fold, text, title in walk.waiting:
+        entry = terms.get(fold)
+        if entry is None:
+            entry = terms[fold] = [0, _suggested_house(text, cands), 0]
+        entry[0] += 1
+        entry[2] = entry[2] or _flag_conflict(walk, title, entry[1])
+
+
+def _log_terms(terms: Dict[str, List[Any]]) -> None:
+    """WB2, dry mode, once per run right after the totals line: one INFO line per waiting fold, the most
+    frequent first (count descending, then the fold by code point), at most TERM_LINES_MAX lines, the fold cut
+    to its first TERM_CUT characters (a space left at the end of the cut dropped); no other page text."""
+    for fold, (count, house, flag) in sorted(terms.items(), key=lambda kv: (-kv[1][0], kv[0]))[:TERM_LINES_MAX]:
+        cut = fold[:TERM_CUT].rstrip(" ")
+        logger.info("%s wb2_term count=%d conflict=%d house=%s term=%s", PREFIX, count, flag, house or "-", cut)
 
 
 def map_woo(walk: HostWalk, product: Any, row_cur: Optional[str], observed: Any) -> None:
@@ -947,6 +1217,7 @@ async def walk_host(walk: HostWalk, fetcher: Any, now: Any) -> None:
     mech = walk.entry.get("mechanism")
     walk.strict = mech == "shopify" and shopify_strict_enabled()
     walk.woo_attr = mech == "woo_store_json" and woo_brand_attr_enabled()
+    walk.spell_mode = brand_spellings_mode() if walk.woo_attr else common.MODE_OFF
     extra = None if mech in READERS else _extra_reader(mech)
     if mech not in READERS and extra is None:
         walk.reason = "no_reader"
@@ -1045,6 +1316,8 @@ async def _run(args: argparse.Namespace, mode: str, client: Any) -> int:
     report: Dict[str, Any] = {"hosts": [], "ranking": []}
     carriers: Dict[str, set] = {}
     totals: Dict[str, int] = {}
+    terms: Dict[str, List[Any]] = {}
+    term_dry = False
     for row, entry in select_hosts(rows):
         walk = HostWalk(row, entry)
         try:
@@ -1069,6 +1342,15 @@ async def _run(args: argparse.Namespace, mode: str, client: Any) -> int:
                         walk.counts.get("brand_attr_wait", 0), walk.counts.get("brand_attr_missing", 0),
                         walk.counts.get("brand_attr_ambiguous", 0), walk.counts.get("brand_attr_unresolved", 0),
                         walk.counts.get("brand_attr_conflict", 0))
+        if walk.spell_mode == common.MODE_APPLY:
+            logger.info("%s wb2_spellings host=%s from_spelling=%d from_new_house=%d spelling_conflict=%d", PREFIX,
+                        walk.host, walk.counts.get("brand_from_spelling", 0),
+                        walk.counts.get("brand_from_new_house", 0), walk.counts.get("spelling_conflict", 0))
+            if walk.spell_loaded is not None:
+                logger.info("%s wb2_list host=%s loaded=%d pinned=%d", PREFIX, walk.host, walk.spell_loaded,
+                            BRAND_SPELLINGS_ENTRIES)
+            if walk.spell_refused is not None:
+                logger.warning("%s wb2_spellings host=%s file refused (%s)", PREFIX, walk.host, walk.spell_refused)
         if walk.clean_mode != common.MODE_OFF:
             logger.info("%s clean host=%s title_changed=%d title_entity=%d title_entity_unknown=%d "
                         "title_entity_invalid=%d title_line_break=%d title_control=%d title_format=%d "
@@ -1077,6 +1359,12 @@ async def _run(args: argparse.Namespace, mode: str, client: Any) -> int:
                         "brand_line_break=%d brand_control=%d brand_format=%d brand_space=%d brand_nfc=%d "
                         "brand_entity_left=%d brand_emptied=%d brand_over_bound=%d error=%d",
                         PREFIX, walk.host, *[walk.counts.get(k, 0) for k in CLEAN_LOG_KEYS])
+        if walk.spell_mode == common.MODE_DRY:
+            term_dry = True
+            try:
+                _add_terms(terms, walk)
+            except Exception as exc:  # noqa: BLE001 - the term lines never end the run
+                logger.warning("%s wb2_terms_skipped host=%s (%s)", PREFIX, walk.host, type(exc).__name__)
         common.bump(totals, walk.reason)
         report["hosts"].append({"host": walk.host, "reason": walk.reason, "pages": walk.pages,
                                 "products": walk.products, "kept": walk.kept, "offers": len(walk.offer_rows),
@@ -1087,6 +1375,8 @@ async def _run(args: argparse.Namespace, mode: str, client: Any) -> int:
     totals["juices"] = len(ranking)
     totals["multi_merchant"] = sum(1 for n, _ in ranking if n > 1)
     common.log_counts(PREFIX, totals)
+    if term_dry:
+        _log_terms(terms)
     common.write_report(args.report, report)
     return 0
 
