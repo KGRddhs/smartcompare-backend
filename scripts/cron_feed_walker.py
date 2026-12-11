@@ -77,6 +77,19 @@ catalogue are never changed; the base gates (live, ToS, currency, robots
 record) and the per-URL gate apply as to every host. One INFO line per run
 gives the hosts loaded from that file, the entry count pinned in
 SALLA_LIST_ENTRIES and the hosts picked.
+
+ENABLE_FEED_WALKER_ZID_LIST (read once per run in ``select_hosts``, and only
+while ENABLE_FEED_WALKER_ZID is not OFF; never memoised): unset / false /
+garbage -> OFF, the selection above, row for row, and
+data/zid_reader_list.json is never opened; true / 1 / yes / on -> a live row
+whose host that file names and whose first fragrance registry entry is a
+catalogue entry with no mechanism (not is_shopify, not render-only) is walked
+by the Zid reader with a copy of that entry whose mechanism is zid. An
+unlisted plain row is never walked by the Zid reader. The stored row and the
+catalogue are never changed; the base gates (live, ToS, currency, robots
+record) and the per-URL gate apply as to every host. One INFO line per run
+gives the hosts loaded from that file, the entry count pinned in
+ZID_LIST_ENTRIES and the hosts picked.
 """
 from __future__ import annotations
 
@@ -131,6 +144,13 @@ SALLA_LIST_FILE = "data/salla_reader_list.json"
 #: adds or drops an entry changes this number in the same commit, so the reader job's build trigger, which
 #: watches this file and not the list, rebuilds the job. Only logged beside the loaded count, never acted on.
 SALLA_LIST_ENTRIES = 14
+#: SHOPS-8: the Zid reader list's switch, and the list (one host per entry), relative to the repository root.
+ZID_LIST_FLAG = "ENABLE_FEED_WALKER_ZID_LIST"
+ZID_LIST_FILE = "data/zid_reader_list.json"
+#: SHOPS-8: the entry count of ZID_LIST_FILE as committed (the items of its "hosts" list). A unit that
+#: adds or drops an entry changes this number in the same commit, so the reader job's build trigger, which
+#: watches this file and not the list, rebuilds the job. Only logged beside the loaded count, never acted on.
+ZID_LIST_ENTRIES = 3
 #: CK2a: the cleaner's switch (common.run_mode; in this walker it only counts).
 PARSER_V2_FLAG = "ENABLE_KB_PARSER_V2"
 #: CK2a: every count key of one host, in the order of its log line (E7).
@@ -174,6 +194,11 @@ def salla_list_enabled() -> bool:
     return common.house_flag(SALLA_LIST_FLAG)
 
 
+def zid_list_enabled() -> bool:
+    """ENABLE_FEED_WALKER_ZID_LIST with the house idiom, read per call (SHOPS-8)."""
+    return common.house_flag(ZID_LIST_FLAG)
+
+
 def clean_mode() -> str:
     """ENABLE_KB_PARSER_V2 with common.run_mode, read per call (CK2a: counts only)."""
     return common.run_mode(PARSER_V2_FLAG)
@@ -213,6 +238,24 @@ def salla_list_hosts() -> FrozenSet[str]:
     return frozenset(h.strip().lower() for h in hosts if isinstance(h, str) and h.strip())
 
 
+def zid_list_hosts() -> FrozenSet[str]:
+    """SHOPS-8: the hosts of ZID_LIST_FILE, stripped and lower-cased. A missing,
+    unreadable or malformed file, a value that is not an object, or "hosts" that is
+    not a list gives an empty set (no host gains a reader); an element that is not a
+    string, or is empty, drops itself. Called only while the list switch is
+    effective."""
+    from pathlib import Path
+
+    try:
+        data = json.loads((Path(__file__).resolve().parent.parent / ZID_LIST_FILE).read_text(encoding="utf-8"))
+    except Exception:  # noqa: BLE001 - an unreadable file opens no host
+        return frozenset()
+    hosts = data.get("hosts") if isinstance(data, dict) else None
+    if not isinstance(hosts, list):
+        return frozenset()
+    return frozenset(h.strip().lower() for h in hosts if isinstance(h, str) and h.strip())
+
+
 def _reader_only_view(row: Dict[str, Any], country: str) -> Optional[Tuple[Dict[str, Any], Dict[str, Any]]]:
     """SHOPS-2: (a copy of ``row`` whose country is ``country``, a copy of its entry
     whose mechanism is "shopify") when the row's first fragrance registry entry is
@@ -239,6 +282,21 @@ def _salla_list_view(row: Dict[str, Any]) -> Optional[Tuple[Dict[str, Any], Dict
         if (e.get("origin") == "catalog" and (e.get("mechanism") or "") in ("", "salla_api")
                 and e.get("is_shopify") is not True and e.get("is_render_only") is not True):
             return row, dict(e, mechanism="salla_pages")
+        return None
+    return None
+
+
+def _zid_list_view(row: Dict[str, Any]) -> Optional[Tuple[Dict[str, Any], Dict[str, Any]]]:
+    """SHOPS-8: (``row`` itself, a copy of its entry whose mechanism is "zid")
+    when the row's first fragrance registry entry is a catalogue entry with no
+    mechanism (not is_shopify, not render-only); else None. Neither the row nor
+    the entry is changed."""
+    for e in common.registry_entries(row):
+        if not _fragrance_entry(e):
+            continue
+        if (e.get("origin") == "catalog" and (e.get("mechanism") or "") == ""
+                and e.get("is_shopify") is not True and e.get("is_render_only") is not True):
+            return row, dict(e, mechanism="zid")
         return None
     return None
 
@@ -293,6 +351,9 @@ def select_hosts(rows: List[Any]) -> List[Tuple[Dict[str, Any], Dict[str, Any]]]
     sl_on = "salla_pages" in extra and salla_list_enabled()
     sl = salla_list_hosts() if sl_on else frozenset()
     sl_picked = 0
+    zl_on = "zid" in extra and zid_list_enabled()
+    zl = zid_list_hosts() if zl_on else frozenset()
+    zl_picked = 0
 
     picked = []
     for row in rows or []:
@@ -307,6 +368,11 @@ def select_hosts(rows: List[Any]) -> List[Tuple[Dict[str, Any], Dict[str, Any]]]
             if view is not None:
                 row, entry = view
                 sl_picked += 1
+        if entry is None and host in zl:
+            view = _zid_list_view(row)
+            if view is not None:
+                row, entry = view
+                zl_picked += 1
         if entry is None:
             entry = _feed_entry(row, extra)
         if entry is None and host in ro:
@@ -323,6 +389,8 @@ def select_hosts(rows: List[Any]) -> List[Tuple[Dict[str, Any], Dict[str, Any]]]
         logger.info("%s reader_only entries=%d picked=%d", PREFIX, len(ro), ro_picked)
     if sl_on:
         logger.info("%s salla_list loaded=%d pinned=%d picked=%d", PREFIX, len(sl), SALLA_LIST_ENTRIES, sl_picked)
+    if zl_on:
+        logger.info("%s zid_list loaded=%d pinned=%d picked=%d", PREFIX, len(zl), ZID_LIST_ENTRIES, zl_picked)
     return [(row, entry) for _, row, entry in picked]
 
 
