@@ -1,20 +1,20 @@
 """SHOPS-5 READER-ONLY ROWS: nine more catalogue rows on the reader-only Shopify list (4 RED rows,
 5 CONTROL rows).
 
-The nine rows are elements 185, 186, 188, 195, 196, 246, 251, 285 and 369 of
+The nine rows are elements 187, 188, 190, 197, 198, 248, 253, 287 and 371 of
 ``data/bh_gcc_sources.json``: live plain catalogue rows of the gcc tier (mechanism "", not
 is_shopify, not render-only, genuine method page_scrape_jsonld, fragrances). Each gets one line in
 ``data/shopify_reader_only.json`` (host -> ISO-2 country), so that with
 ENABLE_FEED_WALKER_SHOPIFY_READER_ONLY on the nightly reader walks it as a Shopify view once its
-stored row holds the terms verdict and passes the base gates. The countries of rows 246, 251, 285
-and 369 are their candidates' written ones; rows 185, 186, 188, 195 and 196, whose candidates write
+stored row holds the terms verdict and passes the base gates. The countries of rows 248, 253, 287
+and 371 are their candidates' written ones; rows 187, 188, 190, 197 and 198, whose candidates write
 none, carry the country the relay ruled. The eight rows held out by the relay get no line. No code
 changes, no switch is added, and no catalogue, candidate or overlay byte changes.
 
 Rows (RED: fail at base on an AssertionError only; CONTROL: green at base and after the build,
 each with a named mutation that turns it red):
   R01  the side file holds its 27 base entries unchanged (canonical digest) and the nine exactly,
-       each with its country: 36 entries;
+       each with its country, and SHOPS-7's five (SHOPS7_ENTRIES) set aside: 41 entries;
   R02  each of the nine rows is a live plain gcc catalogue row with fragrances, and its host is a
        side entry;
   R03  with the reader-only switch on, the walker's selection over the D09 seed picks 61 hosts:
@@ -25,7 +25,7 @@ each with a named mutation that turns it red):
   C01  with the switch unset or off in any spelling, the selection over the seed is the 27 feed
        hosts (count and digest) and holds none of the nine;
   C02  no held-out row's host is a side entry, and every side entry is one of the 27 base entries
-       or one of the nine with its country (a subset, so green at base);
+       or one of the nine with its country, SHOPS7_ENTRIES set aside (a subset, so green at base);
   C03  the catalogue, the four candidate files and the descriptor overlay keep their base digests;
        275 live rows (count and digest);
   C04  the side file is in the frozen form (ASCII, LF, one final newline, keys about and hosts,
@@ -63,49 +63,53 @@ SWITCH_ON = "true"
 WALKER_LOGGERS = ("cron_feed_walker", "kb_seed_common")
 
 #: The nine rows of this unit: (index in data/bh_gcc_sources.json, host, ISO-2 country of the side
-#: file). 246, 251, 285 and 369: the candidate's written country; 185, 186, 188, 195 and 196, whose
+#: file). 248, 253, 287 and 371: the candidate's written country; 187, 188, 190, 197 and 198, whose
 #: candidates write none: the country the relay ruled.
 NINE_ROWS = (
-    (185, "rasasistore.com", "AE"),
-    (186, "ardalzaafaranshop.com", "AE"),
-    (188, "swissarabian.com", "AE"),
-    (195, "parisgallery.ae", "AE"),
-    (196, "albayanperfumes.com", "SA"),
-    (246, "omanluxury.store", "OM"),
-    (251, "mhgboutique.com", "QA"),
-    (285, "myperfumes.ae", "AE"),
-    (369, "letoile.ae", "AE"),
+    (187, "rasasistore.com", "AE"),
+    (188, "ardalzaafaranshop.com", "AE"),
+    (190, "swissarabian.com", "AE"),
+    (197, "parisgallery.ae", "AE"),
+    (198, "albayanperfumes.com", "SA"),
+    (248, "omanluxury.store", "OM"),
+    (253, "mhgboutique.com", "QA"),
+    (287, "myperfumes.ae", "AE"),
+    (371, "letoile.ae", "AE"),
 )
 ROWS = tuple(idx for idx, _host, _code in NINE_ROWS)
 NINE = {host: code for _idx, host, code in NINE_ROWS}
 ROW_OF = {host: idx for idx, host, _code in NINE_ROWS}
 #: The eight rows held out by the relay: (index, host). None gets a side entry.
 HELD_OUT = (
-    (201, "sa.ghawali.com"),
-    (224, "future.com.kw"),
-    (233, "numberc.com"),
-    (234, "om.asgharali.com"),
-    (235, "om.junaidperfumes.com"),
-    (272, "ghawali.com"),
-    (276, "khadlaj-perfumes.com"),
-    (291, "samawa.ae"),
+    (203, "sa.ghawali.com"),
+    (226, "future.com.kw"),
+    (235, "numberc.com"),
+    (236, "om.asgharali.com"),
+    (237, "om.junaidperfumes.com"),
+    (274, "ghawali.com"),
+    (278, "khadlaj-perfumes.com"),
+    (293, "samawa.ae"),
 )
+#: SHOPS-7: the side entries of its five new candidate rows (host -> ISO-2 country), set aside like the
+#: nine wherever the 27 base entries are compared.
+SHOPS7_ENTRIES = {"bazperfumes.com": "KW", "fhkuwait.com": "KW", "kunoozalteeb.com": "KW",
+                  "lamarperfumes.com": "KW", "rosegallery.qa": "QA"}
 #: sha256 of the side file's 27 entries at base 27b51ee3 (canonical: sorted keys, compact, ASCII;
 #: the value of tests/test_shops_2_reader_only.py's ENTRIES_SHA256 at that base).
 OLD_ENTRIES_SHA = "231629302e94948b5561466bb526328f9c366010c06b1dfa52c06e2b9181dd6c"
 OLD_COUNT = 27
-ENTRY_COUNT = 36
+ENTRY_COUNT = 41
 #: hosts of the walker's selection over the D09 seed: switch unset or off / switch on
 FEED_OFF = 27
 FEED_ON = 61
 #: sha256 of each file's bytes at base 27b51ee3 (LF line ends): the catalogue, the four candidate
-#: files and the descriptor overlay.
+#: files and the descriptor overlay (the catalogue's and round 4's recorded again by SHOPS-7).
 BASE_DATA_SHA = {
-    "bh_gcc_sources.json": "9872c69935975ecc403a2e1d8632e87b5f07d62ebd78de636c44e401af255e03",
+    "bh_gcc_sources.json": "880e7fa635c628ff42f814fb62bbcc6192d3d71e2908410952425c4074437a56",
     "bh_gcc_source_candidates.json": "be3947092ed110f05c73ff606c90ed53c8a8ca2c7fa8e4b79ee79458057ed7e1",
     "bh_gcc_source_candidates_round2.json": "6119dd9d5365f7e02ec7b9e96def75ee3fd49d5695f93bcebba84431115b63b3",
     "bh_gcc_source_candidates_round3.json": "369601f15a492968370699c331f7ddd3b4b2d6aae289fb780a8aae9deac695d6",
-    "bh_gcc_source_candidates_round4.json": "d57c59147a3434863223b5a207b505dffb4bf6d8479e094845c8f59b156857fe",
+    "bh_gcc_source_candidates_round4.json": "9924169838a6046b7a15bc25d59ece32372a184bfd6a9bb12267c0e10e5b9413",
     "search_descriptors.json": "cec5f6f97c483ad8efa2c133c49567e1d4d99cbe65035286c155ba439d32e528",
 }
 LIVE_COUNT = 275
@@ -195,7 +199,7 @@ def _rows_sha(rows):
 def test_shops_5_r01_side_file_holds_the_nine(monkeypatch):
     _belt(monkeypatch)
     hosts = _side_hosts()
-    rest = {h: c for h, c in hosts.items() if h not in NINE}
+    rest = {h: c for h, c in hosts.items() if h not in NINE and h not in SHOPS7_ENTRIES}
     n = len(rest)
     assert n == OLD_COUNT, "side entries other than the nine: %d, want %d" % (n, OLD_COUNT)
     digest = _sha(_canon(rest))
@@ -311,7 +315,7 @@ def test_shops_5_c02_held_out_rows_absent_and_entries_known(monkeypatch):
     hosts = _side_hosts()
     held = sorted(idx for idx, host in HELD_OUT if host in hosts)
     assert not held, "held-out rows with a side entry: %s" % held
-    rest = {h: c for h, c in hosts.items() if h not in NINE}
+    rest = {h: c for h, c in hosts.items() if h not in NINE and h not in SHOPS7_ENTRIES}
     digest = _sha(_canon(rest))
     assert digest == OLD_ENTRIES_SHA, "a side entry is neither one of the 27 base entries nor one of the nine"
     recoded = sorted(ROW_OF[h] for h in NINE if h in hosts and hosts[h] != NINE[h])

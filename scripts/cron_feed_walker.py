@@ -123,14 +123,14 @@ READER_ONLY_FILE = "data/shopify_reader_only.json"
 #: RDR-PIN: the entry count of READER_ONLY_FILE as committed (the keys of its "hosts" object). A unit that
 #: adds or drops an entry changes this number in the same commit, so the reader job's build trigger, which
 #: watches this file and not the list, rebuilds the job. Only logged beside the loaded count, never acted on.
-READER_ONLY_ENTRIES = 36
+READER_ONLY_ENTRIES = 41
 #: SHOPS-6: the Salla reader list's switch, and the list (one host per entry), relative to the repository root.
 SALLA_LIST_FLAG = "ENABLE_FEED_WALKER_SALLA_LIST"
 SALLA_LIST_FILE = "data/salla_reader_list.json"
 #: SHOPS-6: the entry count of SALLA_LIST_FILE as committed (the items of its "hosts" list). A unit that
 #: adds or drops an entry changes this number in the same commit, so the reader job's build trigger, which
 #: watches this file and not the list, rebuilds the job. Only logged beside the loaded count, never acted on.
-SALLA_LIST_ENTRIES = 12
+SALLA_LIST_ENTRIES = 14
 #: CK2a: the cleaner's switch (common.run_mode; in this walker it only counts).
 PARSER_V2_FLAG = "ENABLE_KB_PARSER_V2"
 #: CK2a: every count key of one host, in the order of its log line (E7).

@@ -13,9 +13,10 @@ selection, the requests, the rows, the report and the log lines are today's and 
 Rows (RED: fail at base on an AssertionError only; CONTROL: green at base and after the build; every row
 has a named mutant inside the area):
   R01 the list file: ASCII, LF, one final newline, its frozen JSON form, keys about and hosts, an about
-      text naming no catalogue host, hosts = the 12 hosts sorted;
+      text naming no catalogue host, hosts = the 12 hosts and SHOPS-7's two (SHOPS7_TWO), sorted;
   R02 each listed host is the host of one of the 12 catalogue rows (live, mechanism "" or salla_api,
-      fragrances, not render-only, not is_shopify) and the listed set is the 12;
+      fragrances, not render-only, not is_shopify), or of SHOPS7_TWO's two plain gcc candidate rows, and
+      the listed set is those 14;
   R03 both switches on: an invented "" row and an invented salla_api row are each picked once with entry
       mechanism salla_pages and their own country, the stored rows and entries unchanged; a listed Woo
       row, an is_shopify row, a literal row, an electronics row, a render-only row and a salla_pages row
@@ -38,7 +39,7 @@ has a named mutant inside the area):
       over the seed and a listed invented row is the seed's (27 hosts, FEED_HOSTS_SHA256) and the list's
       loader is never called;
   C02 the committed list (read as empty while absent) names no row held out by the relay, no dead Salla
-      row, no host of the Shopify side file, and only hosts of the 12 rows;
+      row, no host of the Shopify side file, and only hosts of the 12 rows and of SHOPS7_TWO;
   C03 the Salla switch unset or off in any spelling, the list switch on: a listed "" row is not picked; a
       listed salla_api row keeps its own entry and ends no_reader with no request;
   C04 an unlisted invented salla_api row ends no_reader with no request and no reader import, the Salla
@@ -98,13 +99,15 @@ LOGGER = "cron_feed_walker"
 #: the word of the new line (it holds neither "reader_only" nor "reader_list" nor "clean")
 LINE_WORD = "salla_list"
 #: the 12 rows: catalogue index (element N of data/bh_gcc_sources.json) -> host
-TWELVE = {78: "bh.arabianoud.com", 83: "bh.oudelite.com", 116: "reefperfumes.com", 140: "rend-bahrain.com",
-          153: "3saf.com", 160: "banafaforoud.com", 322: "laverne.com", 325: "sa.abdulsamadalqurashi.com",
-          326: "sa.oudelite.com", 329: "store.rasasi.com.sa", 335: "kw.oudelite.com", 339: "om.oudelite.com"}
+TWELVE = {78: "bh.arabianoud.com", 83: "bh.oudelite.com", 116: "reefperfumes.com", 142: "rend-bahrain.com",
+          155: "3saf.com", 162: "banafaforoud.com", 324: "laverne.com", 327: "sa.abdulsamadalqurashi.com",
+          328: "sa.oudelite.com", 331: "store.rasasi.com.sa", 337: "kw.oudelite.com", 341: "om.oudelite.com"}
+#: SHOPS-7's two Salla rows, gcc candidates with no mechanism: catalogue index -> host
+SHOPS7_TWO = {377: "asraroud.sa", 387: "musk.sa.com"}
 #: held out by the relay
-HELD_OUT = (330, 351)
+HELD_OUT = (332, 353)
 #: the dead Salla rows of the census
-DEAD_SALLA = (77, 91, 141, 142, 144, 146, 147, 148, 149, 150, 151, 152, 154, 155, 159)
+DEAD_SALLA = (77, 91, 143, 144, 146, 148, 149, 150, 151, 152, 153, 154, 156, 157, 161)
 #: hosts of the D09 seed picked with the list switch unset, and with both Salla switches on
 SEED_OFF = 27
 SEED_ON = 37
@@ -306,8 +309,8 @@ def test_shops_6_r01_list_file_frozen(monkeypatch):
     assert named == 0, "R01: the about text names %d catalogue hosts" % named
     hosts = obj["hosts"]
     count = len(hosts) if isinstance(hosts, list) else -1
-    ok = hosts == sorted(TWELVE.values())
-    assert ok, "R01: hosts are not the 12 hosts sorted (%d entries)" % count
+    ok = hosts == sorted(list(TWELVE.values()) + list(SHOPS7_TWO.values()))
+    assert ok, "R01: hosts are not the 14 hosts sorted (%d entries)" % count
 
 
 def test_shops_6_r02_entries_are_the_twelve_rows(monkeypatch):
@@ -324,18 +327,21 @@ def test_shops_6_r02_entries_are_the_twelve_rows(monkeypatch):
         idx = rows_of.get(host, []) if isinstance(host, str) else []
         assert len(idx) == 1, "R02: entry %d is not the host of exactly one catalogue row" % pos
         n = idx[0]
-        one_of = n in TWELVE
-        assert one_of, "R02: entry %d is the host of row %d, not one of the 12" % (pos, n)
+        one_of = n in TWELVE or n in SHOPS7_TWO
+        assert one_of, "R02: entry %d is the host of row %d, not one of the 14" % (pos, n)
         r = cat[n]
         cats = r.get("categories")
-        assert r.get("status") == "live", "R02: row %d is not live" % n
+        want = "live" if n in TWELVE else "provider-test-candidate"
+        assert r.get("status") == want, "R02: row %d is not %s" % (n, want)
+        plain = n in TWELVE or (r.get("tier"), r.get("mechanism")) == ("gcc", "")
+        assert plain, "R02: row %d is not a plain gcc row" % n
         assert (r.get("mechanism") or "") in ("", "salla_api"), "R02: row %d carries another mechanism" % n
         assert isinstance(cats, list) and "fragrances" in cats, "R02: row %d has no fragrances" % n
         assert r.get("is_render_only") is not True, "R02: row %d is render-only" % n
         assert r.get("is_shopify") is not True, "R02: row %d is a Shopify row" % n
     listed = {h for h in hosts if isinstance(h, str)}
-    same = listed == set(TWELVE.values())
-    assert same, "R02: the listed set is not the 12 rows' hosts (%d listed)" % len(listed)
+    same = listed == set(TWELVE.values()) | set(SHOPS7_TWO.values())
+    assert same, "R02: the listed set is not the 14 rows' hosts (%d listed)" % len(listed)
 
 
 def test_shops_6_r03_listed_rows_take_the_salla_view(monkeypatch, tmp_path):
@@ -553,8 +559,8 @@ def test_shops_6_c02_list_holds_no_other_row(monkeypatch):
     side = json.loads(SIDE_PATH.read_text(encoding="utf-8")).get("hosts") or {}
     shared = len(listed & {str(h).strip().lower() for h in side})
     assert shared == 0, "C02: %d hosts of the Shopify side file are listed" % shared
-    others = len(listed - set(TWELVE.values()))
-    assert others == 0, "C02: %d listed hosts are not hosts of the 12 rows" % others
+    others = len(listed - set(TWELVE.values()) - set(SHOPS7_TWO.values()))
+    assert others == 0, "C02: %d listed hosts are not hosts of the 14 rows" % others
 
 
 def test_shops_6_c03_salla_switch_off_list_inert(monkeypatch, tmp_path):
