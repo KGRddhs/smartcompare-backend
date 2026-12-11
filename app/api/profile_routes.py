@@ -31,7 +31,7 @@ from fastapi import APIRouter, Depends, Request
 
 from app.api.auth_routes import get_current_user
 # B1 (S80, B1-R11 Q7 / fix round F1-2): the ONE unflagged stamp reader, shared with Home.
-from app.api.home_routes import _pair_price_sizes_differ, _result_status_supported
+from app.api.home_routes import _pair_price_sizes_differ, _price_size_basis_per_ml, _result_status_supported
 from app.middleware.rate_limiter import limiter
 from app.services.cache_service import _redis_get, _redis_set
 from app.services.database_service import (
@@ -344,6 +344,8 @@ async def profile_monthly_stats(
         if winner is None or loser is None:
             continue
         decisions_count += 1
+        if _price_size_basis_per_ml(row.get("full_response") or {}):
+            continue  # PCT-F2 (unflagged): a two-size row counts as a decision and adds 0
         total_savings += max(0.0, loser - winner)
 
     # 2. bonus_credits_this_month — referral_redemptions Loop 2 grants

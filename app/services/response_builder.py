@@ -3545,4 +3545,44 @@ def build_comparison_response(
         for _sz_target, _sz_key, _sz_value in _sz_list:
             _sz_target[_sz_key] = _sz_value
 
+    # PCT-F2 (ENABLE_SAVINGS_SIZE_TRUTH; default OFF, read per call -- the FIRST statement, so
+    # OFF reads nothing else): the size basis of the stored legacy `products` pair, by INC-PCT1's
+    # own rule, after every pass above (so it describes what History keeps). Only a pair of two
+    # different known bottle sizes gets the additive metadata.price_size_basis; any other body
+    # gets no key. The saved-history readers (home_routes, profile_routes) key on this stamp,
+    # never on the switch. A failure leaves the body exactly as with the switch OFF.
+    if savings_size_truth_enabled():
+        try:
+            _pf2_basis = _pf2_price_size_basis(result.get("products"), category_used)
+            if _pf2_basis is not None and isinstance(result.get("metadata"), dict):
+                result["metadata"]["price_size_basis"] = _pf2_basis
+        except Exception as _pf2_exc:  # noqa: BLE001 -- the stamp never breaks a body
+            logger.warning("[SAVINGS_SIZE] stamp skipped: %s", type(_pf2_exc).__name__)
+
     return result
+
+
+# --------------------------------------------------------------------------- PCT-F2
+# SAVINGS-SIZE-TRUTH (ENABLE_SAVINGS_SIZE_TRUTH, default OFF, read per call). With the switch OFF
+# the stamp above reads nothing else; price_service and the INC-PCT1 rule are imported lazily,
+# only with the switch ON.
+def savings_size_truth_enabled() -> bool:
+    """PCT-F2: ENABLE_SAVINGS_SIZE_TRUTH, read per call (the house idiom)."""
+    return os.getenv("ENABLE_SAVINGS_SIZE_TRUTH", "false").strip().lower() in ("true", "1", "yes", "on")
+
+
+def _pf2_price_size_basis(products: Any, category_used: Any) -> Optional[Dict[str, Any]]:
+    """PCT-F2: {"mode": "per_ml", "sizes_ml": [a, b]} (slot order) when the stored pair holds two
+    different known bottle sizes by INC-PCT1's rule (scoring_service.pair_price_basis: the
+    canonical category fragrances as INC-P2 reads it, one currency, each size from the price's
+    own size_ml, else its listing's one strict ml token); else None."""
+    from app.services import price_service as _ps
+    from app.services.scoring_service import pair_price_basis
+
+    if not isinstance(products, list) or len(products) != 2:
+        return None
+    category = "fragrances" if _ps._p2_is_fragrance(category_used) else category_used
+    basis = pair_price_basis(products, category)
+    if basis.get("mode") != "per_ml":
+        return None
+    return {"mode": "per_ml", "sizes_ml": list(basis["sizes_ml"])}

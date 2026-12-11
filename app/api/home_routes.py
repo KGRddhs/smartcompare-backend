@@ -182,6 +182,21 @@ def _pair_price_sizes_differ(full_response: Any) -> bool:
     return marker.get("mode") != "same_size"
 
 
+def _price_size_basis_per_ml(full_response: Any) -> bool:
+    """PCT-F2 (an UNFLAGGED reader keyed on the stored stamp, no switch read, on purpose: a row
+    stored during an ENABLE_SAVINGS_SIZE_TRUTH window keeps its reading after a rollback): True
+    only when `metadata.price_size_basis` is a dict whose `mode` is exactly `per_ml` (the two
+    stored prices are for two different bottle sizes, so their raw difference is no saving). A
+    row without the stamp (every row stored with the switch OFF) reads False, exactly as today."""
+    if not isinstance(full_response, dict):
+        return False
+    metadata = full_response.get("metadata")
+    if not isinstance(metadata, dict):
+        return False
+    basis = metadata.get("price_size_basis")
+    return isinstance(basis, dict) and basis.get("mode") == "per_ml"
+
+
 def _extract_winner_loser_prices(full_response: dict) -> tuple[Optional[float], Optional[float]]:
     """Return (winner_price_bhd, loser_price_bhd) from a renderable v2 row.
 
@@ -310,6 +325,10 @@ async def home_savings(
             # counted", contradicting the code, whose behaviour is preserved.)
             continue
         decisions_count += 1
+        if _price_size_basis_per_ml(row.get("full_response") or {}):
+            # PCT-F2 (unflagged, keyed on the stored stamp): two prices for two different bottle
+            # sizes count as a decision and add 0 BHD (no query, no column; O(1) on a row read).
+            continue
         # max(0, ...) — never frame as negative savings (user chose pricier
         # winner: surfaced as 0 saved on that row, not -BHD).
         total_savings += max(0.0, loser - winner)
@@ -602,6 +621,8 @@ def _select_smart_pick(
             continue  # B1 (Q5, MYEZ-027): a stamped non-supported row is never the smart pick
         if _pair_price_sizes_differ(full):
             continue  # INC-H2 part A (unflagged): a cross-size pair is never the smart pick
+        if _price_size_basis_per_ml(full):
+            continue  # PCT-F2 (unflagged): a stamped two-size pair is never the smart pick
         winner_idx = full.get("winner_index")
         if winner_idx not in (0, 1):
             continue
