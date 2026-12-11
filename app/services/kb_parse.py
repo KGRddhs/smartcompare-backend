@@ -9,7 +9,8 @@ one switch to "off", "dry" or "apply" and reads nothing itself.
 Pure: the standard library and the CK2a cleaner only. No setting is read, no file, no log, no clock, and no
 function raises. No module of the live price path is imported: every list below is this module's own frozen
 copy, its source named beside it (at the revision of record), so a later edit of the live path moves no key;
-a change of any list is a new KEY_VERSION, applied only with a re-key. In part one only the hand-run dry-run
+once a key is stored, a change of any list or rule is a new KEY_VERSION, applied only with a re-key (the
+CK2b-FIX1 rules belong to "k2": no key was stored before them). In part one only the hand-run dry-run
 script imports this module.
 
 The rules, in their order (SPEC_CK2b 3.4 to 3.7):
@@ -18,6 +19,9 @@ The rules, in their order (SPEC_CK2b 3.4 to 3.7):
   The house: an alias row by a whole spelling, else the brand's own words. N2 the copy signal, read before
   anything is removed; N1 the house phrases removed; N3 sizes; N4 concentration; N5 audience; N6 pack kind;
   separators dropped; N7 padding words; N8 short words; the core keeps the written order (N9).
+  CK2b-FIX1 (still "k2"): K4 reads a comma inside a number before ml, oz or fl as part of the number; N5
+  removes an audience word or run only as a suffix; N6 joins the plural tester and sample words to their
+  singular; N8 drops only the words of its frozen filler list.
 """
 from __future__ import annotations
 
@@ -92,6 +96,12 @@ _APOSTROPHES = "'\U00002018\U00002019`"
 _APOS_INNER = re.compile("(?<=\\w)[" + _APOSTROPHES + "](?=\\w)")
 _APOS_ANY = re.compile("[" + _APOSTROPHES + "]")
 _DOT = re.compile(r"(?<![0-9])\.|\.(?![0-9])")
+#: K4 (g), CK2b-FIX1 F4: a comma between two digits whose number stands directly before ml, oz or fl (glued
+#: or after one space) belongs to the number: a decimal comma with one or two digits after it, a thousands
+#: comma after one leading digit 1 to 9 with exactly three digits after it; any other comma is a separator
+_UNIT_AHEAD = r"(?=\s?(?:ml|oz|fl)(?![a-z0-9]))"
+_DECIMAL_COMMA = re.compile(r"(?<![0-9.,])([0-9]{1,6}),([0-9]{1,2})" + _UNIT_AHEAD)
+_THOUSANDS_COMMA = re.compile(r"(?<![0-9.,])([1-9]),([0-9]{3})" + _UNIT_AHEAD)
 _BRACKETS = "()[]{}"
 _STRONG = "\U00002013\U00002014,;|"
 _WEAK = ':/+*!?"<>=#'
@@ -124,7 +134,7 @@ _CONCENTRATION_RUNS = (
     (("parfum",), "Parfum", ()),
 )
 
-#: N5: the audience runs and words
+#: N5: the audience runs and words (each leaves the core only as a suffix: CK2b-FIX1 F3b, _NOT_NAME below)
 _AUDIENCE_RUNS = ((("for", "men"), "men"), (("for", "him"), "men"), (("pour", "homme"), "men"),
                   (("for", "women"), "women"), (("for", "her"), "women"), (("pour", "femme"), "women"),
                   ((_BR, "m", _BR), "men"), ((_BR, "f", _BR), "women"))
@@ -132,24 +142,39 @@ _AUDIENCE_WORDS = {"men": "men", "man": "men", "homme": "men", "him": "men", "me
                    "women": "women", "woman": "women", "femme": "women", "her": "women", "womens": "women",
                    "ladies": "women", "lady": "women", "unisex": "unisex"}
 
-#: N6: the first rule that applies gives the pack kind, else bottle
-_SAMPLE_WORDS = frozenset({"sample", "samples", "decant", "vial", "miniature", "mini"})
+#: N6: the first rule that applies gives the pack kind, else bottle; the plurals testers, decants, vials,
+#: miniatures and minis join their singular (CK2b-FIX1 F5)
+_TESTER_WORDS = frozenset({"tester", "testers"})
+_SAMPLE_WORDS = frozenset({"sample", "samples", "decant", "decants", "vial", "vials", "miniature",
+                           "miniatures", "mini", "minis"})
 _PACK_RULES = (
-    ("tester", frozenset({"tester"}), ()),
+    ("tester", _TESTER_WORDS, ()),
     ("decant_sample", _SAMPLE_WORDS, ()),
     ("set", frozenset({"set", "kit", "coffret", "box"}), (("gift", "set"), ("gift", "box"))),
     ("refill", frozenset({"refill"}), ()),
     ("oil", frozenset({"oil", "attar", "rollon"}), ()),
     ("body", frozenset({"body", "deodorant"}), (("hair", "mist"), ("shower", "gel"))),
 )
-#: the pack words that leave the core: tester and sample words (set, gift, box, oil, rollon, refill, body stay)
-_PACK_DROP = frozenset({"tester"}) | _SAMPLE_WORDS
+#: the pack words that leave the core: tester and sample words, plurals included (CK2b-FIX1 F5)
+#: (set, gift, box, oil, rollon, refill, body stay)
+_PACK_DROP = _TESTER_WORDS | _SAMPLE_WORDS
 
 #: N8: a one- or two-digit token joined with a following "am" or "pm"; today's nine roman numerals stay, kept
 #: by membership (app/services/price_service.py:5558-5560, the same nine tokens); these short words stay
+#: (and every other short word stays unless it is a filler word: _SHORT_FILLER below, CK2b-FIX1 F3a)
 _ONE_OR_TWO_DIGITS = re.compile(r"^[0-9]{1,2}$")
 _ROMAN_NUMERALS = frozenset({"ii", "iii", "iv", "vi", "vii", "viii", "ix", "xi", "xii"})
 _KEEP_SHORT = frozenset({"de", "du", "la", "le", "di", "no", "of", "al", "el"})
+#: N8 (v), CK2b-FIX1 F3a: the filler words, the only one- or two-letter words that leave the core (unless
+#: dropping would empty it); this module's own frozen list, from no live path; none is a roman numeral, a
+#: kept short word, a padding word, an audience word or a pack word
+_SHORT_FILLER = frozenset({"a", "an", "as", "at", "by", "in", "on", "or", "to", "au", "en", "et", "un",
+                           "d", "l", "fl", "ml", "oz", "pc", "f", "m", "w", "x", "n", "s"})
+#: N5 (CK2b-FIX1 F3b): the tokens that are no name word: the padding words, the filler words, the audience
+#: words, "for", "pour" and every word of the pack rules (their word sets and the words of their runs)
+_NOT_NAME = (PADDING_WORDS | _SHORT_FILLER | frozenset(_AUDIENCE_WORDS) | frozenset({"for", "pour"})
+             | frozenset(word for _kind, words, _runs in _PACK_RULES for word in words)
+             | frozenset(word for _kind, _words, runs in _PACK_RULES for run in runs for word in run))
 
 #: key_mode: the values that give "dry"
 _DRY_WORDS = ("true", "1", "yes", "on")
@@ -238,6 +263,8 @@ def _tokens(text: str) -> list:
     """K4: the words of a normal text, with _BR for a bracket edge and _SEP for a strong separator; a token
     made only of "-" is a strong separator, "-" inside a token splits it, and "roll on" is one word."""
     s = text.replace(_BR, " ").replace(_SEP, " ")
+    s = _DECIMAL_COMMA.sub(r"\1.\2", s)
+    s = _THOUSANDS_COMMA.sub(r"\1\2", s)
     s = _AMP_JOIN.sub(r"\1\2", s).replace("&", " ")
     s = _APOS_INNER.sub("", s)
     s = _APOS_ANY.sub(" ", s)
@@ -418,9 +445,23 @@ def _concentration(tokens):
     return out, labels
 
 
+def _name_word_follows(tokens, j) -> bool:
+    """N5 (CK2b-FIX1 F3b): True when a name word (a token outside _NOT_NAME) stands at j or after it before
+    the next mark; False at a mark or at the end."""
+    while j < len(tokens):
+        if tokens[j] in _MARKS:
+            return False
+        if tokens[j] not in _NOT_NAME:
+            return True
+        j += 1
+    return False
+
+
 def _audience(tokens):
     """N5: (the tokens, the audience or None); its words leave the core unless the core 3.6 ends with would
-    be empty. The emptiness test leaves out the marks, the padding words (N7) and the tester and sample words
+    be empty. CK2b-FIX1 F3b: an audience word or run leaves only as a suffix; when a name word follows it
+    before the next mark, it stays in place, a run cut to its words other than the bracket mark, "for" and
+    "pour". The emptiness test leaves out the marks, the padding words (N7) and the tester and sample words
     (N6); when it finds nothing, every token stays in place with each audience run cut to its words other
     than the bracket mark, "for" and "pour", so that N6 still sees a tester or sample word."""
     out, seen, fallback = [], set(), []
@@ -433,12 +474,17 @@ def _audience(tokens):
                 break
         if hit is not None:
             seen.add(hit[1])
-            fallback.extend(t for t in hit[0] if t not in (_BR, "for", "pour"))
+            words = [t for t in hit[0] if t not in (_BR, "for", "pour")]
+            fallback.extend(words)
+            if _name_word_follows(tokens, i + len(hit[0])):
+                out.extend(words)
             i += len(hit[0])
             continue
         if tokens[i] in _AUDIENCE_WORDS:
             seen.add(_AUDIENCE_WORDS[tokens[i]])
             fallback.append(tokens[i])
+            if _name_word_follows(tokens, i + 1):
+                out.append(tokens[i])
             i += 1
             continue
         out.append(tokens[i])
@@ -464,8 +510,9 @@ def _pack(tokens):
 
 
 def _short_words(tokens):
-    """N8: joins, then every purely alphabetic token of one or two letters dropped unless it is one of
-    today's roman numerals or a kept short word, and unless dropping would empty the core."""
+    """N8: joins, then every token of the frozen filler list (CK2b-FIX1 F3a) dropped unless it is one of
+    today's roman numerals or a kept short word, and unless dropping would empty the core; every other
+    token stays."""
     joined = []
     i = 0
     while i < len(tokens):
@@ -476,8 +523,7 @@ def _short_words(tokens):
         joined.append(tokens[i])
         i += 1
     kept = [t for t in joined
-            if any(ch.isdigit() for ch in t) or t in _ROMAN_NUMERALS or t in _KEEP_SHORT
-            or not (t.isalpha() and len(t) <= 2)]
+            if t not in _SHORT_FILLER or t in _ROMAN_NUMERALS or t in _KEEP_SHORT]
     return kept if kept else joined
 
 
