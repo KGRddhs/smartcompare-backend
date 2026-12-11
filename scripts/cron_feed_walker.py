@@ -63,6 +63,20 @@ place of the row's (the strict mode's country and every offer's market). The
 stored row and the catalogue are never changed; the base gates (live, ToS,
 currency, robots record) and the per-URL gate apply as to every host. One INFO
 line per run gives the file's entry count and the hosts picked.
+
+ENABLE_FEED_WALKER_SALLA_LIST (read once per run in ``select_hosts``, and only
+while ENABLE_FEED_WALKER_SALLA is not OFF; never memoised): unset / false /
+garbage -> OFF, the selection above, row for row, and
+data/salla_reader_list.json is never opened; true / 1 / yes / on -> a live row
+whose host that file names and whose first fragrance registry entry is a
+catalogue entry with no mechanism or the mechanism salla_api (not is_shopify,
+not render-only) is walked by the Salla reader with a copy of that entry whose
+mechanism is salla_pages. A listed salla_api row keeps its entry for the live
+price path; an unlisted one still ends ``no_reader``. The stored row and the
+catalogue are never changed; the base gates (live, ToS, currency, robots
+record) and the per-URL gate apply as to every host. One INFO line per run
+gives the hosts loaded from that file, the entry count pinned in
+SALLA_LIST_ENTRIES and the hosts picked.
 """
 from __future__ import annotations
 
@@ -110,6 +124,13 @@ READER_ONLY_FILE = "data/shopify_reader_only.json"
 #: adds or drops an entry changes this number in the same commit, so the reader job's build trigger, which
 #: watches this file and not the list, rebuilds the job. Only logged beside the loaded count, never acted on.
 READER_ONLY_ENTRIES = 36
+#: SHOPS-6: the Salla reader list's switch, and the list (one host per entry), relative to the repository root.
+SALLA_LIST_FLAG = "ENABLE_FEED_WALKER_SALLA_LIST"
+SALLA_LIST_FILE = "data/salla_reader_list.json"
+#: SHOPS-6: the entry count of SALLA_LIST_FILE as committed (the items of its "hosts" list). A unit that
+#: adds or drops an entry changes this number in the same commit, so the reader job's build trigger, which
+#: watches this file and not the list, rebuilds the job. Only logged beside the loaded count, never acted on.
+SALLA_LIST_ENTRIES = 12
 #: CK2a: the cleaner's switch (common.run_mode; in this walker it only counts).
 PARSER_V2_FLAG = "ENABLE_KB_PARSER_V2"
 #: CK2a: every count key of one host, in the order of its log line (E7).
@@ -148,6 +169,11 @@ def shopify_reader_only_enabled() -> bool:
     return common.house_flag(READER_ONLY_FLAG)
 
 
+def salla_list_enabled() -> bool:
+    """ENABLE_FEED_WALKER_SALLA_LIST with the house idiom, read per call (SHOPS-6)."""
+    return common.house_flag(SALLA_LIST_FLAG)
+
+
 def clean_mode() -> str:
     """ENABLE_KB_PARSER_V2 with common.run_mode, read per call (CK2a: counts only)."""
     return common.run_mode(PARSER_V2_FLAG)
@@ -170,6 +196,23 @@ def reader_only_hosts() -> Dict[str, str]:
             if isinstance(h, str) and isinstance(c, str) and _ISO2.fullmatch(c)}
 
 
+def salla_list_hosts() -> FrozenSet[str]:
+    """SHOPS-6: the hosts of SALLA_LIST_FILE, stripped and lower-cased. A missing,
+    unreadable or malformed file, a value that is not an object, or "hosts" that is
+    not a list gives an empty set (no host gains a reader); an element that is not a
+    string, or is empty, drops itself. Called only while the switch is on."""
+    from pathlib import Path
+
+    try:
+        data = json.loads((Path(__file__).resolve().parent.parent / SALLA_LIST_FILE).read_text(encoding="utf-8"))
+    except Exception:  # noqa: BLE001 - an unreadable file opens no host
+        return frozenset()
+    hosts = data.get("hosts") if isinstance(data, dict) else None
+    if not isinstance(hosts, list):
+        return frozenset()
+    return frozenset(h.strip().lower() for h in hosts if isinstance(h, str) and h.strip())
+
+
 def _reader_only_view(row: Dict[str, Any], country: str) -> Optional[Tuple[Dict[str, Any], Dict[str, Any]]]:
     """SHOPS-2: (a copy of ``row`` whose country is ``country``, a copy of its entry
     whose mechanism is "shopify") when the row's first fragrance registry entry is
@@ -181,6 +224,21 @@ def _reader_only_view(row: Dict[str, Any], country: str) -> Optional[Tuple[Dict[
         if (e.get("origin") == "catalog" and (e.get("mechanism") or "") == "" and e.get("tier") == "gcc"
                 and e.get("is_shopify") is not True and e.get("is_render_only") is not True):
             return dict(row, country=country), dict(e, mechanism="shopify")
+        return None
+    return None
+
+
+def _salla_list_view(row: Dict[str, Any]) -> Optional[Tuple[Dict[str, Any], Dict[str, Any]]]:
+    """SHOPS-6: (``row`` itself, a copy of its entry whose mechanism is "salla_pages")
+    when the row's first fragrance registry entry is a catalogue entry with no
+    mechanism or the mechanism salla_api (not is_shopify, not render-only); else
+    None. Neither the row nor the entry is changed."""
+    for e in common.registry_entries(row):
+        if not _fragrance_entry(e):
+            continue
+        if (e.get("origin") == "catalog" and (e.get("mechanism") or "") in ("", "salla_api")
+                and e.get("is_shopify") is not True and e.get("is_render_only") is not True):
+            return row, dict(e, mechanism="salla_pages")
         return None
     return None
 
@@ -232,6 +290,9 @@ def select_hosts(rows: List[Any]) -> List[Tuple[Dict[str, Any], Dict[str, Any]]]
     if ro_on:
         logger.info("%s reader_list loaded=%d pinned=%d", PREFIX, len(ro), READER_ONLY_ENTRIES)
     ro_picked = 0
+    sl_on = "salla_pages" in extra and salla_list_enabled()
+    sl = salla_list_hosts() if sl_on else frozenset()
+    sl_picked = 0
 
     picked = []
     for row in rows or []:
@@ -240,7 +301,14 @@ def select_hosts(rows: List[Any]) -> List[Tuple[Dict[str, Any], Dict[str, Any]]]
         host = row.get("host")
         if not isinstance(host, str) or dh.is_denied_host(host):
             continue
-        entry = _feed_entry(row, extra)
+        entry = None
+        if host in sl:
+            view = _salla_list_view(row)
+            if view is not None:
+                row, entry = view
+                sl_picked += 1
+        if entry is None:
+            entry = _feed_entry(row, extra)
         if entry is None and host in ro:
             view = _reader_only_view(row, ro[host])
             if view is not None:
@@ -253,6 +321,8 @@ def select_hosts(rows: List[Any]) -> List[Tuple[Dict[str, Any], Dict[str, Any]]]
     picked.sort(key=lambda t: t[0])
     if ro_on:
         logger.info("%s reader_only entries=%d picked=%d", PREFIX, len(ro), ro_picked)
+    if sl_on:
+        logger.info("%s salla_list loaded=%d pinned=%d picked=%d", PREFIX, len(sl), SALLA_LIST_ENTRIES, sl_picked)
     return [(row, entry) for _, row, entry in picked]
 
 
