@@ -2651,6 +2651,42 @@
   "status": "provider-test-candidate"
  },
  {
+  "domain": "halaperfumesbh.com",
+  "tier": "bahrain",
+  "weight": 3.0,
+  "categories": [
+   "fragrances"
+  ],
+  "mechanism": "shopify",
+  "is_shopify": true,
+  "is_algolia": false,
+  "is_render_only": false,
+  "currency": "BHD",
+  "country": "BH",
+  "genuine_method": "shopify_json",
+  "sample_url": "https://halaperfumesbh.com/products/swiss-arabian-incense-01-extrait-de-parfum-50ml",
+  "priority_rank": 901,
+  "status": "provider-test-candidate"
+ },
+ {
+  "domain": "hamdanperfume.com",
+  "tier": "bahrain",
+  "weight": 3.0,
+  "categories": [
+   "fragrances"
+  ],
+  "mechanism": "woo_store_json",
+  "is_shopify": false,
+  "is_algolia": false,
+  "is_render_only": false,
+  "currency": "BHD",
+  "country": "BH",
+  "genuine_method": "woo_store_api",
+  "sample_url": "https://hamdanperfume.com/product/spring-edp/",
+  "priority_rank": 901,
+  "status": "provider-test-candidate"
+ },
+ {
   "domain": "oudarts.com",
   "tier": "bahrain",
   "weight": 3.0,
@@ -7678,6 +7714,24 @@
   "status": "provider-test-candidate"
  },
  {
+  "domain": "almashoq.com",
+  "tier": "gcc",
+  "weight": 1.5,
+  "categories": [
+   "fragrances"
+  ],
+  "mechanism": "",
+  "is_shopify": false,
+  "is_algolia": false,
+  "is_render_only": false,
+  "currency": "SAR",
+  "country": "KSA",
+  "genuine_method": "page_scrape_jsonld",
+  "sample_url": "https://almashoq.com/products/%d8%b9%d8%b7%d8%b1-%d9%85%d8%b3%d9%83-%d8%a7%d9%84%d8%b1%d9%85%d8%a7%d9%86",
+  "priority_rank": 901,
+  "status": "provider-test-candidate"
+ },
+ {
   "domain": "amadaperfumes.net",
   "tier": "gcc",
   "weight": 1.5,
@@ -7696,6 +7750,60 @@
   "status": "provider-test-candidate"
  },
  {
+  "domain": "asraroud.sa",
+  "tier": "gcc",
+  "weight": 1.5,
+  "categories": [
+   "fragrances"
+  ],
+  "mechanism": "",
+  "is_shopify": false,
+  "is_algolia": false,
+  "is_render_only": false,
+  "currency": "SAR",
+  "country": "KSA",
+  "genuine_method": "page_scrape_jsonld",
+  "sample_url": "https://asraroud.sa/ar/al-sheikh-men-perfume-asrar-al-oud/p2139200984",
+  "priority_rank": 901,
+  "status": "provider-test-candidate"
+ },
+ {
+  "domain": "bazperfumes.com",
+  "tier": "gcc",
+  "weight": 1.5,
+  "categories": [
+   "fragrances"
+  ],
+  "mechanism": "",
+  "is_shopify": false,
+  "is_algolia": false,
+  "is_render_only": false,
+  "currency": "KWD",
+  "country": "KW",
+  "genuine_method": "page_scrape_jsonld",
+  "sample_url": "https://bazperfumes.com/products/blanc",
+  "priority_rank": 901,
+  "status": "provider-test-candidate"
+ },
+ {
+  "domain": "dkhoonemirates.com",
+  "tier": "gcc",
+  "weight": 1.5,
+  "categories": [
+   "fragrances"
+  ],
+  "mechanism": "",
+  "is_shopify": false,
+  "is_algolia": false,
+  "is_render_only": false,
+  "currency": "SAR",
+  "country": "KSA",
+  "genuine_method": "page_scrape_jsonld",
+  "sample_url": "https://dkhoonemirates.com/products/Signature-Gold",
+  "priority_rank": 901,
+  "status": "provider-test-candidate"
+ },
+ {
   "domain": "dkhoun.com.sa",
   "tier": "gcc",
   "weight": 1.5,
@@ -7710,6 +7818,24 @@
   "country": "KW",
   "genuine_method": "page_scrape_jsonld",
   "sample_url": "https://dkhoun.com.sa/products/myrld-wd",
+  "priority_rank": 901,
+  "status": "provider-test-candidate"
+ },
+ {
+  "domain": "fhkuwait.com",
+  "tier": "gcc",
+  "weight": 1.5,
+  "categories": [
+   "fragrances"
+  ],
+  "mechanism": "",
+  "is_shopify": false,
+  "is_algolia": false,
+  "is_render_only": false,
+  "currency": "KWD",
+  "country": "KW",
+  "genuine_method": "page_scrape_jsonld",
+  "sample_url": "https://fhkuwait.com/products/amalia-eau-de-parfum",
   "priority_rank": 901,
   "status": "provider-test-candidate"
  },
@@ -7750,6 +7876,42 @@
   "status": "provider-test-candidate"
  },
  {
+  "domain": "kunoozalteeb.com",
+  "tier": "gcc",
+  "weight": 1.5,
+  "categories": [
+   "fragrances"
+  ],
+  "mechanism": "",
+  "is_shopify": false,
+  "is_algolia": false,
+  "is_render_only": false,
+  "currency": "KWD",
+  "country": "KW",
+  "genuine_method": "page_scrape_jsonld",
+  "sample_url": "https://kunoozalteeb.com/products/blue-amber-1",
+  "priority_rank": 901,
+  "status": "provider-test-candidate"
+ },
+ {
+  "domain": "lamarperfumes.com",
+  "tier": "gcc",
+  "weight": 1.5,
+  "categories": [
+   "fragrances"
+  ],
+  "mechanism": "",
+  "is_shopify": false,
+  "is_algolia": false,
+  "is_render_only": false,
+  "currency": "KWD",
+  "country": "KW",
+  "genuine_method": "page_scrape_jsonld",
+  "sample_url": "https://www.lamarperfumes.com/products/adora",
+  "priority_rank": 901,
+  "status": "provider-test-candidate"
+ },
+ {
   "domain": "luluatalteib.com",
   "tier": "gcc",
   "weight": 1.5,
@@ -7764,6 +7926,24 @@
   "country": "QA",
   "genuine_method": "woo_store_api",
   "sample_url": "https://luluatalteib.com/product/%d8%b4%d8%b0%d9%8e%d8%a7-%d8%a7%d9%84%d8%b7%d9%8a%d8%a8/",
+  "priority_rank": 901,
+  "status": "provider-test-candidate"
+ },
+ {
+  "domain": "musk.sa.com",
+  "tier": "gcc",
+  "weight": 1.5,
+  "categories": [
+   "fragrances"
+  ],
+  "mechanism": "",
+  "is_shopify": false,
+  "is_algolia": false,
+  "is_render_only": false,
+  "currency": "SAR",
+  "country": "KSA",
+  "genuine_method": "page_scrape_jsonld",
+  "sample_url": "https://musk.sa.com/ar/Tawiq%20Perfume/p1039962014",
   "priority_rank": 901,
   "status": "provider-test-candidate"
  },
@@ -7818,6 +7998,42 @@
   "country": "OM",
   "genuine_method": "woo_store_api",
   "sample_url": "https://oud.summow.om/product/%d9%88%d8%b4%d8%a7%d8%ad/",
+  "priority_rank": 901,
+  "status": "provider-test-candidate"
+ },
+ {
+  "domain": "oudhoney.com",
+  "tier": "gcc",
+  "weight": 1.5,
+  "categories": [
+   "fragrances"
+  ],
+  "mechanism": "",
+  "is_shopify": false,
+  "is_algolia": false,
+  "is_render_only": false,
+  "currency": "SAR",
+  "country": "KSA",
+  "genuine_method": "page_scrape_jsonld",
+  "sample_url": "https://oudhoney.com/products/Blue-collection-perfume-spray-40-ml",
+  "priority_rank": 901,
+  "status": "provider-test-candidate"
+ },
+ {
+  "domain": "rosegallery.qa",
+  "tier": "gcc",
+  "weight": 1.5,
+  "categories": [
+   "fragrances"
+  ],
+  "mechanism": "",
+  "is_shopify": false,
+  "is_algolia": false,
+  "is_render_only": false,
+  "currency": "QAR",
+  "country": "QA",
+  "genuine_method": "page_scrape_jsonld",
+  "sample_url": "https://rosegallery.qa/products/nero-%D9%86%D9%8A%D8%B1%D9%88",
   "priority_rank": 901,
   "status": "provider-test-candidate"
  }

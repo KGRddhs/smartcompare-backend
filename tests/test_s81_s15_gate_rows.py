@@ -245,7 +245,7 @@ def test_gc2_seed_wraps_build_merchant_row_and_created_at_on_insert_only(monkeyp
 
     monkeypatch.setattr(kb, "build_merchant_row", recorder)
     rows = mr.build_seed_rows(list(sr._LITERAL_ROWS), _json_rows(), NOW)
-    assert len(calls) == len(rows) == 423
+    assert len(calls) == len(rows) == 435
     monkeypatch.setattr(kb, "build_merchant_row", real)
     for row in rows:
         assert row.get("created_at") is not None and row.get("created_at") == row.get("updated_at"), row.get(
@@ -255,7 +255,7 @@ def test_gc2_seed_wraps_build_merchant_row_and_created_at_on_insert_only(monkeyp
     existing = {"bh.jashanmal.com": {"host": "bh.jashanmal.com", "platform": None, "deny": False,
                                      "status": "live", "blocked_reason": None}}
     inserts, updates = mr.plan_seed(rows, existing)
-    assert all("created_at" in r for r in inserts) and len(inserts) == 422
+    assert all("created_at" in r for r in inserts) and len(inserts) == 434
     assert [h for h, _ in updates] == ["bh.jashanmal.com"]
     assert all("created_at" not in payload for _, payload in updates)
 

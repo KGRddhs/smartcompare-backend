@@ -415,17 +415,17 @@ def test_17_pin_pended_price_keeps_its_own_currency_and_size(monkeypatch):
     assert resp["overview"]["products"][0]["price"] == expected
 
 
-def test_18_pin_stash_key_reaches_only_the_bc_products_alias_under_the_flag(monkeypatch):
-    """PIN of CURRENT behaviour (disclosed, not endorsed). The legacy BC `products`
-    alias ships the raw product dicts wholesale (response_builder assigns
-    `result["products"] = product_data`), so with the flag ON the product-level stash
-    reaches `/products[i]/_prescoring_showable_rejected` — the same pre-existing leak
-    #113's `_region_guard_rejected` has. The rendered surface
-    (`overview.products[i]`, an explicit key set) never carries it, and with the flag
-    OFF the key is never set at all. The value is redundant with
-    metadata.guard_rejected and the 97b5f15 client ignores it. Follow-up (recorded in
-    the PR): scrub both `_`-stash keys from the BC alias — when that lands, the
-    flag-ON half of this pin is expected to change."""
+def test_18_pin_stash_key_never_reaches_the_bc_products_alias(monkeypatch):
+    """PIN (moved by PCT-F3). The legacy BC `products` alias never carries the
+    product-level stash: with the flag ON the builder ships new dicts without
+    `_prescoring_showable_rejected` (and `_region_guard_rejected` under its own
+    switch) after its harvest, while the caller's product dict keeps the key (a
+    later build on the same dicts still harvests it); with the flag OFF the key is
+    never set at all. Before PCT-F3 this row pinned the disclosed pre-existing leak
+    (`result["products"] = product_data` carried the stash to `/products[i]`, as
+    #113's `_region_guard_rejected` did). The rendered surface (`overview.products[i]`,
+    an explicit key set) never carries it; metadata.guard_rejected still reports it
+    (test_05)."""
     for state, expect_bc in ((None, False), ("true", True)):
         _flag(monkeypatch, state)
         pd = _both_google_numeric()
@@ -433,9 +433,9 @@ def test_18_pin_stash_key_reaches_only_the_bc_products_alias_under_the_flag(monk
         resp = _build(pd, get_scoring_service().compute_scores(copy.deepcopy(pd)))
         for i in (0, 1):
             assert "_prescoring_showable_rejected" not in resp["overview"]["products"][i]
-            assert ("_prescoring_showable_rejected" in resp["products"][i]) is expect_bc, state
+            assert "_prescoring_showable_rejected" not in resp["products"][i], state
             if expect_bc:
-                assert resp["products"][i]["_prescoring_showable_rejected"] == "non_pdp_url"
+                assert pd[i]["_prescoring_showable_rejected"] == "non_pdp_url"
 
 
 def test_r6_red_not_showable_reason_reaches_metadata(monkeypatch):

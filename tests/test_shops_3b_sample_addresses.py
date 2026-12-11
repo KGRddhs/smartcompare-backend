@@ -30,15 +30,15 @@ NEW_SAMPLES = {
 }
 OTHER_SHOPS3_HOSTS = ("dkhoun.com.sa", "luluatalteib.com", "opulent-perfumes.ae", "oud.summow.om")
 MASK = "<the sample address of SHOPS-3b>"
-CAND_ROWS = 31
-CAT_ROWS = 381
-#: sha256 values recorded at base e92fa437 by the lane's build script over the canonical JSON (_canon); MASKED_CAND_SHA and MASKED_CAT_SHA re-recorded by SHOPS-4.
+CAND_ROWS = 43
+CAT_ROWS = 393
+#: sha256 values recorded at base e92fa437 by the lane's build script over the canonical JSON (_canon); MASKED_CAND_SHA and MASKED_CAT_SHA re-recorded by SHOPS-7.
 OTHERS_CAND_SHA = "ba03ec4894a507e2f228f486971b9aad750a1c754e85b71002abb2a4629ff99c"
 OTHERS_ROW_SHA = "a5d3e7ce25c22daeb7c8358ffc3d03186c029dc495c21c7cc5883d4b53eeb45e"
 CHANGED_CAND_REST_SHA = "e396354fa28f25c9d0bf5dbb29c3321781e6a57bb4b9196a25e4548cd3db5282"
 CHANGED_ROW_REST_SHA = "9ec561f5532fcf8ae186e772f9f6bc51d2ccd2068ebb5234d46ec60a67c9297c"
-MASKED_CAND_SHA = "dfd0d0a5fc827067816c8574c6d35278de87f3638a072a6d1bbdf70d102e8da0"
-MASKED_CAT_SHA = "e190b29947c96f4d8c3b42d3bb7f3d55a0def68d39c4d878c73d7ab0d4c9b2c0"
+MASKED_CAND_SHA = "903b50d79d24148c7ae574f8519f2108dc7a49d00517635b365fa155e7c2ac4d"
+MASKED_CAT_SHA = "36eb8ad3504d6cb84e1ade306a87587ec99b5c2e1d53bf8b8f3e2b812aa2fd37"
 
 
 def _rows(root, rel):

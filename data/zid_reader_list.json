@@ -1,0 +1,8 @@
+{
+ "about": "Zid reader list (unit SHOPS-8): hosts the nightly walker reads with the Zid reader. Read only by scripts/cron_feed_walker.py while ENABLE_FEED_WALKER_ZID_LIST is on and ENABLE_FEED_WALKER_ZID is not off. Each host is a catalogue row of a Zid shop (live, or a candidate, read only once promoted) whose fragrance entry has no mechanism; the walker walks it with a copy of that entry whose mechanism is zid, and the catalogue, the stored row and the live path are not changed. An entry reads nothing by itself: the stored row must be live and hold the terms verdict and a robots allow record. The walker pins this file's entry count (ZID_LIST_ENTRIES).",
+ "hosts": [
+  "almashoq.com",
+  "dkhoonemirates.com",
+  "oudhoney.com"
+ ]
+}
