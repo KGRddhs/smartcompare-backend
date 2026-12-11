@@ -13,14 +13,14 @@ Rows (RED: fail at base on an AssertionError only; CONTROL: green at base and af
 build, each with a named mutation that turns it red):
   R01  the six candidate objects stand once each in the round-4 file, at indexes 22 to 27,
        value for value and in the file's key order, and in no other candidate file;
-  R02  the generated file holds 381 rows; each new row is frozen value for value, at its
+  R02  the generated file holds 393 rows; each new row is frozen value for value, at its
        frozen index, its keys in the generator's order (data);
   R03  the generator's consolidation emits each row and the merge with the prior file
        keeps it a provider-test-candidate;
   R04  the seed builds each row as a stored candidate with one catalogue entry (the
        WooCommerce form with its platform pair, the Shopify form with none);
-  R05  the seed's dry-run counts: 423 rows, 317 live, 105 candidate, 1 blocked,
-       1 collision, 424 entries;
+  R05  the seed's dry-run counts: 435 rows, 317 live, 117 candidate, 1 blocked,
+       1 collision, 436 entries;
   R06  the seed plan inserts exactly the six new hosts, as candidates, and its updates
        write only seed-owned columns;
   R07  the robots probe plan of each row: the bare origin and the sample path, and the
@@ -31,7 +31,7 @@ build, each with a named mutation that turns it red):
   R09  a promoted copy of each WooCommerce-form row is selected by the feed reader and
        walked only on its own origin's Store API path (D09 rig, invented product);
   R10  the BH-locale known-domain set grows by exactly the six hosts;
-  R11  the reader-only side file: 36 entries in the frozen form, its "about" and its 34
+  R11  the reader-only side file: 41 entries in the frozen form, its "about" and its 39
        older entries unchanged, the two new entries exact;
   R12  with the reader-only switch on and the repository's side file, a promoted copy of
        each Shopify-form seed row is picked as a Shopify view with the side file's
@@ -158,24 +158,24 @@ FROZEN_ROWS = {
 ROW_KEY_ORDER = ["domain", "tier", "weight", "categories", "mechanism", "is_shopify", "is_algolia",
                  "is_render_only", "currency", "country", "genuine_method", "sample_url", "priority_rank",
                  "status"]
-FROZEN_INDEX = {"oudarts.com": 133, "dkhoun.com.sa": 374, "joud-perfume.com": 375, "luluatalteib.com": 377,
-                "opulent-perfumes.ae": 379, "oud.summow.om": 380}
-CATALOGUE_ROWS = 381
+FROZEN_INDEX = {"oudarts.com": 135, "dkhoun.com.sa": 380, "joud-perfume.com": 382, "luluatalteib.com": 386,
+                "opulent-perfumes.ae": 389, "oud.summow.om": 390}
+CATALOGUE_ROWS = 393
 WOO_PATH = "/wp-json/wc/store/products"
 FEED_PATH = "/products.json"
 MAIN_LIVE_COUNT = 275
 MAIN_LIVE_SHA = "dca781938ac802d308d99ee366fd8d82d5a0b6e31efa3f7e1d6c05f8eb1bba03"
 DESCRIPTORS_SHA = "cec5f6f97c483ad8efa2c133c49567e1d4d99cbe65035286c155ba439d32e528"
-#: sha256 of the rows other than this file's six (375 rows since SHOPS-4; the generator's dump).
-MAIN_CATALOGUE_SHA = "c1fb9f4339c371602447a5d6c0e79e5e61e8cdb7ab5d7a8508c620a58422f5fa"
-MAIN_CATALOGUE_ROWS = 375
-SEED_COUNTS = {"rows": 423, "live": 317, "candidate": 105, "blocked": 1, "collisions": 1, "entries": 424}
-SIDE_COUNT = 36
-SIDE_OLD_COUNT = 34
-#: sha256 of the side file's "about" text (ASCII) and of its 34 older entries and of all 36 (canonical).
+#: sha256 of the rows other than this file's six (387 rows since SHOPS-7; the generator's dump).
+MAIN_CATALOGUE_SHA = "32d3cf71acacd5bf1fd37f1fe3750936a07a2cb91222c7bb9841a4f101c20a19"
+MAIN_CATALOGUE_ROWS = 387
+SEED_COUNTS = {"rows": 435, "live": 317, "candidate": 117, "blocked": 1, "collisions": 1, "entries": 436}
+SIDE_COUNT = 41
+SIDE_OLD_COUNT = 39
+#: sha256 of the side file's "about" text (ASCII) and of its 39 older entries and of all 41 (canonical).
 SIDE_ABOUT_SHA = "206951a1039593e43aab5086d282fbc8814deb8fd6ef62f9d85a7ef96891457f"
-SIDE_OLD_ENTRIES_SHA = "f2268bc057ae8f8759306424e37a5631d8b6f83bf5e33e10de12210279b24c16"
-SIDE_ENTRIES_SHA = "e8685a0206531cad9e1613a1841c52507dc52f71bdb35c2fd25f682c0ef80134"
+SIDE_OLD_ENTRIES_SHA = "890af2745ab7d4a6fe0788966d06984217439f1f8f8379d5615b5dd7529e7542"
+SIDE_ENTRIES_SHA = "a6e7f9aae6de952e03f200945181535ee43aa7d90d3e5797cb2526045a446e9a"
 UNTOUCHED_OBJECT_SHA = "f135136862f775b5e1cd1d09edf5c225f06a8c97a6c9cfeb110bdc015967f9e4"
 UNTOUCHED_ROW_SHA = "cb36eed198e082e3fa4151398b4404ced7476ce7381cb1c3d4857a0b1494337d"
 ROUND4_OLD_COUNT = 22

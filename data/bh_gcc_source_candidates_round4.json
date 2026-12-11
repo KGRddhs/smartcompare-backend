@@ -412,5 +412,137 @@
     "integration_adapter": "fetch_woocommerce_store_api_price (mechanism=json_api, woo_store)",
     "sample_pdp_url": "https://nafaies.qa/product/%d8%b9%d8%b7%d8%b1-%d8%a5%d8%ae%d8%aa%d9%8a%d8%a7%d8%b1%d9%83-100-%d9%85%d9%84/",
     "priority_rank": 901
+  },
+  {
+    "domain": "almashoq.com",
+    "country": "KSA",
+    "currency": "SAR",
+    "categories": ["fragrances"],
+    "platform": "Zid",
+    "mechanism": "curl_jsonld",
+    "integration_adapter": "fetch_page_price (mechanism=curl, Zid JSON-LD)",
+    "sample_pdp_url": "https://almashoq.com/products/%d8%b9%d8%b7%d8%b1-%d9%85%d8%b3%d9%83-%d8%a7%d9%84%d8%b1%d9%85%d8%a7%d9%86",
+    "priority_rank": 901
+  },
+  {
+    "domain": "asraroud.sa",
+    "country": "KSA",
+    "currency": "SAR",
+    "categories": ["fragrances"],
+    "platform": "Salla",
+    "mechanism": "curl_jsonld",
+    "integration_adapter": "fetch_page_price (mechanism=curl, Salla JSON-LD)",
+    "sample_pdp_url": "https://asraroud.sa/ar/al-sheikh-men-perfume-asrar-al-oud/p2139200984",
+    "priority_rank": 901
+  },
+  {
+    "domain": "bazperfumes.com",
+    "country": "KW",
+    "currency": "KWD",
+    "categories": ["fragrances"],
+    "platform": "Shopify",
+    "mechanism": "shopify_products_json",
+    "integration_adapter": "fetch_shopify_price (is_shopify=True)",
+    "sample_pdp_url": "https://bazperfumes.com/products/blanc",
+    "priority_rank": 901
+  },
+  {
+    "domain": "dkhoonemirates.com",
+    "country": "KSA",
+    "currency": "SAR",
+    "categories": ["fragrances"],
+    "platform": "Zid",
+    "mechanism": "curl_jsonld",
+    "integration_adapter": "fetch_page_price (mechanism=curl, Zid JSON-LD)",
+    "sample_pdp_url": "https://dkhoonemirates.com/products/Signature-Gold",
+    "priority_rank": 901
+  },
+  {
+    "domain": "fhkuwait.com",
+    "country": "KW",
+    "currency": "KWD",
+    "categories": ["fragrances"],
+    "platform": "Shopify",
+    "mechanism": "shopify_products_json",
+    "integration_adapter": "fetch_shopify_price (is_shopify=True)",
+    "sample_pdp_url": "https://fhkuwait.com/products/amalia-eau-de-parfum",
+    "priority_rank": 901
+  },
+  {
+    "domain": "halaperfumesbh.com",
+    "country": "BH",
+    "currency": "BHD",
+    "categories": ["fragrances"],
+    "platform": "Shopify",
+    "mechanism": "shopify_products_json",
+    "integration_adapter": "fetch_shopify_price (is_shopify=True)",
+    "sample_pdp_url": "https://halaperfumesbh.com/products/swiss-arabian-incense-01-extrait-de-parfum-50ml",
+    "priority_rank": 901
+  },
+  {
+    "domain": "hamdanperfume.com",
+    "country": "BH",
+    "currency": "BHD",
+    "categories": ["fragrances"],
+    "platform": "WooCommerce",
+    "mechanism": "json_api",
+    "integration_adapter": "fetch_woocommerce_store_api_price (mechanism=json_api, woo_store)",
+    "sample_pdp_url": "https://hamdanperfume.com/product/spring-edp/",
+    "priority_rank": 901
+  },
+  {
+    "domain": "kunoozalteeb.com",
+    "country": "KW",
+    "currency": "KWD",
+    "categories": ["fragrances"],
+    "platform": "Shopify",
+    "mechanism": "shopify_products_json",
+    "integration_adapter": "fetch_shopify_price (is_shopify=True)",
+    "sample_pdp_url": "https://kunoozalteeb.com/products/blue-amber-1",
+    "priority_rank": 901
+  },
+  {
+    "domain": "lamarperfumes.com",
+    "country": "KW",
+    "currency": "KWD",
+    "categories": ["fragrances"],
+    "platform": "Shopify",
+    "mechanism": "shopify_products_json",
+    "integration_adapter": "fetch_shopify_price (is_shopify=True)",
+    "sample_pdp_url": "https://www.lamarperfumes.com/products/adora",
+    "priority_rank": 901
+  },
+  {
+    "domain": "musk.sa.com",
+    "country": "KSA",
+    "currency": "SAR",
+    "categories": ["fragrances"],
+    "platform": "Salla",
+    "mechanism": "curl_jsonld",
+    "integration_adapter": "fetch_page_price (mechanism=curl, Salla JSON-LD)",
+    "sample_pdp_url": "https://musk.sa.com/ar/Tawiq%20Perfume/p1039962014",
+    "priority_rank": 901
+  },
+  {
+    "domain": "oudhoney.com",
+    "country": "KSA",
+    "currency": "SAR",
+    "categories": ["fragrances"],
+    "platform": "Zid",
+    "mechanism": "curl_jsonld",
+    "integration_adapter": "fetch_page_price (mechanism=curl, Zid JSON-LD)",
+    "sample_pdp_url": "https://oudhoney.com/products/Blue-collection-perfume-spray-40-ml",
+    "priority_rank": 901
+  },
+  {
+    "domain": "rosegallery.qa",
+    "country": "QA",
+    "currency": "QAR",
+    "categories": ["fragrances"],
+    "platform": "Shopify",
+    "mechanism": "shopify_products_json",
+    "integration_adapter": "fetch_shopify_price (is_shopify=True)",
+    "sample_pdp_url": "https://rosegallery.qa/products/nero-%D9%86%D9%8A%D8%B1%D9%88",
+    "priority_rank": 901
   }
 ]
