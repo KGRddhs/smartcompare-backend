@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "about": "WB2: the feed walker's reviewed brand spellings, read only in the apply mode of ENABLE_FEED_WALKER_BRAND_SPELLINGS (scripts/cron_feed_walker.py). A spelling row {term, house, reviewed}: a waiting attribute term whose fold equals the term's fold is kept under house (a Latin house of the list as the list writes it, or one of houses). A house row {house, reviewed}: a reviewed new house. reviewed is YYYY-MM-DD. Rows enter only by a reviewed data-only change under its own gate; a change that adds or drops a row changes BRAND_SPELLINGS_ENTRIES in the walker in the same commit. A row that breaks a rule refuses the whole file.",
+  "spellings": [],
+  "houses": []
+}
