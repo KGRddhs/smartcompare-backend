@@ -182,7 +182,7 @@ BRAND_SPELLINGS_FILE = "data/feed_walker_brand_spellings.json"
 #: unit that adds or drops an entry changes this number in the same commit, so the reader job's build trigger,
 #: which watches this file and not the spellings file, rebuilds the job. Only logged beside the loaded count, never
 #: acted on.
-BRAND_SPELLINGS_ENTRIES = 0
+BRAND_SPELLINGS_ENTRIES = 101
 #: WB2, dry mode: at most TERM_LINES_MAX term lines a run, each fold cut to its first TERM_CUT characters.
 TERM_LINES_MAX = 200
 TERM_CUT = 40

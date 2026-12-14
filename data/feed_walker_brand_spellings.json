@@ -1,6 +1,435 @@
 {
   "version": 1,
-  "about": "WB2: the feed walker's reviewed brand spellings, read only in the apply mode of ENABLE_FEED_WALKER_BRAND_SPELLINGS (scripts/cron_feed_walker.py). A spelling row {term, house, reviewed}: a waiting attribute term whose fold equals the term's fold is kept under house (a Latin house of the list as the list writes it, or one of houses). A house row {house, reviewed}: a reviewed new house. reviewed is YYYY-MM-DD. Rows enter only by a reviewed data-only change under its own gate; a change that adds or drops a row changes BRAND_SPELLINGS_ENTRIES in the walker in the same commit. A row that breaks a rule refuses the whole file.",
-  "spellings": [],
-  "houses": []
+  "about": "WB2: the feed walker's reviewed brand spellings, read only in the apply mode of ENABLE_FEED_WALKER_BRAND_SPELLINGS (scripts/cron_feed_walker.py). A spelling row {term, house, reviewed}: a waiting attribute term whose fold equals the term's fold is kept under house (a Latin house of the list in its usual written form, whose fold is the list's, or one of houses). A house row {house, reviewed}: a reviewed new house. reviewed is YYYY-MM-DD. Rows enter only by a reviewed data-only change under its own gate; a change that adds or drops a row changes BRAND_SPELLINGS_ENTRIES in the walker in the same commit. A row that breaks a rule refuses the whole file.",
+  "spellings": [
+    {
+      "term": "D&amp;G",
+      "house": "Dolce Gabbana",
+      "reviewed": "2026-12-14"
+    },
+    {
+      "term": "D&G",
+      "house": "Dolce Gabbana",
+      "reviewed": "2026-12-14"
+    },
+    {
+      "term": "Mont Blanc",
+      "house": "Montblanc",
+      "reviewed": "2026-12-14"
+    },
+    {
+      "term": "Mont Blac",
+      "house": "Montblanc",
+      "reviewed": "2026-12-14"
+    },
+    {
+      "term": "Viktor &amp; Rolf",
+      "house": "Viktor & Rolf",
+      "reviewed": "2026-12-14"
+    },
+    {
+      "term": "Victor &amp; Rolf",
+      "house": "Viktor & Rolf",
+      "reviewed": "2026-12-14"
+    },
+    {
+      "term": "Abercrombie &amp; Fitch",
+      "house": "Abercrombie & Fitch",
+      "reviewed": "2026-12-14"
+    },
+    {
+      "term": "A&amp;F",
+      "house": "Abercrombie & Fitch",
+      "reviewed": "2026-12-14"
+    },
+    {
+      "term": "Mercedes Bnez",
+      "house": "Mercedes-Benz",
+      "reviewed": "2026-12-14"
+    },
+    {
+      "term": "Mercedez Benz",
+      "house": "Mercedes-Benz",
+      "reviewed": "2026-12-14"
+    },
+    {
+      "term": "Emporio Armani",
+      "house": "Armani",
+      "reviewed": "2026-12-14"
+    },
+    {
+      "term": "Christian Dior",
+      "house": "Dior",
+      "reviewed": "2026-12-14"
+    },
+    {
+      "term": "Arabiyat",
+      "house": "Arabiyat Prestige",
+      "reviewed": "2026-12-14"
+    },
+    {
+      "term": "Jaques Bogart",
+      "house": "Jacques Bogart",
+      "reviewed": "2026-12-14"
+    },
+    {
+      "term": "Lolita",
+      "house": "Lolita Lempicka",
+      "reviewed": "2026-12-14"
+    },
+    {
+      "term": "Memo",
+      "house": "Memo Paris",
+      "reviewed": "2026-12-14"
+    },
+    {
+      "term": "Essential Parfum",
+      "house": "Essential Parfums",
+      "reviewed": "2026-12-14"
+    },
+    {
+      "term": "Etat Libre",
+      "house": "Etat Libre d'Orange",
+      "reviewed": "2026-12-14"
+    },
+    {
+      "term": "Geoffrey Benne",
+      "house": "Geoffrey Beene",
+      "reviewed": "2026-12-14"
+    },
+    {
+      "term": "John Paul Gaultier",
+      "house": "Jean Paul Gaultier",
+      "reviewed": "2026-12-14"
+    },
+    {
+      "term": "Roja Parfums",
+      "house": "Roja",
+      "reviewed": "2026-12-14"
+    },
+    {
+      "term": "Zadig",
+      "house": "Zadig & Voltaire",
+      "reviewed": "2026-12-14"
+    },
+    {
+      "term": "No 4711",
+      "house": "4711",
+      "reviewed": "2026-12-14"
+    }
+  ],
+  "houses": [
+    {
+      "house": "Roberto Cavalli",
+      "reviewed": "2026-12-14"
+    },
+    {
+      "house": "Dunhill",
+      "reviewed": "2026-12-14"
+    },
+    {
+      "house": "Elie Saab",
+      "reviewed": "2026-12-14"
+    },
+    {
+      "house": "Guess",
+      "reviewed": "2026-12-14"
+    },
+    {
+      "house": "Cartier",
+      "reviewed": "2026-12-14"
+    },
+    {
+      "house": "Lalique",
+      "reviewed": "2026-12-14"
+    },
+    {
+      "house": "Boucheron",
+      "reviewed": "2026-12-14"
+    },
+    {
+      "house": "Ralph Lauren",
+      "reviewed": "2026-12-14"
+    },
+    {
+      "house": "French Avenue",
+      "reviewed": "2026-12-14"
+    },
+    {
+      "house": "Aigner",
+      "reviewed": "2026-12-14"
+    },
+    {
+      "house": "Antonio Banderas",
+      "reviewed": "2026-12-14"
+    },
+    {
+      "house": "Jimmy Choo",
+      "reviewed": "2026-12-14"
+    },
+    {
+      "house": "Paris Hilton",
+      "reviewed": "2026-12-14"
+    },
+    {
+      "house": "Salvatore Ferragamo",
+      "reviewed": "2026-12-14"
+    },
+    {
+      "house": "Cristiano Ronaldo",
+      "reviewed": "2026-12-14"
+    },
+    {
+      "house": "Elizabeth Arden",
+      "reviewed": "2026-12-14"
+    },
+    {
+      "house": "John Varvatos",
+      "reviewed": "2026-12-14"
+    },
+    {
+      "house": "Joop",
+      "reviewed": "2026-12-14"
+    },
+    {
+      "house": "Cacharel",
+      "reviewed": "2026-12-14"
+    },
+    {
+      "house": "Jaguar",
+      "reviewed": "2026-12-14"
+    },
+    {
+      "house": "Paris Corner",
+      "reviewed": "2026-12-14"
+    },
+    {
+      "house": "Abercrombie & Fitch",
+      "reviewed": "2026-12-14"
+    },
+    {
+      "house": "Bentley",
+      "reviewed": "2026-12-14"
+    },
+    {
+      "house": "Juicy Couture",
+      "reviewed": "2026-12-14"
+    },
+    {
+      "house": "Moschino",
+      "reviewed": "2026-12-14"
+    },
+    {
+      "house": "Billie Eilish",
+      "reviewed": "2026-12-14"
+    },
+    {
+      "house": "Clinique",
+      "reviewed": "2026-12-14"
+    },
+    {
+      "house": "Mercedes-Benz",
+      "reviewed": "2026-12-14"
+    },
+    {
+      "house": "Coach",
+      "reviewed": "2026-12-14"
+    },
+    {
+      "house": "Estee Lauder",
+      "reviewed": "2026-12-14"
+    },
+    {
+      "house": "The Woods Collection",
+      "reviewed": "2026-12-14"
+    },
+    {
+      "house": "Chopard",
+      "reviewed": "2026-12-14"
+    },
+    {
+      "house": "Rochas",
+      "reviewed": "2026-12-14"
+    },
+    {
+      "house": "Trussardi",
+      "reviewed": "2026-12-14"
+    },
+    {
+      "house": "Maison Asrar",
+      "reviewed": "2026-12-14"
+    },
+    {
+      "house": "Diesel",
+      "reviewed": "2026-12-14"
+    },
+    {
+      "house": "Escada",
+      "reviewed": "2026-12-14"
+    },
+    {
+      "house": "Guy Laroche",
+      "reviewed": "2026-12-14"
+    },
+    {
+      "house": "Jennifer Lopez",
+      "reviewed": "2026-12-14"
+    },
+    {
+      "house": "Rayhaan",
+      "reviewed": "2026-12-14"
+    },
+    {
+      "house": "Shiseido",
+      "reviewed": "2026-12-14"
+    },
+    {
+      "house": "Britney Spears",
+      "reviewed": "2026-12-14"
+    },
+    {
+      "house": "Kim Kardashian",
+      "reviewed": "2026-12-14"
+    },
+    {
+      "house": "Arabiyat Prestige",
+      "reviewed": "2026-12-14"
+    },
+    {
+      "house": "Ariana Grande",
+      "reviewed": "2026-12-14"
+    },
+    {
+      "house": "Brioni",
+      "reviewed": "2026-12-14"
+    },
+    {
+      "house": "Cerruti",
+      "reviewed": "2026-12-14"
+    },
+    {
+      "house": "Giorgio Beverly Hills",
+      "reviewed": "2026-12-14"
+    },
+    {
+      "house": "Gres",
+      "reviewed": "2026-12-14"
+    },
+    {
+      "house": "Houbigant",
+      "reviewed": "2026-12-14"
+    },
+    {
+      "house": "Jacques Bogart",
+      "reviewed": "2026-12-14"
+    },
+    {
+      "house": "Lanvin",
+      "reviewed": "2026-12-14"
+    },
+    {
+      "house": "Lolita Lempicka",
+      "reviewed": "2026-12-14"
+    },
+    {
+      "house": "Memo Paris",
+      "reviewed": "2026-12-14"
+    },
+    {
+      "house": "Miu Miu",
+      "reviewed": "2026-12-14"
+    },
+    {
+      "house": "Nasomatto",
+      "reviewed": "2026-12-14"
+    },
+    {
+      "house": "Philipp Plein",
+      "reviewed": "2026-12-14"
+    },
+    {
+      "house": "Rosendo Mateu",
+      "reviewed": "2026-12-14"
+    },
+    {
+      "house": "Rue Broca",
+      "reviewed": "2026-12-14"
+    },
+    {
+      "house": "S.T. Dupont",
+      "reviewed": "2026-12-14"
+    },
+    {
+      "house": "Thomas Kosmala",
+      "reviewed": "2026-12-14"
+    },
+    {
+      "house": "Unique Luxury",
+      "reviewed": "2026-12-14"
+    },
+    {
+      "house": "Ahmed Al Maghribi",
+      "reviewed": "2026-12-14"
+    },
+    {
+      "house": "Animale",
+      "reviewed": "2026-12-14"
+    },
+    {
+      "house": "Armand Basi",
+      "reviewed": "2026-12-14"
+    },
+    {
+      "house": "DKNY",
+      "reviewed": "2026-12-14"
+    },
+    {
+      "house": "Donna Karan",
+      "reviewed": "2026-12-14"
+    },
+    {
+      "house": "Essential Parfums",
+      "reviewed": "2026-12-14"
+    },
+    {
+      "house": "Etat Libre d'Orange",
+      "reviewed": "2026-12-14"
+    },
+    {
+      "house": "Fragrance World",
+      "reviewed": "2026-12-14"
+    },
+    {
+      "house": "Geoffrey Beene",
+      "reviewed": "2026-12-14"
+    },
+    {
+      "house": "Geparlys",
+      "reviewed": "2026-12-14"
+    },
+    {
+      "house": "Histoires de Parfums",
+      "reviewed": "2026-12-14"
+    },
+    {
+      "house": "Maison Alhambra",
+      "reviewed": "2026-12-14"
+    },
+    {
+      "house": "Mandarina Duck",
+      "reviewed": "2026-12-14"
+    },
+    {
+      "house": "Mauboussin",
+      "reviewed": "2026-12-14"
+    },
+    {
+      "house": "Zadig & Voltaire",
+      "reviewed": "2026-12-14"
+    },
+    {
+      "house": "4711",
+      "reviewed": "2026-12-14"
+    }
+  ]
 }
