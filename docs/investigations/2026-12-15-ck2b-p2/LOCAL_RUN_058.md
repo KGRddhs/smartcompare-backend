@@ -3,7 +3,7 @@
 Every line below is one step: its ID, the statement, then EXPECTED. The relay's helper
 runs the page line by line when the pull request is green, before the merge (the merge
 waits for it), and writes PASS or FAIL for each ID in the Results table at the end. The
-Results table is EMPTY in this pull request: the helper's run fills it.
+Results table holds that run.
 
 ## What is run, where
 
@@ -114,52 +114,55 @@ Each breaks ONE constraint only; EXPECTED the error, its SQLSTATE and the constr
 
 ## Results
 
-The helper fills this table and the two lines under it; in this pull request they are empty.
+The run of the relay's helper on 14 Dec 2026, before the merge: 39 steps ran and passed; 3 were NOT RUN
+(stand-ins took the place of the real files, as this page allows). An empty SQLSTATE cell means the helper
+reported the step's result only; a PASS on a step that must be refused means its EXPECTED was met.
 
 | ID | Result | SQLSTATE seen |
 |---|---|---|
-| L01 |  |  |
-| G02 |  |  |
-| L02 |  |  |
-| L03 |  |  |
-| G01 |  |  |
-| L04 |  |  |
-| K0 |  |  |
-| U01 |  |  |
-| K1 |  |  |
-| K1b |  |  |
-| T01 |  |  |
-| T02 |  |  |
-| T03 |  |  |
-| T04 |  |  |
-| T05 |  |  |
-| R01 |  |  |
-| R02 |  |  |
-| R02b |  |  |
-| R03 |  |  |
-| R03b |  |  |
-| R04 |  |  |
-| R05 |  |  |
-| R06 |  |  |
-| R07 |  |  |
-| R08 |  |  |
-| R09 |  |  |
-| R09b |  |  |
-| R10 |  |  |
-| P01 |  |  |
-| P02 |  |  |
-| P03 |  |  |
-| P04 |  |  |
-| TR01 |  |  |
-| U02 |  |  |
-| O01 |  |  |
-| D01 |  |  |
-| O02 |  |  |
-| D02 |  |  |
-| U03 |  |  |
-| M2 |  |  |
-| D03 |  |  |
-| M1 |  |  |
+| L01 | PASS |  |
+| G02 | PASS |  |
+| L02 | NOT RUN |  |
+| L03 | NOT RUN |  |
+| G01 | PASS |  |
+| L04 | NOT RUN |  |
+| K0 | PASS |  |
+| U01 | PASS |  |
+| K1 | PASS |  |
+| K1b | PASS |  |
+| T01 | PASS |  |
+| T02 | PASS |  |
+| T03 | PASS |  |
+| T04 | PASS |  |
+| T05 | PASS |  |
+| R01 | PASS |  |
+| R02 | PASS |  |
+| R02b | PASS |  |
+| R03 | PASS |  |
+| R03b | PASS |  |
+| R04 | PASS |  |
+| R05 | PASS |  |
+| R06 | PASS |  |
+| R07 | PASS |  |
+| R08 | PASS |  |
+| R09 | PASS |  |
+| R09b | PASS |  |
+| R10 | PASS |  |
+| P01 | PASS |  |
+| P02 | PASS |  |
+| P03 | PASS |  |
+| P04 | PASS |  |
+| TR01 | PASS |  |
+| U02 | PASS |  |
+| O01 | PASS | 2BP01 |
+| D01 | PASS |  |
+| O02 | PASS |  |
+| D02 | PASS |  |
+| U03 | PASS |  |
+| M2 | PASS |  |
+| D03 | PASS |  |
+| M1 | PASS | P0001 |
 
-Server version: (the helper writes it).
-Found, built as stand-in, or NOT RUN (L02 to L04, G01, G02): (the helper writes it).
+Server version: PostgreSQL 18.1 (the guard asks for 15 or later); a new database; run at commit bd0e08c82ded of this pull request.
+Found, built as stand-in, or NOT RUN (L02 to L04, G01, G02): the three roles existed on the cluster (service_role with BYPASSRLS); L01 set the default privileges (ALL on new tables in schema public for the three roles) and USAGE on the schema; built as stand-ins: public.kb_products and public.kb_product_redirects (each with one text primary key column id) and public.kb_set_updated_at() copied from 045 with its REVOKE and GRANT; L02, L03 and L04 NOT RUN (the stand-ins took their place); G02 ran before the kb_products stand-in existed and G01 before the kb_product_redirects stand-in existed, so both guards met a truly absent object.
+Notes: K09 was 0 at K0 (the stand-ins carry no foreign keys); K1 and D01 passed with the same value. O01: the DETAIL named the trigger on kb_product_keys that depends on kb_set_updated_at(). O02: no DETAIL named kb_product_keys; with the stand-ins the DROP succeeded inside its BEGIN and ROLLBACK. M1: the error was the assert's own text and the table was absent after.
