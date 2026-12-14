@@ -2199,7 +2199,8 @@ def test_r41_railway_robots_cron_config():
                                                   "app/services/robots_registry.py",
                                                   "app/services/robots_eval.py", "railway.robots.json",
                                                   "app/services/merchant_registry.py",
-                                                  "app/services/deny_hosts.py"}
+                                                  "app/services/deny_hosts.py",
+                                                  "app/services/price_service.py"}
     doc = (REPO / "scripts/cron_robots_registry.py").read_text(encoding="utf-8")
     for name in ("SUPABASE_URL", "SUPABASE_SERVICE_KEY", "ENABLE_ROBOTS_REGISTRY_CRON", "ROBOTS_CRON_MAX_HOSTS"):
         assert name in doc, name

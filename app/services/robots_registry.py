@@ -46,7 +46,10 @@ previous daily run read, and once the first pass is done no record is older than
   allow AND ``tos.verdict == "allowed"`` AND one validated PDP with a priced
   extraction AND a known platform (a failed PDP gate names ONE word of
   ``PDP_GATE_REASONS``, from what the run already holds, under
-  ``health.promotion.reason`` and in the host's INFO line); a challenged host is parked
+  ``health.promotion.reason`` and in the host's INFO line; for no_price and
+  no_currency it also names the reader's step, ONE word of ``PDP_DETAIL_WORDS``,
+  under ``health.promotion.detail`` and in the same line, when the reader
+  reported one); a challenged host is parked
   (``challenge.parked_until``); rows blocked for deny / owner / tos, and every
   deny_hosts host, are never fetched and never written (``probe_host`` and
   ``classify_host`` refuse a deny_hosts host by name before any request, so the
@@ -157,6 +160,16 @@ PDP_GATE_NO_CURRENCY = "no_currency"
 PDP_GATE_REASONS: Tuple[str, ...] = (
     PDP_GATE_NO_SAMPLE, PDP_GATE_SAMPLE_REFUSED, PDP_GATE_STATUS, PDP_GATE_WALLED,
     PDP_GATE_EMPTY_SHELL, PDP_GATE_NO_PRICE, PDP_GATE_NO_CURRENCY,
+)
+#: INC-PX1 (ruling ORCH-PX1-A): the ONE detail word a failed PDP gate records beside
+#: no_price or no_currency, under health.promotion.detail and in the host's INFO line:
+#: the price reader's own step word (``price_service.STEP_WORDS``, the same 13 words in
+#: the same order), reported through its ``step_out`` list in the same call. Constants
+#: only: never page text, a price or an address.
+PDP_DETAIL_WORDS: Tuple[str, ...] = (
+    "not_a_pdp", "twin_refused", "identity", "no_price_span", "zero_first_span",
+    "span_unparsed", "cross_check", "currency_unknown", "jsonld", "microdata",
+    "og_meta", "woo_span", "rsc_flight",
 )
 
 
@@ -645,7 +658,8 @@ def next_row_update(row: Dict[str, Any], verdict: Any, now: datetime, gates: Opt
     the promotion gates (``gates``; None = not evaluated: the robots record only).
     A failed PDP gate also records ONE word of ``PDP_GATE_REASONS`` under
     ``health.promotion.reason`` (and ``page_status`` beside ``status``), from what
-    the run already holds.
+    the run already holds; beside no_price or no_currency, the reader's step word
+    (``PDP_DETAIL_WORDS``) under ``health.promotion.detail`` when it reported one.
     A challenge parks the host for ``ROBOTS_CHALLENGE_PARK_DAYS``. A residential or
     operator record younger than 30 days is never replaced by a datacenter read
     (``health.last_datacenter_result`` records it, GATE GC-5, and
@@ -729,6 +743,9 @@ def next_row_update(row: Dict[str, Any], verdict: Any, now: datetime, gates: Opt
         health["promotion"]["reason"] = word
         if word == PDP_GATE_STATUS:
             health["promotion"]["page_status"] = page_status
+        detail = _pdp_gate_detail(gates)
+        if detail is not None:
+            health["promotion"]["detail"] = detail
     if gate == "pdp" and gates.get("pdp_challenge"):
         payload["challenge"] = {"vendor": gates["pdp_challenge"],
                                 "parked_until": _iso(now + timedelta(days=challenge_park_days()))}
@@ -851,6 +868,64 @@ def pdp_product_name(page: Any) -> str:
         return ""
 
 
+#: INC-PX1 (Q2): the product heading the PDP gate may pass instead of the title.
+_PDP_H1_START_RE = re.compile(r"<h1\b", re.I)
+_PDP_H1_END_RE = re.compile(r"</h1\s*>", re.I)
+_PDP_CLASS_RE = re.compile(r"""(?<![\w-])class\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))""", re.I)
+_PDP_TAG_RE = re.compile(r"<[^>]*>")
+_PDP_WORD_RE = re.compile(r"[^\W_]+")
+
+
+def _pdp_h1_elements(page: str) -> Any:
+    """INC-PX1: the (attribute text, inner text) pairs of the page's ``<h1>``
+    elements, in order and without overlap, as one finditer of a single start-to-close
+    pattern (any case) would find them, in one pass: a start tag's attribute text runs to
+    the first ``>`` after it, its inner text to the first closing tag (``</h1>``, white
+    space allowed before its ``>``) after that, and the scan goes on after that closing
+    tag. When no ``>`` or no closing tag follows a start tag, none follows any later start
+    tag either, so the scan ends there."""
+    pos = 0
+    while True:
+        start = _PDP_H1_START_RE.search(page, pos)
+        if start is None:
+            return
+        close = page.find(">", start.end())
+        end = _PDP_H1_END_RE.search(page, close + 1) if close >= 0 else None
+        if end is None:
+            return
+        yield page[start.end():close], page[close + 1:end.start()]
+        pos = end.end()
+
+
+def _pdp_heading_name(page: Any) -> str:
+    """INC-PX1 (ENABLE_WOO_SPAN_GUARD, read by the caller): the page's own product
+    heading, or "": the text of the first ``<h1>`` start tag whose class attribute
+    holds the exact token ``product_title``, searched over the whole fetched body (not
+    only the title's window), inner tags dropped, entities decoded, whitespace
+    collapsed, through the house name sanitiser (200 chars); "" unless every word of
+    it is also a word of the page ``<title>`` (``pdp_product_name``). A regular
+    expression only: no soup and no reader on the event loop."""
+    try:
+        if not isinstance(page, str):
+            return ""
+        for attrs, inner in _pdp_h1_elements(page):
+            attr = _PDP_CLASS_RE.search(attrs)
+            value = next((v for v in attr.groups() if v is not None), "") if attr else ""
+            if "product_title" not in value.split():
+                continue
+            cut = inner.rfind(">") + 1
+            raw = " ".join(_html.unescape(_PDP_TAG_RE.sub(" ", inner[:cut]) + inner[cut:]).split())
+            from app.utils.prompt_sanitizer import sanitize_prompt_input
+
+            heading = sanitize_prompt_input(raw, max_length=200)
+            words = set(_PDP_WORD_RE.findall(heading.casefold()))
+            title = set(_PDP_WORD_RE.findall(pdp_product_name(page).casefold()))
+            return heading if words and words <= title else ""
+        return ""
+    except Exception:  # noqa: BLE001
+        return ""
+
+
 def _row_currency(row: Dict[str, Any]) -> str:
     hint = row.get("currency_hint")
     if isinstance(hint, str) and re.fullmatch(r"[A-Z]{3}", hint):
@@ -900,6 +975,20 @@ def _pdp_gate_reason(gates: Any) -> Tuple[Optional[str], Optional[int]]:
     return word, (status if isinstance(status, int) and not isinstance(status, bool) else None)
 
 
+def _pdp_gate_detail(gates: Any) -> Optional[str]:
+    """INC-PX1: the reader's step word of a failed PDP gate whose reason is no_price or
+    no_currency (one of PDP_DETAIL_WORDS), else None. Read with ``.get``: hand-built
+    gates hold no such key. The record and the host's line both read it, so they always
+    carry the same word."""
+    if not isinstance(gates, dict):
+        return None
+    word, _status = _pdp_gate_reason(gates)
+    if word not in (PDP_GATE_NO_PRICE, PDP_GATE_NO_CURRENCY):
+        return None
+    detail = gates.get("pdp_detail")
+    return detail if isinstance(detail, str) and detail in PDP_DETAIL_WORDS else None
+
+
 async def _promotion_gates(row: Dict[str, Any], plan: ProbePlan, verdict: RobotsVerdict, robots_body: str,
                            fetch: Any, validate: Any, polite: Politeness) -> Dict[str, Any]:
     """The candidate gates after a robots allow, in order (R-S15-18): ToS (no fetch
@@ -909,7 +998,8 @@ async def _promotion_gates(row: Dict[str, Any], plan: ProbePlan, verdict: Robots
     word of ``PDP_GATE_REASONS`` in ``pdp_reason`` (beside ``status``, the int status
     or None in ``pdp_status``), from what the run already holds: no new request."""
     gates: Dict[str, Any] = {"tos": False, "pdp": False, "platform": None, "platform_probed": None,
-                             "pdp_challenge": None, "pdp_reason": None, "pdp_status": None}
+                             "pdp_challenge": None, "pdp_reason": None, "pdp_status": None,
+                             "pdp_detail": None}
     tos = row.get("tos") if isinstance(row.get("tos"), dict) else {}
     if tos.get("verdict") != "allowed":
         return gates
@@ -937,12 +1027,22 @@ async def _promotion_gates(row: Dict[str, Any], plan: ProbePlan, verdict: Robots
     if outcome == _ps.CAPTURE_EMPTY_SHELL:
         gates["pdp_reason"] = PDP_GATE_EMPTY_SHELL
         return gates
+    title = name = pdp_product_name(page.body)
+    if _ps.woo_span_guard_enabled():
+        # INC-PX1 (Q2): the page's own product heading, when every word of it is in the title.
+        name = _pdp_heading_name(page.body) or name
+    # INC-PX1 (Q4): the reader names its deciding step in this list (one fixed word).
+    step: List[str] = []
+    # INC-PX1: with the heading passed as the name, the reader's page identity step still
+    # checks the page title, as when the title is passed; otherwise no keyword is added.
+    ident = {"identity_name": title} if name != title else {}
     # The extractor builds BeautifulSoup trees: run it off the event loop (the W0-4c rule
     # for every async def in app/services).
-    price = await asyncio.to_thread(_ps.extract_price_from_html, page.body, pdp_product_name(page.body),
-                                    _row_currency(row), _host_of(page.url), page.url)
+    price = await asyncio.to_thread(_ps.extract_price_from_html, page.body, name,
+                                    _row_currency(row), _host_of(page.url), page.url, step_out=step, **ident)
     if not _price_ok(price):
         gates["pdp_reason"] = _price_reason(price)
+        gates["pdp_detail"] = step[-1] if step and step[-1] in PDP_DETAIL_WORDS else None
         return gates
     gates["pdp"] = True
     from app.services import platform_router as _pr
@@ -1120,8 +1220,11 @@ async def run_cron(client: Any, fetch: Any, sleep: Any, now_clock: Any, validate
         counts["probed"] += 1
         counts[label] = counts.get(label, 0) + 1
         word, page_status = _pdp_gate_reason(result.get("gates"))
+        detail = _pdp_gate_detail(result.get("gates"))
         if word == PDP_GATE_STATUS:
             logger.info("[ROBOTS_CRON] host=%s state=%s pdp=%s page_status=%s", host, label, word, page_status)
+        elif word is not None and detail is not None:
+            logger.info("[ROBOTS_CRON] host=%s state=%s pdp=%s detail=%s", host, label, word, detail)
         elif word is not None:
             logger.info("[ROBOTS_CRON] host=%s state=%s pdp=%s", host, label, word)
         else:
@@ -1244,5 +1347,5 @@ __all__ = [
     "challenge_vendor", "decide_robots", "robots_record", "probe_plan", "next_row_update", "probe_host",
     "classify_host", "due_rows", "write_update", "run_cron", "pdp_product_name", "utc_now", "default_fetch", "default_validate",
     "MAX_BODY_BYTES", "VALIDATE_OK", "VALIDATE_SSRF", "VALIDATE_DNS", "DENY_REFUSAL", "due_slack_seconds",
-    "entry_refusal", "PDP_GATE_REASONS",
+    "entry_refusal", "PDP_GATE_REASONS", "PDP_DETAIL_WORDS",
 ]
