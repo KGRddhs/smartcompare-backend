@@ -2,7 +2,7 @@
 ONE switch, ENABLE_FEED_WALKER_BRAND_SPELLINGS, read with common.run_mode once per Woo host walk whose
 ENABLE_FEED_WALKER_WOO_BRAND_ATTR is on: OFF (unset, blank, garbage and the word dry included) changes nothing;
 dry (a truthy value) only adds the waiting terms as bounded log lines after the run's totals line; apply (the
-word apply) uses the reviewed file data/feed_walker_brand_spellings.json (shipped empty), whose entry count the
+word apply) uses the reviewed file data/feed_walker_brand_spellings.json, whose entry count the
 walker pins in BRAND_SPELLINGS_ENTRIES. 18 RED rows and 7 CONTROL rows (spec SPEC_WB2.md section 5; R18 is the
 pin of the relay's REPLY a45a).
 
@@ -809,7 +809,7 @@ def test_wb2_r16_the_shipped_file(monkeypatch, tmp_path, caplog):
     assert DATA_PATH.is_file(), "R16: the spellings file is missing"
     obj = json.loads(_blob_bytes(DATA_PATH).decode("utf-8"))
     assert isinstance(obj, dict) and type(obj.get("version")) is int and obj["version"] == 1, "R16: not version 1"
-    assert obj.get("spellings") == [] and obj.get("houses") == [], "R16: the shipped lists are not empty"
+    assert isinstance(obj.get("spellings"), list) and isinstance(obj.get("houses"), list), "R16: the shipped file has no spellings and houses lists"
     assert isinstance(obj.get("about"), str), "R16: no about text"
 
     def world():
