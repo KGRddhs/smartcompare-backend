@@ -17,6 +17,8 @@ from app.services.database_service import (
     delete_comparison,
 )
 from app.middleware.rate_limiter import limiter
+# SAV-036b: the savings readers' stored-index rule and switch reader, imported (not copied).
+from app.api.home_routes import _savings_read_parity_enabled, _stored_winner_index
 
 logger = logging.getLogger(__name__)
 
@@ -30,13 +32,22 @@ def _extract_token(authorization: Optional[str] = Header(None)) -> Optional[str]
     return None
 
 
-def _extract_winner_index(full_response) -> Optional[int]:
-    """Pull winner_index from full_response.metadata or .comparison; null-safe."""
+def _extract_winner_index(full_response, *, parity: bool = False) -> Optional[int]:
+    """Pull winner_index from full_response.metadata or .comparison; null-safe.
+
+    SAV-036b: with the savings read parity switch on (`parity`), the metadata key (when present)
+    and else the TOP-LEVEL key, each through migration 036's rule (`_stored_winner_index`), as the
+    savings readers read it; never the BC alias (it held a stale index before Issue #99). Off: as
+    before.
+    """
     if not isinstance(full_response, dict):
         return None
     metadata = full_response.get("metadata")
     if isinstance(metadata, dict) and "winner_index" in metadata:
-        return metadata["winner_index"]
+        value = metadata["winner_index"]
+        return _stored_winner_index(value) if parity else value
+    if parity:
+        return _stored_winner_index(full_response.get("winner_index"))
     comparison = full_response.get("comparison")
     if isinstance(comparison, dict) and "winner_index" in comparison:
         return comparison["winner_index"]
@@ -70,7 +81,8 @@ def _extract_winner_runner_up_image_urls(
     contract as the existing /home/smart-pick + /profile/recent-decisions
     surfaces: keys always present, None when undeterminable.
     """
-    if winner_index not in (0, 1):
+    # SAV-036b (unflagged): a float index (1.0, 0.0) is no index here; `products[1.0]` raised.
+    if winner_index not in (0, 1) or isinstance(winner_index, float):
         return (None, None)
     if not isinstance(full_response, dict):
         return (None, None)
@@ -103,10 +115,11 @@ async def list_comparisons(
         access_token=token,
     )
 
+    parity = _savings_read_parity_enabled()  # SAV-036b: read once per request
     summaries = []
     for c in comparisons:
         full = c.get("full_response")
-        winner_index = _extract_winner_index(full)
+        winner_index = _extract_winner_index(full, parity=parity)
         # Wave 2 — per-row image_url derived from full_response.products[*]
         # via winner_index + _safe_image_url gate. Always ship both keys
         # (None when undeterminable) so FE consumer can rely on presence.
