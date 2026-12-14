@@ -37,6 +37,7 @@ from app.api.home_routes import (
     _price_size_basis_per_ml,
     _result_status_supported,
     _savings_read_parity_enabled,
+    _stored_winner_index,
 )
 from app.middleware.rate_limiter import limiter
 from app.services.cache_service import _redis_get, _redis_set
@@ -95,11 +96,32 @@ def _extract_winner_loser_prices(full_response: dict) -> tuple[Optional[float], 
     return (_safe_float(winner_price.get("amount")), _safe_float(loser_price.get("amount")))
 
 
-def _extract_product_names(full_response: dict) -> tuple[Optional[str], Optional[str]]:
+def _recent_winner_index(full_response: dict, parity: bool) -> Any:
+    """SAV-036b: the top-level winner_index as /profile/recent-decisions reads it. A float
+    (1.0, 0.0, -0.0) is no index, UNFLAGGED (`products[1.0]` raised). With the savings read
+    parity switch on (`parity`), migration 036's rule (`_stored_winner_index`: the int 0 or 1 or
+    the string "0" or "1", never a bool); off, today's reading (0, 1, true or false). Returns
+    the index or None. The pattern of the smart pick (home_routes._select_smart_pick).
+    """
+    winner_idx = full_response.get("winner_index")
+    if parity:
+        winner_idx = _stored_winner_index(winner_idx)
+    if winner_idx not in (0, 1) or isinstance(winner_idx, float):
+        return None
+    return winner_idx
+
+
+def _extract_product_names(
+    full_response: dict, *, parity: bool = False,
+) -> tuple[Optional[str], Optional[str]]:
     """Return (winner_name, runner_up_name) from a v2 full_response.
 
     Name format: "{brand} {name}".strip() (matches scoring_service +
     home_routes._select_smart_pick conventions).
+
+    SAV-036b: the index is read by `_recent_winner_index` (`parity`: the switch, read once per
+    request by the route); a winner or runner-up product that is not an object leaves the row
+    out, UNFLAGGED (`.get` raised).
     """
     if not isinstance(full_response, dict):
         return (None, None)
@@ -108,12 +130,14 @@ def _extract_product_names(full_response: dict) -> tuple[Optional[str], Optional
     products = full_response.get("products") or []
     if not isinstance(products, list) or len(products) < 2:
         return (None, None)
-    winner_idx = full_response.get("winner_index")
-    if winner_idx not in (0, 1):
+    winner_idx = _recent_winner_index(full_response, parity)
+    if winner_idx is None:
         return (None, None)
     loser_idx = 1 - winner_idx
     winner = products[winner_idx] or {}
     loser = products[loser_idx] or {}
+    if not isinstance(winner, dict) or not isinstance(loser, dict):
+        return (None, None)  # SAV-036b (unflagged): a product that is not an object
     # W4-12 — one display spelling (dedup_brand_name; identical to the old
     # "{brand} {name}" concat whenever the name does not already carry the brand).
     winner_name = dedup_brand_name(winner.get("brand"), winner.get("name"))
@@ -138,7 +162,9 @@ def _safe_image_url(product: dict) -> Optional[str]:
     return stripped
 
 
-def _extract_product_image_urls(full_response: dict) -> tuple[Optional[str], Optional[str]]:
+def _extract_product_image_urls(
+    full_response: dict, *, parity: bool = False,
+) -> tuple[Optional[str], Optional[str]]:
     """Return (winner_image_url, runner_up_image_url) from a v2 full_response.
 
     Locked shape with L2 (Wave 2 b565a38): top-level per-row fields on
@@ -146,6 +172,8 @@ def _extract_product_image_urls(full_response: dict) -> tuple[Optional[str], Opt
     server-side using winner_index. Returns (None, None) on any shape
     gap so FE can rely on the keys always being present (with None when
     absent) — no defensive presence checks needed in the consumer.
+
+    SAV-036b: the index is read by `_recent_winner_index`, as the names helper reads it.
     """
     if not isinstance(full_response, dict):
         return (None, None)
@@ -154,8 +182,8 @@ def _extract_product_image_urls(full_response: dict) -> tuple[Optional[str], Opt
     products = full_response.get("products") or []
     if not isinstance(products, list) or len(products) < 2:
         return (None, None)
-    winner_idx = full_response.get("winner_index")
-    if winner_idx not in (0, 1):
+    winner_idx = _recent_winner_index(full_response, parity)
+    if winner_idx is None:
         return (None, None)
     loser_idx = 1 - winner_idx
     winner = products[winner_idx] or {}
@@ -219,17 +247,19 @@ async def profile_recent_decisions(
         logger.error("[profile/recent] DB fetch failed for %s: %r", user_id, exc)
         rows = []
 
+    # SAV-036b: the savings read parity switch, read once per request (as the smart pick).
+    parity = _savings_read_parity_enabled()
     recent = []
     for row in rows:
         full = row.get("full_response") or {}
-        winner_name, runner_up_name = _extract_product_names(full)
+        winner_name, runner_up_name = _extract_product_names(full, parity=parity)
         if not winner_name or not runner_up_name:
             continue
         # Wave 2 — per-row image_url derived from full_response.products[*]
         # via the same `_safe_image_url` gate as /home/smart-pick. Always
         # ship both keys (None when source row predates A3 image pipeline
         # or fails the http(s) gate) — FE consumer relies on key presence.
-        winner_image_url, runner_up_image_url = _extract_product_image_urls(full)
+        winner_image_url, runner_up_image_url = _extract_product_image_urls(full, parity=parity)
         recent.append({
             "comparison_id": row.get("id"),
             "winner_name": winner_name,
