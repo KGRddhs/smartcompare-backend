@@ -14,7 +14,8 @@ Row classes: the RED rows (R01-R22, R13b, R16b, R17b) fail at the base on an Ass
 row's body (every new name is read through getattr; a raise of the base is caught and turned into a
 value, or reaches the row as the route's 500); the CONTROL rows (C01-C11) pass at the base and after.
 Each row ends in ONE assertion over a dict. The guard rows (R01-R03) run with the switch deleted and
-with it "false"; /profile/recent-decisions is not changed in this unit (C10; the relay's Q7).
+with it "false"; /profile/recent-decisions and the History list
+read the index by the same rule in unit SAV-036b (rows S01-S14; C10 keeps the switch-off half).
 
 From the relay's run: a JSON NUMBER 1e1 reads back as 10 and is counted on both sides (C09, a CONTROL);
 the STRING "1e1" is a class (R11, R12). Both half-cent cases are held: 0.125 (R16, R17) and the relay's
@@ -45,6 +46,7 @@ from fastapi.testclient import TestClient
 
 from app.api import home_routes as hr
 from app.api import profile_routes as pfr
+from app.api import history_routes as hsr
 from app.api.auth_routes import get_current_user
 from app.main import app as fastapi_app
 from app.middleware.rate_limiter import limiter
@@ -250,6 +252,7 @@ K2 = _row("row-k2", True, 15, 10)  # index a JSON true
 K2B = _row("row-k2b", False, 15, 10)  # index a JSON false
 K3 = _row("row-k3", 1.0, 15, 10)  # index the float 1.0
 K3B = _row("row-k3b", 0.0, 15, 10)  # index the float 0.0
+K3Z = _row("row-k3z", -0.0, 15, 10)  # index the float -0.0 (SAV-036b)
 K4W_LEAD = _row("row-k4w-lead", 1, 15, " 10")  # a padded amount (the link path can store it)
 K4W_TRAIL = _row("row-k4w-trail", 1, 15, "10 ")
 K4W_NL = _row("row-k4w-nl", 1, 15, "10\n")
@@ -742,19 +745,19 @@ def _recent(mp, rows):
 
 
 def test_sav036_c10_recent_decisions_stay_as_today(monkeypatch):
-    """C10 (CONTROL; the relay's Q7: recent-decisions moves in a follow-up unit, not here). Switch on, then
-    deleted; the rows K1 (index "1"), K2 (index true), K2b (index false) and C0 through
-    /profile/recent-decisions: both answers are today's (profile_routes.py:106 leaves the "1" row out;
-    true names product 1 and false names product 0, :109). Mutant MO9: `_stored_winner_index` applied in
-    `_extract_product_names` (profile :92-115)."""
+    """C10 (CONTROL; rewritten by SAV-036b: its switch-on half is now the RED row S05). Switch deleted,
+    then "false"; the rows K1 (index "1"), K2 (index true), K2b (index false) and C0 through
+    /profile/recent-decisions: both answers are today's (`_extract_product_names` of profile_routes leaves
+    the "1" row out with the switch off; true names product 1 and false names product 0). Mutant MO9: the
+    036 rule applied with the switch off."""
     seen = {}
-    for word in (ON, UNSET):
+    for word in (UNSET, "false"):
         _switch(monkeypatch, word)
         seen["unset" if word is None else word] = _recent(monkeypatch, [K1, K2, K2B, C0])
     want = {"status": 200, "recent ids": ["row-k2", "row-k2b", "row-c0"],
             "winner names": ["Beta Harbour", "Alpha Ember", "Beta Harbour"]}
     observed = {"readings": seen}
-    expected = {"readings": {"true": want, "unset": want}}
+    expected = {"readings": {"unset": want, "false": want}}
     assert observed == expected, _why("C10", observed, expected)
 
 
@@ -779,3 +782,317 @@ def test_sav036_c11_a_very_large_exact_total_reads_without_a_raise(monkeypatch):
     observed = {"readings": seen}
     expected = {"readings": {"true": want, "unset": want}}
     assert observed == expected, _why("C11", observed, expected)
+
+
+# ---------------------------------------------------------------- SAV-036b: recent-decisions and History
+IMG0 = "https://alpha-ember.invalid/0.png"  # invented image of product 0 (a reserved .invalid host)
+IMG1 = "https://beta-harbour.invalid/1.png"  # invented image of product 1
+_SAME = object()  # _hrow: the alias at comparison.winner_index equals the top-level index
+NONE2 = [None, None]
+
+
+def _hrow(row_id, winner_index, *, absent=False, alias=_SAME, metadata=None, products=True):
+    """An invented History row: the index at the top level AND at comparison.winner_index (both keys are
+    written today); `alias` writes another value at comparison.winner_index only; `absent` writes no
+    top-level key (and the alias only when `alias` is given); product 0 "Alpha Ember" with IMG0 and
+    product 1 "Beta Harbour" with IMG1, or an empty product list."""
+    meta = {"query": "Alpha Ember vs Beta Harbour"}
+    if metadata:
+        meta.update(metadata)
+    full = {"products": ([{"brand": "Alpha", "name": "Ember", "image_url": IMG0},
+                          {"brand": "Beta", "name": "Harbour", "image_url": IMG1}] if products else []),
+            "metadata": meta}
+    if not absent:
+        full["winner_index"] = winner_index
+    if alias is not _SAME:
+        full["comparison"] = {"winner_index": alias}
+    elif not absent:
+        full["comparison"] = {"winner_index": winner_index}
+    return {"id": row_id, "query": "Alpha Ember vs Beta Harbour", "product_names": ["Alpha Ember", "Beta Harbour"],
+            "input_type": "text", "full_response": full, "created_at": CREATED}
+
+
+def _history_answer(mp, rows):
+    """GET /api/v1/comparisons/history for the invented user over the given rows: (status, payload)."""
+    client = _client(mp, _Store({}))
+
+    async def _rows(*args, **kwargs):
+        return copy.deepcopy(rows)
+
+    async def _count(*args, **kwargs):
+        return len(rows)
+
+    mp.setattr(hsr, "get_user_comparisons", _rows)
+    mp.setattr(hsr, "get_user_comparison_count", _count)
+    resp = client.get("/api/v1/comparisons/history")
+    return resp.status_code, (resp.json() if resp.status_code == 200 else {})
+
+
+def _history(mp, rows):
+    """The History list: the status, each summary's index as [type name, value] (in Python True == 1 and
+    1.0 == 1, so the type name is kept) and its [winner image, runner-up image]; a 500 reads as a value."""
+    status, payload = _history_answer(mp, rows)
+    summaries = payload.get("comparisons") or []
+    return {"status": status,
+            "index": [[type(s.get("winner_index")).__name__, s.get("winner_index")] for s in summaries],
+            "images": [[s.get("winner_image_url"), s.get("runner_up_image_url")] for s in summaries]}
+
+
+def _recent2(mp, rows):
+    """As _recent, with each card's [winner image, runner-up image]."""
+    resp = _client(mp, _Store({"comparisons": rows})).get("/api/v1/profile/recent-decisions")
+    recent = (resp.json() if resp.status_code == 200 else {}).get("recent") or []
+    return {"status": resp.status_code, "recent ids": [card.get("comparison_id") for card in recent],
+            "winner names": [card.get("winner_name") for card in recent],
+            "images": [[card.get("winner_image_url"), card.get("runner_up_image_url")] for card in recent]}
+
+
+def _np_row(row_id, slot, value):
+    """C0's shape (index 1) with products[slot] replaced by a truthy value that is not an object."""
+    row = _row(row_id, 1, 15, 10)
+    row["full_response"]["products"][slot] = value
+    return row
+
+
+NP1 = _np_row("row-np1", 1, "x")  # the winner (product 1) is the string "x"
+NP0 = _np_row("row-np0", 0, 5)  # the loser (product 0) is the int 5
+
+# The History index classes: [row id, stored index]; "habs" has no index key at all.
+H_INT = [("h1", 1), ("h0", 0)]
+H_STR = [("hs1", "1"), ("hs0", "0")]
+H_ODD = [("ht", True), ("hf", False), ("h2", 2)]
+H_FLOAT = [("hf1", 1.0), ("hfz", -0.0)]
+
+
+def _hrows(pairs, absent=True):
+    return [_hrow(i, v) for i, v in pairs] + ([_hrow("habs", None, absent=True)] if absent else [])
+
+
+IMG_10 = [IMG1, IMG0]  # winner product 1
+IMG_01 = [IMG0, IMG1]  # winner product 0
+
+
+# ---------------------------------------------------------------- SAV-036b RED rows
+def test_sav036b_s01_recent_decisions_skip_a_float_index_with_the_switch_off(monkeypatch):
+    """S01 (RED; the unflagged guard). Switch deleted, then "false"; C0 beside a row whose winner_index is
+    1.0, then 0.0, then -0.0: /profile/recent-decisions answers 200 with C0's card alone each time (the
+    float row left out). Base: 500 for each (profile_routes.py:112 lets a float through, :115
+    `products[1.0]` raises). Mutants MN1 (the float test dropped in `_recent_winner_index`), MN1b (the
+    guard limited to 1.0)."""
+    want = {"status": 200, "recent ids": ["row-c0"], "winner names": ["Beta Harbour"]}
+    observed, expected = {}, {}
+    for word in (UNSET, "false"):
+        _switch(monkeypatch, word)
+        label = "unset" if word is None else word
+        observed[label] = {name: _recent(monkeypatch, [C0, row]) for name, row in (("1.0", K3), ("0.0", K3B),
+                                                                                  ("-0.0", K3Z))}
+        expected[label] = {name: want for name in ("1.0", "0.0", "-0.0")}
+    assert observed == expected, _why("S01", observed, expected)
+
+
+def test_sav036b_s02_the_recent_image_helper_skips_a_float_index(monkeypatch):
+    """S02 (RED; the unflagged guard in the image helper). Switch deleted; `_extract_product_image_urls`
+    of profile_routes, called with one argument on a body whose index is 1.0, 0.0 or -0.0, gives
+    (None, None); a TypeError is caught into a value. Base: TypeError at profile_routes.py:161
+    (`products[1.0]`; :158 lets a float through). Mutant MN2: the image helper reads the raw index."""
+    _switch(monkeypatch, UNSET)
+    observed = {}
+    for name, value in (("1.0", 1.0), ("0.0", 0.0), ("-0.0", -0.0)):
+        full = _hrow("x", value)["full_response"]
+        try:
+            observed[name] = list(pfr._extract_product_image_urls(full))
+        except TypeError:
+            observed[name] = {"raised": "TypeError"}
+    expected = {"1.0": NONE2, "0.0": NONE2, "-0.0": NONE2}
+    assert observed == expected, _why("S02", observed, expected)
+
+
+def test_sav036b_s03_history_skips_the_images_of_a_float_index_with_the_switch_off(monkeypatch):
+    """S03 (RED; the unflagged guard). Switch deleted, then "false"; the History list over an index 1 row,
+    rows with 1.0, 0.0 and -0.0 and products, and a 1.0 row with no products: 200; the float stays on the
+    wire as stored, its images are null. Base: 500 (history_routes.py:73 lets 1.0 through, :82
+    `products[1.0]` raises); the last row alone is a 200 at the base with the same answer. Mutants MH1
+    (the float test at the image helper dropped: 500), MH1b (the float written as null on the wire with
+    the switch off)."""
+    rows = [_hrow("h1", 1), _hrow("hf1", 1.0), _hrow("hf0", 0.0), _hrow("hfz", -0.0),
+            _hrow("hfn", 1.0, products=False)]
+    want = {"status": 200,
+            "index": [["int", 1], ["float", 1.0], ["float", 0.0], ["float", -0.0], ["float", 1.0]],
+            "images": [IMG_10] + [NONE2] * 4}
+    observed, expected = {}, {}
+    for word in (UNSET, "false"):
+        _switch(monkeypatch, word)
+        label = "unset" if word is None else word
+        observed[label] = _history(monkeypatch, rows)
+        expected[label] = want
+    assert observed == expected, _why("S03", observed, expected)
+
+
+def test_sav036b_s04_recent_decisions_skip_a_product_that_is_not_an_object(monkeypatch):
+    """S04 (RED; unflagged, the relay's Q2). Switch deleted, "false", then on; C0, a row whose winner
+    product is the string "x" and a row whose loser product is the int 5: 200 with C0's card alone. Base:
+    500 (profile_routes.py:119 `"x".get`, :120 `(5).get`: AttributeError). Mutant MN4: the type test on
+    the loser dropped."""
+    want = {"status": 200, "recent ids": ["row-c0"], "winner names": ["Beta Harbour"]}
+    observed, expected = {}, {}
+    for word in (UNSET, "false", ON):
+        _switch(monkeypatch, word)
+        label = "unset" if word is None else word
+        observed[label] = _recent(monkeypatch, [C0, NP1, NP0])
+        expected[label] = want
+    assert observed == expected, _why("S04", observed, expected)
+
+
+def test_sav036b_s05_recent_decisions_read_the_036_rule_with_the_switch_on(monkeypatch):
+    """S05 (RED; C10's former switch-on half). Switch on; K1 ("1"), K1b ("0"), K2 (true), K2b (false), K3
+    (1.0) and C0: cards for K1 (product 1), K1b (product 0) and C0; the bool and float rows left out.
+    Base: 500 (K3: profile_routes.py:115). Mutants MN5 (the switch read but not passed to
+    `_extract_product_names`: K2 and K2b cards instead of K1 and K1b), MN5b (a local rule that lets a
+    bool through in place of `_stored_winner_index`)."""
+    _switch(monkeypatch, ON)
+    observed = _recent(monkeypatch, [K1, K1B, K2, K2B, K3, C0])
+    expected = {"status": 200, "recent ids": ["row-k1", "row-k1b", "row-c0"],
+                "winner names": ["Beta Harbour", "Alpha Ember", "Beta Harbour"]}
+    assert observed == expected, _why("S05", observed, expected)
+
+
+def test_sav036b_s06_recent_decision_images_read_the_036_rule_with_the_switch_on(monkeypatch):
+    """S06 (RED). Switch on; a row whose index is the string "1" and one whose index is true: the "1" row's
+    card with product 1's image as the winner's; no card for true. Base: the true row's card alone
+    (profile_routes.py:112 leaves "1" out and lets true through). Mutant MN6: `parity` not passed to
+    `_extract_product_image_urls` (the "1" card with no images)."""
+    _switch(monkeypatch, ON)
+    observed = _recent2(monkeypatch, [_hrow("hs1", "1"), _hrow("ht", True)])
+    expected = {"status": 200, "recent ids": ["hs1"], "winner names": ["Beta Harbour"], "images": [IMG_10]}
+    assert observed == expected, _why("S06", observed, expected)
+
+
+def test_sav036b_s07_history_reads_the_036_rule_with_the_switch_on(monkeypatch):
+    """S07 (RED; the relay's Q4). Switch on; History rows with the index 1, 0, "1", "0", true, false, 2,
+    1.0, -0.0, null and none: the wire index is 1, 0, 1, 0, then null for the seven others, and the images
+    follow it. Base: 500 (the 1.0 row: history_routes.py:82). Mutants MH7 (images from the raw index while
+    the wire is normalised), MH7b (wire raw, images normalised), MH7c (the switch read dropped)."""
+    _switch(monkeypatch, ON)
+    observed = _history(monkeypatch, _hrows(H_INT + H_STR + H_ODD + H_FLOAT + [("hnull", None)]))
+    expected = {"status": 200,
+                "index": [["int", 1], ["int", 0], ["int", 1], ["int", 0]] + [["NoneType", None]] * 7,
+                "images": [IMG_10, IMG_01, IMG_10, IMG_01] + [NONE2] * 7}
+    assert observed == expected, _why("S07", observed, expected)
+
+
+def test_sav036b_s11_history_reads_the_top_level_index_with_the_switch_on(monkeypatch):
+    """S11 (RED; the relay's Q6 (b)). Switch on; a row with the top-level index 1 and the alias 0, and a
+    row with no top-level index and the alias 1: the first reads 1 (images of product 1 as the winner),
+    the second null with no images (no fall back to the alias). Base: the alias, 0 and 1
+    (history_routes.py:40-42). Mutants MH11 (the 036 rule applied to the alias instead of the top
+    level), MH11b (a fall back to the alias when the top level is absent)."""
+    _switch(monkeypatch, ON)
+    observed = _history(monkeypatch, [_hrow("ha", 1, alias=0), _hrow("hb", None, absent=True, alias=1)])
+    expected = {"status": 200, "index": [["int", 1], ["NoneType", None]], "images": [IMG_10, NONE2]}
+    assert observed == expected, _why("S11", observed, expected)
+
+
+def test_sav036b_s13_the_one_rule_is_imported(monkeypatch):
+    """S13 (RED; the relay's Q1). Both route modules hold home_routes' ONE rule `_stored_winner_index`, and
+    history_routes its ONE switch reader `_savings_read_parity_enabled`, by identity (imported, not a
+    copy); a missing name reads as None. Base: profile_routes and history_routes hold no
+    `_stored_winner_index`, history_routes no `_savings_read_parity_enabled`. Mutant MO11: a local
+    `def _stored_winner_index` in history_routes in place of its import."""
+    observed = {"profile rule": getattr(pfr, "_stored_winner_index", None) is hr._stored_winner_index,
+                "history rule": getattr(hsr, "_stored_winner_index", None) is hr._stored_winner_index,
+                "history switch": (getattr(hsr, "_savings_read_parity_enabled", None)
+                                   is hr._savings_read_parity_enabled)}
+    expected = {"profile rule": True, "history rule": True, "history switch": True}
+    assert observed == expected, _why("S13", observed, expected)
+
+
+def test_sav036b_s14_history_reads_the_metadata_index_by_the_036_rule_with_the_switch_on(monkeypatch):
+    """S14 (RED; the relay's Q4 with Q6 (b)). Switch on; a History row whose metadata winner_index is the
+    string "1" (top level 0) and one whose metadata winner_index is true (top level 1): the wire reads 1
+    with product 1's images as the winner's, then null with no images. Base: the metadata value raw, "1"
+    and true, with images null then product 1's (history_routes.py:38-39, :73). Mutant MH14: the metadata
+    value returned raw with the switch on."""
+    _switch(monkeypatch, ON)
+    observed = _history(monkeypatch, [_hrow("hm1", 0, metadata={"winner_index": "1"}),
+                                      _hrow("hmt", 1, metadata={"winner_index": True})])
+    expected = {"status": 200, "index": [["int", 1], ["NoneType", None]], "images": [IMG_10, NONE2]}
+    assert observed == expected, _why("S14", observed, expected)
+
+
+# ---------------------------------------------------------------- SAV-036b CONTROL rows
+def test_sav036b_s08_history_with_the_switch_off_reads_as_today(monkeypatch):
+    """S08 (CONTROL). Switch deleted, then "false"; History rows with the index 1, 0, "1", "0", true,
+    false, 2, null and none: the wire carries each value as stored, images for 1, 0, true and false
+    (history_routes.py:73, :82 at the base). Mutant MH8: the 036 rule applied with the switch off."""
+    rows = _hrows(H_INT + H_STR + H_ODD + [("hnull", None)])
+    want = {"status": 200,
+            "index": [["int", 1], ["int", 0], ["str", "1"], ["str", "0"], ["bool", True], ["bool", False],
+                      ["int", 2], ["NoneType", None], ["NoneType", None]],
+            "images": [IMG_10, IMG_01, NONE2, NONE2, IMG_10, IMG_01, NONE2, NONE2, NONE2]}
+    observed, expected = {}, {}
+    for word in (UNSET, "false"):
+        _switch(monkeypatch, word)
+        label = "unset" if word is None else word
+        observed[label] = _history(monkeypatch, rows)
+        expected[label] = want
+    assert observed == expected, _why("S08", observed, expected)
+
+
+RECENT_KEYS = ["empty_state", "recent"]
+RECENT_EMPTY_KEYS = ["cta_text_key", "empty_state", "recent"]
+CARD_KEYS = sorted(["comparison_id", "winner_name", "runner_up_name", "winner_image_url", "runner_up_image_url",
+                    "created_at"])
+HISTORY_KEYS = sorted(["success", "comparisons", "total", "limit", "offset"])
+SUMMARY_KEYS = sorted(["id", "query", "product_names", "input_type", "winner_index", "winner_image_url",
+                       "runner_up_image_url", "created_at"])
+
+
+def test_sav036b_s09_the_recent_and_history_key_sets_stay(monkeypatch):
+    """S09 (CONTROL). Switch on and deleted: the recent-decisions payload keys (with a card and empty), its
+    card keys, and the History payload and summary keys stay as at the base. Mutant MO10: a key added."""
+    seen = {}
+    for word in (ON, UNSET):
+        _switch(monkeypatch, word)
+        resp = _client(monkeypatch, _Store({"comparisons": [C0]})).get("/api/v1/profile/recent-decisions")
+        recent = resp.json() if resp.status_code == 200 else {}
+        empty = _client(monkeypatch, _Store({"comparisons": []})).get("/api/v1/profile/recent-decisions")
+        status, history = _history_answer(monkeypatch, [_hrow("h1", 1)])
+        seen["unset" if word is None else word] = {
+            "recent": sorted(recent), "recent empty": sorted(empty.json() if empty.status_code == 200 else {}),
+            "card": [sorted(card) for card in recent.get("recent") or []],
+            "history": [status, sorted(history)], "summary": [sorted(s) for s in history.get("comparisons") or []]}
+    want = {"recent": RECENT_KEYS, "recent empty": RECENT_EMPTY_KEYS, "card": [CARD_KEYS],
+            "history": [200, HISTORY_KEYS], "summary": [SUMMARY_KEYS]}
+    observed = {"key sets": seen}
+    expected = {"key sets": {"true": want, "unset": want}}
+    assert observed == expected, _why("S09", observed, expected)
+
+
+def test_sav036b_s10_history_reads_the_metadata_index_first(monkeypatch):
+    """S10 (CONTROL). Switch on and deleted; a History row whose metadata holds the key winner_index with
+    null, beside a top-level index 0: null on the wire, no images (history_routes.py:38-39 at the base).
+    Mutant MH9: the switch-on path skips the metadata key (reads the top-level 0)."""
+    rows = [_hrow("hm", 0, metadata={"winner_index": None})]
+    seen = {}
+    for word in (ON, UNSET):
+        _switch(monkeypatch, word)
+        seen["unset" if word is None else word] = _history(monkeypatch, rows)
+    want = {"status": 200, "index": [["NoneType", None]], "images": [NONE2]}
+    observed = {"readings": seen}
+    expected = {"readings": {"true": want, "unset": want}}
+    assert observed == expected, _why("S10", observed, expected)
+
+
+def test_sav036b_s12_history_reads_the_alias_with_the_switch_off(monkeypatch):
+    """S12 (CONTROL; the relay's Q6 (b), switch off unchanged). Switch deleted, then "false"; S11's rows:
+    the alias, 0 and 1, with their images (history_routes.py:40-42). Mutant MH12: the top-level key read
+    with the switch off."""
+    rows = [_hrow("ha", 1, alias=0), _hrow("hb", None, absent=True, alias=1)]
+    want = {"status": 200, "index": [["int", 0], ["int", 1]], "images": [IMG_01, IMG_10]}
+    observed, expected = {}, {}
+    for word in (UNSET, "false"):
+        _switch(monkeypatch, word)
+        label = "unset" if word is None else word
+        observed[label] = _history(monkeypatch, rows)
+        expected[label] = want
+    assert observed == expected, _why("S12", observed, expected)
