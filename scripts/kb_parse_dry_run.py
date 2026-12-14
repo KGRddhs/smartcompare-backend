@@ -41,6 +41,36 @@ The counts, by group:
   variants: variants_keyed; variants_waits (its product gives no variant key: a copy, a tester or a sample,
     or a product with no key); variants_size_dash (a keyed variant whose size part is "-"); variants_orphan
     (its product id is not among the products).
+
+With --decision (CK2b part two, step P2-1) the one stdout line holds the DRY_KEYS and then the 23 counts of
+DECISION_KEYS that size F6, F7 and the house fold, ints only; without the flag the output is the one above, byte
+for byte. The k2 counts split the rows refused as non_latin_title; every other new count reads the keyed rows only
+(the partition above). A stored concentration is stated when it is one of the parser's labels other than
+"Parfum Intense"; a stored audience when it is men, women or unisex.
+  k2_brand_only: an Arabic letter in the brand only.
+  k2_title_only: an Arabic letter in the title only.
+  k2_both: an Arabic letter in both.
+  conc_fill_stored: no concentration in the title and a stated one stored.
+  conc_fill_conflict: a concentration conflict in the title and a concentration stored.
+  conc_stored_by_brand: a stated stored label the new key does not hold and the brand alone gives.
+  conc_stored_parfum_intense: "Parfum Intense" stored.
+  aud_fill_stored: no audience in the title and a stated one stored.
+  aud_stored_conflict: the title's audience and the stated stored one differ.
+  dash_conc_prefix_mates: no concentration, and another row of the same house and core states one.
+  dash_aud_prefix_mates: no audience, and another row of the same house and core states one.
+  join_groups_mixed_stored: new keys shared by two or more rows whose stored labels differ.
+  join_rows_mixed_stored: the rows of those keys.
+  line_word_alone: a title that starts with the house (or its short run) and keeps one core word.
+  line_word_alone_dash: the same, with no concentration and no audience.
+  house_short_moves: a house that is no alias canonical and whose short run gives another house part.
+  keys_distinct_fill: as keys_distinct, over the keys with the stated stored values filled in where the title
+    states none (the title wins; a fill key over the key's length bound is not counted).
+  join_groups_fill: as join_groups, over those keys.
+  join_rows_fill: as join_rows, over those keys.
+  keys_distinct_short: as keys_distinct, over the keys with the house folded to its short run.
+  join_groups_short: as join_groups, over those keys.
+  join_rows_short: as join_rows, over those keys.
+  short_groups_two_houses: a folded key of two or more rows from two or more houses.
 """
 import argparse
 import collections
@@ -71,6 +101,18 @@ DRY_KEYS = (
     "marked_with_arabic", "marked_without_arabic",
     "variants_keyed", "variants_waits", "variants_size_dash", "variants_orphan",
 )
+DECISION_KEYS = (
+    "k2_brand_only", "k2_title_only", "k2_both",
+    "conc_fill_stored", "conc_fill_conflict", "conc_stored_by_brand", "conc_stored_parfum_intense",
+    "aud_fill_stored", "aud_stored_conflict",
+    "dash_conc_prefix_mates", "dash_aud_prefix_mates",
+    "join_groups_mixed_stored", "join_rows_mixed_stored",
+    "line_word_alone", "line_word_alone_dash",
+    "house_short_moves",
+    "keys_distinct_fill", "join_groups_fill", "join_rows_fill",
+    "keys_distinct_short", "join_groups_short", "join_rows_short", "short_groups_two_houses",
+)
+_STORED_AUDIENCES = ("men", "women", "unisex")   # migration 045, line 144
 
 _LRM_RLM = frozenset("\U0000200e\U0000200f")
 _ALM = "\U0000061c"
@@ -227,9 +269,93 @@ def count(products, variants):
     return counts
 
 
+def decision_counts(products):
+    """The counts of DECISION_KEYS (--decision) for well-shaped product rows, as the docstring says: ints only,
+    never a text. The list it is given is never changed: it builds its own lists, sets and Counters."""
+    counts = dict.fromkeys(DECISION_KEYS, 0)
+    keyed = []
+    for _pid, brand, name, stored_conc, stored_aud in products:
+        parsed = kp.parse_listing(brand, name)
+        key = kp.store_product_key(parsed)
+        if parsed.reason == "non_latin_title":
+            by_brand = kp.has_arabic_letter(ktc.key_text(brand))
+            by_title = kp.has_arabic_letter(ktc.key_text(name))
+            if by_brand and by_title:
+                counts["k2_both"] += 1
+            elif by_brand:
+                counts["k2_brand_only"] += 1
+            elif by_title:
+                counts["k2_title_only"] += 1
+        elif parsed.ok and parsed.copy_signal is None and key is not None:
+            keyed.append((brand, name, stored_conc, stored_aud, parsed, key))
+    stated_conc, stated_aud = set(), set()
+    for item in keyed:
+        prefix = kp.store_key_prefix(item[4])
+        if item[4].concentration is not None:
+            stated_conc.add(prefix)
+        if item[4].audience is not None:
+            stated_aud.add(prefix)
+    plain_rows, plain_labels = collections.Counter(), collections.defaultdict(set)
+    fill_rows, short_rows, short_houses = collections.Counter(), collections.Counter(), collections.defaultdict(set)
+    for brand, name, stored_conc, stored_aud, parsed, key in keyed:
+        stored_label = stored_conc if stored_conc in kp.CONCENTRATION_LABELS and stored_conc != "Parfum Intense" else None
+        stored_who = stored_aud if stored_aud in _STORED_AUDIENCES else None
+        if parsed.concentration_source == "none" and stored_label is not None:
+            counts["conc_fill_stored"] += 1
+        if parsed.concentration_source == "conflict" and stored_conc in kp.CONCENTRATION_LABELS:
+            counts["conc_fill_conflict"] += 1
+        if stored_conc == "Parfum Intense":
+            counts["conc_stored_parfum_intense"] += 1
+        if (stored_label is not None and parsed.concentration != stored_label
+                and set(kp._concentration(list(kp.brand_words(brand)))[1]) == {stored_label}):
+            counts["conc_stored_by_brand"] += 1
+        if parsed.audience is None and stored_who is not None:
+            counts["aud_fill_stored"] += 1
+        if parsed.audience is not None and stored_who is not None and parsed.audience != stored_who:
+            counts["aud_stored_conflict"] += 1
+        prefix = kp.store_key_prefix(parsed)
+        if parsed.concentration is None and prefix in stated_conc:
+            counts["dash_conc_prefix_mates"] += 1
+        if parsed.audience is None and prefix in stated_aud:
+            counts["dash_aud_prefix_mates"] += 1
+        plain_rows[key] += 1
+        if stored_conc in kp.CONCENTRATION_LABELS:
+            plain_labels[key].add(stored_conc)
+        bw, tw = kp.brand_words(brand), kp.brand_words(name)
+        short = kp._short_run(bw)
+        starts_house = len(bw) > 0 and tw[:len(bw)] == bw
+        starts_short = short is not None and tw[:len(short)] == short
+        if (starts_house or starts_short) and len(parsed.name_core) == 1:
+            counts["line_word_alone"] += 1
+            if parsed.concentration is None and parsed.audience is None:
+                counts["line_word_alone_dash"] += 1
+        short_key = key
+        if parsed.house_key not in kp.ALIAS_CANONICALS and short is not None:
+            folded = "+".join(sorted(set(short)))
+            if folded != parsed.house_key:
+                counts["house_short_moves"] += 1
+            short_key = kp.store_product_key(dataclasses.replace(parsed, house_key=folded))
+        short_rows[short_key] += 1
+        short_houses[short_key].add(parsed.house_key)
+        fill_conc = parsed.concentration or (stored_label if parsed.concentration_source == "none" else None)
+        fill_key = kp.store_product_key(dataclasses.replace(parsed, concentration=fill_conc,
+                                                            audience=parsed.audience or stored_who))
+        if fill_key is not None:
+            fill_rows[fill_key] += 1
+    mixed = [n for k, n in plain_rows.items() if n > 1 and len(plain_labels[k]) > 1]
+    counts["join_groups_mixed_stored"], counts["join_rows_mixed_stored"] = len(mixed), sum(mixed)
+    for part, groups in (("fill", fill_rows), ("short", short_rows)):
+        shared = [n for n in groups.values() if n > 1]
+        counts["keys_distinct_" + part] = len(groups)
+        counts["join_groups_" + part], counts["join_rows_" + part] = len(shared), sum(shared)
+    counts["short_groups_two_houses"] = sum(1 for k, n in short_rows.items() if n > 1 and len(short_houses[k]) > 1)
+    return counts
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="CK2b dry run of the new store key: counts only, never a name.")
     parser.add_argument("private_file", help="the relay's private JSON export")
+    parser.add_argument("--decision", action="store_true", help="also the counts that size F6, F7 and the house fold")
     args = parser.parse_args(argv)
     try:
         with open(args.private_file, "rb") as handle:
@@ -243,7 +369,10 @@ def main(argv=None):
     rows = _shape(data)
     if rows is None:
         return _fail("wrong shape")
-    text = json.dumps(count(*rows))
+    counts = count(*rows)
+    if args.decision:
+        counts.update(decision_counts(rows[0]))
+    text = json.dumps(counts)
     print(text)
     return 0
 
