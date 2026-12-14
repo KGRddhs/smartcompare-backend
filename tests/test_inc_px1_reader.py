@@ -2,7 +2,7 @@
 
 The WooCommerce span step of ``extract_price_from_html`` reads a price span only inside the
 product heading's element, behind the new switch ENABLE_WOO_SPAN_GUARD (default OFF, read per
-call); the reader names the step that decided through an optional ``step_out`` list (13 fixed
+call); the reader names the step that decided through an optional ``step_out`` list (14 fixed
 words, no switch).
 
   test_px1_<row>__*  one test per row of the spec, or one case of it; <row> is the row's key.
@@ -369,7 +369,7 @@ def test_px1_r4__switch_reader(monkeypatch):
     assert (first, second) == (False, True), "R4 flip: %r" % ((first, second),)
 
 
-# -- R5: the 13 step words, one case per word ---------------------------------------------------
+# -- R5: the 14 step words, one case per word ---------------------------------------------------
 
 def _need_step_out():
     params = inspect.signature(ps.extract_price_from_html).parameters
@@ -408,6 +408,9 @@ TWIN_PAGE = ('<html><head><title>Example Oud for Men EDT 90ml | Shop A</title>'
 #: text 145,00 with the letters sign stands beside it: a 10x per-unit decoy.
 CROSS_BLOCK = ('<p class="price">%s / 1 l</p><p class="unit-note">145,00&nbsp;%s</p>'
                % (_span("1450,00", LETTERS), LETTERS))
+#: R5 case 14: eight spans reading 0,00 inside the summary, then the product's span.
+CAP_BLOCK = ('<p class="zero-note">%s</p><p class="price">%s</p>'
+             % (_span("0,00", LETTERS) * 8, _span("145,00", LETTERS)))
 #: R5 case 11: a span that gives no number.
 UNPARSED_BLOCK = '<p class="price">%s</p>' % _span("abc", LETTERS)
 OTHER_NAME = "Sample Cedar Eau de Toilette 50ml"
@@ -466,18 +469,22 @@ def _r5_calls(word, monkeypatch):
         run("decoy", page("S", "A", "none", "letters", ("NR",), price_block=CROSS_BLOCK))
     elif word == "currency_unknown":
         run("U+FDFC", page("S", "A", "none", "fdfc"))
+    elif word == "span_cap":
+        _set(monkeypatch, SWITCH, ON)
+        run("bound", page("S", "A", "none", "letters", price_block=CAP_BLOCK))
     return calls
 
 
 STEP_WORDS = ("not_a_pdp", "twin_refused", "identity", "no_price_span", "zero_first_span", "span_unparsed",
-              "cross_check", "currency_unknown", "jsonld", "microdata", "og_meta", "woo_span", "rsc_flight")
+              "span_cap", "cross_check", "currency_unknown", "jsonld", "microdata", "og_meta", "woo_span",
+              "rsc_flight")
 _PRICED_WORDS = ("jsonld", "microdata", "og_meta", "woo_span", "rsc_flight")
 
 
 @_runner.mark.parametrize("word", STEP_WORDS)
 def test_px1_r5__step_words(monkeypatch, word):
     """R5: step_out is a parameter of extract_price_from_html (inspect, asserted), then each of
-    the 13 words is produced by its case (spec 5.2, cases 1-13), with exactly one word per call.
+    the 14 words is produced by its case (spec 5.2, cases 1-14), with exactly one word per call.
     Base: the parameter is missing. Kills MR5a (a second word appended at _finish), MR5b (no
     word on a success), MR5c (zero_first_span and no_price_span swapped), MR5d (two exits'
     words swapped)."""

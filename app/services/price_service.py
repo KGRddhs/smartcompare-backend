@@ -15759,9 +15759,12 @@ _WOO_RAIL_TOKENS: FrozenSet[str] = frozenset({
 #: Constants only: never page text, an amount or an address.
 STEP_WORDS: Tuple[str, ...] = (
     "not_a_pdp", "twin_refused", "identity", "no_price_span", "zero_first_span",
-    "span_unparsed", "cross_check", "currency_unknown", "jsonld", "microdata",
+    "span_unparsed", "span_cap", "cross_check", "currency_unknown", "jsonld", "microdata",
     "og_meta", "woo_span", "rsc_flight",
 )
+#: The most candidate spans the guarded WooCommerce step reads inside the heading's
+#: parent; when one more follows them, the step gives None with the word ``span_cap``.
+_WOO_SPAN_MAX_CANDIDATES = 8
 
 
 def woo_span_guard_enabled() -> bool:
@@ -15825,16 +15828,21 @@ def _woo_span_amount(cand, currency: str, soup) -> Optional[float]:
     return parse_price_string(probe.get_text(" ", strip=True), label, display_text=True)
 
 
-def _woo_guarded_span(heading, currency: str, soup) -> Tuple[Any, bool]:
-    """INC-PX1: the first span left inside the heading's parent (None when none is
-    left), and whether a span there was skipped for reading 0 or less. A span in a
-    ``<del>``, or under a cart or rail token, is skipped; one that gives no number
-    is kept (the step then returns None for it, as today)."""
+def _woo_guarded_span(heading, currency: str, soup) -> Tuple[Any, str]:
+    """INC-PX1: the first span left inside the heading's parent and "", or None and
+    the step's word. A span in a ``<del>``, or under a cart or rail token, is skipped;
+    one that reads 0 or less is skipped too (the word is then ``zero_first_span``, else
+    ``no_price_span``); one that gives no number is kept (the step then returns None
+    for it, as today). At most ``_WOO_SPAN_MAX_CANDIDATES`` candidates are read; when
+    one more follows them: None and ``span_cap``."""
     container = heading.parent
     zero = False
     if container is None:
-        return None, zero
-    for cand in container.find_all(class_="woocommerce-Price-amount"):
+        return None, "no_price_span"
+    cands = container.find_all(class_="woocommerce-Price-amount", limit=_WOO_SPAN_MAX_CANDIDATES + 1)
+    for index, cand in enumerate(cands):
+        if index >= _WOO_SPAN_MAX_CANDIDATES:
+            return None, "span_cap"
         if cand.find_parent("del") is not None:
             continue
         if _woo_marked(cand, container):
@@ -15843,8 +15851,8 @@ def _woo_guarded_span(heading, currency: str, soup) -> Tuple[Any, bool]:
         if amount is not None and amount <= 0:
             zero = True
             continue
-        return cand, zero
-    return None, zero
+        return cand, ""
+    return None, "zero_first_span" if zero else "no_price_span"
 
 
 def _extract_woocommerce_price(
@@ -15864,9 +15872,10 @@ def _extract_woocommerce_price(
     switch on and a first ``h1`` whose class tokens include ``product_title``,
     only the spans inside that heading's parent are read, skipping a span that
     reads 0 or less or sits under a listed cart or rail class; none left there
-    gives None. With the switch off, or no such heading, the first span is read
-    exactly as before. ``why_out`` (private): a list gets this step's word when
-    it gives None.
+    gives None. At most ``_WOO_SPAN_MAX_CANDIDATES`` spans are read there; when
+    one more follows them, the step gives None. With the switch off, or no such
+    heading, the first span is read exactly as before. ``why_out`` (private): a
+    list gets this step's word when it gives None.
     """
     # S3-genuine (team-lead #3 scope) — take the MAIN price, NOT a crossed-out
     # original. WooCommerce sale markup nests the old price in <del> and the
@@ -15877,9 +15886,9 @@ def _extract_woocommerce_price(
     # there gives None. Otherwise the loop below runs exactly as before.
     _heading = _woo_product_heading(soup) if woo_span_guard_enabled() else None
     if _heading is not None:
-        span, _zero_skipped = _woo_guarded_span(_heading, currency, soup)
+        span, _word = _woo_guarded_span(_heading, currency, soup)
         if span is None:
-            _woo_why(why_out, "zero_first_span" if _zero_skipped else "no_price_span")
+            _woo_why(why_out, _word)
             return None
     for cand in (soup.find_all(class_="woocommerce-Price-amount") if span is None else ()):
         # find_parent("del") walks ancestors — a price inside <del> is the

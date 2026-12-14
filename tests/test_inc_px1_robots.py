@@ -1,7 +1,7 @@
 """INC-PX1 (side B, lane-B1): the robots job's rows of the unit's spec, section 5.3, and the
 robots CONTROL rows of 5.4 (C4, C5, C9).
 
-The robots job records, beside PROMO-WHY's reason, the reader's own step word (one of 13 fixed
+The robots job records, beside PROMO-WHY's reason, the reader's own step word (one of 14 fixed
 words) for no_price and no_currency, in health.promotion.detail and on the host's INFO line;
 with ENABLE_WOO_SPAN_GUARD on, the page gate passes the page's own product heading as the name
 when every word of it is in the title (the reader's page identity step then still checks the
@@ -318,7 +318,7 @@ def test_px1_rb6__claude_md_block():
 
 def test_px1_rb7__word_tuples():
     """RB7: the word tuples. price_service.STEP_WORDS equals robots_registry.PDP_DETAIL_WORDS, and
-    both equal the 13 words of the spec's 3.4, in order; lowercase ASCII with underscores;
+    both equal the 14 words of the spec's 3.4, in order; lowercase ASCII with underscores;
     PDP_DETAIL_WORDS in robots_registry.__all__. Base: the names are missing. Kills MRB7 (a word
     renamed on one side)."""
     steps = getattr(ps, "STEP_WORDS", None)

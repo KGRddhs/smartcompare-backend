@@ -144,7 +144,10 @@ ADAPTER_PATHS: Dict[str, str] = {
 _REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
 _REQUEST_HEADERS: Dict[str, str] = {"User-Agent": QARENBOT_UA, "Accept": "*/*"}
 _EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
-_TITLE_RE = re.compile(r"<title[^>]*>(.*?)</title>", re.I | re.S)
+#: The page title is read in one pass (``pdp_product_name``): the first start tag, the
+#: first ">" after it, then the first closing tag after that, in any case.
+_TITLE_START_RE = re.compile(r"<title", re.I)
+_TITLE_END_RE = re.compile(r"</title>", re.I)
 _TRUTHY = ("true", "1", "yes", "on")
 #: PROMO-WHY (ruling ORCH-GROW-S): the ONE reason word a failed PDP gate records,
 #: in the gate's own order, under health.promotion.reason and in the host's INFO
@@ -163,12 +166,12 @@ PDP_GATE_REASONS: Tuple[str, ...] = (
 )
 #: INC-PX1 (ruling ORCH-PX1-A): the ONE detail word a failed PDP gate records beside
 #: no_price or no_currency, under health.promotion.detail and in the host's INFO line:
-#: the price reader's own step word (``price_service.STEP_WORDS``, the same 13 words in
+#: the price reader's own step word (``price_service.STEP_WORDS``, the same 14 words in
 #: the same order), reported through its ``step_out`` list in the same call. Constants
 #: only: never page text, a price or an address.
 PDP_DETAIL_WORDS: Tuple[str, ...] = (
     "not_a_pdp", "twin_refused", "identity", "no_price_span", "zero_first_span",
-    "span_unparsed", "cross_check", "currency_unknown", "jsonld", "microdata",
+    "span_unparsed", "span_cap", "cross_check", "currency_unknown", "jsonld", "microdata",
     "og_meta", "woo_span", "rsc_flight",
 )
 
@@ -857,10 +860,19 @@ def _pdp_may_fetch(origin: str, robots_body: str) -> Any:
 def pdp_product_name(page: Any) -> str:
     """The product name the PDP price gate hands the extractor (GATE GC-10): the
     page ``<title>``, entity-decoded and whitespace-collapsed, through the house
-    name sanitiser ``prompt_sanitizer.sanitize_prompt_input`` (200 chars)."""
+    name sanitiser ``prompt_sanitizer.sanitize_prompt_input`` (200 chars). The title is
+    read in one pass over the first 200,000 characters: the first start tag (any case),
+    the first ``>`` after it, then the first closing tag after that, as one search of a
+    single start-to-close pattern finds it."""
     try:
-        match = _TITLE_RE.search(page[:200000]) if isinstance(page, str) else None
-        raw = " ".join(_html.unescape(match.group(1)).split()) if match else ""
+        raw = ""
+        if isinstance(page, str):
+            window = page[:200000]
+            start = _TITLE_START_RE.search(window)
+            close = window.find(">", start.end()) if start is not None else -1
+            end = _TITLE_END_RE.search(window, close + 1) if close >= 0 else None
+            if end is not None:
+                raw = " ".join(_html.unescape(window[close + 1:end.start()]).split())
         from app.utils.prompt_sanitizer import sanitize_prompt_input
 
         return sanitize_prompt_input(raw, max_length=200)
