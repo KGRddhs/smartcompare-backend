@@ -13908,10 +13908,36 @@ _ADJACENT_CURRENCY_RE = re.compile(
     r"\d[\d.,]*[ \t]{0,3}(?<![A-Za-z])([A-Z]{3})(?![A-Za-z])"
 )
 
-#: Hard bound on the text scanned. The regex is linear and un-nested so this is
-#: not a ReDoS guard; it is a promise that a pathological document cannot make a
-#: currency LABEL lookup dominate a capture's cost.
+#: Hard bound on the text scanned; ``_adjacent_currency_matches`` reads it in one pass.
 _VISIBLE_TEXT_CURRENCY_CAP = 4_000_000
+
+#: Where a match of ``_ADJACENT_CURRENCY_RE`` can begin: three uppercase letters with
+#: no letter on either side, or a digit.
+_ADJACENT_CURRENCY_START_RE = re.compile(r"(?<![A-Za-z])[A-Z]{3}(?![A-Za-z])|\d")
+#: A run of digits, dots and commas.
+_ADJACENT_CURRENCY_RUN_RE = re.compile(r"[\d.,]*")
+
+
+def _adjacent_currency_matches(text: str) -> Any:
+    """The matches of ``_ADJACENT_CURRENCY_RE`` in ``text``, in order and without
+    overlap, as its finditer gives them, in one pass: a match can begin only at three
+    uppercase letters with no letter on either side or at a digit, and when none begins
+    at a digit, none begins anywhere else in that digit's run of digits, dots and
+    commas, so the scan goes on after the run."""
+    pos = 0
+    while True:
+        start = _ADJACENT_CURRENCY_START_RE.search(text, pos)
+        if start is None:
+            return
+        at = start.start()
+        match = _ADJACENT_CURRENCY_RE.match(text, at)
+        if match is not None:
+            yield match
+            pos = match.end()
+        elif "A" <= text[at] <= "Z":
+            pos = at + 1
+        else:
+            pos = _ADJACENT_CURRENCY_RUN_RE.match(text, at).end()
 
 
 def _microdata_currency_tokens(soup) -> set:
@@ -13987,7 +14013,7 @@ def _visible_text_currency_evidence(soup) -> Optional[str]:
     text = text[:_VISIBLE_TEXT_CURRENCY_CAP].translate(_CURRENCY_FOLD_STRIP)
 
     found, denied = set(), set()
-    for match in _ADJACENT_CURRENCY_RE.finditer(text):
+    for match in _adjacent_currency_matches(text):
         code = iso_currency_label(match.group(1) or match.group(2))
         if not code:
             continue
@@ -14101,7 +14127,8 @@ def _jsonld_price_currency(node: Any, depth: int = 0) -> Optional[str]:
     return None
 
 
-def _currency_label_for(raw: Any, expected: Any, soup=None) -> str:
+def _currency_label_for(raw: Any, expected: Any, soup=None, *,
+                        evidence_memo: Optional[Dict[str, Any]] = None) -> str:
     """The code a price should be LABELLED with, resolved down a CURRENCY-EVIDENCE
     HIERARCHY:
 
@@ -14133,11 +14160,20 @@ def _currency_label_for(raw: Any, expected: Any, soup=None) -> str:
 
     ``soup`` is optional and defaults to None so a caller with no document (or a
     direct unit call) keeps rungs 1, 3 and 4 and simply has no rung 2.
+
+    ``evidence_memo``, when a dict, holds the page-level evidence under the key
+    ``"evidence"`` once it has been read, so one caller reads it at most once for
+    the same document.
     """
     resolved = _resolve_iso_currency(raw)
     if resolved:
         return resolved
-    evidence = _page_currency_evidence(soup)
+    if isinstance(evidence_memo, dict):
+        if "evidence" not in evidence_memo:
+            evidence_memo["evidence"] = _page_currency_evidence(soup)
+        evidence = evidence_memo["evidence"]
+    else:
+        evidence = _page_currency_evidence(soup)
     if evidence:
         return evidence
     if isinstance(raw, str) and raw.strip():
@@ -14331,8 +14367,12 @@ _WALL_TITLE_SIGNATURES = re.compile(
 #: The anchor zone. Deliberately NOT widened past headings: a wall says what it
 #: is immediately, and scanning ``<p>`` text re-opens the JS-comment class
 #: through a different door.
-_WALL_TITLE_RE = re.compile(r"<title[^>]*>(.*?)</title>", re.I | re.S)
-_WALL_HEADING_RE = re.compile(r"<h[12][^>]*>(.*?)</h[12]>", re.I | re.S)
+#: The zone is read in one pass (``_wall_zone_title`` / ``_wall_zone_headings``): a start
+#: tag, the first ">" after it, then the first closing tag after that, in any case.
+_WALL_TITLE_START_RE = re.compile(r"<title", re.I)
+_WALL_TITLE_END_RE = re.compile(r"</title>", re.I)
+_WALL_HEADING_START_RE = re.compile(r"<h[12]", re.I)
+_WALL_HEADING_END_RE = re.compile(r"</h[12]>", re.I)
 _WALL_TAG_RE = re.compile(r"<[^>]+>")
 #: Cost bounds on the zone, on top of ``_WALL_SCAN_CHARS``: a hostile document
 #: can carry thousands of headings or one enormous one, and the zone is built on
@@ -14377,23 +14417,57 @@ def wall_anchor_enabled() -> bool:
     )
 
 
+def _wall_zone_title(head: str) -> Optional[str]:
+    """The inner text of the first ``<title>`` of ``head``, or None: the first start tag
+    (any case), the first ">" after it, then the first closing tag after that, as one
+    search of a single start-to-close pattern finds it."""
+    start = _WALL_TITLE_START_RE.search(head)
+    close = head.find(">", start.end()) if start is not None else -1
+    end = _WALL_TITLE_END_RE.search(head, close + 1) if close >= 0 else None
+    return head[close + 1:end.start()] if end is not None else None
+
+
+def _wall_zone_headings(head: str) -> Any:
+    """The inner texts of the ``<h1>`` / ``<h2>`` elements of ``head``, in order and
+    without overlap, as one finditer of a single start-to-close pattern (any case) finds
+    them, in one pass: a start tag runs to the first ">" after it, its inner text to the
+    first closing tag (``</h1>`` or ``</h2>``) after that, and the scan goes on after that
+    closing tag. When no ">" or no closing tag follows a start tag, none follows any later
+    start tag either, so the scan ends there."""
+    pos = 0
+    while True:
+        start = _WALL_HEADING_START_RE.search(head, pos)
+        if start is None:
+            return
+        close = head.find(">", start.end())
+        end = _WALL_HEADING_END_RE.search(head, close + 1) if close >= 0 else None
+        if end is None:
+            return
+        yield head[close + 1:end.start()]
+        pos = end.end()
+
+
 def _wall_anchor_zone(head: str) -> str:
     """The text a page uses to SAY WHAT IT IS: its first ``<title>`` plus its
     ``<h1>``/``<h2>`` text, tags stripped. Total — never raises, and bounded by
     ``_WALL_ZONE_MAX_HEADINGS`` / ``_WALL_ZONE_MAX_CHARS`` on top of the
-    ``_WALL_SCAN_CHARS`` slice its caller already applied."""
+    ``_WALL_SCAN_CHARS`` slice its caller already applied.
+    The title, the headings and the tag strip are each read in one pass."""
     if not isinstance(head, str) or not head:
         return ""
     parts = []
     try:
-        match = _WALL_TITLE_RE.search(head)
-        if match is not None:
-            parts.append(match.group(1))
-        for index, match in enumerate(_WALL_HEADING_RE.finditer(head)):
+        title = _wall_zone_title(head)
+        if title is not None:
+            parts.append(title)
+        for index, inner in enumerate(_wall_zone_headings(head)):
             if index >= _WALL_ZONE_MAX_HEADINGS:
                 break
-            parts.append(match.group(1))
-        return _WALL_TAG_RE.sub(" ", " \n ".join(parts))[:_WALL_ZONE_MAX_CHARS]
+            parts.append(inner)
+        joined = " \n ".join(parts)
+        # Every tag ends at a ">", so the text after the last ">" is kept as it is.
+        cut = joined.rfind(">") + 1
+        return (_WALL_TAG_RE.sub(" ", joined[:cut]) + joined[cut:])[:_WALL_ZONE_MAX_CHARS]
     except Exception:  # noqa: BLE001 — a classifier must never raise
         return ""
 
@@ -15812,29 +15886,54 @@ def _woo_marked(cand, container) -> bool:
     return False
 
 
-def _woo_span_amount(cand, currency: str, soup) -> Optional[float]:
+def _woo_under_del(cand, seen: Dict[int, bool]) -> bool:
+    """True when an ancestor of ``cand`` is a ``<del>``, as ``cand.find_parent("del")``
+    tells it. ``seen`` keeps, for each node already walked in this call, whether it is a
+    ``<del>`` or lies inside one, so each node is walked at most once per call."""
+    walked = []
+    node = cand.parent
+    found = False
+    while node is not None:
+        key = id(node)
+        if key in seen:
+            found = seen[key]
+            break
+        if node.name == "del":
+            found = True
+            seen[key] = True
+            break
+        walked.append(key)
+        node = node.parent
+    for key in walked:
+        seen[key] = found
+    return found
+
+
+def _woo_span_amount(cand, currency: str, soup, evidence_memo: Optional[Dict[str, Any]] = None) -> Optional[float]:
     """The amount a candidate span reads, WITHOUT changing the page's tree: a
     detached copy drops its symbol child and is parsed with the same label rule
-    as ``_extract_woocommerce_price`` (None when it gives no number)."""
+    as ``_extract_woocommerce_price`` (None when it gives no number).
+    ``evidence_memo`` is handed to ``_currency_label_for``."""
     import copy as _copy
 
     probe = _copy.copy(cand)
     sym = probe.find(class_="woocommerce-Price-currencySymbol")
     raw = (sym.get_text(" ", strip=True) if sym else "") or None
     detected = (raw or currency).strip().upper()
-    label = _currency_label_for(raw, currency, soup) if jsonld_first_enabled() else detected
+    label = _currency_label_for(raw, currency, soup, evidence_memo=evidence_memo) if jsonld_first_enabled() else detected
     if sym:
         sym.extract()
     return parse_price_string(probe.get_text(" ", strip=True), label, display_text=True)
 
 
-def _woo_guarded_span(heading, currency: str, soup) -> Tuple[Any, str]:
+def _woo_guarded_span(heading, currency: str, soup, evidence_memo: Optional[Dict[str, Any]] = None) -> Tuple[Any, str]:
     """INC-PX1: the first span left inside the heading's parent and "", or None and
     the step's word. A span in a ``<del>``, or under a cart or rail token, is skipped;
     one that reads 0 or less is skipped too (the word is then ``zero_first_span``, else
     ``no_price_span``); one that gives no number is kept (the step then returns None
     for it, as today). At most ``_WOO_SPAN_MAX_CANDIDATES`` candidates are read; when
-    one more follows them: None and ``span_cap``."""
+    one more follows them: None and ``span_cap``. The page's currency evidence is read
+    at most once (``evidence_memo``)."""
     container = heading.parent
     zero = False
     if container is None:
@@ -15847,7 +15946,7 @@ def _woo_guarded_span(heading, currency: str, soup) -> Tuple[Any, str]:
             continue
         if _woo_marked(cand, container):
             continue
-        amount = _woo_span_amount(cand, currency, soup)
+        amount = _woo_span_amount(cand, currency, soup, evidence_memo)
         if amount is not None and amount <= 0:
             zero = True
             continue
@@ -15874,8 +15973,9 @@ def _extract_woocommerce_price(
     reads 0 or less or sits under a listed cart or rail class; none left there
     gives None. At most ``_WOO_SPAN_MAX_CANDIDATES`` spans are read there; when
     one more follows them, the step gives None. With the switch off, or no such
-    heading, the first span is read exactly as before. ``why_out`` (private): a
-    list gets this step's word when it gives None.
+    heading, the first span is read exactly as before. The page's currency evidence
+    is read at most once per call. ``why_out`` (private): a list gets this step's
+    word when it gives None.
     """
     # S3-genuine (team-lead #3 scope) — take the MAIN price, NOT a crossed-out
     # original. WooCommerce sale markup nests the old price in <del> and the
@@ -15884,16 +15984,18 @@ def _extract_woocommerce_price(
     # INC-PX1: with ENABLE_WOO_SPAN_GUARD on and a product heading found, the span
     # is chosen inside the heading's parent only (`_woo_guarded_span`); none left
     # there gives None. Otherwise the loop below runs exactly as before.
+    _evidence: Dict[str, Any] = {}
     _heading = _woo_product_heading(soup) if woo_span_guard_enabled() else None
     if _heading is not None:
-        span, _word = _woo_guarded_span(_heading, currency, soup)
+        span, _word = _woo_guarded_span(_heading, currency, soup, _evidence)
         if span is None:
             _woo_why(why_out, _word)
             return None
+    _del_seen: Dict[int, bool] = {}
     for cand in (soup.find_all(class_="woocommerce-Price-amount") if span is None else ()):
-        # find_parent("del") walks ancestors — a price inside <del> is the
-        # struck-out original; skip it.
-        if cand.find_parent("del") is not None:
+        # A price inside <del> is the struck-out original; skip it. Each ancestor is
+        # walked at most once per call (``_woo_under_del``).
+        if _woo_under_del(cand, _del_seen):
             continue
         span = cand
         break
@@ -15916,7 +16018,7 @@ def _extract_woocommerce_price(
     # ORIGINAL token, because `_money_minor_unit` folds a glyph itself and the
     # two must not disagree. Flag OFF: the raw glyph, exactly as before.
     _wc_label = (
-        _currency_label_for(_raw_wc_symbol, currency, soup)
+        _currency_label_for(_raw_wc_symbol, currency, soup, evidence_memo=_evidence)
         if jsonld_first_enabled() else detected_currency
     )
     if sym:
