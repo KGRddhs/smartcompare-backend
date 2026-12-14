@@ -31,8 +31,10 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 import os
 import re
+from decimal import MAX_EMAX, MAX_PREC, MIN_EMIN, ROUND_HALF_UP, Decimal, localcontext
 from pathlib import Path
 from typing import Any, Optional
 
@@ -214,7 +216,7 @@ def _extract_winner_loser_prices(full_response: dict) -> tuple[Optional[float], 
     if not isinstance(products, list) or len(products) < 2:
         return (None, None)
     winner_idx = full_response.get("winner_index")
-    if winner_idx not in (0, 1):
+    if winner_idx not in (0, 1) or isinstance(winner_idx, float):
         return (None, None)
     loser_idx = 1 - winner_idx
     winner_price = (products[winner_idx] or {}).get("price") or {}
@@ -225,6 +227,92 @@ def _extract_winner_loser_prices(full_response: dict) -> tuple[Optional[float], 
     if winner_price.get("currency") != "BHD" or loser_price.get("currency") != "BHD":
         return (None, None)
     return (_safe_float(winner_price.get("amount")), _safe_float(loser_price.get("amount")))
+
+
+def _savings_read_parity_enabled() -> bool:
+    """SAV-036 - ENABLE_SAVINGS_READ_PARITY, read PER CALL, default OFF. ON: the savings
+    readers (/home/savings switch-off path, /profile/monthly-stats) and the smart pick read a
+    stored winner_index and amount exactly as migration 036's home_savings_aggregate reads
+    them, and round the total half up like its ROUND(..., 2). OFF: today's reading."""
+    return os.getenv("ENABLE_SAVINGS_READ_PARITY", "").strip().lower() in (
+        "true", "1", "yes", "on",
+    )
+
+
+# SAV-036: migration 036's amount pattern (036:80-83) without its anchors; used with fullmatch
+# (a `$` in Python also matches before a final newline) and never on a stripped string (036
+# does not trim: a padded amount is skipped there).
+_SAVINGS_AMOUNT_RE = re.compile(r"-?[0-9]+(\.[0-9]+)?")
+
+
+def _stored_winner_index(value: Any) -> Optional[int]:
+    """SAV-036: the index as 036 reads it ((full_response ->> 'winner_index') IN ('0', '1')):
+    the int 0 or 1 (never a bool, never a float) or the string "0" or "1"; anything else None."""
+    if type(value) is int and value in (0, 1):
+        return value
+    if isinstance(value, str) and value in ("0", "1"):
+        return int(value)
+    return None
+
+
+def _stored_bhd_amount(value: Any) -> Optional[Decimal]:
+    """SAV-036: an amount as 036 reads it: a JSON number (int, never bool; a finite float) or
+    a string that fully matches 036's decimal pattern; anything else None."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return Decimal(value)
+    if isinstance(value, float):
+        return Decimal(str(value)) if math.isfinite(value) else None
+    if isinstance(value, str) and _SAVINGS_AMOUNT_RE.fullmatch(value):
+        return Decimal(value)
+    return None
+
+
+def _extract_parity_amounts(full_response: Any) -> tuple[Optional[Decimal], Optional[Decimal]]:
+    """SAV-036: `_extract_winner_loser_prices` under 036's reading (same gates, same order)."""
+    if not isinstance(full_response, dict):
+        return (None, None)
+    if not _result_status_supported(full_response):
+        return (None, None)
+    if _pair_price_sizes_differ(full_response):
+        return (None, None)
+    products = full_response.get("products") or []
+    if not isinstance(products, list) or len(products) < 2:
+        return (None, None)
+    winner_idx = _stored_winner_index(full_response.get("winner_index"))
+    if winner_idx is None:
+        return (None, None)
+    winner_price = (products[winner_idx] or {}).get("price") or {}
+    loser_price = (products[1 - winner_idx] or {}).get("price") or {}
+    if winner_price.get("currency") != "BHD" or loser_price.get("currency") != "BHD":
+        return (None, None)
+    return (_stored_bhd_amount(winner_price.get("amount")),
+            _stored_bhd_amount(loser_price.get("amount")))
+
+
+def _parity_savings(rows: list) -> tuple[float, int]:
+    """SAV-036: (savings_bhd, decisions_count) of stored rows as 036/057 compute them: a row
+    counts when both amounts read; a per_ml row counts and adds 0 (057); each row adds
+    max(0, loser - winner) in Decimal; the total is rounded half up to 2 places once."""
+    total = Decimal(0)
+    count = 0
+    # SAV-036: the sum and its one round are exact at any size (not the 28-digit default context).
+    with localcontext() as ctx:
+        ctx.prec = MAX_PREC
+        ctx.Emax = MAX_EMAX
+        ctx.Emin = MIN_EMIN
+        for row in rows:
+            full = row.get("full_response") or {}
+            winner, loser = _extract_parity_amounts(full)
+            if winner is None or loser is None:
+                continue
+            count += 1
+            if _price_size_basis_per_ml(full):
+                continue
+            total += max(Decimal(0), loser - winner)
+        rounded = total.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    return float(rounded), count
 
 
 # =============================================================================
@@ -300,6 +388,7 @@ async def home_savings(
     # (the SELECT is additionally run_db-routed, inline when
     # ENABLE_SYNC_DB_OFFLOAD is OFF). Unbounded in rows and payload — that is
     # exactly why the aggregate path above exists; do not extend this branch.
+    # SAV-036: ENABLE_SAVINGS_READ_PARITY reads the same rows by migration 036's rule (no new SELECT).
     try:
         resp = await run_db(lambda: (
             client.table("comparisons")
@@ -314,24 +403,28 @@ async def home_savings(
         # Fail-safe — don't 500; degrade to empty.
         rows = []
 
-    total_savings = 0.0
-    decisions_count = 0
-    for row in rows:
-        winner, loser = _extract_winner_loser_prices(row.get("full_response") or {})
-        if winner is None or loser is None:
-            # Row has shape gaps (bad winner_index / non-BHD / null amounts):
-            # skipped from the aggregate AND from decisions_count. (#116 fixed
-            # this comment — the old text claimed skipped rows were "still
-            # counted", contradicting the code, whose behaviour is preserved.)
-            continue
-        decisions_count += 1
-        if _price_size_basis_per_ml(row.get("full_response") or {}):
-            # PCT-F2 (unflagged, keyed on the stored stamp): two prices for two different bottle
-            # sizes count as a decision and add 0 BHD (no query, no column; O(1) on a row read).
-            continue
-        # max(0, ...) — never frame as negative savings (user chose pricier
-        # winner: surfaced as 0 saved on that row, not -BHD).
-        total_savings += max(0.0, loser - winner)
+    if _savings_read_parity_enabled():
+        # SAV-036: migration 036's reading of the same rows (index, amounts, half-up total).
+        total_savings, decisions_count = _parity_savings(rows)
+    else:
+        total_savings = 0.0
+        decisions_count = 0
+        for row in rows:
+            winner, loser = _extract_winner_loser_prices(row.get("full_response") or {})
+            if winner is None or loser is None:
+                # Row has shape gaps (bad winner_index / non-BHD / null amounts):
+                # skipped from the aggregate AND from decisions_count. (#116 fixed
+                # this comment — the old text claimed skipped rows were "still
+                # counted", contradicting the code, whose behaviour is preserved.)
+                continue
+            decisions_count += 1
+            if _price_size_basis_per_ml(row.get("full_response") or {}):
+                # PCT-F2 (unflagged, keyed on the stored stamp): two prices for two different bottle
+                # sizes count as a decision and add 0 BHD (no query, no column; O(1) on a row read).
+                continue
+            # max(0, ...) — never frame as negative savings (user chose pricier
+            # winner: surfaced as 0 saved on that row, not -BHD).
+            total_savings += max(0.0, loser - winner)
 
     payload = {
         "savings_bhd": round(total_savings, 2),
@@ -612,6 +705,7 @@ def _select_smart_pick(
 
     user_top_priority = (priorities[0] if priorities else "").strip().lower()
     eligible: list[tuple[dict, str]] = []  # (comparison, reason_key)
+    parity = _savings_read_parity_enabled()
 
     for comparison in comparisons:
         full = comparison.get("full_response") or {}
@@ -624,7 +718,9 @@ def _select_smart_pick(
         if _price_size_basis_per_ml(full):
             continue  # PCT-F2 (unflagged): a stamped two-size pair is never the smart pick
         winner_idx = full.get("winner_index")
-        if winner_idx not in (0, 1):
+        if parity:
+            winner_idx = _stored_winner_index(winner_idx)
+        if winner_idx not in (0, 1) or isinstance(winner_idx, float):
             continue
         products = full.get("products") or []
         if len(products) < 2:
@@ -680,6 +776,8 @@ def _select_smart_pick(
     full = chosen.get("full_response") or {}
     products = full.get("products") or []
     winner_idx = full.get("winner_index", 0)
+    if parity:
+        winner_idx = _stored_winner_index(winner_idx)
     loser_idx = 1 - winner_idx
     winner = products[winner_idx]
     loser = products[loser_idx]
