@@ -232,6 +232,8 @@ def test_ck2b_d06_malformed_input_exits_two(monkeypatch, tmp_path, capsys):
 
 
 def test_ck2b_d07_split_brand_word_q9(monkeypatch, tmp_path, capsys):
+    """Ruling 108 (CK2b-F12; it replaces the Q9 answer): the short run leaves the title at its start and
+    after "by" and is no maker; "Testhouse Oud" still counts its brand word."""
     mod = _dry()
     _clean(monkeypatch)
     tp, tw = "Testhouse Perfumes", "Testoil Works"
@@ -244,6 +246,6 @@ def test_ck2b_d07_split_brand_word_q9(monkeypatch, tmp_path, capsys):
     rc, out, err = _run(mod, capsys, path)
     assert rc == 0, "d07: exit %r" % rc
     counts = json.loads(out)
-    want = {"products": 8, "keyed": 6, "copy_waits": 2, "copy_by_maker": 2, "split_brand_word": 3}
+    want = {"products": 8, "keyed": 7, "copy_waits": 1, "copy_by_maker": 1, "split_brand_word": 1}
     off = {k: counts.get(k) for k, v in want.items() if counts.get(k) != v}
     assert off == {}, "d07: counts off: %s" % off

@@ -10,8 +10,8 @@ Pure: the standard library and the CK2a cleaner only. No setting is read, no fil
 function raises. No module of the live price path is imported: every list below is this module's own frozen
 copy, its source named beside it (at the revision of record), so a later edit of the live path moves no key;
 once a key is stored, a change of any list or rule is a new KEY_VERSION, applied only with a re-key (the
-CK2b-FIX1 rules belong to "k2": no key was stored before them). In part one only the hand-run dry-run
-script imports this module.
+CK2b-FIX1 and CK2b-F12 rules belong to "k2": no key was stored before them). In part one only the
+hand-run dry-run script imports this module.
 
 The rules, in their order (SPEC_CK2b 3.4 to 3.7):
   K1 the cleaner's key_text; K2 a brand or a title holding an Arabic letter gets no key; K3 Latin accents
@@ -22,6 +22,10 @@ The rules, in their order (SPEC_CK2b 3.4 to 3.7):
   CK2b-FIX1 (still "k2"): K4 reads a comma inside a number before ml, oz or fl as part of the number; N5
   removes an audience word or run only as a suffix; N6 joins the plural tester and sample words to their
   singular; N8 drops only the words of its frozen filler list.
+  CK2b-F12 (still "k2"): the house's short run (padding, city and trade words trimmed from the brand's
+  ends) leaves the title only at its start or after "by"; N2's own-line and doubt tests read it as a house
+  phrase; "replica" or "homage" directly after the house at the title's start, and a maker that is the
+  short run (its tail cut) or the house by initials, give no copy signal.
 """
 from __future__ import annotations
 
@@ -84,6 +88,18 @@ PADDING_WORDS = frozenset({"for", "the", "and", "with", "natural", "spray", "spr
                            "vaporizer", "atomiser", "atomizer", "new", "perfume", "perfumes", "fragrance",
                            "fragrances", "genuine", "original", "authentic", "brand", "size", "full",
                            "packaging"})
+#: CK2b-F12 F2: the city and trade words a stored brand may carry before or after its house name; with the
+#: padding words they are trimmed from the brand's two ends to give the house's short run (this module's
+#: own frozen list, from no live path)
+_HOUSE_TAIL_WORDS = frozenset({"paris", "london", "milano", "milan", "roma", "firenze", "italia", "france",
+                               "dubai", "parfum", "parfums", "parfumerie", "perfumery", "profumi", "profumo",
+                               "cosmetics", "beauty", "maison", "house", "co", "company", "ltd", "inc",
+                               "group"})
+_TRIM_WORDS = PADDING_WORDS | _HOUSE_TAIL_WORDS
+#: CK2b-F12 F2: one connector word next to a trimmed end of the brand leaves with it
+_HOUSE_CONNECTORS = frozenset({"de", "du", "des", "di", "da", "del", "of"})
+#: CK2b-F12 F1: the copy words that name a house's own line when the house stands before them at the start
+_OWN_LINE_WORDS = frozenset({"replica", "homage"})
 
 _BR = "\x01"   # a bracket edge in a token list
 _SEP = "\x02"  # a strong separator in a token list
@@ -175,6 +191,11 @@ _SHORT_FILLER = frozenset({"a", "an", "as", "at", "by", "in", "on", "or", "to", 
 _NOT_NAME = (PADDING_WORDS | _SHORT_FILLER | frozenset(_AUDIENCE_WORDS) | frozenset({"for", "pour"})
              | frozenset(word for _kind, words, _runs in _PACK_RULES for word in words)
              | frozenset(word for _kind, _words, runs in _PACK_RULES for run in runs for word in run))
+#: CK2b-F12 F1: the words cut from the end of a maker run before the initials test (with a number or a size
+#: token): the trim words, every word of the concentration runs and the unit words
+_MAKER_TAIL_WORDS = (_TRIM_WORDS
+                     | frozenset(word for run, _label, _kept in _CONCENTRATION_RUNS for word in run)
+                     | frozenset({"ml", "oz", "fl"}))
 
 #: key_mode: the values that give "dry"
 _DRY_WORDS = ("true", "1", "yes", "on")
@@ -325,18 +346,76 @@ def _house(words):
     return "+".join(sorted(set(words))), (own,)
 
 
-def _copy_signal(tokens, phrases, house_words):
-    """N2 (3.7): (signal, maker, doubt). "words" for a copy word or phrase; "maker" for a "by" directly after
-    a strong separator whose maker words (up to the next bracket, strong separator, "by" or the end) hold no
-    house phrase; doubt for such a "by" elsewhere in a title that names the house."""
+def _short_run(words):
+    """CK2b-F12 F2: the brand's words with padding, city and trade words trimmed from both ends, and one
+    connector word next to a trimmed end, or None when that leaves nothing, the whole run, or fewer than
+    three letters."""
+    start, end = 0, len(words)
+    while start < end and words[start] in _TRIM_WORDS:
+        start += 1
+    if 0 < start < end and words[start] in _HOUSE_CONNECTORS:
+        start += 1
+    while end > start and words[end - 1] in _TRIM_WORDS:
+        end -= 1
+    if start < end < len(words) and words[end - 1] in _HOUSE_CONNECTORS:
+        end -= 1
+    run = tuple(words[start:end])
+    if not run or len(run) == len(words) or len("".join(run)) < 3:
+        return None
+    return run
+
+
+def _after_house(tokens, index, phrases) -> bool:
+    """CK2b-F12 F1: the tokens before index, marks aside, are exactly one house phrase (the house names its
+    own line at the title's start)."""
+    before = tuple(t for t in tokens[:index] if t not in _MARKS)
+    return any(run and before == run for run in phrases)
+
+
+def _maker_name(maker):
+    """CK2b-F12 F1: the maker words without the trim, concentration, unit, number and size words at its
+    end."""
+    end = len(maker)
+    while end and (maker[end - 1] in _MAKER_TAIL_WORDS or _NUMBER.match(maker[end - 1])
+                   or _SIZE_GLUED.match(maker[end - 1])):
+        end -= 1
+    return maker[:end]
+
+
+def _same_house(maker, house_words) -> bool:
+    """CK2b-F12 F1: the maker's name and the house name each other by initials: with the trim words left
+    out on both sides, one side is one word of two to four letters, the other two or more words whose first
+    letters spell it."""
+    name = _maker_name(maker)
+    for one, many in ((house_words, name), (name, house_words)):
+        one = [w for w in one if w not in _TRIM_WORDS]
+        many = [w for w in many if w not in _TRIM_WORDS]
+        if len(one) == 1 and 2 <= len(one[0]) <= 4 and len(many) >= 2:
+            if "".join(w[0] for w in many) == one[0]:
+                return True
+    return False
+
+
+def _copy_signal(tokens, phrases, house_words, short=None):
+    """N2 (3.7): (signal, maker, doubt). "words" for a copy word or phrase, unless the word is an own-line
+    word and every place of it follows the house at the title's start (CK2b-F12); "maker" for a "by" directly
+    after a strong separator whose maker words (up to the next bracket, strong separator, "by" or the end)
+    hold no house phrase (the whole run or an alias spelling), are not the house's short run once the maker's
+    tail is cut, and are not the house by initials (CK2b-F12); doubt for such a "by" elsewhere in a title that
+    names the house. The own-line and doubt tests read the short run as a house phrase."""
+    named = phrases + ((short,) if short else ())
     present = set(tokens)
     exceptions = dict(COPY_WORD_EXCEPTIONS)
     for word in COPY_WORDS:
         if word in present and not any(other in present for other in exceptions.get(word, ())):
+            if word in _OWN_LINE_WORDS and all(_after_house(tokens, i, named)
+                                               for i, token in enumerate(tokens) if token == word):
+                continue
             return "words", None, False
     if _holds_any(tokens, COPY_PHRASES):
         return "words", None, False
     doubt = False
+    held = None
     for i, token in enumerate(tokens):
         if token != "by":
             continue
@@ -345,18 +424,23 @@ def _copy_signal(tokens, phrases, house_words):
         while j < len(tokens) and tokens[j] not in _MARKS and tokens[j] != "by":
             maker.append(tokens[j])
             j += 1
-        if not maker or _holds_any(maker, phrases):
+        if (not maker or _holds_any(maker, phrases) or (short and tuple(_maker_name(maker)) == short)
+                or _same_house(maker, house_words)):
             continue
         if i > 0 and tokens[i - 1] == _SEP:
             return "maker", " ".join(maker), False
-        if _holds_any(tokens, phrases):
-            doubt = True
+        if held is None:
+            held = _holds_any(tokens, named)
+        doubt = doubt or held
     return None, None, doubt
 
 
-def _drop_house(tokens, phrases):
-    """N1: every contiguous run equal to a house phrase removed, with a "by" directly before it."""
+def _drop_house(tokens, phrases, short=None):
+    """N1: every contiguous run equal to a house phrase removed, with a "by" directly before it. CK2b-F12 F2:
+    the house's short run is removed only where a house name stands: at the title's start (marks aside) or
+    directly after "by"."""
     out = []
+    solid = 0   # the kept tokens that are no marks
     i = 0
     while i < len(tokens):
         hit = None
@@ -364,12 +448,18 @@ def _drop_house(tokens, phrases):
             if run and tuple(tokens[i:i + len(run)]) == run:
                 hit = run
                 break
+        if hit is None and short and tuple(tokens[i:i + len(short)]) == short:
+            if not solid or out[-1] == "by":
+                hit = short
         if hit is not None:
             if out and out[-1] == "by":
                 out.pop()
+                solid -= 1
             i += len(hit)
             continue
         out.append(tokens[i])
+        if tokens[i] not in _MARKS:
+            solid += 1
         i += 1
     return out
 
@@ -545,18 +635,19 @@ def _parse(brand, title, variant_text, variant_count, copy_text) -> Parsed:
     if not words:
         return _not_keyed("no_house", shown)
     house_key, phrases = _house(words)
+    short = _short_run(words)
     title_toks = _tokens(title_text)
     variant_toks = _tokens(_normal(key_text(variant_text))) if isinstance(variant_text, str) else None
     copy_toks = _tokens(_normal(key_text(copy_text))) if isinstance(copy_text, str) else None
     # N2 on the title and on copy_text, before anything is removed
-    signal, maker, doubt = _copy_signal(title_toks, phrases, words)
+    signal, maker, doubt = _copy_signal(title_toks, phrases, words, short)
     if copy_toks is not None:
-        signal2, maker2, doubt2 = _copy_signal(copy_toks, phrases, words)
+        signal2, maker2, doubt2 = _copy_signal(copy_toks, phrases, words, short)
         if signal is None and signal2 is not None:
             signal, maker = signal2, maker2
         doubt = doubt or doubt2
     # N1
-    title_toks = _drop_house(title_toks, phrases)
+    title_toks = _drop_house(title_toks, phrases, short)
     # N3: the variant text when it gives a size, else the title only for a one-variant listing
     title_toks, title_sizes = _sizes(title_toks)
     variant_sizes = _sizes(variant_toks)[1] if variant_toks is not None else []
