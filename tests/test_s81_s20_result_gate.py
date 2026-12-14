@@ -580,6 +580,14 @@ def fy_text(monkeypatch):
     def _factory():
         svc = scs.StructuredComparisonService()
         fy._install(p, svc, state)
+
+        # GUARD-F1 (the guard trace; ruling 618a): the three personalisation calls, stubbed.
+        async def _personal_none(*_a, **_k):
+            return None
+
+        p.setattr(svc, "_fetch_behavior_profile", _personal_none)
+        p.setattr(scs, "get_user_demographics", _personal_none)
+        p.setattr(svc, "_update_behavior_profile", _personal_none)
         if state["leaves"] == "v10":
             calls = {"n": 0}
 
