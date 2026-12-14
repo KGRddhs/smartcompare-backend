@@ -266,6 +266,30 @@ class TestImageEndpointSanitization:
 class TestQueryMaxLength:
     """M4: Query parameters must enforce max_length=500."""
 
+    @pytest.fixture(autouse=True)
+    def _stub_network_legs(self, monkeypatch):
+        # Network guard stubs (relay ruling 618a). The normal-length row ran the
+        # real LLM query parser (blocked look-ups) and the search-log write (a
+        # blocked connection), behind the length gate this class pins. Each stub
+        # gives the code what the blocked call gave it: the parser's own
+        # fail-soft return and log_search's None. The length gate is untouched.
+        from app.services import extraction_service as _es
+
+        async def _parse_fail_soft(query):
+            return (
+                {"products": [], "error": _es.PARSE_PRODUCT_QUERY_ERROR},
+                {"prompt_tokens": 0, "completion_tokens": 0},
+            )
+
+        async def _write_noop(*args, **kwargs):
+            return None
+
+        monkeypatch.setattr(
+            "app.services.structured_comparison_service.parse_product_query",
+            _parse_fail_soft,
+        )
+        monkeypatch.setattr("app.api.text_routes.log_search", _write_noop)
+
     def test_long_query_rejected(self):
         """Query > 500 chars returns 422."""
         long_q = "a" * 501
@@ -626,6 +650,22 @@ class TestInputValidation:
 class TestDemographicsEndpointAuth:
     """PUT /demographics + GET /cohort-profile require authentication."""
 
+    @pytest.fixture(autouse=True)
+    def _stub_network_legs(self, monkeypatch):
+        # Network guard stub (relay ruling 618a). With a bad token the real
+        # verify_token asked the store's auth API; the guard blocked that
+        # connection and verify_token caught the error (None, then 401). The
+        # stub client raises a connection error at the same call, and
+        # verify_token's catch-all handles it exactly as it handled the blocked
+        # call's error, so the real header and token checks run unchanged.
+        fake = MagicMock()
+        fake.auth.get_user.side_effect = ConnectionError(
+            "auth call stubbed (network guard)"
+        )
+        monkeypatch.setattr(
+            "app.services.auth_service.get_auth_client", lambda: fake
+        )
+
     def test_put_demographics_requires_auth(self):
         """PUT /demographics without Authorization header → 401."""
         response = client.put(
@@ -953,6 +993,24 @@ class TestReferralAdminEndpointAuth:
 class TestReferralQuizNoAuthAndNoPII:
     """Anon quiz endpoint stores nothing personal pre-signup."""
 
+    @pytest.fixture(autouse=True)
+    def _stub_network_legs(self, monkeypatch):
+        # Network guard stub (relay ruling 618a). The anonymous quiz path ran the
+        # real route and service up to the store query; the guard blocked that
+        # connection, the error left the route and the error middleware answered
+        # 500. The stub client raises a connection error at the same query, and
+        # the error middleware's catch-all answers 500 exactly as it did for the
+        # blocked call's error, so the route's anonymous path is unchanged.
+        fake = MagicMock()
+        query = fake.table.return_value.select.return_value.eq.return_value
+        query.single.return_value.execute.side_effect = ConnectionError(
+            "store call stubbed (network guard)"
+        )
+        monkeypatch.setattr(
+            "app.services.referral_service.get_admin_supabase_client",
+            lambda: fake,
+        )
+
     def test_quiz_endpoint_anon_path_exists(self):
         """POST /referrals/invite/{token}/quiz must NOT require auth."""
         resp = client.post(
@@ -1237,6 +1295,30 @@ def _fake_openai_client(*, flagged: bool = False, scores: dict | None = None):
 
 class TestBundleBContentSafety:
     """Spec § 5.3 — five content-safety regression assertions."""
+
+    @pytest.fixture(autouse=True)
+    def _stub_network_legs(self, monkeypatch):
+        # Network guard stubs (relay ruling 618a), behind the checks these rows
+        # pin: the LLM category call of a blind explicit pair (blocked look-ups;
+        # its own fail-soft answer is "other"), the search-log write of a failed
+        # text compare and the content-block audit write (a blocked connection
+        # each; both gave None in a background task). The sanitizer, the query
+        # prefilter and the vision moderation still run on the real code. A row
+        # that sets its own spy on one of these names overrides the stub.
+        async def _classify_fail_soft(texts):
+            return "other"
+
+        async def _write_noop(*args, **kwargs):
+            return None
+
+        monkeypatch.setattr(
+            "app.services.structured_comparison_service.classify_category_llm",
+            _classify_fail_soft,
+        )
+        monkeypatch.setattr("app.api.text_routes.log_search", _write_noop)
+        monkeypatch.setattr(
+            "app.services.audit_service.log_content_blocked", _write_noop
+        )
 
     def test_dual_shape_product_a_b_hits_sanitizer(self, monkeypatch):
         """Bundle B § 1.4 + § 1.10 OQ-1 — STRENGTHENED per Backend Reviewer 1.
