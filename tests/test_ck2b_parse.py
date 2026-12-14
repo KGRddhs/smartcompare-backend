@@ -506,12 +506,14 @@ def test_ck2b_r20_never_raises_and_the_fault_reason(monkeypatch):
 
 
 def test_ck2b_r21_house_phrase_rule_q9(monkeypatch):
+    """Ruling 108 (CK2b-F12 F2; it replaces the Q9 answer): the house's short run leaves the title at its
+    start and after "by", so the three titles give one key; "Testhouse Oud" has no short run."""
     kp = _kp()
     _clean(monkeypatch)
     tp = [kp.parse_listing("Testhouse Perfumes", t) for t in R21]
     cores = ["-".join(p.name_core) for p in tp]
-    assert cores == ["testhouse-ember-nine", "ember-nine-testhouse", "ember-nine"], "r21: Testhouse Perfumes cores"
-    assert len({kp.store_product_key(p) for p in tp} - {None}) == 3, "r21: Testhouse Perfumes: not three keys"
+    assert cores == ["ember-nine", "ember-nine", "ember-nine"], "r21: Testhouse Perfumes cores"
+    assert len({kp.store_product_key(p) for p in tp} - {None}) == 1, "r21: Testhouse Perfumes: not one key"
     th = [kp.parse_listing(TH, t) for t in R21]
     assert len({kp.store_product_key(p) for p in th}) == 1 and th[0].name_core == ("ember", "nine"), "r21: Testhouse"
     oud = [kp.parse_listing("Testhouse Oud", t) for t in R21_OUD]
@@ -520,11 +522,14 @@ def test_ck2b_r21_house_phrase_rule_q9(monkeypatch):
 
 
 def test_ck2b_r22_maker_test_by_whole_phrase_q9(monkeypatch):
+    """Ruling 108 (CK2b-F12 F1; it replaces the Q9 answer): N2 reads the house's short run as a house
+    phrase, so a maker that is the short run is no copy."""
     kp = _kp()
     _clean(monkeypatch)
     a = kp.parse_listing("Testhouse Perfumes", R15_OWN)
-    assert a.copy_signal == "maker" and a.copy_maker == "testhouse", "r22: not marked under Testhouse Perfumes"
-    assert kp.store_product_key(a) is None and kp.store_variant_key("x", a) is None, "r22: the marked title keyed"
+    assert a.copy_signal is None and a.copy_maker is None, "r22: marked under Testhouse Perfumes"
+    assert kp.store_product_key(a) is not None and a.name_core == ("ember", "nine"), \
+        "r22: not keyed under Testhouse Perfumes"
     b = kp.parse_listing(TH, R15_OWN)
     assert b.copy_signal is None and kp.store_product_key(b) is not None, "r22: marked under Testhouse"
     assert b.name_core == ("ember", "nine"), "r22: core under Testhouse"
