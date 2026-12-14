@@ -7,6 +7,7 @@
       "app/services/robots_eval.py",
       "app/services/merchant_registry.py",
       "app/services/deny_hosts.py",
+      "app/services/price_service.py",
       "railway.robots.json"
     ]
   },

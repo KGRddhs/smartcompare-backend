@@ -18,13 +18,16 @@ RAILWAY (the owner creates and schedules it; this script registers nothing):
      ``price-warmer``, with config file ``railway.robots.json`` (start command
      ``python -m scripts.cron_robots_registry``, restart policy NEVER), so an
      unrelated push does not re-run it. ``railway.robots.json`` watches the
-     script, the config and the cron's direct top-level imports
+     script, the config, the cron's direct top-level imports
      (``robots_registry.py``, ``robots_eval.py``, ``merchant_registry.py``,
-     ``deny_hosts.py``); NOT its lazy imports (``database_service.py`` for the
-     service-role client; ``robots_registry``'s own lazy imports) nor the
-     deeper closure (``url_validator``, the S81-14 KB leaf, the price stack the
-     PDP gate imports), so a change there reaches the cron with the next
-     ``railway redeploy -s <service>`` or a watched-file change. Railway
+     ``deny_hosts.py``) and, since INC-PX1, the price reader the PDP gate
+     calls (``app/services/price_service.py``); NOT its lazy imports
+     (``database_service.py`` for the service-role client; ``robots_registry``'s
+     own lazy imports) nor the deeper closure (``url_validator``, the S81-14 KB
+     leaf, the modules ``price_service.py`` imports), so a change there reaches
+     the cron with the next ``railway redeploy -s <service>`` or a watched-file
+     change. The file's list is a record: the service's own build trigger, set
+     in the dashboard, decides what rebuilds the job. Railway
      deprecates config-as-code for legacy services on 2026-12-01: set the same
      start command and watch paths in the dashboard if the file stops being
      honoured.

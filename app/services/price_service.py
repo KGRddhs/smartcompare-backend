@@ -15325,6 +15325,8 @@ def extract_price_from_html(
     category: Optional[str] = None, outcome_out: Optional[List[str]] = None,
     final_url: Optional[str] = None,
     stock_out: Optional[List[Any]] = None,
+    step_out: Optional[List[str]] = None,
+    identity_name: Optional[str] = None,
 ) -> Optional[Dict[str, Any]]:
     """Extract price from HTML using structured data (JSON-LD, OG, microdata).
 
@@ -15345,7 +15347,24 @@ def extract_price_from_html(
     ``capture_outcome`` on the returned price dict. Four of the five outcomes
     come straight from ``classify_capture``; ``CAPTURE_AMBIGUOUS_PRICE`` is
     stamped HERE, because only this function knows that the JSON-LD path
-    declined on unresolved candidate multiplicity rather than on absence."""
+    declined on unresolved candidate multiplicity rather than on absence.
+
+    ``step_out`` (INC-PX1, optional, no switch) - the STEP channel, beside
+    ``outcome_out``. Exactly one fixed word of ``STEP_WORDS`` is appended per
+    call when a list is supplied: the step that produced the price, or, for
+    None, the step that declined last (when every step ran, the WooCommerce
+    span step's own word). Anything that is not a list is ignored, and nothing
+    else changes: not the result, not ``outcome_out``, not a log line. The live
+    callers pass none.
+
+    ``identity_name`` (INC-PX1, optional, no switch) - the name the page
+    identity step checks og:title and ``<title>`` against, in place of
+    ``product_name``; every other step still reads ``product_name``. The
+    robots page gate passes its page title here when it passes the page's own
+    product heading as ``product_name``, so that step still compares the
+    page's title with itself, as when the gate passes the title. Anything that
+    is not a non-empty str is ignored. Its category is still inferred from
+    ``product_name``. The live callers pass none."""
     from bs4 import BeautifulSoup
     brand = product_name.split()[0] if product_name else ""
     _category = _resolve_extractor_category(category, product_name)
@@ -15393,6 +15412,11 @@ def extract_price_from_html(
         if isinstance(outcome_out, list):
             outcome_out.append(outcome)
         return price
+
+    def _step(word: str) -> None:
+        """INC-PX1: hand this call's step word to a caller that passed a list."""
+        if isinstance(step_out, list):
+            step_out.append(word)
     # Parse once up front — also needed by the size-capture (frag-size-capture)
     # for the JSON-LD branch, which builds its result before the OG path.
     soup = BeautifulSoup(html, 'html.parser')
@@ -15429,6 +15453,7 @@ def extract_price_from_html(
             )
             if isinstance(outcome_out, list):
                 outcome_out.append(CAPTURE_NOT_A_PDP)
+            _step("not_a_pdp")
             return None
 
     # Priority 1: JSON-LD (S4 — pass the full query as query_name so a brand-
@@ -15489,6 +15514,7 @@ def extract_price_from_html(
     # INC-M1c-R J: S refused a JSON-LD row, so the page gives no price: the refused row may be why the page's
     # prices were ambiguous, and the fallbacks take the first price on the page, which can be that row's own.
     if _side_refused:
+        _step("twin_refused")
         return _finish(None)
 
     if price_data and price_data.get("amount"):
@@ -15554,6 +15580,7 @@ def extract_price_from_html(
             # OFF: two env reads, no call, the result byte-identical.
             if jsonld_widen.image_pipeline_v2_enabled() or jsonld_widen.jsonld_rating_enabled():
                 jsonld_widen.stamp_jsonld_facts(result, price_data, url, OFFICIAL_BRAND_DOMAINS)
+            _step("jsonld")
             return _finish(result)
 
     # CORRECTNESS — the JSON-LD path gates identity per-Product; the OG / microdata
@@ -15561,10 +15588,14 @@ def extract_price_from_html(
     # page). Gate the whole fallback cascade ONCE on the page identity (og:title /
     # page <title>): if the page is a DIFFERENT product than the query, pend (None)
     # rather than mis-attribute a wrong-SKU / sibling first price.
-    if not _page_identity_ok(product_name, soup, _category):
+    # INC-PX1: a caller's ``identity_name`` (the robots gate's page title, when it passed
+    # the page's product heading as ``product_name``) is this step's query; else the name.
+    _identity_query = identity_name if isinstance(identity_name, str) and identity_name else product_name
+    if not _page_identity_ok(_identity_query, soup, _category):
         # The reason reported here is NO_STRUCTURED_PRICE, and it is honest as
         # written: the class means "no structured price THIS QUERY may claim".
         # The page may well carry one - it belongs to a different product.
+        _step("identity")
         return _finish(None)
 
     # Priority 2 (ENABLE_JSONLD_FIRST): schema.org MICRODATA, ABOVE OpenGraph.
@@ -15600,6 +15631,7 @@ def extract_price_from_html(
             _stamp_listing_size(micro, product_name, soup)
             if exact_gate_enabled():  # flag-OFF byte-identity (legacy carried no `name` here)
                 micro["name"] = _page_identity_name(soup)  # M2 — chokepoint axis backstop
+            _step("microdata")
             return _finish(micro)
 
     # Priority 3: OpenGraph meta tags. `_extract_og_price` holds the body.
@@ -15631,6 +15663,7 @@ def extract_price_from_html(
         soup, product_name, currency, domain, url, html,
     )
     if og_result is not None:
+        _step("og_meta")
         return _finish(og_result)
 
     # LEGACY Priority 3: Schema.org MICRODATA (itemprop=price + itemprop=priceCurrency).
@@ -15653,6 +15686,7 @@ def extract_price_from_html(
             _stamp_listing_size(micro, product_name, soup)
             if exact_gate_enabled():  # flag-OFF byte-identity (legacy carried no `name` here)
                 micro["name"] = _page_identity_name(soup)  # M2 — chokepoint axis backstop
+            _step("microdata")
             return micro
 
     # Priority 4: WooCommerce price span. S3-genuine (PDP curl Decision-F):
@@ -15661,8 +15695,14 @@ def extract_price_from_html(
     # `.woocommerce-Price-amount` span (<bdi>VALUE<span
     # class="woocommerce-Price-currencySymbol">BHD</span></bdi>). The first such
     # span NOT inside a <del> is the product price (a <del> wraps a crossed-out
-    # sale original; later spans are related products).
-    wc = _extract_woocommerce_price(soup, currency, domain, url)
+    # sale original; later spans are related products). INC-PX1: with
+    # ENABLE_WOO_SPAN_GUARD on and a product heading found, only the spans inside
+    # the heading's parent are read (see `_extract_woocommerce_price`). The step's
+    # own word reaches `step_out` through a private keyword, passed (as a mapping,
+    # like `_ld_soup_kwargs`) only when the caller supplied a list.
+    _woo_words: List[str] = []
+    _woo_kwargs = {"why_out": _woo_words} if isinstance(step_out, list) else {}
+    wc = _extract_woocommerce_price(soup, currency, domain, url, **_woo_kwargs)
     if wc:
         if stock_out is not None:  # US IN-STOCK-FIRST: this reader assumes in_stock; the page's own word
             stock_out.append(_page_stock_state(soup))
@@ -15670,6 +15710,7 @@ def extract_price_from_html(
         _stamp_listing_size(wc, product_name, soup)
         if exact_gate_enabled():  # flag-OFF byte-identity (legacy carried no `name` here)
             wc["name"] = _page_identity_name(soup)  # M2 — chokepoint axis backstop
+        _step("woo_span")
         return _finish(wc)
 
     # Priority 5 (ENABLE_RSC_FLIGHT_PRICE, UNIT B1): the React Server Component
@@ -15692,13 +15733,122 @@ def extract_price_from_html(
             _stamp_listing_size(rsc, product_name, soup)
             if exact_gate_enabled():  # match the sibling rungs' identity stamp
                 rsc["name"] = _page_identity_name(soup)  # M2 — chokepoint axis backstop
+            _step("rsc_flight")
             return _finish(rsc)
 
+    _step(_woo_words[-1] if _woo_words else "no_price_span")
     return _finish(None)
 
 
+# INC-PX1 (ENABLE_WOO_SPAN_GUARD, default OFF, read per call; ruling ORCH-PX1-A):
+# the WooCommerce span step reads a price span only inside the product heading's
+# element. The heading is the first ``h1`` whose class tokens include
+# ``product_title``; its parent is the container. Inside it a span is skipped when
+# it reads 0 or less, or when it or an ancestor strictly below the container
+# carries one of these tokens (exact, lower-cased class tokens and the exact id;
+# never a substring). No such heading: the first span, exactly as before.
+_WOO_CART_TOKENS: FrozenSet[str] = frozenset({
+    "widget_shopping_cart", "widget_shopping_cart_content", "woocommerce-mini-cart",
+    "mini-cart", "cart-contents", "site-header-cart", "header-cart", "wc-block-mini-cart",
+})
+_WOO_RAIL_TOKENS: FrozenSet[str] = frozenset({
+    "related", "upsells", "up-sells", "cross-sells", "product_list_widget",
+})
+#: The fixed words ``extract_price_from_html`` appends to ``step_out``, one per call:
+#: for None the step that declined last, for a price the step that produced it.
+#: Constants only: never page text, an amount or an address.
+STEP_WORDS: Tuple[str, ...] = (
+    "not_a_pdp", "twin_refused", "identity", "no_price_span", "zero_first_span",
+    "span_unparsed", "cross_check", "currency_unknown", "jsonld", "microdata",
+    "og_meta", "woo_span", "rsc_flight",
+)
+
+
+def woo_span_guard_enabled() -> bool:
+    """True iff the WooCommerce span guard is active (INC-PX1, default OFF).
+
+    Read PER CALL from ``os.getenv`` (the house idiom, as
+    ``not_a_pdp_filter_enabled``), never cached at import. Off:
+    ``_extract_woocommerce_price`` reads the first span exactly as before."""
+    return os.getenv("ENABLE_WOO_SPAN_GUARD", "").strip().lower() in (
+        "true", "1", "yes", "on",
+    )
+
+
+def _woo_why(out: Any, word: str) -> None:
+    """Hand the WooCommerce span step's word to its caller: a list only."""
+    if isinstance(out, list):
+        out.append(word)
+
+
+def _woo_product_heading(soup) -> Any:
+    """The first ``h1`` whose class tokens include ``product_title`` (an exact
+    token, never a substring), or None."""
+    try:
+        return soup.find("h1", class_="product_title")
+    except Exception:  # noqa: BLE001 - a torn soup reads as no heading
+        return None
+
+
+def _woo_marked(cand, container) -> bool:
+    """True when the span, or an ancestor strictly below ``container``, carries a
+    cart or rail token. The walk never reads the container itself, ``<body>`` or
+    ``<html>``."""
+    node = cand
+    while node is not None and node is not container:
+        classes = node.get("class") or []
+        if isinstance(classes, str):
+            classes = classes.split()
+        tokens = {str(c).lower() for c in classes}
+        ident = node.get("id")
+        if isinstance(ident, str):
+            tokens.add(ident)
+        if tokens & (_WOO_CART_TOKENS | _WOO_RAIL_TOKENS):
+            return True
+        node = node.parent
+    return False
+
+
+def _woo_span_amount(cand, currency: str, soup) -> Optional[float]:
+    """The amount a candidate span reads, WITHOUT changing the page's tree: a
+    detached copy drops its symbol child and is parsed with the same label rule
+    as ``_extract_woocommerce_price`` (None when it gives no number)."""
+    import copy as _copy
+
+    probe = _copy.copy(cand)
+    sym = probe.find(class_="woocommerce-Price-currencySymbol")
+    raw = (sym.get_text(" ", strip=True) if sym else "") or None
+    detected = (raw or currency).strip().upper()
+    label = _currency_label_for(raw, currency, soup) if jsonld_first_enabled() else detected
+    if sym:
+        sym.extract()
+    return parse_price_string(probe.get_text(" ", strip=True), label, display_text=True)
+
+
+def _woo_guarded_span(heading, currency: str, soup) -> Tuple[Any, bool]:
+    """INC-PX1: the first span left inside the heading's parent (None when none is
+    left), and whether a span there was skipped for reading 0 or less. A span in a
+    ``<del>``, or under a cart or rail token, is skipped; one that gives no number
+    is kept (the step then returns None for it, as today)."""
+    container = heading.parent
+    zero = False
+    if container is None:
+        return None, zero
+    for cand in container.find_all(class_="woocommerce-Price-amount"):
+        if cand.find_parent("del") is not None:
+            continue
+        if _woo_marked(cand, container):
+            continue
+        amount = _woo_span_amount(cand, currency, soup)
+        if amount is not None and amount <= 0:
+            zero = True
+            continue
+        return cand, zero
+    return None, zero
+
+
 def _extract_woocommerce_price(
-    soup, currency: str, domain: str, url: str
+    soup, currency: str, domain: str, url: str, *, why_out: Optional[List[str]] = None,
 ) -> Optional[Dict[str, Any]]:
     """Extract a price from a WooCommerce `.woocommerce-Price-amount` span.
 
@@ -15709,12 +15859,29 @@ def _extract_woocommerce_price(
     the span text minus the currency-symbol child; the currency comes from
     `.woocommerce-Price-currencySymbol` (BHD on a BH page), normalized .upper().
     Returns a ``page_scrape`` dict or None.
+
+    INC-PX1 (ENABLE_WOO_SPAN_GUARD, default OFF, read per call): with the
+    switch on and a first ``h1`` whose class tokens include ``product_title``,
+    only the spans inside that heading's parent are read, skipping a span that
+    reads 0 or less or sits under a listed cart or rail class; none left there
+    gives None. With the switch off, or no such heading, the first span is read
+    exactly as before. ``why_out`` (private): a list gets this step's word when
+    it gives None.
     """
     # S3-genuine (team-lead #3 scope) — take the MAIN price, NOT a crossed-out
     # original. WooCommerce sale markup nests the old price in <del> and the
     # sale price in <ins>; pick the first amount NOT inside a <del>.
     span = None
-    for cand in soup.find_all(class_="woocommerce-Price-amount"):
+    # INC-PX1: with ENABLE_WOO_SPAN_GUARD on and a product heading found, the span
+    # is chosen inside the heading's parent only (`_woo_guarded_span`); none left
+    # there gives None. Otherwise the loop below runs exactly as before.
+    _heading = _woo_product_heading(soup) if woo_span_guard_enabled() else None
+    if _heading is not None:
+        span, _zero_skipped = _woo_guarded_span(_heading, currency, soup)
+        if span is None:
+            _woo_why(why_out, "zero_first_span" if _zero_skipped else "no_price_span")
+            return None
+    for cand in (soup.find_all(class_="woocommerce-Price-amount") if span is None else ()):
         # find_parent("del") walks ancestors — a price inside <del> is the
         # struck-out original; skip it.
         if cand.find_parent("del") is not None:
@@ -15722,6 +15889,7 @@ def _extract_woocommerce_price(
         span = cand
         break
     if span is None:
+        _woo_why(why_out, "no_price_span")
         return None
     # Currency from the symbol child (strip it out of the numeric text after).
     sym = span.find(class_="woocommerce-Price-currencySymbol")
@@ -15767,6 +15935,7 @@ def _extract_woocommerce_price(
         span.get_text(" ", strip=True), _parse_currency, display_text=True,
     )
     if amount is None or amount <= 0:
+        _woo_why(why_out, "span_unparsed" if amount is None else "zero_first_span")
         return None
     result = {
         "amount": amount,
@@ -15786,6 +15955,7 @@ def _extract_woocommerce_price(
     if jsonld_first_enabled() and not _cross_check_price(
         result, amount, _wc_label, soup,
     ):
+        _woo_why(why_out, "cross_check")
         return None
     if _wc_label != currency.upper():
         _ok = _convert_gpt_price_currency(result, currency)
@@ -15797,6 +15967,7 @@ def _extract_woocommerce_price(
         # table resolves converts; one it cannot resolve PENDS.
         # Flag OFF: `_ok` is ignored entirely, exact 8adaefb path.
         if strict_currency_label_enabled() and not _ok:
+            _woo_why(why_out, "currency_unknown")
             return None
         # M13-07 (ENABLE_JSONLD_FIRST) — THE RELABEL, mirroring the microdata
         # sibling's `if _first:` at ~:13503. Until now this branch converted a
