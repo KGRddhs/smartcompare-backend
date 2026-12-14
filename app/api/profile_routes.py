@@ -31,7 +31,13 @@ from fastapi import APIRouter, Depends, Request
 
 from app.api.auth_routes import get_current_user
 # B1 (S80, B1-R11 Q7 / fix round F1-2): the ONE unflagged stamp reader, shared with Home.
-from app.api.home_routes import _pair_price_sizes_differ, _price_size_basis_per_ml, _result_status_supported
+from app.api.home_routes import (
+    _pair_price_sizes_differ,
+    _parity_savings,
+    _price_size_basis_per_ml,
+    _result_status_supported,
+    _savings_read_parity_enabled,
+)
 from app.middleware.rate_limiter import limiter
 from app.services.cache_service import _redis_get, _redis_set
 from app.services.database_service import (
@@ -79,7 +85,7 @@ def _extract_winner_loser_prices(full_response: dict) -> tuple[Optional[float], 
     if not isinstance(products, list) or len(products) < 2:
         return (None, None)
     winner_idx = full_response.get("winner_index")
-    if winner_idx not in (0, 1):
+    if winner_idx not in (0, 1) or isinstance(winner_idx, float):
         return (None, None)
     loser_idx = 1 - winner_idx
     winner_price = (products[winner_idx] or {}).get("price") or {}
@@ -339,14 +345,18 @@ async def profile_monthly_stats(
         logger.error("[profile/monthly_stats] comparisons fetch failed for %s: %r", user_id, exc)
         rows = []
 
-    for row in rows:
-        winner, loser = _extract_winner_loser_prices(row.get("full_response") or {})
-        if winner is None or loser is None:
-            continue
-        decisions_count += 1
-        if _price_size_basis_per_ml(row.get("full_response") or {}):
-            continue  # PCT-F2 (unflagged): a two-size row counts as a decision and adds 0
-        total_savings += max(0.0, loser - winner)
+    if _savings_read_parity_enabled():
+        # SAV-036: migration 036's reading of the same rows (index, amounts, half-up total).
+        total_savings, decisions_count = _parity_savings(rows)
+    else:
+        for row in rows:
+            winner, loser = _extract_winner_loser_prices(row.get("full_response") or {})
+            if winner is None or loser is None:
+                continue
+            decisions_count += 1
+            if _price_size_basis_per_ml(row.get("full_response") or {}):
+                continue  # PCT-F2 (unflagged): a two-size row counts as a decision and adds 0
+            total_savings += max(0.0, loser - winner)
 
     # 2. bonus_credits_this_month — referral_redemptions Loop 2 grants
     bonus_credits = 0
