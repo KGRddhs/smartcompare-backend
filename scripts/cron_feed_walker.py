@@ -204,6 +204,22 @@ CLEAN_LOG_KEYS = tuple("clean_%s_%s" % (side, kind) for side in ("title", "brand
 DROP_LOG_KEYS = ("no_jsonld", "multi_offer", "non_fragrance", "counterfeit", "accessory", "variable_spread",
                  "no_identity", "refused_product", "no_variant", "no_price", "price_disagrees", "off_host",
                  "refused_row", "page_cap")
+#: RDR-THROTTLE: the throttle stop's switch (common.run_mode: unset / blank / garbage / "dry" OFF, nothing below
+#: runs; a truthy word DRY logs the throttle line and the stop's decisions and walks every host as before; apply
+#: skips), read once per run at the top of _run.
+THROTTLE_STOP_FLAG = "ENABLE_FEED_WALKER_THROTTLE_STOP"
+#: RDR-THROTTLE: Shopify hosts in a row that asked and ended throttled at pages=0 trip the stop (hosts of other
+#: readers and Shopify hosts that asked nothing neither count nor break the row; any other answer resets it).
+THROTTLE_STOP_AFTER = 3
+#: RDR-THROTTLE: after a trip the Shopify hosts about to make their first request are numbered 1, 2, 3, ...; a
+#: number that is a multiple of this one is a sample, walked as without the stop; every other numbered host is
+#: skipped. A sample that ends any way but throttled at pages=0 lifts the stop for the hosts after it.
+THROTTLE_STOP_SAMPLE_EVERY = 5
+#: RDR-THROTTLE: the reason word of a Shopify host the stop skipped.
+THROTTLE_STOP_REASON = "throttle_stop"
+#: RDR-THROTTLE: a Retry-After of 0..RETRY_AFTER_MAX seconds is logged as its integer, else as a fixed word.
+RETRY_AFTER_MAX = 86400
+_RETRY_DIGITS = re.compile(r"[0-9]+")
 #: the Arabic-script blocks: Arabic, Arabic Supplement, Arabic Extended-A and the two presentation-form blocks
 _ARABIC_BLOCKS = ((0x0600, 0x06FF), (0x0750, 0x077F), (0x08A0, 0x08FF), (0xFB50, 0xFDFF), (0xFE70, 0xFEFF))
 _FOLD_RUN = re.compile(r"[\W_]+")
@@ -255,6 +271,12 @@ def brand_spellings_mode() -> str:
     """ENABLE_FEED_WALKER_BRAND_SPELLINGS with common.run_mode, read per call (WB2: dry writes the term lines,
     apply uses the reviewed file; read only at the top of a Woo host walk whose WB switch is on)."""
     return common.run_mode(BRAND_SPELLINGS_FLAG)
+
+
+def throttle_stop_mode() -> str:
+    """ENABLE_FEED_WALKER_THROTTLE_STOP with common.run_mode, read once per run at the top of _run (RDR-THROTTLE: dry
+    logs what the stop would do and walks every host, apply skips)."""
+    return common.run_mode(THROTTLE_STOP_FLAG)
 
 
 def reader_only_hosts() -> Dict[str, str]:
@@ -573,6 +595,17 @@ class HostWalk:
         # the variant and offer rows), and 1 when the page loop stopped at the cap after a full page.
         self.refused_products = 0
         self.page_cap = 0
+        # RDR-THROTTLE, set by _run only while the throttle stop's switch is not off (else they stay as here and no
+        # hook of the unit runs): throttle_on for the throttle line, which then holds the status of the answer that
+        # ended the walk as throttled, its Retry-After word and where it came ("meta" or "feed"); the run's
+        # ThrottleStop, and what it decided at this host's first request ("" when it was not asked, "ask",
+        # "sample" or "skip").
+        self.throttle_on = False
+        self.throttle_status: Optional[int] = None
+        self.throttle_retry = "none"
+        self.throttle_at = ""
+        self.throttle_stop: Any = None
+        self.throttle_decision = ""
         self.product_rows: Dict[str, Dict[str, Any]] = {}
         self.variant_rows: Dict[str, Dict[str, Any]] = {}
         self.offer_rows: List[Dict[str, Any]] = []
@@ -1182,6 +1215,126 @@ def _shopify_delay(row: Dict[str, Any]) -> float:
     return max(rr._stored_crawl_delay(row) or 0.0, shopify_delay_seconds())
 
 
+def _retry_after_word(headers: Any) -> str:
+    """RDR-THROTTLE: a throttled answer's Retry-After as a log value, never its text: its seconds 0..RETRY_AFTER_MAX
+    as an integer, "over" for more, "date" for an HTTP date, "other" for anything else, "none" when absent."""
+    from email.utils import parsedate_to_datetime
+    from app.services import robots_registry as rr
+
+    text = rr._header(headers, "retry-after").strip()
+    if not text:
+        return "none"
+    if _RETRY_DIGITS.fullmatch(text):
+        digits = text.lstrip("0") or "0"
+        return "over" if len(digits) > 6 or int(digits) > RETRY_AFTER_MAX else digits
+    try:
+        when = parsedate_to_datetime(text)
+    except Exception:  # noqa: BLE001 - an unreadable header is a fixed word
+        return "other"
+    return "date" if when is not None else "other"
+
+
+def _note_throttle(walk: HostWalk, res: Any, at: str) -> None:
+    """RDR-THROTTLE: keep a throttled answer's status and Retry-After word on the walk (called only while
+    walk.throttle_on); never a request, never header text, never raises."""
+    try:
+        status = res.status if isinstance(res.status, int) else 0
+        retry = _retry_after_word(res.headers)
+    except Exception:  # noqa: BLE001 - the log helper never changes the walk's reason
+        status, retry = 0, "other"
+    walk.throttle_status = status
+    walk.throttle_retry = retry
+    walk.throttle_at = at
+
+
+class ThrottleStop:
+    """RDR-THROTTLE: one run's throttle stop over the run's one host order, the relay's sampled stop. It is asked only
+    at a Shopify host's first request (ask), so a host of another reader and a Shopify host that a gate of its own
+    ends before any request are never seen: never numbered, never counted, never a reset. After each host's host
+    and throttle lines, after() counts the row of THROTTLE_STOP_AFTER refusals at pages=0, trips the stop, or lifts
+    it on a sample that answered. Dry (a truthy switch) decides exactly as apply and walks every host; a host apply
+    would skip then changes nothing by its own outcome."""
+
+    def __init__(self, mode: str) -> None:
+        self.mode = mode
+        self.in_row = 0
+        self.stopped = False
+        # the Shopify hosts asked so far in this run, and that count at the last trip: a host's number is the
+        # difference, so the numbering starts at 1 after each trip
+        self.seen = 0
+        self.tripped_at = 0
+
+    def ask(self, walk: HostWalk) -> bool:
+        """At a Shopify host's first request: False when the stop skips it (apply only), else True. A numbered host's
+        decision line comes before its host line."""
+        self.seen += 1
+        if not self.stopped:
+            walk.throttle_decision = "ask"
+            return True
+        dry = self.mode != common.MODE_APPLY
+        if (self.seen - self.tripped_at) % THROTTLE_STOP_SAMPLE_EVERY == 0:
+            walk.throttle_decision = "sample"
+            if dry:
+                logger.info("%s throttle_stop would_sample host=%s", PREFIX, walk.host)
+            else:
+                logger.info("%s throttle_stop sample host=%s", PREFIX, walk.host)
+            return True
+        walk.throttle_decision = "skip"
+        if dry:
+            logger.info("%s throttle_stop would_skip host=%s", PREFIX, walk.host)
+            return True
+        return False
+
+    def after(self, walk: HostWalk, asked: bool) -> None:
+        """After a host's host and throttle lines: count, trip or lift. A host the stop did not ask, a skipped (in
+        dry: a would_skip) host and a host that made no request change nothing."""
+        decision = walk.throttle_decision
+        if decision not in ("ask", "sample") or not asked:
+            return
+        refused = walk.reason == "throttled" and walk.pages == 0
+        if decision == "sample":
+            if not refused:
+                self.stopped = False
+                self.in_row = 0
+                logger.info("%s throttle_stop lifted host=%s", PREFIX, walk.host)
+            return
+        self.in_row = self.in_row + 1 if refused else 0
+        if self.in_row >= THROTTLE_STOP_AFTER:
+            self.stopped = True
+            self.tripped_at = self.seen
+            logger.info("%s throttle_stop tripped host=%s after=%d", PREFIX, walk.host, self.in_row)
+
+
+def _throttle_stops(walk: HostWalk, fetcher: Any, url: str, now: Any) -> bool:
+    """RDR-THROTTLE, at a Shopify host's first request ``url`` (called only while the run's ThrottleStop is on the
+    walk): True when the stop skips the host (apply only): its reason is then throttle_stop, and it makes no
+    request, waits nothing and writes nothing (no strict and no clean line either). The fetcher's own gate is
+    asked first with that request's arguments (pure: no request, no wait): a host it refuses is never seen by the
+    stop and ends with its own reason as before. Never raises: an error walks as before, and its line holds fixed
+    words and the host only."""
+    try:
+        if common.url_gate(walk.row, url, now, require_tos=fetcher.require_tos) is not None:
+            return False
+        if walk.throttle_stop.ask(walk):
+            return False
+    except Exception:  # noqa: BLE001 - the throttle stop never ends or changes a walk
+        walk.throttle_decision = ""
+        logger.warning("%s throttle_stop failed host=%s", PREFIX, walk.host)
+        return False
+    walk.reason = THROTTLE_STOP_REASON
+    walk.strict = False
+    walk.clean_mode = common.MODE_OFF
+    return True
+
+
+def _throttle_after(stop: ThrottleStop, walk: HostWalk, asked: bool) -> None:
+    """RDR-THROTTLE: the stop's count, trip or lift after a host's host and throttle lines; never raises."""
+    try:
+        stop.after(walk, asked)
+    except Exception:  # noqa: BLE001 - the throttle stop never ends the run
+        logger.warning("%s throttle_stop failed host=%s", PREFIX, walk.host)
+
+
 async def _check_meta(walk: HostWalk, fetcher: Any, origin: str, row_cur: str, now: Any,
                       delay: float) -> Optional[str]:
     """Strict mode: ONE read of the shop's ``/meta.json`` before page 1, under the
@@ -1195,6 +1348,8 @@ async def _check_meta(walk: HostWalk, fetcher: Any, origin: str, row_cur: str, n
 
     res = await fetcher.get(origin + "/meta.json", walk.row, now, timeout=FEED_TIMEOUT, delay=delay)
     reason = _end_reason(res)
+    if reason == "throttled" and walk.throttle_on:
+        _note_throttle(walk, res, "meta")
     if reason is not None:
         return reason
     data = _json(res.body)
@@ -1264,17 +1419,24 @@ async def walk_host(walk: HostWalk, fetcher: Any, now: Any) -> None:
         if not isinstance(country, str) or not _ISO2.fullmatch(country):
             walk.reason = "country_unknown"
             return
+        if walk.throttle_stop is not None and _throttle_stops(walk, fetcher, origin + "/meta.json", now):
+            return
         delay = _shopify_delay(walk.row)
         meta = await _check_meta(walk, fetcher, origin, row_cur, now, delay)
         if meta is not None:
             walk.meta = walk.reason = meta
             return
+    if (walk.throttle_stop is not None and mech == "shopify" and not walk.strict
+            and _throttle_stops(walk, fetcher, _feed_url(mech, origin, 1), now)):
+        return
     page_size = SHOPIFY_PAGE if mech == "shopify" else WOO_PAGE
     probed = mech != "shopify" or walk.strict
     for page in range(1, max_pages() + 1):
         res = await fetcher.get(_feed_url(mech, origin, page), walk.row, now, timeout=FEED_TIMEOUT,
                                 delay=delay)
         reason = _end_reason(res)
+        if reason == "throttled" and walk.throttle_on:
+            _note_throttle(walk, res, "feed")
         if reason is not None:
             walk.reason = reason
             return
@@ -1351,8 +1513,18 @@ async def _run(args: argparse.Namespace, mode: str, client: Any) -> int:
     totals: Dict[str, int] = {}
     terms: Dict[str, List[Any]] = {}
     term_dry = False
+    # RDR-THROTTLE: the throttle stop's switch, read once per run; while it is off no hook of the unit runs and no
+    # line of it is logged.
+    stop_mode = throttle_stop_mode()
+    stop = ThrottleStop(stop_mode) if stop_mode != common.MODE_OFF else None
+    if stop is not None:
+        logger.info("%s throttle_stop mode=%s after=%d", PREFIX, stop_mode, THROTTLE_STOP_AFTER)
     for row, entry in select_hosts(rows):
         walk = HostWalk(row, entry)
+        if stop is not None:
+            walk.throttle_on = True
+            walk.throttle_stop = stop
+            asked = fetcher.requests
         try:
             await walk_host(walk, fetcher, now)
         except Exception as exc:  # noqa: BLE001 - one host never ends the run
@@ -1368,6 +1540,11 @@ async def _run(args: argparse.Namespace, mode: str, client: Any) -> int:
                     "off_host=%d refused_row=%d page_cap=%d", PREFIX, walk.host, walk.reason, walk.pages,
                     walk.products, walk.kept, len(walk.offer_rows), walk.counts.get("no_brand", 0),
                     *_drop_counts(walk))
+        if stop is not None:
+            if walk.throttle_status is not None:
+                logger.info("%s throttle host=%s status=%d retry_after=%s at=%s", PREFIX, walk.host,
+                            walk.throttle_status, walk.throttle_retry, walk.throttle_at)
+            _throttle_after(stop, walk, fetcher.requests > asked)
         if walk.strict:
             logger.info("%s strict host=%s meta=%s size_collision=%d size_collision_variants=%d", PREFIX,
                         walk.host, walk.meta, walk.counts.get("size_collision", 0),
