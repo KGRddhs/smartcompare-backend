@@ -434,6 +434,8 @@ def svc_factory(monkeypatch):
         install(p, svc, state, rec)
         svc._fetch_behavior_profile = _none
         p.setattr(scs, "get_user_demographics", _none)
+        # GUARD-F1 (the guard trace; ruling 618a): the profile write is stubbed as well.
+        svc._update_behavior_profile = _none
         return svc
     monkeypatch.setattr(text_routes, "get_comparison_service", _factory)
     try:
