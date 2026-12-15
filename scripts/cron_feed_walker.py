@@ -223,6 +223,17 @@ _RETRY_DIGITS = re.compile(r"[0-9]+")
 #: the Arabic-script blocks: Arabic, Arabic Supplement, Arabic Extended-A and the two presentation-form blocks
 _ARABIC_BLOCKS = ((0x0600, 0x06FF), (0x0750, 0x077F), (0x08A0, 0x08FF), (0xFB50, 0xFDFF), (0xFE70, 0xFEFF))
 _FOLD_RUN = re.compile(r"[\W_]+")
+#: CAT-1: the category counts' switch (the house boolean), read once per run at the top of _run. Log only: the counts
+#: live in HostWalk.cat and HostWalk.cat_kinds, never in a host's counts, the totals or the report.
+CATEGORY_COUNT_FLAG = "ENABLE_FEED_WALKER_CATEGORY_COUNT"
+#: CAT-1: the category_gate groups counted on their own, in precedence order (any other group counts as other).
+CAT_GROUPS = ("makeup", "haircare", "skincare")
+#: CAT-1: the sixteen integers of the cat and cat_total lines, in line order.
+CAT_LOG_KEYS = ("dropped", "makeup", "makeup_multi", "makeup_gtin", "haircare", "haircare_multi", "haircare_gtin",
+                "skincare", "skincare_multi", "skincare_gtin", "other", "none", "acc_makeup", "acc_haircare",
+                "acc_skincare", "error")
+#: CAT-1: at most CAT_KIND_LINES_MAX cat_kind lines a run.
+CAT_KIND_LINES_MAX = 100
 
 
 def feed_walker_mode() -> str:
@@ -277,6 +288,12 @@ def throttle_stop_mode() -> str:
     """ENABLE_FEED_WALKER_THROTTLE_STOP with common.run_mode, read once per run at the top of _run (RDR-THROTTLE: dry
     logs what the stop would do and walks every host, apply skips)."""
     return common.run_mode(THROTTLE_STOP_FLAG)
+
+
+def category_count_enabled() -> bool:
+    """ENABLE_FEED_WALKER_CATEGORY_COUNT with the house idiom, read once per run at the top of _run (CAT-1: log
+    only)."""
+    return common.house_flag(CATEGORY_COUNT_FLAG)
 
 
 def reader_only_hosts() -> Dict[str, str]:
@@ -625,6 +642,11 @@ class HostWalk:
         self.spell_loaded: Optional[int] = None
         self.spell_refused: Optional[str] = None
         self.waiting: List[Tuple[str, str, str]] = []
+        # CAT-1, set by _run only while the category counts' switch is on (else cat_on stays False and no hook of the
+        # unit runs): the host's category counts (a field of CAT_LOG_KEYS -> int) and its kinds (fold -> drops).
+        self.cat_on = False
+        self.cat: Dict[str, int] = {}
+        self.cat_kinds: Dict[str, int] = {}
 
     def bump(self, key: str) -> None:
         common.bump(self.counts, key)
@@ -643,19 +665,24 @@ class HostWalk:
             self.samples.append({"title": title, "brand": brand})
 
 
-def _guards(walk: HostWalk, title: str, surface: str) -> bool:
+def _guards(walk: HostWalk, title: str, surface: str, product: Any = None,
+            kinds: Optional[List[Any]] = None) -> bool:
     """A fragrance signal on the surface, then no counterfeit, no accessory."""
     from app.services import price_service as ps
     from scripts import seed_spec_spine as ssp
 
     if not ssp._has_fragrance_signal(surface):
         walk.bump("non_fragrance")
+        if walk.cat_on:
+            _cat_note(walk, "non_fragrance", title, surface, product, kinds)
         return False
     if ps.is_counterfeit_listing(title):
         walk.bump("counterfeit")
         return False
     if ps.is_accessory_for_category(title, "fragrances"):
         walk.bump("accessory")
+        if walk.cat_on:
+            _cat_note(walk, "accessory", title, surface, product, kinds)
         return False
     return True
 
@@ -807,7 +834,7 @@ def map_shopify(walk: HostWalk, origin: str, product: Any, currency: str, observ
     tags = product.get("tags")
     tags = " ".join(tags) if isinstance(tags, list) else (tags if isinstance(tags, str) else "")
     ptype = product.get("product_type") if isinstance(product.get("product_type"), str) else ""
-    if not _guards(walk, title, " ".join((title, ptype, tags))):
+    if not _guards(walk, title, " ".join((title, ptype, tags)), product=product, kinds=[ptype]):
         return
     variants = [v for v in (product.get("variants") or []) if isinstance(v, dict)]
     gtins = [str(v.get("barcode")) if kb.gtin_check_digit_ok(str(v.get("barcode") or "")) else None
@@ -1138,6 +1165,75 @@ def _log_terms(terms: Dict[str, List[Any]]) -> None:
         logger.info("%s wb2_term count=%d conflict=%d house=%s term=%s", PREFIX, count, flag, house or "-", cut)
 
 
+def _cat_group(title: str, kinds: List[Any]) -> str:
+    """CAT-1: the group of one product: category_gate.scan over the title alone and, only when the title has no
+    hit, ONE scan over the kinds in their order; then the first of CAT_GROUPS that hit, else other when any group
+    hit, else none."""
+    from app.services import category_gate as cg
+
+    groups = {group for group, _term in cg.scan([title]).non_fragrance}
+    if not groups and kinds:
+        groups = {group for group, _term in cg.scan(list(kinds)).non_fragrance}
+    for group in CAT_GROUPS:
+        if group in groups:
+            return group
+    return "other" if groups else "none"
+
+
+def _cat_note(walk: HostWalk, drop: str, title: str, surface: str, product: Any,
+              kinds: Optional[List[Any]]) -> None:
+    """CAT-1, switch on: one product _guards dropped (non_fragrance or accessory) into the host's category counts,
+    walk.cat and walk.cat_kinds (never walk.counts). Its kinds: the str ones the reader passed, else the surface's
+    text after the title (the empty text when the surface does not start with the title). Every count of the
+    product is applied after all its values are computed; a fault is counted error and nothing else (a
+    non_fragrance drop stays in dropped)."""
+    try:
+        if drop == "non_fragrance":
+            common.bump(walk.cat, "dropped")
+        if kinds is None:
+            kinds = [surface[len(title):].strip() if surface.startswith(title) else ""]
+        texts = [kind for kind in kinds if isinstance(kind, str)]
+        group = _cat_group(title, texts)
+        keys: List[str] = []
+        folds: List[str] = []
+        if drop == "accessory":
+            if group in CAT_GROUPS:
+                keys.append("acc_" + group)
+        else:
+            keys.append(group)
+            if group in CAT_GROUPS and isinstance(product, dict):
+                variants = product.get("variants")
+                variants = [v for v in variants if isinstance(v, dict)] if isinstance(variants, list) else []
+                variations = product.get("variations")
+                if len(variants) > 1 or (isinstance(variations, list) and len(variations) > 1):
+                    keys.append(group + "_multi")
+                kb = common.kb_leaf()
+                if any(kb.gtin_check_digit_ok(str(v.get("barcode") or "")) for v in variants):
+                    keys.append(group + "_gtin")
+            folds = sorted({_fold(text) for text in texts} - {""}) or [""]
+        for key in keys:
+            common.bump(walk.cat, key)
+        for fold in folds:
+            common.bump(walk.cat_kinds, fold)
+    except Exception:  # noqa: BLE001 - a count never ends a host
+        common.bump(walk.cat, "error")
+
+
+def _log_cat(totals: Dict[str, int], kinds: Dict[str, List[int]]) -> None:
+    """CAT-1, switch on, once per run after the totals line (and the wb2_term lines): the cat_total line (each field
+    summed over the run's hosts), then one INFO line per kind of the run's non_fragrance drops (its drops, its
+    hosts, the group of the name alone), the most frequent first (count descending, then the fold by code point),
+    at most CAT_KIND_LINES_MAX lines, the fold cut to its first TERM_CUT characters (a space left at the end of the
+    cut dropped; the empty one written -); no other page text."""
+    logger.info("%s cat_total dropped=%d makeup=%d makeup_multi=%d makeup_gtin=%d haircare=%d haircare_multi=%d "
+                "haircare_gtin=%d skincare=%d skincare_multi=%d skincare_gtin=%d other=%d none=%d acc_makeup=%d "
+                "acc_haircare=%d acc_skincare=%d error=%d", PREFIX, *[totals.get(key, 0) for key in CAT_LOG_KEYS])
+    for fold, (count, hosts) in sorted(kinds.items(), key=lambda kv: (-kv[1][0], kv[0]))[:CAT_KIND_LINES_MAX]:
+        group = _cat_group(fold, []) if fold else "none"
+        cut = fold[:TERM_CUT].rstrip(" ")
+        logger.info("%s cat_kind count=%d hosts=%d group=%s kind=%s", PREFIX, count, hosts, group, cut or "-")
+
+
 def map_woo(walk: HostWalk, product: Any, row_cur: Optional[str], observed: Any) -> None:
     from app.services import price_service as ps
     from app.services import woocommerce_service as ws
@@ -1147,8 +1243,9 @@ def map_woo(walk: HostWalk, product: Any, row_cur: Optional[str], observed: Any)
         return
     walk.products += 1
     name = product.get("name") if isinstance(product.get("name"), str) else ""
-    cats = " ".join(c.get("name", "") for c in (product.get("categories") or []) if isinstance(c, dict))
-    if not _guards(walk, name, name + " " + cats):
+    cat_names = [c.get("name", "") for c in (product.get("categories") or []) if isinstance(c, dict)]
+    cats = " ".join(cat_names)
+    if not _guards(walk, name, name + " " + cats, product=product, kinds=cat_names):
         return
     prices = product.get("prices") if isinstance(product.get("prices"), dict) else {}
     if ws._woo_variable_spread(prices):
@@ -1519,8 +1616,15 @@ async def _run(args: argparse.Namespace, mode: str, client: Any) -> int:
     stop = ThrottleStop(stop_mode) if stop_mode != common.MODE_OFF else None
     if stop is not None:
         logger.info("%s throttle_stop mode=%s after=%d", PREFIX, stop_mode, THROTTLE_STOP_AFTER)
+    # CAT-1: the category counts' switch, read once per run; while it is off no hook of the unit runs and no line of
+    # it is logged. The run's tables: each field summed over the hosts, and fold -> [drops, hosts].
+    cat_on = category_count_enabled()
+    cat_totals: Dict[str, int] = {}
+    cat_kinds: Dict[str, List[int]] = {}
     for row, entry in select_hosts(rows):
         walk = HostWalk(row, entry)
+        if cat_on:
+            walk.cat_on = True
         if stop is not None:
             walk.throttle_on = True
             walk.throttle_stop = stop
@@ -1540,6 +1644,24 @@ async def _run(args: argparse.Namespace, mode: str, client: Any) -> int:
                     "off_host=%d refused_row=%d page_cap=%d", PREFIX, walk.host, walk.reason, walk.pages,
                     walk.products, walk.kept, len(walk.offer_rows), walk.counts.get("no_brand", 0),
                     *_drop_counts(walk))
+        if cat_on:
+            # CAT-1: the host's cat line, then its counts into the run's tables; a fault is one WARNING with its type
+            # name and never ends the run.
+            try:
+                values = [walk.cat.get(key, 0) for key in CAT_LOG_KEYS]
+                host_kinds = list(walk.cat_kinds.items())
+                logger.info("%s cat host=%s dropped=%d makeup=%d makeup_multi=%d makeup_gtin=%d haircare=%d "
+                            "haircare_multi=%d haircare_gtin=%d skincare=%d skincare_multi=%d skincare_gtin=%d "
+                            "other=%d none=%d acc_makeup=%d acc_haircare=%d acc_skincare=%d error=%d", PREFIX,
+                            walk.host, *values)
+                for key, value in zip(CAT_LOG_KEYS, values):
+                    common.bump(cat_totals, key, value)
+                for fold, count in host_kinds:
+                    seen = cat_kinds.setdefault(fold, [0, 0])
+                    seen[0] += count
+                    seen[1] += 1
+            except Exception as exc:  # noqa: BLE001 - one host's category line never ends the run
+                logger.warning("%s cat_skipped host=%s (%s)", PREFIX, walk.host, type(exc).__name__)
         if stop is not None:
             if walk.throttle_status is not None:
                 logger.info("%s throttle host=%s status=%d retry_after=%s at=%s", PREFIX, walk.host,
@@ -1590,6 +1712,11 @@ async def _run(args: argparse.Namespace, mode: str, client: Any) -> int:
     common.log_counts(PREFIX, totals)
     if term_dry:
         _log_terms(terms)
+    if cat_on:
+        try:
+            _log_cat(cat_totals, cat_kinds)
+        except Exception as exc:  # noqa: BLE001 - the category lines never end the run
+            logger.warning("%s cat_lines_skipped (%s)", PREFIX, type(exc).__name__)
     common.write_report(args.report, report)
     return 0
 
