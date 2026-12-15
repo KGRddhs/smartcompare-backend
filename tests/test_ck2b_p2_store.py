@@ -10,8 +10,8 @@ a sitting, after migration 056's.
 
 Nothing here touches a database: every row is a text or AST scan of repository files.
 No network, no import of app/ or scripts/. A RED row whose file is missing fails on an
-AssertionError from _require or _repo_bytes (never an import error). Rows named *_c0N_*
-are CONTROL rows; c02 is retired by step P2-4 with its own E-row. The SQL helpers are
+AssertionError from _require or _repo_bytes (never an import error). Rows named *_c0N_* are CONTROL rows;
+c02 was re-pinned by step P2-4 (its E-row): the key backfill names the table once. The SQL helpers are
 copied from tests/test_ck0a_safe_ground.py (not imported). Pure ASCII, LF.
 """
 
@@ -698,16 +698,30 @@ def test_ck2b_p2_c01_no_job_watches_area():
     assert hits == [], hits
 
 
-def test_ck2b_p2_c02_no_code_names_table():
-    """No switch: no file under app/ or scripts/ names the table, and the app's kb census
-    does not hold it (retired by step P2-4, the first code that reads or writes it)."""
+#: Step P2-4: the key backfill is the one file under app/ and scripts/ that names the
+#: table, exactly once, on the line of its one constant (the CK0a c03 form).
+C02_ALLOWED = {"scripts/kb_key_backfill.py": 'KEY_TABLE = "kb_product_keys"'}
+
+
+def test_ck2b_p2_c02_only_the_backfill_names_table():
+    """Only the backfill names the table (step P2-4's E-row): once, on its constant line;
+    no other file under app/ or scripts/ names it, and the app's kb census does not hold it."""
     needle = "kb_product_keys"
-    read, hits = 0, []
+    read, hits, seen = 0, [], set()
     for top in ("app", "scripts"):
         for path in sorted((ROOT / top).rglob("*.py")):
             read += 1
-            if needle in path.read_text(encoding="utf-8", errors="replace"):
-                hits.append(path.relative_to(ROOT).as_posix())
+            text = path.read_text(encoding="utf-8", errors="replace")
+            if needle not in text:
+                continue
+            rel = path.relative_to(ROOT).as_posix()
+            line = C02_ALLOWED.get(rel)
+            if line is not None and text.count(needle) == 1 and \
+                    [ln.strip() for ln in text.splitlines() if needle in ln] == [line]:
+                seen.add(rel)
+                continue
+            hits.append(rel)
     assert read > 0, "no .py file read under app/ or scripts/"
     assert hits == [], hits
+    assert seen == set(C02_ALLOWED), sorted(seen)
     assert needle not in _module_literal(ROOT / "app/services/kb_service.py", "KB_TABLES")
