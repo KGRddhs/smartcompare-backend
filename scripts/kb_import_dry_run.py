@@ -3,6 +3,8 @@
     python -B -m scripts.kb_import_dry_run RECORDS_FILE FACTS_FILE [--shape v1|A|B] [--now UTC]
         [--max-plain-bytes N]
 
+The tool runs only as a module from the checkout's root (the form with -m above; a path to the
+file does not work).
 RECORDS_FILE holds one record per line (a name ending in .gz is read through gzip). It is read
 line by line through the one bounded line reader, never whole. FACTS_FILE is one private UTF-8
 JSON object {"merchants": [ ... ]} of our own facts per host; it never enters the repository.
@@ -10,7 +12,9 @@ Output: ONE JSON object of ints on stdout, keys in the fixed order DRY_KEYS; nev
 host, an address, a brand, an id, a digest or a sample. A failure writes one fixed line
 "dry run: <kind>" on stderr and exits 2 with nothing on stdout; an error nobody foresaw is the
 kind "internal error (<the error's class name>)", never a trace. The script writes no file
-(-B keeps the interpreter from writing its own cache files).
+(-B keeps the interpreter from writing its own cache files). Its memory grows with the file: two
+32-byte digests for every distinct record and the distinct hosts that showed a refusal, about
+1.5 GB at the line cap with long distinct hosts.
 
 Before any house module is imported, the run refuses to start when an env file stands in a
 folder of the house packages, in the checkout's root or in any folder above it (a house module
@@ -269,6 +273,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         return _fail("an env file stands above the checkout")
     try:
         return _dry_run(argv)
+    except KeyboardInterrupt:
+        return _fail("interrupted")
     except Exception as exc:  # never a trace: it could carry a record's text
         return _fail("internal error (%s)" % type(exc).__name__)
 

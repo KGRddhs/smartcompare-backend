@@ -341,6 +341,8 @@ def score_text(value: Any) -> Optional[str]:
     number = Decimal(value)
     if not number.is_finite():
         return None
+    if len(number.as_tuple().digits) > 28:  # never rounded: the text must hold every digit
+        return None
     # The size is bounded by the exponent first: no context arithmetic that could raise, and
     # no text longer than its bound is ever formed.
     if number and not -SCORE_TEXT_MAX <= number.adjusted() <= 6:

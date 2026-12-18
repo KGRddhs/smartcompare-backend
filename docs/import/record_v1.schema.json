@@ -1,0 +1,571 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:import-record:v1",
+  "title": "Outside product record, version 1",
+  "description": "One record: one size or shade of one product, seen once in one shop, written as one JSON object on one line of a UTF-8 file. The page RECORD_V1.md beside this file describes every field, word and refusal.",
+  "$comment": "What a JSON Schema cannot say and the parser checks: a line is at most 65536 bytes (65537 with its line end); a file is at most 3000000 lines and 512 MiB of plain bytes unless a higher bound is set for the reading (at most 4 GiB); a repeated key in one object makes the line unreadable, and NaN and Infinity are not numbers; the refusal words are tested in a fixed order and the first test that fails names the line; source.url must be on source.host or a subdomain of it; observed_at may lie at most five minutes after the time of reading (the future test); a time must be a real date; the score must be a finite number of at most 28 significant digits whose plain decimal text is at most 64 characters; an integer is written without a fraction or an exponent; a url must name a host and any port must be from 1 to 65535; a text must not hold a lone surrogate escape; every text must not be blank and is measured as it was sent. The patterns are written for a full match of the whole text (a Python reader must not use a search, where $ also matches before one final line feed).",
+  "type": "object",
+  "required": [
+    "version",
+    "collector",
+    "source",
+    "collection",
+    "permission",
+    "product",
+    "identifiers",
+    "variant",
+    "attributes",
+    "offer"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "version": {
+      "type": "integer",
+      "const": 1
+    },
+    "collector": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 64,
+          "pattern": "^[A-Za-z0-9_\\.-]+$"
+        },
+        "run_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 64,
+          "pattern": "^[A-Za-z0-9_\\.:-]+$"
+        },
+        "tool": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 128,
+          "pattern": "^[^\\x00]*[^\\x00\\t\\n\\x0b\\x0c\\r\\x1c-\\x20\\x85\\xa0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000][^\\x00]*$"
+        },
+        "score": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": -1000000,
+          "maximum": 1000000
+        }
+      }
+    },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "host",
+        "url"
+      ],
+      "properties": {
+        "host": {
+          "type": "string",
+          "maxLength": 253,
+          "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$"
+        },
+        "url": {
+          "type": "string",
+          "maxLength": 2048,
+          "pattern": "^[Hh][Tt][Tt][Pp][Ss]?://[^\\x00-\\x20\\x7f/?#][^\\x00-\\x20\\x7f]*$"
+        },
+        "market": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 3,
+          "pattern": "^[A-Z]{2,3}$"
+        },
+        "listing_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 128,
+          "pattern": "^[^\\x00]*[^\\x00\\t\\n\\x0b\\x0c\\r\\x1c-\\x20\\x85\\xa0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000][^\\x00]*$"
+        },
+        "variant_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 128,
+          "pattern": "^[^\\x00]*[^\\x00\\t\\n\\x0b\\x0c\\r\\x1c-\\x20\\x85\\xa0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000][^\\x00]*$"
+        }
+      }
+    },
+    "collection": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "observed_at"
+      ],
+      "properties": {
+        "method": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "open_page",
+            "platform_feed",
+            "sitemap_page",
+            "partner_export",
+            "search_extract",
+            null
+          ]
+        },
+        "client_name": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 256,
+          "pattern": "^[^\\x00]*[^\\x00\\t\\n\\x0b\\x0c\\r\\x1c-\\x20\\x85\\xa0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000][^\\x00]*$"
+        },
+        "identity": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "named",
+            "plain_browser",
+            "disguised",
+            null
+          ]
+        },
+        "robots": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "allow",
+            "disallow",
+            "absent",
+            "not_read",
+            null
+          ]
+        },
+        "first_status": {
+          "type": [
+            "integer",
+            "string",
+            "null"
+          ],
+          "minimum": 100,
+          "maximum": 599,
+          "pattern": "^check_page$"
+        },
+        "refusals_before": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 100000
+        },
+        "observed_at": {
+          "type": "string",
+          "maxLength": 27,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?Z$"
+        },
+        "evidence": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": false,
+          "required": [
+            "file",
+            "sha256"
+          ],
+          "properties": {
+            "file": {
+              "type": "string",
+              "maxLength": 256,
+              "pattern": "^[^\\x00]*[^\\x00\\t\\n\\x0b\\x0c\\r\\x1c-\\x20\\x85\\xa0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000][^\\x00]*$"
+            },
+            "sha256": {
+              "type": "string",
+              "maxLength": 64,
+              "pattern": "^[a-f0-9]{64}$"
+            }
+          }
+        }
+      }
+    },
+    "permission": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "terms": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "allowed",
+            "silent",
+            "forbidden",
+            "partner_yes",
+            "not_read",
+            null
+          ]
+        },
+        "terms_url": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 2048,
+          "pattern": "^[Hh][Tt][Tt][Pp][Ss]?://[^\\x00-\\x20\\x7f/?#][^\\x00-\\x20\\x7f]*$"
+        },
+        "terms_read_at": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 27,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?Z$"
+        }
+      }
+    },
+    "product": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "title_text"
+      ],
+      "properties": {
+        "category_text": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 256,
+          "pattern": "^[^\\x00]*[^\\x00\\t\\n\\x0b\\x0c\\r\\x1c-\\x20\\x85\\xa0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000][^\\x00]*$"
+        },
+        "title_text": {
+          "type": "string",
+          "maxLength": 512,
+          "pattern": "^[^\\x00]*[^\\x00\\t\\n\\x0b\\x0c\\r\\x1c-\\x20\\x85\\xa0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000][^\\x00]*$"
+        },
+        "brand_text": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 128,
+          "pattern": "^[^\\x00]*[^\\x00\\t\\n\\x0b\\x0c\\r\\x1c-\\x20\\x85\\xa0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000][^\\x00]*$"
+        },
+        "manufacturer_text": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 128,
+          "pattern": "^[^\\x00]*[^\\x00\\t\\n\\x0b\\x0c\\r\\x1c-\\x20\\x85\\xa0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000][^\\x00]*$"
+        }
+      }
+    },
+    "identifiers": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "gtin": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 14,
+          "pattern": "^([0-9]{8}|[0-9]{12,14})$"
+        },
+        "mpn": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 64,
+          "pattern": "^[^\\x00]*[^\\x00\\t\\n\\x0b\\x0c\\r\\x1c-\\x20\\x85\\xa0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000][^\\x00]*$"
+        },
+        "sku": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 128,
+          "pattern": "^[^\\x00]*[^\\x00\\t\\n\\x0b\\x0c\\r\\x1c-\\x20\\x85\\xa0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000][^\\x00]*$"
+        }
+      }
+    },
+    "variant": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "size_value": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 18,
+          "pattern": "^[0-9]{1,11}(\\.[0-9]{1,6})?$"
+        },
+        "size_unit": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "ml",
+            "g",
+            "oz",
+            "pcs",
+            null
+          ]
+        },
+        "pack_kind": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "retail",
+            "tester",
+            "gift_set",
+            "refill",
+            "sample",
+            "decant",
+            "bulk",
+            "unknown",
+            null
+          ]
+        },
+        "shade_text": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 128,
+          "pattern": "^[^\\x00]*[^\\x00\\t\\n\\x0b\\x0c\\r\\x1c-\\x20\\x85\\xa0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000][^\\x00]*$"
+        },
+        "option_text": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 256,
+          "pattern": "^[^\\x00]*[^\\x00\\t\\n\\x0b\\x0c\\r\\x1c-\\x20\\x85\\xa0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000][^\\x00]*$"
+        }
+      }
+    },
+    "attributes": {
+      "type": "object",
+      "maxProperties": 1,
+      "additionalProperties": false,
+      "properties": {
+        "perfume": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "concentration_text": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "maxLength": 64,
+              "pattern": "^[^\\x00]*[^\\x00\\t\\n\\x0b\\x0c\\r\\x1c-\\x20\\x85\\xa0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000][^\\x00]*$"
+            },
+            "gender_text": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "maxLength": 64,
+              "pattern": "^[^\\x00]*[^\\x00\\t\\n\\x0b\\x0c\\r\\x1c-\\x20\\x85\\xa0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000][^\\x00]*$"
+            },
+            "inspired": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            }
+          }
+        },
+        "makeup": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "shade_code": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "maxLength": 64,
+              "pattern": "^[^\\x00]*[^\\x00\\t\\n\\x0b\\x0c\\r\\x1c-\\x20\\x85\\xa0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000][^\\x00]*$"
+            },
+            "finish_text": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "maxLength": 64,
+              "pattern": "^[^\\x00]*[^\\x00\\t\\n\\x0b\\x0c\\r\\x1c-\\x20\\x85\\xa0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000][^\\x00]*$"
+            },
+            "form_text": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "maxLength": 64,
+              "pattern": "^[^\\x00]*[^\\x00\\t\\n\\x0b\\x0c\\r\\x1c-\\x20\\x85\\xa0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000][^\\x00]*$"
+            }
+          }
+        },
+        "skincare": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "skin_type_text": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "maxLength": 64,
+              "pattern": "^[^\\x00]*[^\\x00\\t\\n\\x0b\\x0c\\r\\x1c-\\x20\\x85\\xa0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000][^\\x00]*$"
+            },
+            "form_text": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "maxLength": 64,
+              "pattern": "^[^\\x00]*[^\\x00\\t\\n\\x0b\\x0c\\r\\x1c-\\x20\\x85\\xa0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000][^\\x00]*$"
+            },
+            "spf": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "maxLength": 18,
+              "pattern": "^[0-9]{1,11}(\\.[0-9]{1,6})?$"
+            }
+          }
+        }
+      },
+      "patternProperties": {
+        "^[a-z][a-z_]{0,31}$": {
+          "type": "object",
+          "maxProperties": 32,
+          "propertyNames": {
+            "maxLength": 64,
+            "pattern": "^[a-z][a-z0-9_]{0,63}$"
+          },
+          "additionalProperties": {
+            "type": [
+              "string",
+              "boolean",
+              "null"
+            ],
+            "maxLength": 256,
+            "pattern": "^[^\\x00]*[^\\x00\\t\\n\\x0b\\x0c\\r\\x1c-\\x20\\x85\\xa0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000][^\\x00]*$"
+          }
+        }
+      }
+    },
+    "offer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "amount",
+        "currency"
+      ],
+      "properties": {
+        "amount": {
+          "type": "string",
+          "maxLength": 18,
+          "pattern": "^[0-9]{1,11}(\\.[0-9]{1,6})?$"
+        },
+        "list_amount": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 18,
+          "pattern": "^[0-9]{1,11}(\\.[0-9]{1,6})?$"
+        },
+        "currency": {
+          "type": "string",
+          "maxLength": 3,
+          "pattern": "^[A-Z]{3}$"
+        },
+        "price_kind": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "shelf",
+            "sale",
+            "member",
+            "from",
+            "wholesale",
+            "unknown",
+            null
+          ]
+        },
+        "price_seen_in": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "structured",
+            "visible",
+            "both",
+            "feed",
+            null
+          ]
+        },
+        "stock": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "in_stock",
+            "out_of_stock",
+            "preorder",
+            "unknown",
+            null
+          ]
+        },
+        "stock_seen_in": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "structured",
+            "visible",
+            "both",
+            "feed",
+            null
+          ]
+        }
+      }
+    }
+  }
+}
