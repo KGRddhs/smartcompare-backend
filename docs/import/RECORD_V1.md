@@ -1,6 +1,6 @@
 # Outside product records, version 1
 
-This page is for people who write product records for us. It says what a record of version 1 is, how a file of records is read, when a line is refused and how a record is judged. It describes what the parser and the judge do today. How a file is delivered and what is stored are described elsewhere when they exist.
+This page is for people who write product records for us. It says what a record of version 1 is, how a file of records is read, when a line is refused and how a record is judged. It describes what the parser and the judge do today. How a file is delivered and what is stored are described elsewhere when they exist. An accepted record is no promise that it is stored or shown. These rules can change; a line names the version it follows in its field `version`.
 
 The file record_v1.schema.json beside this page states the same record as a JSON Schema. Every host and every name on this page is made up.
 
@@ -21,6 +21,8 @@ A file holds at most 3,000,000 lines and at most 512 MiB of plain bytes, unless 
 A file whose name ends in .gz is read through gzip, and its bounds count the plain bytes; a blank line is skipped and counted.
 
 A key written twice in one object makes the line unreadable (line_not_json). NaN and Infinity are not numbers here: a line that holds one is line_not_json too.
+
+Three more cases: a byte order mark at the start of the file costs the first line (line_not_json); a whole number of more than 4,300 digits refuses the line (line_not_json); a line made only of white space other than space, tab, carriage return and line feed is not a blank line (line_not_json).
 
 ## The fields
 
@@ -69,9 +71,9 @@ A key written twice in one object makes the line unreadable (line_not_json). NaN
 
 The section attributes has no row in this table; its own part below says what it may hold.
 
-The evidence object has exactly two keys, both required: `file` (a text of at most 256 characters, the name of the saved page or feed) and `sha256` (64 lower-case hex characters, the digest of that file).
+The evidence object has exactly two keys, both required: `file` (a text of at most 256 characters, the name of the saved page or feed) and `sha256` (64 lower-case hex characters, the digest of that file). The file named by `evidence` must be kept by the sender and shown to us on request.
 
-Every text is measured as it was sent (padding counts) and must not be blank. A text must not hold a NUL character.
+Every text is measured as it was sent (padding counts) and must not be blank. A text must not hold a NUL character, and a lone surrogate escape refuses the line (line_field_type).
 
 ## The word lists
 
@@ -108,10 +110,10 @@ A record whose identity is plain_browser with a method other than open_page is r
 | currency | three capital letters | 3 |
 | market | two or three capital letters | 3 |
 | host | lower-case labels of letters, digits and inner hyphens, joined by dots; at least two labels; no final dot | 253 |
-| url | http or https (the scheme in any case), no space and no ASCII control character, at most 2,048 characters; it names a host, and a port, when given, is from 1 to 65535; source.url must be on source.host or a subdomain of it | 2,048 |
+| url | http or https (the scheme in any case), no space and no ASCII control character, at most 2,048 characters; it names a host, and a port, when given, is from 1 to 65535; source.url must be on source.host or a subdomain of it. An address is refused for a backslash anywhere, for a user name or password before the host and for an empty user part (an at sign directly after the two slashes); an at sign in the path or the query is allowed. An address that cannot be split into its parts is refused too: a full-width sign that stands for a slash, a question mark, a number sign, an at sign or a colon in the host part, or an IPv6 bracket left open | 2,048 |
 | gtin | 8, 12, 13 or 14 digits | 14 |
 | sha256 | 64 lower-case hex characters | 64 |
-| score | a finite JSON number (not true or false) within a million either way, with at most 28 significant digits; a score whose plain decimal text would pass 64 characters refuses the line | 64 |
+| score | a finite JSON number (not true or false) within a million either way, with at most 28 digits counted from the first non-zero digit, trailing zeros included; a score whose plain decimal text would pass 64 characters refuses the line, and the minus sign counts in the 64 characters; a zero always passes and is kept as 0 | 64 |
 | first_status | an integer from 100 to 599, or the word check_page | - |
 | refusals_before | an integer from 0 to 100000 | - |
 
@@ -174,15 +176,15 @@ The reasons:
 - `terms_not_read` (held): we hold no facts for the host, or no verdict on its terms.
 - `robots_not_read` (held): we hold no current reading of the host's robots file that covers the address.
 - `method_unknown` (held): one of the seven collection fields is missing: method, client_name, identity, robots, first_status, refusals_before or evidence.
-- `own_reader` (skipped): we already collect this shop ourselves; a shop never has two sources.
+- `own_reader` (skipped): we already collect this shop ourselves; a shop never has two sources. Of the named categories, a record that names a category we do not collect ourselves is not skipped; it is held as category_not_live.
 - `category_not_live` (held): the record's category is not live today, or the record is not a product of it (for perfume: its words do not name a perfume, or it is an accessory).
-- `size_missing` (held): no size can be read (in ml as a whole number from 1 to 5,000, in oz, or in g).
+- `size_missing` (held): no size can be read and the category asks for a size (perfume does); for perfume a size is read in ml as a whole number from 1 to 5,000, in oz, or in g.
 - `price_unclear` (held): the price kind is from or member; price_seen_in is missing; the method is search_extract; where the price was seen does not fit the method; list_amount is not above amount; or amount is not a price above zero.
 - `currency_mismatch` (held): the currency or the market is not the one we hold for the host.
 - `brand_unclear` (held): there is no brand, or no product can be named from the brand and the title.
 - `copy_scent` (held): the record is a copy or an inspired scent, by its words or by inspired true.
-- `bulk` (held): the pack is bulk, the size is in grams, or the size is more than 250 ml.
-- `not_retail` (held): the pack is a tester, gift_set, refill, sample or decant, the price kind is wholesale, or its title or option words name such a pack, a set or a body product.
+- `bulk` (held): the pack is bulk, or the category counts the size as bulk (for perfume: the size is in grams, or the size is more than 250 ml).
+- `not_retail` (held): the price kind is wholesale, or the pack is one the category does not sell as retail (for perfume: the pack is a tester, gift_set, refill, sample or decant, or its title or option words name such a pack, a set or a body product).
 - `level_a` (accepted): read from a page (open_page or sitemap_page) with the price seen in both the structured data and the visible page.
 - `level_b` (accepted): read from a feed (platform_feed or partner_export) with the price seen in the feed.
 - `level_c` (accepted): accepted in any other way.
@@ -197,7 +199,7 @@ A record without its method, client name, identity, robots word, first status, r
 
 Two lines are the same record when every field is equal (key order, white space and null against absent do not matter), except inside the object of a category not named above, where a key written as null and a key left out differ. The white space meant is that between JSON tokens; a text is compared as it was sent. A second line of the same record is counted as a repeat.
 
-A sighting is one shop's listing and size seen at one time with one price and stock, whoever sent it. The address of a sighting is its scheme, host and path.
+A sighting is one shop's listing with its size, shade and option seen at one time with one price and stock, whoever sent it; for makeup, the shade code counts too. The address of a sighting is its scheme, host and path.
 
 ## An example
 
@@ -206,6 +208,8 @@ A valid record, on one line (the host and every name in it are made up):
 ```json
 {"version":1,"collector":{"name":"example-collector","run_id":"run-1","tool":"example tool","score":null},"source":{"host":"alpha.example.test","url":"https://alpha.example.test/p/slate-meadow","market":"XX","listing_id":"L1","variant_id":"V1"},"collection":{"method":"open_page","client_name":"ExampleReader/1.0","identity":"named","robots":"allow","first_status":200,"refusals_before":0,"observed_at":"2026-11-02T05:00:00Z","evidence":{"file":"page-1.html","sha256":"0000000000000000000000000000000000000000000000000000000000000000"}},"permission":{"terms":"allowed","terms_url":"https://alpha.example.test/terms","terms_read_at":"2026-11-01T05:00:00Z"},"product":{"category_text":"Perfume","title_text":"Slate Meadow Eau de Parfum 100ml","brand_text":"Testhouse Alpha","manufacturer_text":null},"identifiers":{"gtin":null,"mpn":null,"sku":"SM-100"},"variant":{"size_value":"100","size_unit":"ml","pack_kind":"retail","shade_text":null,"option_text":null},"attributes":{"perfume":{"concentration_text":"Eau de Parfum","gender_text":null,"inspired":false}},"offer":{"amount":"25.500","list_amount":null,"currency":"XTS","price_kind":"shelf","price_seen_in":"both","stock":"in_stock","stock_seen_in":"visible"}}
 ```
+
+The example's digest of zeros is a placeholder: a real record carries the digest of its saved file.
 
 Lines made from it that are refused, and the word each gets:
 

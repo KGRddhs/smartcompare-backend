@@ -26,8 +26,24 @@ COPY_PACKS = ("tester", "decant_sample", "set", "refill", "body")
 
 @dataclass(frozen=True)
 class SizeReading:
-    ml: Optional[int]
-    grams: Optional[Decimal]
+    """A size as a category module reads it: a value and its unit together, or neither."""
+
+    value: Optional[Decimal]  # the size as the module reads it, in `unit`; None: no size
+    unit: Optional[str]  # one of the record's SIZE_UNITS ("ml", "g", "oz", "pcs"); None with value None
+
+    def __post_init__(self) -> None:
+        if (self.value is None) != (self.unit is None):
+            raise ValueError("a size reading holds a value and a unit together, or neither")
+
+    @property
+    def ml(self) -> Optional[int]:
+        if self.unit != "ml" or self.value is None or self.value != self.value.to_integral_value():
+            return None
+        return int(self.value)
+
+    @property
+    def grams(self) -> Optional[Decimal]:
+        return self.value if self.unit == "g" else None
 
 
 def _ml(value: Any) -> Optional[int]:
@@ -51,6 +67,9 @@ class CategoryModule:
     name = ""
     live = False
     attribute_list: Tuple[str, ...] = ()
+    record_not_retail: Tuple[str, ...] = ("tester", "gift_set", "sample", "decant")
+    module_not_retail: Tuple[str, ...] = ()
+    hold_words: Tuple[str, ...] = ()   # the category's own hold words (the judge's one door)
 
     def signal(self, record: Any) -> bool:
         return False
@@ -64,11 +83,20 @@ class CategoryModule:
     def product_key(self, record: Any) -> Optional[str]:
         return None
 
-    def variant_key(self, product_key: Any, size_ml: Any) -> Optional[str]:
+    def variant_key(self, record: Any, product_key: Any) -> Optional[str]:
         return None
 
     def size(self, record: Any) -> SizeReading:
         return SizeReading(None, None)
+
+    def size_required(self, record: Any) -> bool:
+        return True
+
+    def over_retail(self, size: SizeReading) -> bool:
+        return False
+
+    def key_hold(self, record: Any) -> Optional[str]:
+        return None
 
     def price_ok(self, amount: Any, currency: Any) -> bool:
         return False
@@ -101,6 +129,8 @@ class PerfumeModule(CategoryModule):
     name = "perfume"
     live = True
     attribute_list = ("concentration_text", "gender_text", "inspired")
+    record_not_retail = ("tester", "gift_set", "refill", "sample", "decant")
+    module_not_retail = COPY_PACKS
 
     @staticmethod
     def _title(record: Any) -> str:
@@ -147,10 +177,13 @@ class PerfumeModule(CategoryModule):
             return None
         return _common().kb_leaf().kb_product_id(brand.strip(), self._title(record))
 
-    def variant_key(self, product_key: Any, size_ml: Any) -> Optional[str]:
+    def _variant_id(self, product_key: Any, size_ml: Any) -> Optional[str]:
         if not isinstance(product_key, str):
             return None
         return _common().kb_leaf().kb_variant_key(product_key, _conc(product_key), _ml(size_ml))
+
+    def variant_key(self, record: Any, product_key: Any) -> Optional[str]:
+        return self._variant_id(product_key, self.size(record).ml)
 
     def size(self, record: Any) -> SizeReading:
         value, unit = record.variant.size_value, record.variant.size_unit
@@ -161,7 +194,7 @@ class PerfumeModule(CategoryModule):
         except (InvalidOperation, ValueError):
             return SizeReading(None, None)
         if unit == "g":
-            return SizeReading(None, number)
+            return SizeReading(number, "g")
         if unit == "ml":
             if number != number.to_integral_value():
                 return SizeReading(None, None)
@@ -174,7 +207,11 @@ class PerfumeModule(CategoryModule):
         from app.services import price_service as ps
 
         ml = ps.extract_size_ml_any(text)
-        return SizeReading(ml if isinstance(ml, int) and not isinstance(ml, bool) and ml >= 1 else None, None)
+        good = isinstance(ml, int) and not isinstance(ml, bool) and ml >= 1
+        return SizeReading(Decimal(ml), "ml") if good else SizeReading(None, None)
+
+    def over_retail(self, size: SizeReading) -> bool:
+        return size.unit == "g" or (size.unit == "ml" and size.value is not None and size.value > RETAIL_ML_MAX)
 
     def price_ok(self, amount: Any, currency: Any) -> bool:
         return isinstance(amount, Decimal) and amount.is_finite() and Decimal(0) < amount < AMOUNT_TOP

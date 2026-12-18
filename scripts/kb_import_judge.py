@@ -5,10 +5,13 @@ first test of REASONS that fires. It reads only the record and the snapshot of o
 (no clock, no setting, no network, no store) and never raises: a test whose call raises counts
 as that test firing (fail-closed). Our verdict for a host decides; a collector's own refusing
 word refuses too, and such a verdict is flagged ``stricter``. App modules are imported inside
-the test that needs them.
+the test that needs them. A category module may hold a record under a word of its own declared
+hold words at one door (after currency_mismatch, before brand_unclear); any other answer but
+none holds the record as brand_unclear. The base module and the perfume module declare none.
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal
@@ -25,20 +28,20 @@ REASONS = (
 )
 REJUDGE_REASONS = ("terms_not_read", "robots_not_read", "currency_mismatch")
 OWN_READER_MECHANISMS = ("shopify", "woo_store_json", "salla_pages", "zid")
+OWN_READER_CATEGORIES = ("perfume",)
 REFUSAL_STATUSES = (401, 403, 407, 429, 503, "check_page")
 OPEN_BLOCKED_REASONS = ("robots_disallow", "tos", "robots_unreadable")
-NOT_RETAIL_PACKS = ("tester", "gift_set", "refill", "sample", "decant")
-MODULE_NOT_RETAIL = ("tester", "decant_sample", "set", "refill", "body")
 PAGE_METHODS = ("open_page", "sitemap_page")
 FEED_METHODS = ("platform_feed", "partner_export")
 FRESH_SECONDS = 7 * 86400
-RETAIL_ML_MAX = 250
 FRAGRANCE_CATEGORY = "fragrances"
 _REFUSED = ("past_refusal", "disguised", "host_closed", "robots_disallow", "terms_forbid")
 _LEVELS = {"A": "level_a", "B": "level_b", "C": "level_c"}
 _LEVEL_CONFIDENCE = {"A": "high", "B": "high", "C": "medium"}
 _SCALE = ("low", "medium", "high")
 MATCH_CONFIDENCE = "medium"
+HOLD_WORD_RE = re.compile(r"[a-z][a-z_]{0,31}")
+DOOR_CLOSED = "brand_unclear"
 
 
 @dataclass(frozen=True)
@@ -117,6 +120,14 @@ def has_past_refusal(record: Any) -> bool:
 
 def _decimal(text: Any) -> Optional[Decimal]:
     return Decimal(text) if isinstance(text, str) else None
+
+
+def hold_words(module: Any) -> Tuple[str, ...]:
+    """The hold words a category module declares that the door takes: well formed, outside REASONS."""
+    words = getattr(module, "hold_words", ())
+    if not isinstance(words, (tuple, list)):
+        return ()
+    return tuple(w for w in words if type(w) is str and HOLD_WORD_RE.fullmatch(w) and w not in REASONS)
 
 
 class _Case:
@@ -256,6 +267,8 @@ class _Case:
                                        col.first_status, col.refusals_before, col.evidence))
 
     def t_own_reader(self) -> bool:
+        if self.category in rec.CATEGORY_FIELDS and self.category not in OWN_READER_CATEGORIES:
+            return False
         own = self.facts.own_reader
         if self.record.source.host in own:
             return True
@@ -271,7 +284,7 @@ class _Case:
 
     def t_size_missing(self) -> bool:
         self.size = self.module.size(self.record)
-        return self.size.ml is None and self.size.grams is None
+        return self.size.value is None and bool(self.module.size_required(self.record))
 
     def t_price_unclear(self) -> bool:
         offer, method = self.record.offer, self.col.method
@@ -308,14 +321,24 @@ class _Case:
         return bool(self.module.is_copy(self.record))
 
     def t_bulk(self) -> bool:
-        if self.record.variant.pack_kind == "bulk" or self.size.grams is not None:
-            return True
-        return self.size.ml is not None and self.size.ml > RETAIL_ML_MAX
+        return self.record.variant.pack_kind == "bulk" or bool(self.module.over_retail(self.size))
 
     def t_not_retail(self) -> bool:
-        if self.record.variant.pack_kind in NOT_RETAIL_PACKS or self.record.offer.price_kind == "wholesale":
+        if self.record.variant.pack_kind in self.module.record_not_retail or self.record.offer.price_kind == "wholesale":
             return True
-        return self.module.pack(self.record) in MODULE_NOT_RETAIL
+        return self.module.pack(self.record) in self.module.module_not_retail
+
+    def key_hold(self) -> Optional[str]:
+        """The one door for a category's own hold words: after currency_mismatch, before brand_unclear."""
+        try:
+            word = self.module.key_hold(self.record)
+            if word is None:
+                return None
+            if type(word) is str and word in hold_words(self.module):
+                return word
+        except Exception:
+            pass
+        return DOOR_CLOSED
 
     def tests(self) -> Tuple[Tuple[str, Callable[[], bool]], ...]:
         return (
@@ -371,6 +394,10 @@ def judge(record: Any, facts: FactsSnapshot, registry: Any) -> Verdict:
     except Exception:
         fresh = False
     for reason, test in case.tests():
+        if reason == DOOR_CLOSED:
+            word = case.key_hold()
+            if word is not None:
+                return Verdict(state="held", reason=word, fresh=fresh, category=case.category)
         try:
             fired = bool(test())
         except Exception:
@@ -382,11 +409,12 @@ def judge(record: Any, facts: FactsSnapshot, registry: Any) -> Verdict:
                            stricter=stricter)
     try:
         level = case.level()
-        variant_id = case.module.variant_key(case.pid, case.size.ml)
+        variant_id = case.module.variant_key(case.record, case.pid)
+        size_ml = case.size.ml  # read inside the try: a reading that raises ends held, never a raise
         if not isinstance(case.pid, str) or not isinstance(variant_id, str):
             raise ValueError("no id")  # never an accepted verdict without both ids
     except Exception:
         return Verdict(state="held", reason="brand_unclear", fresh=fresh, category=case.category)
     return Verdict(state="accepted", reason=_LEVELS[level], level=level, confidence=_confidence(level, fresh),
                    fresh=fresh, category=case.category, product_id=case.pid, variant_id=variant_id,
-                   size_ml=case.size.ml)
+                   size_ml=size_ml)

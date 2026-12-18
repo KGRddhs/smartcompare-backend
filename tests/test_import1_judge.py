@@ -1,5 +1,5 @@
 """IMPORT-1 step 1c: the judge (scripts/kb_import_judge.py), rows of spec 5.1 as changed by the
-orchestrator's reading of the relay's reply.
+review's reading of it.
 
 RED rows here: r10 (the decision order), r11 (our facts for the host; the candidate case by reading
 R8), r12 (freshness), r13 (the shapes' verdict), r14 (the category spy), r15 (level and confidence),
@@ -8,6 +8,11 @@ decides, not the status, reading R8), r59 (the judge's constants and the verdict
 (own_reader_hosts). CONTROL row here: k06 (the judge fails closed: a test that raises counts as
 fired, a case that cannot be built is held, a collector's disallow with our terms forbid is not
 stricter; limit L4).
+
+Step 2: r71's stand-in takes variant_key(record, product_key). New RED rows: r21 (bulk and
+not_retail ask the module), r22 (own reader per category), r23 (the one door: declared words
+and fail-closed answers), r24 (the door's place, once a record), r25 (the base and perfume
+modules declare no hold word), r26 (the size test asks size_required).
 
 The new modules are reached through ``_mod()`` (find_spec + an assertion), so every RED row fails at
 base on an AssertionError inside its body. The judge is pure: every row passes its own snapshot and
@@ -27,6 +32,7 @@ import json
 import os
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
+from pathlib import Path
 
 REC = "scripts.kb_import_record"
 CATS = "scripts.kb_import_categories"
@@ -680,7 +686,7 @@ def test_import1_r71_no_accepted_verdict_without_ids(monkeypatch):
     perfume = _attr(kit.cats, "PerfumeModule")
 
     class _NoVariant(perfume):
-        def variant_key(self, product_key, size_ml):
+        def variant_key(self, record, product_key):
             return None
 
     registry = _attr(kit.cats, "CategoryRegistry")({"perfume": _NoVariant()})
@@ -731,3 +737,296 @@ def test_import1_k06_judge_fails_closed(monkeypatch):
     monkeypatch.setattr(jw, "_challenge_clear", _boom)
     v = kit.judge.judge(record, snap, kit.registry)
     assert (v.state, v.reason) == ("refused", "host_closed"), "a challenge check that raises fires test 3"
+
+
+# ---------------------------------------------------------------------------
+# step 2 helpers: a fake live module (a subclass of PerfumeModule) in a registry of the row's own
+# ---------------------------------------------------------------------------
+
+DOOR_WORDS = ("form_unknown", "identity_empty")
+_RAISE = object()
+
+
+def _fake(kit, **members):
+    """A subclass of PerfumeModule with the members given (each name is first held to exist)."""
+    perfume = _attr(kit.cats, "PerfumeModule")
+    for name in members:
+        _attr(perfume, name)
+    return type("_Fake", (perfume,), members)()
+
+
+def _door(kit, words=DOOR_WORDS, answer=None, required=True):
+    """A fake whose key_hold answers `answer` (or raises) and counts its calls."""
+
+    def key_hold(self, record):
+        self.asked += 1
+        if answer is _RAISE:
+            raise RuntimeError("boom")
+        return answer
+
+    def size_required(self, record):
+        if required is _RAISE:
+            raise RuntimeError("boom")
+        return required
+
+    module = _fake(kit, hold_words=words, key_hold=key_hold, size_required=size_required)
+    module.asked = 0
+    return module
+
+
+def _registry(kit, module):
+    return _attr(kit.cats, "CategoryRegistry")({"perfume": module})
+
+
+def _held(kit, reason, category="perfume", fresh=True):
+    return _attr(kit.judge, "Verdict")(state="held", reason=reason, fresh=fresh, category=category)
+
+
+# ---------------------------------------------------------------------------
+# r21: bulk and not_retail ask the module (the size rule and the pack lists are perfume's)
+# ---------------------------------------------------------------------------
+
+
+def test_import1_r21_bulk_and_not_retail_ask_the_module(monkeypatch):
+    _clear_switches(monkeypatch)
+    kit = _Kit()
+    perfume_cls = _attr(kit.cats, "PerfumeModule")
+    base_cls = _attr(kit.cats, "CategoryModule")
+    _attr(perfume_cls, "over_retail")
+    reading = _attr(kit.cats, "SizeReading")
+    perfume = perfume_cls()
+    table = (
+        ((Decimal("250"), "ml"), False), ((Decimal("251"), "ml"), True), ((Decimal("1"), "g"), True),
+        ((Decimal("2"), "pcs"), False), ((None, None), False), ((Decimal("100"), "ml"), False),
+    )
+    for (value, unit), want in table:
+        assert perfume.over_retail(reading(value, unit)) is want, "perfume over_retail %r %r" % (value, unit)
+    assert base_cls().over_retail(reading(Decimal("300"), "ml")) is False, "the base answer"
+    assert kit.cats.REGISTRY["makeup"].over_retail(reading(Decimal("300"), "ml")) is False
+    assert not hasattr(kit.judge, "RETAIL_ML_MAX"), "the judge's own RETAIL_ML_MAX is deleted"
+    big = _set(_obj(), ("variant", "size_value"), "300")
+    assert kit.verdict(big).reason == "bulk", "perfume: over 250 ml is bulk"
+    assert kit.verdict(_set(_obj(), ("variant", "size_value"), "250")).reason == "level_a", "250 ml passes"
+    assert kit.verdict(_set(_obj(), ("variant", "size_unit"), "g")).reason == "bulk", "perfume: grams are bulk"
+    never = _fake(kit, over_retail=lambda self, size: False)
+    v = kit.verdict(big, registry=_registry(kit, never))
+    assert (v.state, v.reason, v.size_ml) == ("accepted", "level_a", 300), "a module that says no bulk"
+    always = _fake(kit, over_retail=lambda self, size: True)
+    assert kit.verdict(_obj(), registry=_registry(kit, always)).reason == "bulk", "a module that says bulk"
+    # the pack lists are the module's
+    tester = _set(_obj(), ("variant", "pack_kind"), "tester")
+    assert kit.verdict(tester).reason == "not_retail", "perfume: a tester"
+    v = kit.verdict(tester, registry=_registry(kit, _fake(kit, record_not_retail=())))
+    assert (v.state, v.reason) == ("accepted", "level_a"), "a module whose record list holds no tester"
+    v = kit.verdict(_obj(), registry=_registry(kit, _fake(kit, record_not_retail=("retail",))))
+    assert v.reason == "not_retail", "a module whose record list holds retail"
+    bodies = _fake(kit, pack=lambda self, record: "body", module_not_retail=())
+    assert kit.verdict(_obj(), registry=_registry(kit, bodies)).reason == "level_a", "the module's own list"
+    v = kit.verdict(_obj(), registry=_registry(kit, _fake(kit, pack=lambda self, record: "body")))
+    assert v.reason == "not_retail", "perfume's module list holds body"
+
+
+# ---------------------------------------------------------------------------
+# r22: own reader per category (a record that names a category we do not collect is held)
+# ---------------------------------------------------------------------------
+
+
+def test_import1_r22_own_reader_per_category(monkeypatch):
+    _clear_switches(monkeypatch)
+    kit = _Kit()
+    assert tuple(_attr(kit.judge, "OWN_READER_CATEGORIES")) == ("perfume",), "OWN_READER_CATEGORIES"
+    base = _attr(kit.cats, "REGISTRY")
+    makeup = _Spy(base["makeup"])
+    registry = kit.cats.CategoryRegistry({"perfume": base["perfume"], "makeup": makeup,
+                                          "skincare": base["skincare"]})
+    lamp = _set(_set(_obj(), ("product", "title_text"), "Quiet Harbour Garden Lamp"),
+                ("product", "category_text"), None)
+    cases = (
+        (_obj(), "skipped", "own_reader", "perfume"),
+        (_set(_obj(), ("attributes",), {"perfume": {"inspired": False}}), "skipped", "own_reader", "perfume"),
+        (_set(_obj(), ("attributes",), {"makeup": {"shade_code": "S1"}}), "held", "category_not_live", "makeup"),
+        (_set(_obj(), ("attributes",), {"skincare": {"form_text": "cream"}}), "held", "category_not_live",
+         "skincare"),
+        (lamp, "skipped", "own_reader", "unknown"),
+        (_set(_obj(), ("attributes",), {"widgets": {"note": "x"}}), "skipped", "own_reader", "widgets"),
+    )
+    for i, (obj, state, reason, category) in enumerate(cases):
+        v = kit.verdict(obj, own={HOST}, registry=registry)
+        assert (v.state, v.reason, v.category) == (state, reason, category), "own reader case %d" % i
+    assert makeup.calls == [], "the line reads the category name only, never the module"
+    for i, (obj, _state, _reason, _category) in enumerate(cases):
+        v = kit.verdict(obj, registry=registry)
+        assert v.reason != "own_reader", "case %d off an own-reader host" % i
+
+
+# ---------------------------------------------------------------------------
+# r23: the one door: a declared word holds the record; every other answer fails closed
+# ---------------------------------------------------------------------------
+
+
+def test_import1_r23_door_declared_words(monkeypatch):
+    _clear_switches(monkeypatch)
+    kit = _Kit()
+    hold_words = _attr(kit.judge, "hold_words")
+    assert _attr(kit.judge, "DOOR_CLOSED") == "brand_unclear", "the door fails closed to brand_unclear"
+    plain = kit.verdict(_obj())
+    assert (plain.state, plain.reason) == ("accepted", "level_a")
+    for word in DOOR_WORDS:
+        module = _door(kit, answer=word)
+        assert tuple(hold_words(module)) == DOOR_WORDS, "the declared words"
+        v = kit.verdict(_obj(), registry=_registry(kit, module))
+        assert v == _held(kit, word), "a declared hold word: held under it, every other field as held"
+        assert module.asked == 1
+    v = kit.verdict(_obj(), registry=_registry(kit, _door(kit, answer=None)))
+    assert v == plain, "a door that answers nothing: the plain module's verdict"
+    closed = _held(kit, "brand_unclear")
+    reasons_words = ("level_a", "own_reader", "past_refusal")
+    bad = (
+        ("an undeclared word", DOOR_WORDS, "shade_unknown", DOOR_WORDS),
+        ("a raise", DOOR_WORDS, _RAISE, DOOR_WORDS),
+        ("a number", DOOR_WORDS, 7, DOOR_WORDS),
+        ("a declared level_a", reasons_words, "level_a", ()),
+        ("a declared own_reader", reasons_words, "own_reader", ()),
+        ("a declared past_refusal", reasons_words, "past_refusal", ()),
+        ("a capital", ("Form_unknown",), "Form_unknown", ()),
+        ("33 characters", ("f" * 33,), "f" * 33, ()),
+        ("the empty text", ("",), "", ()),
+        ("hold_words as a text", "form_unknown", "form_unknown", ()),
+        ("hold_words as a set", frozenset({"form_unknown"}), "form_unknown", ()),
+        ("hold_words as None", None, "form_unknown", ()),
+    )
+    for what, words, answer, declared in bad:
+        module = _door(kit, words=words, answer=answer)
+        assert tuple(hold_words(module)) == declared, "%s: the words the door takes" % what
+        v = kit.verdict(_obj(), registry=_registry(kit, module))
+        assert v == closed, "%s fails closed" % what
+        assert module.asked == 1, "%s: asked once" % what
+    mixed = _door(kit, words=["a" * 32, "level_b", "x_y", "Bad", "9a"])
+    assert tuple(hold_words(mixed)) == ("a" * 32, "x_y"), "a list: the well-formed words outside REASONS"
+
+
+# ---------------------------------------------------------------------------
+# r24: the door's place (after currency_mismatch, before brand_unclear) and once a record
+# ---------------------------------------------------------------------------
+
+
+def test_import1_r24_door_place_and_once(monkeypatch):
+    _clear_switches(monkeypatch)
+    kit = _Kit()
+    _attr(kit.judge, "hold_words")
+    word = "form_unknown"
+    replica = _set(_obj(), ("product", "title_text"), "Slate Meadow Eau de Parfum Replica")
+    no_brand = _set(_obj(), ("product", "brand_text"), None)
+    cases = (
+        ("a currency mismatch", _set(_obj(), ("offer", "currency"), "SAR"), "currency_mismatch", 0),
+        ("no price place", _set(_obj(), ("offer", "price_seen_in"), None), "price_unclear", 0),
+        ("no size", _set(_obj(), ("variant", "size_unit"), "pcs"), "size_missing", 0),
+        ("no brand", no_brand, word, 1),
+        ("a copy word", replica, word, 1),
+        ("a bulk pack", _set(_obj(), ("variant", "pack_kind"), "bulk"), word, 1),
+        ("a tester", _set(_obj(), ("variant", "pack_kind"), "tester"), word, 1),
+        ("a plain record", _obj(), word, 1),
+    )
+    for what, obj, reason, asked in cases:
+        module = _door(kit, answer=word)
+        v = kit.verdict(obj, registry=_registry(kit, module))
+        assert v.reason == reason, "%s with a hold" % what
+        assert module.asked == asked, "%s: the door is asked %d times" % (what, module.asked)
+    for what, obj, reason in (("no brand", no_brand, "brand_unclear"), ("a copy word", replica, "copy_scent"),
+                              ("a plain record", _obj(), "level_a")):
+        module = _door(kit, answer=None)
+        v = kit.verdict(obj, registry=_registry(kit, module))
+        assert v.reason == reason, "%s with no hold goes on" % what
+        assert module.asked == 1, "%s: the door is asked once" % what
+    assert tuple(kit.judge.REASONS) == REASONS, "REASONS stay the twenty in their order"
+
+
+# ---------------------------------------------------------------------------
+# r25: the base module and the perfume module declare no hold word
+# ---------------------------------------------------------------------------
+
+
+def test_import1_r25_base_and_perfume_declare_no_hold(monkeypatch):
+    _clear_switches(monkeypatch)
+    kit = _Kit()
+    base = _attr(kit.cats, "CategoryModule")
+    perfume = _attr(kit.cats, "PerfumeModule")
+    not_live = _attr(kit.cats, "NotLiveModule")
+    hold_words = _attr(kit.judge, "hold_words")
+    for name in ("hold_words", "key_hold", "size_required"):
+        _attr(base, name)
+        for cls in (perfume, not_live):
+            assert name not in vars(cls), "%s overrides %s" % (cls.__name__, name)
+    assert tuple(base.hold_words) == () and tuple(perfume.hold_words) == ()
+    record = kit.record(_obj())
+    assert base().key_hold(record) is None and base().size_required(record) is True
+    for name, module in _attr(kit.cats, "REGISTRY").items():
+        assert tuple(hold_words(module)) == (), name
+        assert module.key_hold(record) is None and module.size_required(record) is True, name
+    assert tuple(kit.judge.REASONS) == REASONS, "REASONS stay the twenty in their order"
+    # the words live only in a category module that declares them: no production file names them
+    root = Path(__file__).resolve().parents[1]
+    production = ("scripts/kb_import_record.py", "scripts/kb_import_categories.py",
+                  "scripts/kb_import_judge.py", "scripts/kb_import_dry_run.py",
+                  "docs/import/RECORD_V1.md", "docs/import/record_v1.schema.json")
+    for rel in production:
+        path = root / rel
+        assert path.is_file(), "%s is missing" % rel
+        text = path.read_text(encoding="utf-8")
+        for word in ("form_unknown", "identity_empty"):
+            assert word not in text, "%s names %s" % (rel, word)
+
+
+# ---------------------------------------------------------------------------
+# r26: the size test asks the module whether a size is required
+# ---------------------------------------------------------------------------
+
+
+def test_import1_r26_size_required_asks_the_module(monkeypatch):
+    _clear_switches(monkeypatch)
+    kit = _Kit()
+    _attr(_attr(kit.cats, "CategoryModule"), "size_required")
+    reading = _attr(kit.cats, "SizeReading")
+    no_size = _set(_set(_obj(), ("variant", "size_value"), None), ("variant", "size_unit"), None)
+    assert kit.verdict(no_size).reason == "size_missing", "perfume asks for a size"
+    v = kit.verdict(no_size, registry=_registry(kit, _door(kit, answer="identity_empty", required=False)))
+    assert v == _held(kit, "identity_empty"), "no size and none required: the record goes on"
+    v = kit.verdict(no_size, registry=_registry(kit, _door(kit, answer="identity_empty", required=True)))
+    assert v.reason == "size_missing", "a size required and none read"
+    v = kit.verdict(no_size, registry=_registry(kit, _door(kit, answer="identity_empty", required=_RAISE)))
+    assert v.reason == "size_missing", "a size_required that raises fires the size test"
+    seen = []
+
+    def over_retail(self, size):
+        seen.append(size)
+        return False
+
+    free = _fake(kit, size_required=lambda self, record: False, over_retail=over_retail)
+    v = kit.verdict(no_size, registry=_registry(kit, free))
+    assert (v.state, v.reason, v.size_ml) == ("accepted", "level_a", None), "accepted with no size"
+    assert isinstance(v.product_id, str) and isinstance(v.variant_id, str)
+    assert seen == [reading(None, None)], "over_retail gets the empty reading"
+    v = kit.verdict(_obj(), registry=_registry(kit, _door(kit, answer=None, required=_RAISE)))
+    assert (v.state, v.reason) == ("accepted", "level_a"), "a size read: size_required is not asked"
+
+
+# ---------------------------------------------------------------------------
+# r35: a size reading whose value is no decimal never makes the judge raise
+# ---------------------------------------------------------------------------
+
+
+def test_import1_r35_odd_size_reading_never_raises(monkeypatch):
+    _clear_switches(monkeypatch)
+    kit = _Kit()
+    reading = _attr(kit.cats, "SizeReading")
+    _attr(_attr(kit.cats, "CategoryModule"), "size_required")
+    cases = ((100, "brand_unclear"), (100.0, "brand_unclear"), (Decimal("Infinity"), "bulk"),
+             (Decimal("sNaN"), "bulk"))
+    for i, (value, reason) in enumerate(cases):
+        odd = _fake(kit, size=lambda self, record, value=value: reading(value, "ml"),
+                    variant_key=lambda self, record, product_key: "fragrances|a|b|-|1")
+        try:
+            v = kit.verdict(_obj(), registry=_registry(kit, odd))
+        except Exception as exc:  # the judge never raises
+            raise AssertionError("the judge raised %s on odd size value %d" % (type(exc).__name__, i))
+        assert (v.state, v.reason) == ("held", reason), "odd size value %d ends held %s" % (i, reason)
