@@ -1,0 +1,682 @@
+"""IMPORT-1 step 1a: the record (scripts/kb_import_record.py), rows of spec 5.1 and of the
+orchestrator's reading of the relay's reply.
+
+RED rows here: r01 (the line refusals in order), r02 (numbers), r03 (the digest), r04 (the round
+trip), r05 (the two shapes, field by field), r42 (the bounded line reader), r43 (a nest of brackets
+never crashes the read), r45 (the bounds), r48 (no pattern sees a text over its bound), r52
+(effective_stock), r53 (the adapter's stock).
+
+The module is reached through ``_mod()`` (find_spec + an assertion), never imported at module top,
+so every RED row fails at base on an AssertionError inside its body.
+
+Every host is invented under example.test; brands and titles are invented ("Testhouse Alpha",
+"Slate Meadow"). No row opens a socket, reads a setting or writes outside tmp_path.
+Hygiene: pure ASCII, LF.
+"""
+from __future__ import annotations
+
+import copy
+import importlib
+import importlib.util
+import inspect
+import io
+import json
+import re
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal
+
+MOD = "scripts.kb_import_record"
+NOW = datetime(2026, 11, 2, 6, 0, tzinfo=timezone.utc)
+HOST = "alpha.example.test"
+URL = "https://alpha.example.test/p/slate-meadow"
+HEX_A = "a" * 64
+
+LINE_REFUSALS = (
+    "line_too_long", "line_not_utf8", "line_not_json", "line_not_object", "line_version",
+    "line_unknown_key", "line_section_type", "line_required", "line_field_type", "line_url_host",
+    "line_future",
+)
+
+
+def _present(name):
+    try:
+        return importlib.util.find_spec(name) is not None
+    except (ImportError, ValueError):
+        return False
+
+
+def _mod():
+    assert _present(MOD), "scripts/kb_import_record.py does not exist (IMPORT-1 not built)"
+    return importlib.import_module(MOD)
+
+
+def _attr(mod, name):
+    assert hasattr(mod, name), "%s.%s is missing (IMPORT-1 not built)" % (mod.__name__, name)
+    return getattr(mod, name)
+
+
+def _iso(moment):
+    return moment.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _obj():
+    """One full version-1 record that every test of 2.3 passes."""
+    return {
+        "version": 1,
+        "collector": {"name": "col_one", "run_id": "run-1", "tool": "tool one", "score": None},
+        "source": {"host": HOST, "url": URL, "market": "BH", "listing_id": "L1", "variant_id": "V1"},
+        "collection": {
+            "method": "open_page", "client_name": "TestReader/1.0", "identity": "named",
+            "robots": "allow", "first_status": 200, "refusals_before": 0,
+            "observed_at": _iso(NOW - timedelta(hours=1)),
+            "evidence": {"file": "page-1.html", "sha256": HEX_A},
+        },
+        "permission": {"terms": "allowed", "terms_url": None, "terms_read_at": None},
+        "product": {"category_text": "Perfume", "title_text": "Slate Meadow Eau de Parfum 100ml",
+                    "brand_text": "Testhouse Alpha", "manufacturer_text": None},
+        "identifiers": {"gtin": None, "mpn": None, "sku": None},
+        "variant": {"size_value": "100", "size_unit": "ml", "pack_kind": "retail",
+                    "shade_text": None, "option_text": None},
+        "attributes": {},
+        "offer": {"amount": "25.500", "list_amount": None, "currency": "BHD", "price_kind": "shelf",
+                  "price_seen_in": "both", "stock": "in_stock", "stock_seen_in": "visible"},
+    }
+
+
+def _line(obj):
+    return json.dumps(obj).encode("utf-8")
+
+
+def _parse(rec, raw, line_no=1):
+    return rec.parse_line(raw, line_no, NOW)
+
+
+def _refusal(rec, raw):
+    res = _parse(rec, raw)
+    return res.refusal if res.record is None else None
+
+
+_DROP = object()
+
+
+def _with(path, value, obj=None):
+    obj = copy.deepcopy(obj if obj is not None else _obj())
+    node = obj
+    for part in path[:-1]:
+        node = node[part]
+    if value is _DROP:
+        node.pop(path[-1], None)
+    else:
+        node[path[-1]] = value
+    return obj
+
+
+# ---------------------------------------------------------------------------
+# r01: every refusal word, in the order of 2.3; a bad line never stops the next
+# ---------------------------------------------------------------------------
+
+
+def test_import1_r01_line_refusals_in_order():
+    rec = _mod()
+    assert tuple(_attr(rec, "LINE_REFUSALS")) == LINE_REFUSALS, "LINE_REFUSALS order"
+    future = _iso(NOW + timedelta(seconds=301))
+    other = "https://other.example.test/p/1"
+    cases = [
+        ("line_too_long", b"{" + b" " * 65536 + b"}"),
+        ("line_not_utf8", b"\xff" + _line(_obj())),
+        ("line_not_json", b"{not json"),
+        ("line_not_json", b"\xef\xbb\xbf" + _line(_obj())),
+        ("line_not_object", b"[1, 2]"),
+        ("line_version", _line(_with(("version",), 2))),
+        ("line_unknown_key", _line(_with(("description",), "x"))),
+        ("line_unknown_key", _line(_with(("offer", "description"), "x"))),
+        ("line_section_type", _line(_with(("source",), "x"))),
+        ("line_required", _line(_with(("offer", "amount"), _DROP))),
+        ("line_required", _line(_with(("product", "title_text"), None))),
+        ("line_required", _line(_with(("collection", "observed_at"), _DROP))),
+        ("line_field_type", _line(_with(("offer", "amount"), 25))),
+        ("line_field_type", _line(_with(("product", "title_text"), "Slate\x00Meadow"))),
+        ("line_field_type", _line(_with(("collection", "observed_at"), "2026-11-02T05:00:00"))),
+        ("line_field_type", _line(_with(("attributes",), {"perfume": {}, "makeup": {}}))),
+        ("line_field_type", _line(_with(("collection", "method"), "browse"))),
+        ("line_url_host", _line(_with(("source", "url"), other))),
+        ("line_future", _line(_with(("collection", "observed_at"), future))),
+        # two defects: the earlier word of 2.3 names the line
+        ("line_unknown_key", _line(_with(("offer", "amount"), _DROP, _with(("description",), "x")))),
+        ("line_section_type", _line(_with(("offer",), "x", _with(("product", "title_text"), None)))),
+        ("line_required", _line(_with(("offer", "currency"), "bhd", _with(("offer", "amount"), _DROP)))),
+        ("line_field_type", _line(_with(("source", "url"), other, _with(("offer", "currency"), "bhd")))),
+        ("line_url_host", _line(_with(("collection", "observed_at"), future,
+                                      _with(("source", "url"), other)))),
+    ]
+    seen = set()
+    for i, (want, raw) in enumerate(cases):
+        got = _refusal(rec, raw)
+        assert got == want, "case %d wants %s" % (i, want)
+        seen.add(got)
+        good = _parse(rec, _line(_obj()), i + 2)
+        assert good.record is not None and good.refusal is None, "the line after case %d" % i
+    assert seen == set(LINE_REFUSALS), "every refusal word fires"
+    # a subdomain of source.host is the host's own; observed_at at now + 300 s exactly is not future
+    sub = _with(("source", "url"), "https://shop.alpha.example.test/p/1")
+    assert _parse(rec, _line(sub)).record is not None, "url on a subdomain"
+    edge = _with(("collection", "observed_at"), _iso(NOW + timedelta(seconds=300)))
+    assert _parse(rec, _line(edge)).record is not None, "observed_at at now + 300 s"
+    # CRLF line end is accepted
+    assert _parse(rec, _line(_obj()) + b"\r\n").record is not None, "CRLF"
+    # a record whose collection fields other than observed_at are absent is NOT malformed
+    bare = _obj()
+    bare["collection"] = {"observed_at": bare["collection"]["observed_at"]}
+    assert _parse(rec, _line(bare)).record is not None, "collection fields absent"
+
+
+# ---------------------------------------------------------------------------
+# r02: numbers
+# ---------------------------------------------------------------------------
+
+
+def _score_line(text):
+    raw = json.dumps(_obj())
+    assert '"score": null' in raw
+    return raw.replace('"score": null', '"score": ' + text).encode("utf-8")
+
+
+def test_import1_r02_numbers():
+    rec = _mod()
+    for word in ("NaN", "Infinity", "-Infinity"):
+        assert _refusal(rec, _score_line(word)) == "line_not_json", "constant %s" % word
+        assert _parse(rec, _line(_obj())).record is not None, "the next line after %s" % word
+    assert _refusal(rec, _score_line("1e400")) == "line_field_type", "score 1e400"
+    assert _refusal(rec, _score_line("1000000.5")) == "line_field_type", "score over the bound"
+    assert _refusal(rec, _score_line("-1000000.5")) == "line_field_type", "score under the bound"
+    assert _parse(rec, _score_line("-1000000")).record is not None, "score at the bound"
+    assert _refusal(rec, _line(_with(("version",), True))) == "line_field_type", "version true"
+    assert _refusal(rec, _line(_with(("collection", "first_status"), True))) == "line_field_type"
+    assert _refusal(rec, _line(_with(("collection", "refusals_before"), False))) == "line_field_type"
+    assert _refusal(rec, _line(_with(("collection", "first_status"), 600))) == "line_field_type"
+    assert _parse(rec, _line(_with(("collection", "first_status"), "check_page"))).record is not None
+    assert _parse(rec, _line(_obj())).record is not None, "the next line is still read"
+    r = _parse(rec, _score_line("12.50")).record
+    assert r is not None
+    data = rec.canonical_bytes(r)
+    assert isinstance(data, bytes)
+    assert b"NaN" not in data and b"Infinity" not in data
+
+    def _refuse(word):
+        raise ValueError(word)
+
+    json.loads(data.decode("utf-8"), parse_constant=_refuse)
+
+
+# ---------------------------------------------------------------------------
+# r03: the digest
+# ---------------------------------------------------------------------------
+
+
+def test_import1_r03_digest():
+    rec = _mod()
+    base = _parse(rec, _line(_obj())).record
+    d0 = rec.record_digest(base)
+    assert re.fullmatch(r"[a-f0-9]{64}", d0), "digest form"
+    reordered = json.dumps(_obj(), sort_keys=True, indent=2).replace("\n", " ").encode("utf-8")
+    assert rec.record_digest(_parse(rec, reordered).record) == d0, "key order and white space"
+    obj = _obj()
+    obj["identifiers"] = {}
+    obj["variant"].pop("shade_text")
+    obj["permission"].pop("terms_url")
+    assert rec.record_digest(_parse(rec, _line(obj)).record) == d0, "absent == null"
+    changed = _with(("offer", "amount"), "25.501")
+    assert rec.record_digest(_parse(rec, _line(changed)).record) != d0, "a changed amount"
+    a = _parse(rec, _score_line("1.10")).record
+    b = _parse(rec, _score_line("1.1")).record
+    assert rec.record_digest(a) == rec.record_digest(b), "score 1.10 and 1.1"
+    assert rec.canonical_obj(a)["collector"]["score"] == "1.1", "score written as text"
+    assert rec.record_digest(a) != d0, "a score changes the digest"
+
+
+# ---------------------------------------------------------------------------
+# r04: the round trip
+# ---------------------------------------------------------------------------
+
+
+def _crafted():
+    out = [_obj()]
+    o = _obj()
+    o["attributes"] = {"perfume": {"concentration_text": "Eau de Parfum", "gender_text": "unisex",
+                                   "inspired": False}}
+    o["identifiers"] = {"gtin": "1234567890128", "mpn": "M-1", "sku": "SKU-1"}
+    out.append(o)
+    o = _obj()
+    o["collection"] = {"observed_at": o["collection"]["observed_at"]}
+    o["permission"] = {}
+    o["attributes"] = {"widgets": {"colour_word": "blue", "boxed": True, "weight": "1.5", "note": None}}
+    out.append(o)
+    o = _obj()
+    o["attributes"] = {"makeup": {"shade_code": "S1", "finish_text": "matte", "form_text": "stick"}}
+    o["offer"]["list_amount"] = "30"
+    o["offer"]["stock"] = None
+    out.append(o)
+    return out
+
+
+def test_import1_r04_round_trip():
+    rec = _mod()
+    raws = [_line(o) for o in _crafted()] + [_score_line("-3.250"), _score_line("7")]
+    for i, raw in enumerate(raws):
+        r = _parse(rec, raw).record
+        assert r is not None, "crafted record %d parses" % i
+        data = rec.canonical_bytes(r)
+        back = rec.from_canonical(json.loads(data.decode("utf-8")))
+        assert back == r, "round trip of record %d" % i
+        assert rec.canonical_bytes(back) == data, "canonical bytes of record %d" % i
+        assert rec.record_digest(back) == rec.record_digest(r)
+    score = rec.canonical_obj(_parse(rec, _score_line("-3.250")).record)["collector"]["score"]
+    assert score == "-3.25", "score text"
+    assert rec.from_canonical({"version": 1}) is None, "an object that does not parse"
+    assert rec.from_canonical({"bad": "x"}) is None
+
+
+# ---------------------------------------------------------------------------
+# r05 and r53: the two shapes, field by field, and their stock
+# ---------------------------------------------------------------------------
+
+
+def _shape_a():
+    return {
+        "merchant_host": HOST, "url": URL, "market": "BH", "listing_id": "L1",
+        "variant_selector": "size-100", "observed_at": _iso(NOW - timedelta(hours=2)),
+        "evidence": {"file": "page-a.html", "sha256": HEX_A},
+        "title_text": "Slate Meadow Eau de Parfum 100ml", "brand_text": "Testhouse Alpha",
+        "size_ml": 100, "pack_kind": "tester", "is_inspired_formulation": False,
+        "amount": Decimal("25.5"), "previous_amount": Decimal("30"), "currency": "BHD",
+        "price_kind": "sale", "in_stock": True,
+        "shop_name": "Shop One", "status": "ok", "brand_basis": "title", "currency_evidence": "page",
+    }
+
+
+def _shape_b():
+    return {
+        "merchant_host": HOST, "url": URL, "market": "BH", "listing_id": "L2",
+        "observed_at": _iso(NOW - timedelta(hours=3)),
+        "title_text": "Quiet Harbour Eau de Toilette 50ml", "brand_text": "Testhouse Gamma",
+        "size_ml": 50, "pack_kind": "not-a-word", "amount": Decimal("12"), "list_amount": Decimal("15.25"),
+        "currency": "BHD", "price_kind": "shelf", "in_stock": False,
+        "currency_evidence": "feed", "source_timestamp": _iso(NOW - timedelta(days=2)),
+    }
+
+
+def _adapt(rec, obj, shape, name="col_a", run_id="run-a"):
+    out = rec.adapt_shape(obj, shape, name, run_id)
+    assert isinstance(out, dict), "adapt_shape returns a dict"
+    raw = json.dumps(out).encode("utf-8")
+    res = rec.parse_line(raw, 1, NOW)
+    assert res.record is not None, "the adapted %s row parses (refusal %s)" % (shape, res.refusal)
+    return rec.canonical_obj(res.record)
+
+
+def test_import1_r05_shapes_field_by_field():
+    rec = _mod()
+    a = _adapt(rec, _shape_a(), "A")
+    want_a = {
+        ("collector", "name"): "col_a", ("collector", "run_id"): "run-a", ("collector", "tool"): None,
+        ("source", "host"): HOST, ("source", "url"): URL, ("source", "market"): "BH",
+        ("source", "listing_id"): "L1", ("source", "variant_id"): "size-100",
+        ("collection", "method"): None, ("collection", "client_name"): None,
+        ("collection", "identity"): None, ("collection", "robots"): None,
+        ("collection", "first_status"): None, ("collection", "refusals_before"): None,
+        ("collection", "observed_at"): _iso(NOW - timedelta(hours=2)),
+        ("collection", "evidence"): {"file": "page-a.html", "sha256": HEX_A},
+        ("permission", "terms"): None, ("permission", "terms_url"): None,
+        ("permission", "terms_read_at"): None,
+        ("product", "title_text"): "Slate Meadow Eau de Parfum 100ml", ("product", "brand_text"): "Testhouse Alpha",
+        ("product", "category_text"): None, ("product", "manufacturer_text"): None,
+        ("identifiers", "gtin"): None, ("identifiers", "mpn"): None, ("identifiers", "sku"): None,
+        ("variant", "size_value"): "100", ("variant", "size_unit"): "ml", ("variant", "pack_kind"): "tester",
+        ("offer", "amount"): "25.5", ("offer", "list_amount"): "30", ("offer", "currency"): "BHD",
+        ("offer", "price_kind"): "sale", ("offer", "price_seen_in"): None,
+    }
+    for (sec, field), want in want_a.items():
+        assert a[sec][field] == want, "shape A %s.%s" % (sec, field)
+    assert a["attributes"]["perfume"]["inspired"] is False, "shape A inspired"
+    b = _adapt(rec, _shape_b(), "B")
+    want_b = {
+        ("source", "listing_id"): "L2", ("source", "variant_id"): None,
+        ("collection", "method"): None, ("collection", "evidence"): None,
+        ("collection", "observed_at"): _iso(NOW - timedelta(hours=3)),
+        ("variant", "size_value"): "50", ("variant", "size_unit"): "ml", ("variant", "pack_kind"): "unknown",
+        ("offer", "amount"): "12", ("offer", "list_amount"): "15.25", ("offer", "price_kind"): "shelf",
+        ("offer", "price_seen_in"): None,
+    }
+    for (sec, field), want in want_b.items():
+        assert b[sec][field] == want, "shape B %s.%s" % (sec, field)
+    assert b["attributes"] == {}, "shape B carries no attribute"
+    # evidence without a sha256 is null; a shape-A row without previous_amount has no list amount
+    obj = _shape_a()
+    obj["evidence"] = {"file": "page-a.html"}
+    obj.pop("previous_amount")
+    obj.pop("price_kind")
+    a2 = _adapt(rec, obj, "A")
+    assert a2["collection"]["evidence"] is None, "evidence without a sha256"
+    assert a2["offer"]["list_amount"] is None
+    assert a2["offer"]["price_kind"] == "unknown", "shape A price_kind absent"
+    # an unmapped field never leaks: the adapted object holds only record keys
+    out = json.dumps(rec.adapt_shape(_shape_a(), "A", "col_a", "run-a"))
+    assert "shop_name" not in out and "brand_basis" not in out and "currency_evidence" not in out
+
+
+def test_import1_r53_adapter_stock_never_in_stock():
+    rec = _mod()
+    for shape, maker in (("A", _shape_a), ("B", _shape_b)):
+        for value, want in ((True, "unknown"), (False, "out_of_stock"), (_DROP, "unknown")):
+            obj = maker()
+            if value is _DROP:
+                obj.pop("in_stock")
+            else:
+                obj["in_stock"] = value
+            got = _adapt(rec, obj, shape)["offer"]
+            assert got["stock"] == want, "shape %s stock for %r" % (shape, value)
+            assert got["stock_seen_in"] is None, "shape %s names no place" % shape
+
+
+# ---------------------------------------------------------------------------
+# r52: effective_stock
+# ---------------------------------------------------------------------------
+
+
+def test_import1_r52_effective_stock_table():
+    rec = _mod()
+    fn = _attr(rec, "effective_stock")
+    table = (
+        ("in_stock", "visible", "in_stock"), ("in_stock", "structured", "in_stock"),
+        ("in_stock", "both", "in_stock"), ("in_stock", "feed", "in_stock"),
+        ("in_stock", None, "unknown"), ("out_of_stock", None, "out_of_stock"),
+        ("out_of_stock", "visible", "out_of_stock"), ("preorder", None, "preorder"),
+        ("unknown", "visible", "unknown"), (None, None, "unknown"), (None, "visible", "unknown"),
+    )
+    for stock, seen, want in table:
+        obj = _obj()
+        obj["offer"]["stock"] = stock
+        obj["offer"]["stock_seen_in"] = seen
+        r = _parse(rec, _line(obj)).record
+        assert r is not None
+        assert fn(r.offer) == want, "stock %r seen in %r" % (stock, seen)
+    assert tuple(_attr(rec, "SEEN_IN")) == ("structured", "visible", "both", "feed")
+    assert tuple(_attr(rec, "STOCK_WORDS")) == ("in_stock", "out_of_stock", "preorder", "unknown")
+
+
+# ---------------------------------------------------------------------------
+# r42: the bounded line reader
+# ---------------------------------------------------------------------------
+
+
+class _ReadSpy:
+    def __init__(self, data):
+        self._fh = io.BytesIO(data)
+        self.asks = []
+        self.results = []
+
+    def readline(self, size=-1):
+        self.asks.append(size)
+        out = self._fh.readline(size)
+        self.results.append(len(out))
+        return out
+
+    def read(self, size=-1):
+        self.asks.append(size)
+        out = self._fh.read(size)
+        self.results.append(len(out))
+        return out
+
+    def __iter__(self):
+        raise AssertionError("the reader iterates the file object")
+
+
+def test_import1_r42_bounded_read():
+    rec = _mod()
+    cap = _attr(rec, "MAX_LINE_BYTES") + 1
+    good1 = _line(_obj())
+    good2 = _line(_with(("source", "listing_id"), "L2"))
+    long_line = b"x" * 200000
+    for tail in (b"\n", b""):
+        spy = _ReadSpy(good1 + b"\n" + long_line + b"\n" + good2 + tail)
+        got = list(rec.iter_lines(spy))
+        assert [n for n, _ in got] == [1, 2, 3], "line numbers"
+        assert got[1][1] is None, "the long line is yielded as None"
+        assert got[0][1].rstrip(b"\r\n") == good1 and got[2][1].rstrip(b"\r\n") == good2
+        assert spy.asks, "the reader calls readline"
+        assert all(0 < a <= cap for a in spy.asks), "no read asks for more than MAX_LINE_BYTES + 1"
+        assert max(spy.results) <= cap, "no read returns more than MAX_LINE_BYTES + 1"
+        # the long line last, with and without a final newline
+        spy = _ReadSpy(good1 + b"\n" + long_line + tail)
+        got = list(rec.iter_lines(spy))
+        assert [n for n, _ in got] == [1, 2] and got[1][1] is None
+        assert max(spy.results) <= cap
+    # plain bytes over max_plain: SourceTooBig after the lines before were yielded
+    too_big = _attr(rec, "SourceTooBig")
+    assert issubclass(too_big, Exception)
+    data = b"".join(b"%09d\n" % i for i in range(10))
+    seen = []
+    raised = False
+    try:
+        for item in rec.iter_lines(_ReadSpy(data), max_plain=35):
+            seen.append(item)
+    except too_big:
+        raised = True
+    assert raised, "SourceTooBig"
+    assert [n for n, _ in seen] == [1, 2, 3], "the lines within the bound were yielded"
+
+
+# ---------------------------------------------------------------------------
+# r43: a nest of brackets never crashes the read (reading R1)
+# ---------------------------------------------------------------------------
+
+
+def test_import1_r43_nested_brackets_refused():
+    rec = _mod()
+    for raw in (b"[" * 32000 + b"]" * 32000, b'{"a":' * 10000 + b"1" + b"}" * 10000,
+                b'{"version": 1, "collector": ' + b"[" * 30000 + b"]" * 30000 + b"}"):
+        assert len(raw) <= 65536
+        res = _parse(rec, raw)
+        assert res.record is None and res.refusal == "line_not_json", "a deep nest is line_not_json"
+    assert _parse(rec, _line(_obj())).record is not None, "the next line is read"
+
+
+# ---------------------------------------------------------------------------
+# r45: the bounds (reading R2)
+# ---------------------------------------------------------------------------
+
+
+def test_import1_r45_bounds():
+    rec = _mod()
+    assert _attr(rec, "MAX_LINE_BYTES") == 65536
+    assert _attr(rec, "DEFAULT_PLAIN_BYTES") == 536870912
+    assert _attr(rec, "MAX_PLAIN_BYTES") == 4294967296
+    assert _attr(rec, "MAX_LINES") == 3000000
+    assert _attr(rec, "SCORE_BOUND") == Decimal(1000000)
+    assert _attr(rec, "RECORD_VERSION") == 1
+    params = inspect.signature(rec.iter_lines).parameters
+    assert params["max_line"].default == 65536, "iter_lines max_line default"
+    assert params["max_plain"].default == 536870912, "iter_lines max_plain default"
+    words = {
+        "METHODS": ("open_page", "platform_feed", "sitemap_page", "partner_export", "search_extract"),
+        "IDENTITIES": ("named", "plain_browser", "disguised"),
+        "ROBOTS_WORDS": ("allow", "disallow", "absent", "not_read"),
+        "TERMS_WORDS": ("allowed", "silent", "forbidden", "partner_yes", "not_read"),
+        "SIZE_UNITS": ("ml", "g", "oz", "pcs"),
+        "PACK_KINDS": ("retail", "tester", "gift_set", "refill", "sample", "decant", "bulk", "unknown"),
+        "PRICE_KINDS": ("shelf", "sale", "member", "from", "wholesale", "unknown"),
+    }
+    for name, want in words.items():
+        assert tuple(_attr(rec, name)) == want, name
+
+
+# ---------------------------------------------------------------------------
+# r48: every length bound is checked before a pattern runs (reading R2)
+# ---------------------------------------------------------------------------
+
+
+class _PatSpy:
+    _CALLS = ("match", "fullmatch", "search", "findall", "finditer", "sub", "subn", "split")
+
+    def __init__(self, pat, seen):
+        self._pat = pat
+        self._seen = seen
+
+    def __getattr__(self, name):
+        attr = getattr(self._pat, name)
+        if name not in self._CALLS:
+            return attr
+
+        def wrapped(*args, **kwargs):
+            for value in list(args) + list(kwargs.values()):
+                if isinstance(value, (str, bytes)):
+                    self._seen.append(len(value))
+            return attr(*args, **kwargs)
+
+        return wrapped
+
+
+def test_import1_r48_no_pattern_sees_an_overlong_text(monkeypatch):
+    rec = _mod()
+    seen = []
+    spied = 0
+    for name, value in list(vars(rec).items()):
+        if isinstance(value, re.Pattern):
+            monkeypatch.setattr(rec, name, _PatSpy(value, seen))
+            spied += 1
+    assert spied > 0, "the module keeps its compiled patterns at module level"
+    assert _parse(rec, _line(_obj())).record is not None
+    assert seen, "the good line reaches the module's patterns"
+    big = 20000
+    cases = (
+        ("collector", "name", "a" * big), ("collector", "run_id", "r" * big),
+        ("source", "host", "h" * big + ".example.test"), ("source", "url", URL + "/" + "p" * big),
+        ("source", "market", "B" * big), ("source", "listing_id", "L" * big),
+        ("collection", "observed_at", "2" * big), ("collection", "client_name", "c" * big),
+        ("product", "title_text", "T" * big), ("product", "brand_text", "B" * big),
+        ("identifiers", "gtin", "1" * big), ("variant", "size_value", "1" * big),
+        ("offer", "amount", "1" * big), ("offer", "currency", "B" * big),
+        ("permission", "terms_url", "https://alpha.example.test/" + "t" * big),
+        ("collection", "evidence", {"file": "page-1.html", "sha256": "a" * big}),
+        ("attributes", "widgets", {"note": "n" * big}),
+    )
+    for sec, field, value in cases:
+        del seen[:]
+        raw = _line(_with((sec, field), value))
+        assert len(raw) < 65536
+        assert _refusal(rec, raw) == "line_field_type", "an overlong %s.%s" % (sec, field)
+        assert not seen or max(seen) < big, "a pattern ran on an overlong %s.%s" % (sec, field)
+
+
+# ---------------------------------------------------------------------------
+# r64: a shape's number never becomes a long text (the adapter bounds it before it forms one)
+# ---------------------------------------------------------------------------
+
+
+def _shape_text(obj, **numbers):
+    """A shape row as JSON text; each named field carries the number text it is given."""
+    plain = {k: (float(v) if isinstance(v, Decimal) else v) for k, v in obj.items()}
+    for name in numbers:
+        plain[name] = "@@%s@@" % name
+    text = json.dumps(plain)
+    for name, number in numbers.items():
+        assert '"@@%s@@"' % name in text
+        text = text.replace('"@@%s@@"' % name, number)
+    return text.encode("utf-8")
+
+
+def test_import1_r64_shape_number_bounded():
+    rec = _mod()
+    for value in (Decimal("1e5000000"), Decimal("1e-5000000"), Decimal("1e11"), Decimal("0.0000001"),
+                  Decimal("-12345678901.000001"), Decimal("-1")):
+        for name, section, field in (("size_ml", "variant", "size_value"), ("amount", "offer", "amount"),
+                                     ("previous_amount", "offer", "list_amount")):
+            row = _shape_a()
+            row[name] = value
+            got = rec.adapt_shape(row, "A", "shape_a", "r1")[section][field]
+            assert got is value, "shape A %s of exponent %d is passed on, never formed as a text" % (
+                name, value.adjusted())
+        row = _shape_b()
+        row["list_amount"] = value
+        assert rec.adapt_shape(row, "B", "shape_b", "r1")["offer"]["list_amount"] is value, "shape B list_amount"
+    for name in ("size_ml", "amount", "previous_amount"):
+        for number in ("1e5000000", "1e-5000000", "1e11", "0.0000001"):
+            res = rec.parse_shape_line(_shape_text(_shape_a(), **{name: number}), 1, NOW, "A", "shape_a", "r1")
+            assert res.record is None and res.refusal == "line_field_type", "shape A %s %s" % (name, number)
+    res = rec.parse_shape_line(_shape_text(_shape_b(), list_amount="1e5000000"), 1, NOW, "B", "shape_b", "r1")
+    assert res.record is None and res.refusal == "line_field_type", "shape B list_amount"
+    # a whole number that cannot be DECIMAL is passed on as it is too (never a text of thousands of digits)
+    for value in (10 ** 11, -1, 10 ** 4000):
+        row = _shape_a()
+        row["size_ml"] = value
+        got = rec.adapt_shape(row, "A", "shape_a", "r1")["variant"]["size_value"]
+        assert type(got) is int and got == value, "a whole number of %d digits is passed on" % len(str(abs(value)))
+    row = _shape_a()
+    row["size_ml"] = 10 ** 11 - 1
+    assert rec.adapt_shape(row, "A", "shape_a", "r1")["variant"]["size_value"] == "99999999999"
+    # what fits DECIMAL is formed as before, a zero written with an exponent included
+    row = _shape_a()
+    row["size_ml"], row["amount"], row["previous_amount"] = 100, Decimal("25.5"), Decimal("0E+11")
+    out = rec.adapt_shape(row, "A", "shape_a", "r1")
+    assert out["variant"]["size_value"] == "100" and out["offer"]["amount"] == "25.5"
+    assert out["offer"]["list_amount"] == "0", "a zero with an exponent is still the text 0"
+    row["amount"] = Decimal("99999999999.999999")
+    assert rec.adapt_shape(row, "A", "shape_a", "r1")["offer"]["amount"] == "99999999999.999999", "the widest"
+    row["amount"] = Decimal("1E+10")
+    assert rec.adapt_shape(row, "A", "shape_a", "r1")["offer"]["amount"] == "10000000000"
+    res = rec.parse_shape_line(_shape_text(_shape_a(), amount="25.5"), 1, NOW, "A", "shape_a", "r1")
+    assert res.record is not None and res.record.offer.amount == "25.5", "a plain shape row still parses"
+
+
+# ---------------------------------------------------------------------------
+# r65: collector.score is bounded by its exponent before any text of it is formed
+# ---------------------------------------------------------------------------
+
+
+class _FormatSpy:
+    def __init__(self):
+        self.longest = 0
+
+    def __call__(self, value, spec=""):
+        out = format(value, spec)
+        self.longest = max(self.longest, len(out))
+        return out
+
+
+def test_import1_r65_score_bounded_before_its_text(monkeypatch):
+    rec = _mod()
+    spy = _FormatSpy()
+    monkeypatch.setattr(rec, "format", spy, raising=False)
+    for text in ("1e1000000", "-1e1000000", "1e-999990", "1e-65", "1e7", "9999999"):
+        assert rec.score_text(Decimal(text)) is None, "score %s" % text
+    assert spy.longest <= 128, "no long text is formed for a score (longest %d)" % spy.longest
+    assert rec.score_text(Decimal("0E+100")) == "0"
+    assert rec.score_text(Decimal("-1000000")) == "-1000000"
+    assert rec.score_text(Decimal("1e-60")) == "0." + "0" * 59 + "1"
+    assert rec.score_text(12) == "12" and rec.score_text(True) is None and rec.score_text("1") is None
+    assert spy.longest <= 128
+    assert _refusal(rec, _score_line("1e-999999999")) == "line_field_type", "a score under the range"
+    assert _refusal(rec, _score_line("1e999999999")) == "line_field_type", "a score over the range"
+    assert _parse(rec, _score_line("0e999999999")).record is not None, "a zero score with an exponent"
+
+
+# ---------------------------------------------------------------------------
+# r72: a key written twice in one object makes the line unreadable
+# ---------------------------------------------------------------------------
+
+
+def test_import1_r72_repeated_key_refused():
+    rec = _mod()
+    good = json.dumps(_obj())
+    assert '"first_status": 200' in good and good.startswith('{"version": 1, ')
+    cases = (
+        good.replace('"first_status": 200', '"first_status": 403, "first_status": 200'),
+        good.replace('"first_status": 200', '"first_status": 200, "first_status": 200'),
+        good.replace('{"version": 1, ', '{"version": 1, "version": 1, '),
+        good.replace('"sha256": ', '"sha256": "%s", "sha256": ' % HEX_A),
+        good.replace('"attributes": {}', '"attributes": {"widgets": {"a": "x", "a": "y"}}'),
+    )
+    for i, text in enumerate(cases):
+        assert text != good, "case %d changes the line" % i
+        assert _refusal(rec, text.encode("utf-8")) == "line_not_json", "a repeated key, case %d" % i
+    assert _parse(rec, good.encode("utf-8")).record is not None, "the next line is read"

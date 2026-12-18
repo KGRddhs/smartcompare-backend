@@ -1,0 +1,673 @@
+"""IMPORT-1 step 1d: the counts-only dry run (scripts/kb_import_dry_run.py), rows of spec 5.1 and of
+the orchestrator's reading of the relay's reply.
+
+RED rows here: r16 (the exact output on a crafted file, plain and gzip), r44 (an unreadable stream
+ends the run, reading R1), r46 (the plain bound option, reading R2), r47 (the line cap, reading R2),
+r49 (env_file_above on a made-up tree, reading R3), r50 (no house import before the env check, by
+ast, reading R3), r51 (the env refusal, reading R3), r57 (the refusal hosts, the stricter and the
+stock counts, readings R4, R5, R7), r58 (DRY_KEYS, reading R10), r62 (R42's dry-run half: a source
+over the plain bound ends the run; a long line is counted). CONTROL row here: k01 (no deploy file
+watches a path of the area; green at base).
+
+The dry run is called through its ``main(argv)``, which returns the exit code; stdout and stderr are
+read with capsys. Every row that runs it replaces ``env_file_above`` by a stub (r49 to r51 test the
+function and the call themselves), so a developer's env file above the checkout never decides a row.
+A failed run is read by its LAST stderr line (the fixed fail line), no trace and an empty stdout.
+The new modules are reached through ``_mod()`` (find_spec + an assertion), so every RED row fails at
+base on an AssertionError inside its body.
+
+Every host is invented under example.test; brands and titles are invented ("Testhouse Alpha",
+"Slate Meadow"). No row opens a socket; files are written under tmp_path only.
+Hygiene: pure ASCII, LF.
+"""
+from __future__ import annotations
+
+import ast
+import copy
+import fnmatch
+import gzip
+import importlib
+import importlib.util
+import json
+import os
+import re
+import sys
+import zlib
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+DRY = "scripts.kb_import_dry_run"
+REC = "scripts.kb_import_record"
+SOURCE = ROOT / "scripts" / "kb_import_dry_run.py"
+NOW = datetime(2026, 11, 2, 6, 0, tzinfo=timezone.utc)
+NOW_TEXT = "2026-11-02T06:00:00Z"
+HEX_A = "a" * 64
+TITLE = "Slate Meadow Eau de Parfum 100ml"
+AREA = (
+    "scripts/kb_import_record.py", "scripts/kb_import_judge.py", "scripts/kb_import_categories.py",
+    "scripts/kb_import_dry_run.py", "tests/test_import1_record.py", "tests/test_import1_judge.py",
+    "tests/test_import1_perfume.py", "tests/test_import1_dry_run.py",
+)
+LINE_REFUSALS = (
+    "line_too_long", "line_not_utf8", "line_not_json", "line_not_object", "line_version",
+    "line_unknown_key", "line_section_type", "line_required", "line_field_type", "line_url_host",
+    "line_future",
+)
+DRY_KEYS = (
+    ("lines", "line_blank") + LINE_REFUSALS + ("records", "dup_digest", "same_sighting")
+    + tuple("refused_" + r for r in ("past_refusal", "disguised", "host_closed", "robots_disallow",
+                                     "terms_forbid"))
+    + tuple("held_" + r for r in ("terms_not_read", "robots_not_read", "method_unknown",
+                                  "category_not_live", "size_missing", "price_unclear",
+                                  "currency_mismatch", "brand_unclear", "copy_scent", "bulk",
+                                  "not_retail"))
+    + ("skipped_own_reader", "accepted_a", "accepted_b", "accepted_c", "accepted_stale",
+       "cat_perfume", "cat_makeup", "cat_skincare", "cat_other", "cat_unknown",
+       "conf_high", "conf_medium", "conf_low",
+       "stock_stated", "stock_unstated", "hosts_with_refusal", "refused_stricter")
+)
+
+
+def _present(name):
+    try:
+        return importlib.util.find_spec(name) is not None
+    except (ImportError, ValueError):
+        return False
+
+
+def _mod(name):
+    assert _present(name), "%s does not exist (IMPORT-1 not built)" % name
+    return importlib.import_module(name)
+
+
+def _attr(mod, name):
+    assert hasattr(mod, name), "%s.%s is missing (IMPORT-1 not built)" % (mod.__name__, name)
+    return getattr(mod, name)
+
+
+def _clear_switches(monkeypatch):
+    for name in list(os.environ):
+        if name.startswith("ENABLE_"):
+            monkeypatch.delenv(name, raising=False)
+
+
+def _dry(monkeypatch):
+    _clear_switches(monkeypatch)
+    dry = _mod(DRY)
+    _attr(dry, "env_file_above")
+    monkeypatch.setattr(dry, "env_file_above", lambda path: False)
+    return dry
+
+
+def _run(dry, argv, capsys):
+    capsys.readouterr()
+    try:
+        code = dry.main(list(argv))
+    except SystemExit as exc:  # a SystemExit is not the fixed fail line: the row fails on its text
+        code = exc.code
+    out, err = capsys.readouterr()
+    return code, out, err
+
+
+def _failed(result, kind):
+    code, out, err = result
+    lines = err.splitlines()
+    return (code == 2 and out == "" and bool(lines) and lines[-1] == "dry run: " + kind
+            and "Traceback" not in err)
+
+
+def _iso(moment):
+    return moment.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _origin(host):
+    return "https://" + host
+
+
+def _obj(host="alpha.example.test", listing="L1"):
+    return {
+        "version": 1,
+        "collector": {"name": "col_one", "run_id": "run-1", "tool": "tool one", "score": None},
+        "source": {"host": host, "url": _origin(host) + "/p/slate-meadow", "market": "BH",
+                   "listing_id": listing, "variant_id": "V1"},
+        "collection": {
+            "method": "open_page", "client_name": "TestReader/1.0", "identity": "named",
+            "robots": "allow", "first_status": 200, "refusals_before": 0,
+            "observed_at": _iso(NOW - timedelta(hours=1)),
+            "evidence": {"file": "page-1.html", "sha256": HEX_A},
+        },
+        "permission": {"terms": "allowed", "terms_url": None, "terms_read_at": None},
+        "product": {"category_text": "Perfume", "title_text": TITLE, "brand_text": "Testhouse Alpha",
+                    "manufacturer_text": None},
+        "identifiers": {"gtin": None, "mpn": None, "sku": None},
+        "variant": {"size_value": "100", "size_unit": "ml", "pack_kind": "retail",
+                    "shade_text": None, "option_text": None},
+        "attributes": {},
+        "offer": {"amount": "25.500", "list_amount": None, "currency": "BHD", "price_kind": "shelf",
+                  "price_seen_in": "both", "stock": "in_stock", "stock_seen_in": "visible"},
+    }
+
+
+def _row(host, **changes):
+    out = {"host": host, "status": "live", "deny": False, "blocked_reason": None,
+           "registry": [{"mechanism": "html_page", "currency": "BHD", "order": 1}],
+           "robots": {"state": "allow", "origin": _origin(host), "fetched_at": _iso(NOW - timedelta(days=1)),
+                      "next_reread": _iso(NOW + timedelta(days=6)), "rules": {"qarenbot": [], "star": []},
+                      "rules_truncated": False},
+           "challenge": None, "tos": {"verdict": "allowed"}, "currency_hint": "BHD", "country": "BH",
+           "platform": None, "updated_at": None}
+    out.update(changes)
+    return out
+
+
+def _facts(tmp_path, rows=None):
+    rows = rows if rows is not None else [
+        _row("alpha.example.test"),
+        _row("beta.example.test", registry=[{"mechanism": "shopify", "currency": "BHD", "order": 1}]),
+        _row("gamma.example.test", status="blocked", blocked_reason="challenge"),
+    ]
+    path = tmp_path / "facts.json"
+    path.write_text(json.dumps({"merchants": rows}), encoding="utf-8")
+    return path
+
+
+def _set(obj, path, value):
+    obj = copy.deepcopy(obj)
+    node = obj
+    for part in path[:-1]:
+        node = node[part]
+    node[path[-1]] = value
+    return obj
+
+
+def _enc(obj):
+    return json.dumps(obj).encode("utf-8")
+
+
+def _crafted_lines():
+    """The 12 lines of r16 (see the expected counts in _crafted_counts)."""
+    l1 = _obj()
+    lines = [
+        _enc(l1),                                                                       # 1 accepted A
+        json.dumps(l1, sort_keys=True, indent=1).replace("\n", " ").encode("utf-8"),    # 2 dup digest
+        _enc(_set(l1, ("collector", "name"), "col_two")),                               # 3 same sighting
+        b"",                                                                            # 4 blank
+        b"{not json",                                                                   # 5 not json
+        _enc(_set(_obj(listing="L6"), ("collection", "first_status"), 403)),            # 6 past refusal
+        _enc(_set(_obj("beta.example.test", "L7"), ("offer", "stock_seen_in"), None)),  # 7 own reader
+        _enc(_obj("gamma.example.test", "L8")),                                         # 8 host closed
+        _enc(_set(_obj(listing="L9"), ("collection", "robots"), "disallow")),           # 9 stricter
+        _enc(_set(_obj(listing="L10"), ("attributes",), {"makeup": {"shade_code": "S1"}})),  # 10 makeup
+        _enc(_set(_obj(listing="L11"), ("collection", "observed_at"), _iso(NOW - timedelta(days=8)))),  # 11
+        _enc(_set(_obj(listing="L12"), ("description",), "x")),                          # 12 unknown key
+    ]
+    return b"\n".join(lines) + b"\n"
+
+
+def _crafted_counts():
+    want = dict.fromkeys(DRY_KEYS, 0)
+    want.update({
+        "lines": 12, "line_blank": 1, "line_not_json": 1, "line_unknown_key": 1,
+        "records": 9, "dup_digest": 1, "same_sighting": 1,
+        "refused_past_refusal": 1, "refused_host_closed": 1, "refused_robots_disallow": 1,
+        "held_category_not_live": 1, "skipped_own_reader": 1,
+        "accepted_a": 3, "accepted_stale": 1,
+        "cat_perfume": 7, "cat_makeup": 1,
+        "conf_medium": 2, "conf_low": 1,
+        "stock_stated": 7, "stock_unstated": 1, "hosts_with_refusal": 1, "refused_stricter": 1,
+    })
+    return want
+
+
+def _clean_output(out, err):
+    blob = out + err
+    assert "example.test" not in blob, "a host on the output"
+    assert TITLE not in blob and "Testhouse" not in blob and "Slate" not in blob, "product text on the output"
+    assert not re.search(r"[a-f0-9]{64}", blob), "a digest on the output"
+
+
+def _ints(out):
+    lines = out.splitlines()
+    assert len(lines) == 1, "one line on stdout"
+    data = json.loads(lines[0])
+    assert isinstance(data, dict)
+    assert list(data) == list(DRY_KEYS), "keys in the fixed order"
+    assert all(type(v) is int for v in data.values()), "ints only"
+    return data
+
+
+# ---------------------------------------------------------------------------
+# r58: DRY_KEYS
+# ---------------------------------------------------------------------------
+
+
+def test_import1_r58_dry_keys():
+    dry = _mod(DRY)
+    assert tuple(_attr(dry, "DRY_KEYS")) == DRY_KEYS, "DRY_KEYS"
+
+
+# ---------------------------------------------------------------------------
+# r16: the exact output on a crafted file, plain and gzip
+# ---------------------------------------------------------------------------
+
+
+def test_import1_r16_dry_run_output(monkeypatch, tmp_path, capsys):
+    dry = _dry(monkeypatch)
+    facts = _facts(tmp_path)
+    plain = tmp_path / "records.jsonl"
+    plain.write_bytes(_crafted_lines())
+    packed = tmp_path / "records.jsonl.gz"
+    packed.write_bytes(gzip.compress(_crafted_lines()))
+
+    def run(argv):
+        before = sorted(p.name for p in tmp_path.rglob("*"))
+        result = _run(dry, argv, capsys)
+        assert sorted(p.name for p in tmp_path.rglob("*")) == before, "the dry run writes no file"
+        return result
+
+    for path in (plain, packed):
+        code, out, err = run([str(path), str(facts), "--now", NOW_TEXT])
+        assert code == 0, "exit 0 for %s" % path.name
+        assert _ints(out) == _crafted_counts(), "the counts of %s" % path.name
+        _clean_output(out, err)
+    code, out, err = run([str(plain), str(facts), "--shape", "v1", "--now", NOW_TEXT])
+    assert code == 0 and _ints(out) == _crafted_counts(), "--shape v1 is the default"
+    host = "alpha.example.test"
+    shape = {"merchant_host": host, "url": _origin(host) + "/p/slate-meadow", "market": "BH",
+             "listing_id": "L1", "observed_at": _iso(NOW - timedelta(hours=1)), "title_text": TITLE,
+             "brand_text": "Testhouse Alpha", "size_ml": 100, "amount": 25.5, "currency": "BHD",
+             "in_stock": True}
+    for kind in ("A", "B"):
+        path = tmp_path / ("shape-%s.jsonl" % kind)
+        path.write_bytes(json.dumps(shape).encode("utf-8") + b"\n")
+        code, out, err = run([str(path), str(facts), "--shape", kind, "--now", NOW_TEXT])
+        assert code == 0, "exit 0 for shape %s" % kind
+        data = _ints(out)
+        assert data["records"] == 1 and data["held_method_unknown"] == 1, "shape %s is held" % kind
+        assert data["stock_unstated"] == 0, "shape %s: a bare in_stock is not a stated stock" % kind
+        _clean_output(out, err)
+
+
+# ---------------------------------------------------------------------------
+# r62: R42's dry-run half: a source over the plain bound ends the run; a long line is counted
+# ---------------------------------------------------------------------------
+
+
+def test_import1_r62_dry_run_too_big(monkeypatch, tmp_path, capsys):
+    dry = _dry(monkeypatch)
+    facts = _facts(tmp_path)
+    path = tmp_path / "records.jsonl"
+    path.write_bytes(_crafted_lines())
+    result = _run(dry, [str(path), str(facts), "--now", NOW_TEXT, "--max-plain-bytes", "100"], capsys)
+    assert _failed(result, "records too big"), "records too big"
+    path.write_bytes(_enc(_obj()) + b"\n" + b"x" * 200000 + b"\n" + _enc(_obj(listing="L2")))
+    code, out, err = _run(dry, [str(path), str(facts), "--now", NOW_TEXT], capsys)
+    assert code == 0
+    data = _ints(out)
+    assert (data["lines"], data["line_too_long"], data["records"]) == (3, 1, 2), "a long line is counted"
+
+
+# ---------------------------------------------------------------------------
+# r44: an unreadable stream ends the run (reading R1)
+# ---------------------------------------------------------------------------
+
+
+class _Breaks:
+    """A binary stream that gives one line, then raises the error it is given."""
+
+    def __init__(self, first, error):
+        self._first = first
+        self._error = error
+        self._done = False
+
+    def readline(self, size=-1):
+        if not self._done:
+            self._done = True
+            return self._first
+        raise self._error
+
+    def read(self, size=-1):
+        raise self._error
+
+    def close(self):
+        pass
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def __iter__(self):
+        raise AssertionError("the reader iterates the file object")
+
+
+def test_import1_r44_unreadable_stream(monkeypatch, tmp_path, capsys):
+    dry = _dry(monkeypatch)
+    facts = _facts(tmp_path)
+    packed = gzip.compress(_crafted_lines() * 50)
+    corrupt = bytearray(packed)
+    for i in range(len(corrupt) // 3, len(corrupt) // 3 + 40):
+        corrupt[i] ^= 0x5A
+    cases = (
+        ("truncated", packed[: len(packed) // 2]),
+        ("truncated tail", packed[:-6]),
+        ("corrupt", bytes(corrupt)),
+        ("not gzip", b"this is not a gzip stream\n" * 10),
+    )
+    for i, (name, data) in enumerate(cases):
+        path = tmp_path / ("records-%d.jsonl.gz" % i)
+        path.write_bytes(data)
+        result = _run(dry, [str(path), str(facts), "--now", NOW_TEXT], capsys)
+        assert _failed(result, "records unreadable"), "a %s gzip" % name
+    good = _enc(_obj()) + b"\n"
+    path = tmp_path / "records-mid.jsonl.gz"
+    path.write_bytes(gzip.compress(good))
+    for error in (OSError("disk"), EOFError("end"), zlib.error("bad")):
+        monkeypatch.setattr(gzip, "open", lambda *a, _e=error, **k: _Breaks(good, _e))
+        result = _run(dry, [str(path), str(facts), "--now", NOW_TEXT], capsys)
+        assert _failed(result, "records unreadable"), "%s in mid-stream" % type(error).__name__
+
+
+# ---------------------------------------------------------------------------
+# r46: the plain bound option (reading R2)
+# ---------------------------------------------------------------------------
+
+
+def test_import1_r46_plain_bound_option(monkeypatch, tmp_path, capsys):
+    dry = _dry(monkeypatch)
+    rec = _mod(REC)
+    facts = _facts(tmp_path)
+    path = tmp_path / "records.jsonl"
+    path.write_bytes(_crafted_lines())
+    top = rec.MAX_PLAIN_BYTES
+    for bad in ("0", "-1", "abc", "", "1.5", "1e3", str(top + 1), "0x10"):
+        result = _run(dry, [str(path), str(facts), "--now", NOW_TEXT, "--max-plain-bytes", bad], capsys)
+        assert _failed(result, "bad option"), "a bad bound %r" % bad
+    size = len(_crafted_lines())
+    for good in (str(top), "1000000", str(size)):
+        code, out, err = _run(dry, [str(path), str(facts), "--now", NOW_TEXT, "--max-plain-bytes", good], capsys)
+        assert code == 0 and _ints(out) == _crafted_counts(), "a good bound"
+    result = _run(dry, [str(path), str(facts), "--now", NOW_TEXT, "--max-plain-bytes", str(size - 1)], capsys)
+    assert _failed(result, "records too big"), "one byte over the bound"
+
+
+# ---------------------------------------------------------------------------
+# r47: the line cap (reading R2)
+# ---------------------------------------------------------------------------
+
+
+def test_import1_r47_line_cap(monkeypatch, tmp_path, capsys):
+    dry = _dry(monkeypatch)
+    rec = _mod(REC)
+    monkeypatch.setattr(rec, "MAX_LINES", 3)
+    if hasattr(dry, "MAX_LINES"):
+        monkeypatch.setattr(dry, "MAX_LINES", 3)
+    facts = _facts(tmp_path)
+    path = tmp_path / "records.jsonl"
+    rows = [_enc(_obj(listing="L%d" % i)) for i in range(4)]
+    path.write_bytes(b"\n".join(rows[:3]) + b"\n")
+    code, out, err = _run(dry, [str(path), str(facts), "--now", NOW_TEXT], capsys)
+    assert code == 0 and _ints(out)["lines"] == 3, "exactly MAX_LINES lines"
+    path.write_bytes(b"\n".join(rows) + b"\n")
+    result = _run(dry, [str(path), str(facts), "--now", NOW_TEXT], capsys)
+    assert _failed(result, "records too many lines"), "more than MAX_LINES lines"
+
+
+# ---------------------------------------------------------------------------
+# r49, r50, r51: the env file (reading R3)
+# ---------------------------------------------------------------------------
+
+
+def test_import1_r49_env_file_above_tree(monkeypatch, tmp_path):
+    _clear_switches(monkeypatch)
+    dry = _mod(DRY)
+    fn = _attr(dry, "env_file_above")
+    top = tmp_path / "w"
+    root = top / "repo"
+    for sub in ("scripts", "app/services", "tests", "data"):
+        (root / sub).mkdir(parents=True)
+    (top / "other").mkdir()
+    script = root / "scripts" / "kb_import_dry_run.py"
+    script.write_text("# stand-in\n", encoding="ascii")
+    assert fn(script) is False, "a tree with no env file"
+    places = {
+        "the root": root, "root/app": root / "app", "root/app/services": root / "app" / "services",
+        "root/scripts": root / "scripts", "the root's parent": top, "a far parent": tmp_path,
+    }
+    for name, folder in places.items():
+        marker = folder / ".env"
+        marker.write_text("", encoding="ascii")
+        assert fn(script) is True, "an env file in %s" % name
+        marker.unlink()
+    marker = root / ".env"
+    marker.mkdir()
+    assert fn(script) is True, "a directory entry named .env"
+    marker.rmdir()
+    for name, folder in (("a sibling", top / "other"),):
+        marker = folder / ".env"
+        marker.write_text("", encoding="ascii")
+        assert fn(script) is False, "an env file in %s is not above the checkout" % name
+        marker.unlink()
+
+
+STDLIB_OK = ("__future__", "argparse", "collections", "contextlib", "dataclasses", "datetime", "decimal",
+             "gzip", "hashlib", "io", "json", "logging", "os", "pathlib", "re", "sys", "typing", "zlib")
+
+
+def _stdlib(name):
+    return name.split(".")[0] in STDLIB_OK
+
+
+def _import_names(node):
+    if isinstance(node, ast.Import):
+        return [a.name for a in node.names]
+    if isinstance(node, ast.ImportFrom):
+        mod = node.module or ""
+        return [mod + "." + a.name if mod == "scripts" else mod for a in node.names]
+    return []
+
+
+def test_import1_r50_no_house_import_before_the_check():
+    _mod(DRY)
+    tree = ast.parse(SOURCE.read_text(encoding="utf-8"))
+    inner = set()
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+            inner.update(id(n) for n in ast.walk(node) if n is not node)
+    allowed = {"scripts.kb_import_record"}
+    for node in ast.walk(tree):
+        if id(node) in inner:
+            continue
+        for name in _import_names(node):
+            assert _stdlib(name) or name in allowed, "a module-level import of %s" % name
+    mains = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "main"]
+    assert len(mains) == 1, "one main()"
+    first = None
+    for i, stmt in enumerate(mains[0].body):
+        for node in ast.walk(stmt):
+            if isinstance(node, ast.Call):
+                f = node.func
+                name = f.id if isinstance(f, ast.Name) else (f.attr if isinstance(f, ast.Attribute) else "")
+                if name == "env_file_above":
+                    assert "__file__" in ast.dump(node), "the check is on the script's own path"
+                    first = i
+                    break
+        if first is not None:
+            break
+    assert first is not None, "main() calls env_file_above"
+    for stmt in mains[0].body[:first]:
+        for node in ast.walk(stmt):
+            for name in _import_names(node):
+                assert _stdlib(name), "an import of %s before the env check" % name
+    defs = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "env_file_above"]
+    assert len(defs) == 1, "env_file_above is a module function"
+    for node in ast.walk(defs[0]):
+        for name in _import_names(node):
+            assert _stdlib(name), "env_file_above imports %s" % name
+
+
+def test_import1_r51_env_refusal(monkeypatch, tmp_path, capsys):
+    _clear_switches(monkeypatch)
+    dry = _mod(DRY)
+    _attr(dry, "env_file_above")
+    asked = []
+
+    def stub(path):
+        asked.append(path)
+        return True
+
+    monkeypatch.setattr(dry, "env_file_above", stub)
+    facts = _facts(tmp_path)
+    path = tmp_path / "records.jsonl"
+    path.write_bytes(_crafted_lines())
+    house = ("scripts.kb_import_judge", "scripts.kb_import_categories", "scripts.kb_seed_common")
+    for name in [n for n in list(sys.modules) if n in house or n.startswith("app.")]:
+        monkeypatch.delitem(sys.modules, name)
+    code, out, err = _run(dry, [str(path), str(facts), "--now", NOW_TEXT], capsys)
+    assert (code, out, err) == (2, "", "dry run: an env file stands above the checkout\n"), "env refusal"
+    assert not [n for n in sys.modules if n in house or n.startswith("app.")], \
+        "a house module imported before the env refusal"
+    assert asked == [Path(dry.__file__).resolve()], "the check asks about the script's own path"
+
+
+# ---------------------------------------------------------------------------
+# r57: the refusal hosts, the stricter and the stock counts
+# ---------------------------------------------------------------------------
+
+
+def test_import1_r57_refusal_hosts_and_stock(monkeypatch, tmp_path, capsys):
+    dry = _dry(monkeypatch)
+    facts = _facts(tmp_path)
+    lines = [
+        _set(_obj(listing="L1"), ("collection", "refusals_before"), 2),
+        _set(_obj(listing="L2"), ("collection", "first_status"), 503),
+        _set(_obj("gamma.example.test", "L3"), ("collection", "first_status"), "check_page"),
+        _set(_obj("beta.example.test", "L4"), ("collection", "first_status"), 404),
+        _set(_obj(listing="L5"), ("permission", "terms"), "forbidden"),
+        _set(_obj(listing="L6"), ("offer", "stock"), "out_of_stock"),
+        _set(_obj(listing="L7"), ("offer", "stock_seen_in"), None),
+        _set(_set(_obj(listing="L8"), ("offer", "stock_seen_in"), None), ("offer", "stock"), None),
+    ]
+    refused_line = _set(_set(_obj("delta.example.test", "L9"), ("collection", "first_status"), 401),
+                        ("offer", "currency"), "bhd")
+    path = tmp_path / "records.jsonl"
+    path.write_bytes(b"\n".join(_enc(o) for o in lines + [refused_line]) + b"\n")
+    code, out, err = _run(dry, [str(path), str(facts), "--now", NOW_TEXT], capsys)
+    assert code == 0
+    data = _ints(out)
+    assert data["records"] == 8 and data["line_field_type"] == 1
+    assert data["hosts_with_refusal"] == 2, "two hosts with a refusal; a refused line does not count"
+    assert data["refused_past_refusal"] == 3 and data["refused_terms_forbid"] == 1
+    assert data["refused_stricter"] == 1, "terms forbidden by the collector only"
+    assert data["stock_stated"] == 5, "in_stock with a place"
+    assert data["stock_unstated"] == 1, "in_stock without a place"
+    _clean_output(out, err)
+
+
+# ---------------------------------------------------------------------------
+# k01: no deploy file watches a path of the area (green at base)
+# ---------------------------------------------------------------------------
+
+
+def test_import1_k01_no_job_watches_area():
+    files = sorted(ROOT.glob("railway*.json"))
+    assert files, "no railway*.json"
+    hits = []
+    for path in files:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        for pattern in (data.get("build") or {}).get("watchPatterns") or []:
+            for rel in AREA:
+                if fnmatch.fnmatch(rel, pattern):
+                    hits.append((path.name, pattern, rel))
+    assert hits == [], hits
+
+
+# ---------------------------------------------------------------------------
+# r66: --now at the top of the calendar is a bad option (the future test adds five minutes)
+# ---------------------------------------------------------------------------
+
+
+def test_import1_r66_now_at_the_top_of_the_calendar(monkeypatch, tmp_path, capsys):
+    dry = _dry(monkeypatch)
+    facts = _facts(tmp_path)
+    path = tmp_path / "records.jsonl"
+    path.write_bytes(_crafted_lines())
+    for bad in ("9999-12-31T23:59:59Z", "9999-01-01T00:00:00Z"):
+        result = _run(dry, [str(path), str(facts), "--now", bad], capsys)
+        assert _failed(result, "bad option"), "--now %s" % bad
+    code, out, err = _run(dry, [str(path), str(facts), "--now", "9998-12-31T23:59:59Z"], capsys)
+    assert code == 0, "the last year the option takes"
+    data = _ints(out)
+    assert (data["records"], data["line_field_type"], data["line_future"]) == (9, 0, 0)
+
+
+# ---------------------------------------------------------------------------
+# r67, r68: the env file check on both paths and in every house folder (reading R3)
+# ---------------------------------------------------------------------------
+
+
+def test_import1_r67_env_check_on_both_paths(monkeypatch, tmp_path, capsys):
+    _clear_switches(monkeypatch)
+    dry = _mod(DRY)
+    _attr(dry, "env_file_above")
+    asked = []
+
+    def stub(path):
+        asked.append(path)
+        return len(asked) == 2
+
+    monkeypatch.setattr(dry, "env_file_above", stub)
+    facts = _facts(tmp_path)
+    path = tmp_path / "records.jsonl"
+    path.write_bytes(_crafted_lines())
+    code, out, err = _run(dry, [str(path), str(facts), "--now", NOW_TEXT], capsys)
+    assert (code, out, err) == (2, "", "dry run: an env file stands above the checkout\n"), \
+        "an env file above the path as typed refuses the run"
+    assert asked == [Path(dry.__file__).resolve(), Path(os.path.abspath(dry.__file__))], \
+        "the check asks about the resolved path, then the path as typed"
+
+
+def test_import1_r68_env_file_in_any_house_folder(monkeypatch, tmp_path):
+    _clear_switches(monkeypatch)
+    dry = _mod(DRY)
+    fn = _attr(dry, "env_file_above")
+    root = tmp_path / "w" / "repo"
+    for sub in ("scripts/tools", "app/services/readers", "app/utils/deep", "tests", "data", "docs"):
+        (root / sub).mkdir(parents=True)
+    script = root / "scripts" / "kb_import_dry_run.py"
+    script.write_text("# stand-in\n", encoding="ascii")
+    assert fn(script) is False, "a tree with no env file"
+    for sub in ("app/utils", "app/utils/deep", "app/services/readers", "scripts/tools"):
+        marker = root / sub / ".env"
+        marker.write_text("", encoding="ascii")
+        assert fn(script) is True, "an env file in root/%s: a house module there would load it" % sub
+        marker.unlink()
+    for sub in ("tests", "data", "docs"):
+        marker = root / sub / ".env"
+        marker.write_text("", encoding="ascii")
+        assert fn(script) is False, "root/%s holds no house module" % sub
+        marker.unlink()
+
+
+# ---------------------------------------------------------------------------
+# r73: an error nobody foresaw is one fixed line, never a trace
+# ---------------------------------------------------------------------------
+
+
+def test_import1_r73_unforeseen_error_is_one_fixed_line(monkeypatch, tmp_path, capsys):
+    dry = _dry(monkeypatch)
+    rec = _mod(REC)
+    _attr(rec, "iter_lines")
+    facts = _facts(tmp_path)
+    path = tmp_path / "records.jsonl"
+    path.write_bytes(_crafted_lines())
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("alpha.example.test " + TITLE)
+
+    monkeypatch.setattr(rec, "iter_lines", boom)
+    code, out, err = _run(dry, [str(path), str(facts), "--now", NOW_TEXT], capsys)
+    assert _failed((code, out, err), "internal error (RuntimeError)"), "one fixed line, no trace"
+    assert "example.test" not in err and TITLE not in err, "the error's own text is not written"
