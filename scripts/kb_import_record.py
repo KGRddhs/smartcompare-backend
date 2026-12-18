@@ -27,6 +27,8 @@ MAX_PLAIN_BYTES = 4294967296
 MAX_LINES = 3000000
 SCORE_BOUND = Decimal(1000000)
 SCORE_TEXT_MAX = 64
+SCORE_DIGITS_MAX = 28
+WHOLE_DIGITS_MAX = 4300  # the digits of a whole number the reader takes (the interpreter's default bound, made the parser's own)
 FUTURE_SKEW_SECONDS = 300
 
 METHODS = ("open_page", "platform_feed", "sitemap_page", "partner_export", "search_extract")
@@ -66,6 +68,7 @@ CATEGORY_FIELDS: Dict[str, Tuple[str, ...]] = {
     "makeup": ("shade_code", "finish_text", "form_text"),
     "skincare": ("skin_type_text", "form_text", "spf"),
 }
+SHADE_CODE_FIELDS: Dict[str, str] = {"makeup": "shade_code"}
 REQUIRED = (("source", "host"), ("source", "url"), ("collection", "observed_at"),
             ("product", "title_text"), ("offer", "amount"), ("offer", "currency"))
 OTHER_ATTRIBUTE_KEYS = 32
@@ -295,16 +298,20 @@ def _utc(value: Any) -> bool:
 
 
 def _url_host(value: Any) -> Optional[str]:
-    """The lower-case host of an http(s) URL within URL_MAX, else None."""
+    """The lower-case host of an http(s) URL within URL_MAX, else None (also for a backslash or a user part)."""
     if not isinstance(value, str) or not value or len(value) > URL_MAX:
         return None
     if any(ord(ch) <= 32 or ord(ch) == 127 for ch in value):
+        return None
+    if "\\" in value:  # a backslash anywhere refuses the address
         return None
     try:
         value.encode("utf-8")
         parts = urlsplit(value)
         port = parts.port
     except (UnicodeEncodeError, ValueError):
+        return None
+    if "@" in parts.netloc:  # a user part, an empty one included, refuses the address
         return None
     host = (parts.hostname or "").rstrip(".")
     if parts.scheme.lower() not in ("http", "https") or not host:
@@ -335,13 +342,15 @@ def _evidence(value: Any) -> bool:
 
 
 def score_text(value: Any) -> Optional[str]:
-    """collector.score as its canonical text (a finite number within SCORE_BOUND), else None."""
+    """collector.score as its canonical text (a finite number within SCORE_BOUND; a zero is "0"), else None."""
     if isinstance(value, bool) or not isinstance(value, (int, Decimal)):
         return None
     number = Decimal(value)
     if not number.is_finite():
         return None
-    if len(number.as_tuple().digits) > 28:  # never rounded: the text must hold every digit
+    if not number:
+        return "0"
+    if len(number.as_tuple().digits) > SCORE_DIGITS_MAX:  # never rounded: the text must hold every digit
         return None
     # The size is bounded by the exponent first: no context arithmetic that could raise, and
     # no text longer than its bound is ever formed.
@@ -447,6 +456,13 @@ def _refuse_constant(name: str) -> Any:
     raise ValueError("constant %s" % name)
 
 
+def _whole(text: str) -> int:
+    """A JSON whole number within WHOLE_DIGITS_MAX digits; a longer one makes the line unreadable."""
+    if len(text) - text.startswith("-") > WHOLE_DIGITS_MAX:
+        raise ValueError("a whole number too long")
+    return int(text)
+
+
 def _pairs(pairs: Any) -> Dict[str, Any]:
     """One JSON object; a key written twice makes the line unreadable (it would say two things)."""
     out: Dict[str, Any] = {}
@@ -474,7 +490,7 @@ def _load(raw: Any) -> Tuple[Any, Optional[str]]:
         return None, "line_not_utf8"
     try:
         return json.loads(text, parse_constant=_refuse_constant, parse_float=Decimal,
-                          object_pairs_hook=_pairs), None
+                          parse_int=_whole, object_pairs_hook=_pairs), None
     except Exception:  # RecursionError of a deep nest included: never a raise (reading R1)
         return None, "line_not_json"
 
@@ -652,9 +668,12 @@ def canonical_url(url: str) -> str:
 
 def sighting_key(record: Record) -> str:
     src, var, off = record.source, record.variant, record.offer
+    attrs = record.attributes
+    field = SHADE_CODE_FIELDS.get(attrs.name) if isinstance(attrs.name, str) else None
     data = [src.host, canonical_url(src.url), src.listing_id, src.variant_id, var.size_value,
             var.size_unit, record.collection.observed_at, off.amount, off.list_amount, off.currency,
-            effective_stock(off)]
+            effective_stock(off), var.shade_text, var.option_text,
+            attrs.get(field) if field is not None else None]
     text = json.dumps(data, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
