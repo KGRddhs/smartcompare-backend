@@ -5,6 +5,12 @@ readers), r08 (the guard order equals the walker's _guards), r09 (the size readi
 registry, the closed module and the price range). CONTROL row here: k02 (the walker's readers as at
 base; it guards r07's premise).
 
+Step 2: r06 now holds the public variant_key(record, product_key) equal to the walker for a
+record built for every row of its table, and _variant_id(product_key, size_ml) to the old
+values; r09 reads SizeReading(value, unit) and keeps the step-1 pair (ml, grams). New RED
+rows: r19 (a size reading holds a value and a unit together, or neither) and r20 (the
+not-retail pack lists are the module's).
+
 The walker (scripts/cron_feed_walker.py) is imported READ ONLY: no row sets, calls into or changes
 anything of it beyond _ml, _conc, _guards and a HostWalk over an invented row. The new modules are
 reached through ``_mod()`` (find_spec + an assertion), so every RED row fails at base on an
@@ -16,6 +22,7 @@ Hygiene: pure ASCII, LF.
 """
 from __future__ import annotations
 
+import dataclasses
 import importlib
 import importlib.util
 import json
@@ -114,9 +121,15 @@ def test_import1_r06_ids_equal_the_readers(monkeypatch):
         if pid is None:
             continue
         assert _attr(cats, "_conc")(pid) == walker._conc(pid), "_conc of pair %d" % i
+        _attr(cats.PerfumeModule, "_variant_id")
         for ml in (None, 0, 1, 100, 5000, 5001, 6000):
             want = kb.kb_variant_key(pid, walker._conc(pid), walker._ml(ml))
-            assert module.variant_key(pid, ml) == want, "variant key of pair %d" % i
+            assert module._variant_id(pid, ml) == want, "variant id of pair %d" % i
+            # the public form takes the record: a record of that size for every row of the table
+            sized = _record(rec, title=title, brand=brand, size_value=None if ml is None else str(ml),
+                            size_unit=None if ml is None else "ml")
+            assert module.product_key(sized) == pid, "the sized record's key, pair %d" % i
+            assert module.variant_key(sized, pid) == want, "variant key of pair %d, %r ml" % (i, ml)
     assert module.product_key(_record(rec, brand=None)) is None, "no brand, no key"
 
 
@@ -182,17 +195,19 @@ def test_import1_r09_size_reading(monkeypatch):
     module = _perfume(cats)
     reading = _attr(cats, "SizeReading")
     table = (
-        ("100", "ml", reading(100, None)),
-        ("3.4", "oz", reading(ps.extract_size_ml_any("3.4 oz"), None)),
-        ("7.5", "ml", reading(None, None)),
-        ("100", "g", reading(None, Decimal("100"))),
-        ("2", "pcs", reading(None, None)),
-        (None, None, reading(None, None)),
-        ("100", None, reading(None, None)),
+        ("100", "ml", reading(Decimal("100"), "ml"), (100, None)),
+        ("3.4", "oz", reading(Decimal(ps.extract_size_ml_any("3.4 oz")), "ml"),
+         (ps.extract_size_ml_any("3.4 oz"), None)),
+        ("7.5", "ml", reading(None, None), (None, None)),
+        ("100", "g", reading(Decimal("100"), "g"), (None, Decimal("100"))),
+        ("2", "pcs", reading(None, None), (None, None)),
+        (None, None, reading(None, None), (None, None)),
+        ("100", None, reading(None, None), (None, None)),
     )
-    for value, unit, want in table:
+    for value, unit, want, pair in table:
         got = module.size(_record(rec, size_value=value, size_unit=unit))
         assert got == want, "size of %r %r" % (value, unit)
+        assert (got.ml, got.grams) == pair, "the step-1 pair (ml, grams) of %r %r" % (value, unit)
     assert ps.extract_size_ml_any("3.4 oz") == 100, "the size reader's oz answer"
 
 
@@ -233,3 +248,63 @@ def test_import1_r61_registry_and_closed_module(monkeypatch):
     assert module.is_copy(_record(rec, title="Slate Meadow Eau de Parfum Replica")) is True
     assert module.is_copy(r) is False
     assert module.signal(_record(rec, title="Slate Meadow", category_text="Perfume")) is True
+
+
+# ---------------------------------------------------------------------------
+# r19: a size reading holds a value and a unit together, or neither
+# ---------------------------------------------------------------------------
+
+
+def test_import1_r19_size_reading_value_and_unit():
+    cats = _mod(CATS)
+    reading = _attr(cats, "SizeReading")
+    assert tuple(f.name for f in dataclasses.fields(reading)) == ("value", "unit"), "SizeReading fields"
+    assert reading.__dataclass_params__.frozen, "SizeReading is frozen"
+    for value, unit in ((Decimal("1"), None), (None, "ml"), (None, "g")):
+        raised = False
+        try:
+            reading(value, unit)
+        except ValueError:
+            raised = True
+        assert raised, "a half reading raises ValueError (%r, %r)" % (value, unit)
+    table = (
+        (Decimal("100"), "ml", 100, None),
+        (Decimal("100.0"), "ml", 100, None),
+        (Decimal("7.5"), "ml", None, None),
+        (Decimal("100"), "g", None, Decimal("100")),
+        (Decimal("2"), "pcs", None, None),
+        (Decimal("3.4"), "oz", None, None),
+        (None, None, None, None),
+    )
+    for value, unit, ml, grams in table:
+        got = reading(value, unit)
+        assert (got.value, got.unit) == (value, unit), "the reading keeps %r %r" % (value, unit)
+        assert got.ml == ml and type(got.ml) is type(ml), "ml of %r %r" % (value, unit)
+        assert got.grams == grams, "grams of %r %r" % (value, unit)
+
+
+# ---------------------------------------------------------------------------
+# r20: the not-retail pack lists are the module's
+# ---------------------------------------------------------------------------
+
+
+def test_import1_r20_not_retail_lists_per_module():
+    cats = _mod(CATS)
+    judge = _mod(JUDGE)
+    base = _attr(cats, "CategoryModule")
+    perfume = _attr(cats, "PerfumeModule")
+    record_list = tuple(_attr(perfume, "record_not_retail"))
+    assert record_list == ("tester", "gift_set", "refill", "sample", "decant"), "perfume's record list"
+    module_list = tuple(_attr(perfume, "module_not_retail"))
+    assert module_list == ("tester", "decant_sample", "set", "refill", "body"), "perfume's module list"
+    assert module_list == tuple(_attr(cats, "COPY_PACKS")), "perfume's module list is COPY_PACKS"
+    base_list = tuple(_attr(base, "record_not_retail"))
+    assert base_list == ("tester", "gift_set", "sample", "decant"), "the base record list"
+    assert "refill" not in base_list, "a refill is its own variant in a new category"
+    assert tuple(_attr(base, "module_not_retail")) == (), "the base module list"
+    registry = _attr(cats, "REGISTRY")
+    for name in ("makeup", "skincare"):
+        m = registry[name]
+        assert tuple(m.record_not_retail) == base_list and tuple(m.module_not_retail) == (), name
+    for name in ("NOT_RETAIL_PACKS", "MODULE_NOT_RETAIL"):
+        assert not hasattr(judge, name), "the judge's own %s is deleted" % name

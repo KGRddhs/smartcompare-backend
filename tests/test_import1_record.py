@@ -1,5 +1,5 @@
 """IMPORT-1 step 1a: the record (scripts/kb_import_record.py), rows of spec 5.1 and of the
-orchestrator's reading of the relay's reply.
+review's reading of it.
 
 RED rows here: r01 (the line refusals in order), r02 (numbers), r03 (the digest), r04 (the round
 trip), r05 (the two shapes, field by field), r42 (the bounded line reader), r43 (a nest of brackets
@@ -7,6 +7,10 @@ never crashes the read), r45 (the bounds), r48 (no pattern sees a text over its 
 (effective_stock), r53 (the adapter's stock), r74 (a score of more than 28 significant digits
 refuses its line: a score is never rounded; limit L1). CONTROL rows here: k07 (the parser's
 branches) and k08 (the exact edge of the line bound), both limit L4.
+
+Step 2 RED rows: r17 (the sighting gains the shade text, the option text and the category's
+shade code), r18 (one text for a zero score; the digit bound SCORE_DIGITS_MAX, read by
+score_text) and r34 (the parser's own bound on the digits of a whole number, WHOLE_DIGITS_MAX).
 
 The module is reached through ``_mod()`` (find_spec + an assertion), never imported at module top,
 so every RED row fails at base on an AssertionError inside its body.
@@ -18,12 +22,14 @@ Hygiene: pure ASCII, LF.
 from __future__ import annotations
 
 import copy
+import hashlib
 import importlib
 import importlib.util
 import inspect
 import io
 import json
 import re
+import sys
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
@@ -788,3 +794,134 @@ def test_import1_k08_exact_line_edge():
     assert _refusal(rec, got[1][1]) == "line_too_long", "the drained line is line_too_long"
     assert _parse(rec, got[2][1]).record is not None, "the next line is read"
     assert list(rec.iter_lines(io.BytesIO(edge))) == [(1, edge)], "the edge line at the end of the file"
+
+
+# ---------------------------------------------------------------------------
+# r17: the sighting gains the shade text, the option text and the category's shade code
+# ---------------------------------------------------------------------------
+
+
+def _sighting_want(rec, r, shade_code):
+    """The sighting as the design writes it: fourteen members in their order, hashed."""
+    src, var, off = r.source, r.variant, r.offer
+    data = [src.host, rec.canonical_url(src.url), src.listing_id, src.variant_id, var.size_value,
+            var.size_unit, r.collection.observed_at, off.amount, off.list_amount, off.currency,
+            rec.effective_stock(off), var.shade_text, var.option_text, shade_code]
+    assert len(data) == 14
+    text = json.dumps(data, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def test_import1_r17_sighting_gains_shade_and_option():
+    rec = _mod()
+    fields = _attr(rec, "SHADE_CODE_FIELDS")
+    assert dict(fields) == {"makeup": "shade_code"}, "SHADE_CODE_FIELDS"
+
+    def record(shade=None, option=None, attributes=None):
+        obj = _with(("variant", "shade_text"), shade)
+        obj["variant"]["option_text"] = option
+        obj["attributes"] = attributes if attributes is not None else {}
+        r = _parse(rec, _line(obj)).record
+        assert r is not None, "the crafted record parses"
+        return r
+
+    makeup = record("Rose 01", "Matte", {"makeup": {"shade_code": "S1"}})
+    assert rec.sighting_key(makeup) == _sighting_want(rec, makeup, "S1"), "the fourteen members, makeup"
+    plain = record()
+    assert rec.sighting_key(plain) == _sighting_want(rec, plain, None), "the fourteen members, all three null"
+    differ = (
+        (record(shade="Rose 01"), record(shade="Rose 02"), "shade_text"),
+        (record(option="Matte"), record(option="Gloss"), "option_text"),
+        (record(attributes={"makeup": {"shade_code": "S1"}}),
+         record(attributes={"makeup": {"shade_code": "S2"}}), "the makeup shade_code"),
+    )
+    for a, b, what in differ:
+        assert rec.sighting_key(a) != rec.sighting_key(b), "two records that differ only in %s" % what
+    same = (
+        (record(attributes={"widgets": {"shade_code": "S1"}}),
+         record(attributes={"widgets": {"shade_code": "S2"}}), "a shade_code key of an unlisted category"),
+        (record(attributes={"perfume": {"concentration_text": "Eau de Parfum"}}),
+         record(attributes={"perfume": {"concentration_text": "Eau de Toilette"}}), "a perfume attribute"),
+        (record(attributes={"skincare": {"form_text": "cream"}}),
+         record(attributes={"skincare": {"form_text": "gel"}}), "a skincare attribute"),
+    )
+    for a, b, what in same:
+        assert rec.sighting_key(a) == rec.sighting_key(b), "%s does not change the sighting" % what
+    widgets = record(attributes={"widgets": {"shade_code": "S1"}})
+    assert rec.sighting_key(widgets) == _sighting_want(rec, widgets, None), "the read is gated by the name"
+
+
+# ---------------------------------------------------------------------------
+# r18: one text for a zero score; the digit bound is SCORE_DIGITS_MAX, read by score_text
+# ---------------------------------------------------------------------------
+
+
+def test_import1_r18_score_zero_and_digit_bound(monkeypatch):
+    rec = _mod()
+    assert _attr(rec, "SCORE_DIGITS_MAX") == 28, "SCORE_DIGITS_MAX"
+    zeros = (0, Decimal("0"), Decimal("0.0"), Decimal("-0.0"), Decimal("-0"), Decimal("0E+5"),
+             Decimal("-0E-1000"))
+    for i, value in enumerate(zeros):
+        assert rec.score_text(value) == "0", "a zero has one text, case %d" % i
+    for i, text in enumerate(("0", "0.0", "-0.0", "-0", "0e5", "-0e-1000")):
+        r = _parse(rec, _score_line(text)).record
+        assert r is not None, "a zero score always passes, case %d" % i
+        assert rec.canonical_obj(r)["collector"]["score"] == "0", "a zero score's text, case %d" % i
+    a = _parse(rec, _score_line("-0.0")).record
+    b = _parse(rec, _score_line("0")).record
+    assert rec.record_digest(a) == rec.record_digest(b), "minus zero and zero are the same record"
+    # digits are counted from the first non-zero digit, trailing zeros included
+    d28, d29 = "0.1" + "0" * 27, "0.1" + "0" * 28
+    assert len(Decimal(d28).as_tuple().digits) == 28 and len(Decimal(d29).as_tuple().digits) == 29
+    assert rec.score_text(Decimal(d28)) == "0.1", "28 digits with trailing zeros pass"
+    assert rec.score_text(Decimal(d29)) is None, "29 digits with trailing zeros are refused"
+    assert _parse(rec, _score_line(d28)).record is not None
+    assert _refusal(rec, _score_line(d29)) == "line_field_type"
+    # the minus sign counts in the text's 64 characters
+    small = "0." + "0" * 61 + "1"
+    assert len(small) == 64 and rec.score_text(Decimal("1e-62")) == small
+    assert rec.score_text(Decimal("-1e-62")) is None, "the minus sign counts in the 64 characters"
+    # score_text reads the constant
+    monkeypatch.setattr(rec, "SCORE_DIGITS_MAX", 3)
+    assert rec.score_text(Decimal("1.234")) is None, "score_text reads SCORE_DIGITS_MAX"
+    assert rec.score_text(Decimal("1.23")) == "1.23"
+
+
+# ---------------------------------------------------------------------------
+# r34: the parser's own bound on the digits of a whole number (WHOLE_DIGITS_MAX)
+# ---------------------------------------------------------------------------
+
+
+def _whole_line(field, number_text):
+    """The base line with one whole-number field of collection written as the given JSON number."""
+    raw = json.dumps(_obj())
+    old = '"%s": %s' % (field, json.dumps(_obj()["collection"][field]))
+    assert raw.count(old) == 1, field
+    return raw.replace(old, '"%s": %s' % (field, number_text)).encode("utf-8")
+
+
+def test_import1_r34_whole_number_digit_bound(monkeypatch):
+    rec = _mod()
+    whole_max = _attr(rec, "WHOLE_DIGITS_MAX")
+    assert whole_max == 4300, "WHOLE_DIGITS_MAX"
+    lift = getattr(sys, "set_int_max_str_digits", None)
+    saved = sys.get_int_max_str_digits() if lift is not None else None
+    if lift is not None:
+        lift(0)  # the interpreter's own bound lifted: the parser's bound alone decides
+    try:
+        for field in ("refusals_before", "first_status"):
+            for sign in ("", "-"):
+                too_long = _whole_line(field, sign + "1" * (whole_max + 1))
+                at_bound = _whole_line(field, sign + "1" * whole_max)
+                assert len(too_long) < 65536 and len(at_bound) < 65536, "the built lines stay under the bound"
+                assert _refusal(rec, too_long) == "line_not_json", "%s: one digit too many, sign %r" % (field, sign)
+                assert _refusal(rec, at_bound) == "line_field_type", "%s: read, then out of range, sign %r" % (
+                    field, sign)
+        assert _refusal(rec, _score_line("1" * (whole_max + 1))) == "line_not_json", "a score too long to read"
+        assert _refusal(rec, _score_line("1" * 30)) == "line_field_type", "a score of 30 digits (its own rule)"
+    finally:
+        if lift is not None:
+            lift(saved)
+    monkeypatch.setattr(rec, "WHOLE_DIGITS_MAX", 5)
+    assert _refusal(rec, _whole_line("refusals_before", "123456")) == "line_not_json", (
+        "the bound is read from WHOLE_DIGITS_MAX")

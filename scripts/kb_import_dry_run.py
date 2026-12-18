@@ -8,8 +8,10 @@ file does not work).
 RECORDS_FILE holds one record per line (a name ending in .gz is read through gzip). It is read
 line by line through the one bounded line reader, never whole. FACTS_FILE is one private UTF-8
 JSON object {"merchants": [ ... ]} of our own facts per host; it never enters the repository.
-Output: ONE JSON object of ints on stdout, keys in the fixed order DRY_KEYS; never a title, a
-host, an address, a brand, an id, a digest or a sample. A failure writes one fixed line
+Output: ONE JSON object of ints on stdout, keys in the fixed order DRY_KEYS, then one key
+held_<word> for every hold word a category module of the registry declares (the judge's one
+door), in the registry's order: none today, so the keys are DRY_KEYS. Never a title, a host,
+an address, a brand, an id, a digest or a sample. A failure writes one fixed line
 "dry run: <kind>" on stderr and exits 2 with nothing on stdout; an error nobody foresaw is the
 kind "internal error (<the error's class name>)", never a trace. The script writes no file
 (-B keeps the interpreter from writing its own cache files). Its memory grows with the file: two
@@ -151,6 +153,17 @@ def _reader_lists() -> Tuple[Tuple[str, ...], ...]:
     return tuple(out)
 
 
+def hold_keys(judge: Any, registry: Any) -> Tuple[str, ...]:
+    """One key held_<word> per hold word a category module declares (the judge's one door): none today."""
+    out: List[str] = []
+    for module in getattr(registry, "modules", {}).values():
+        for word in judge.hold_words(module):
+            key = "held_" + word
+            if key not in DRY_KEYS and key not in out:
+                out.append(key)
+    return tuple(out)
+
+
 class _Counter:
     """The counts of one run; it keeps 32-byte digests only, never a record."""
 
@@ -158,7 +171,7 @@ class _Counter:
         self.judge = judge
         self.facts = facts
         self.registry = registry
-        self.counts: Dict[str, int] = dict.fromkeys(DRY_KEYS, 0)
+        self.counts: Dict[str, int] = dict.fromkeys(DRY_KEYS + hold_keys(judge, registry), 0)
         self.digests: set = set()
         self.sightings: set = set()
         self.refusal_hosts: set = set()

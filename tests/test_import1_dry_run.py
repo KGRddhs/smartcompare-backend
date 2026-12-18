@@ -1,5 +1,5 @@
 """IMPORT-1 step 1d: the counts-only dry run (scripts/kb_import_dry_run.py), rows of spec 5.1 and of
-the orchestrator's reading of the relay's reply.
+the review's reading of it.
 
 RED rows here: r16 (the exact output on a crafted file, plain and gzip), r44 (an unreadable stream
 ends the run, reading R1), r46 (the plain bound option, reading R2), r47 (the line cap, reading R2),
@@ -11,6 +11,8 @@ fixed line, limit L2), r76 (the module docstring says how to run the tool and it
 L3). CONTROL rows here: k01 (no deploy file watches a path of the area; green at base), k04 (the
 plain bound by default and inside the drain of a long line) and k05 (the facts file and the
 options), both limit L4.
+Step 2 RED row: r27 (one key held_<word> per hold word a module of the registry
+declares, after DRY_KEYS; none today).
 
 The dry run is called through its ``main(argv)``, which returns the exit code; stdout and stderr are
 read with capsys. Every row that runs it replaces ``env_file_above`` by a stub, so a developer's env
@@ -817,3 +819,47 @@ def test_import1_r76_docstring_says_how_to_run_and_its_memory():
     doc = " ".join((dry.__doc__ or "").split())
     for words in ("-m", "only as a module", "1.5 GB"):
         assert words in doc, "the docstring says %r" % words
+
+
+# ---------------------------------------------------------------------------
+# r27: one key held_<word> per hold word a module of the registry declares (none today)
+# ---------------------------------------------------------------------------
+
+
+def test_import1_r27_dry_hold_keys(monkeypatch, tmp_path, capsys):
+    dry = _dry(monkeypatch)
+    hold_keys = _attr(dry, "hold_keys")
+    assert "held_<word>" in (dry.__doc__ or ""), "the module text names the held_<word> keys"
+    cats = _mod("scripts.kb_import_categories")
+    judge = _mod("scripts.kb_import_judge")
+    registry_of = _attr(cats, "CategoryRegistry")
+    perfume = _attr(cats, "PerfumeModule")
+    real = _attr(cats, "REGISTRY")
+    assert tuple(hold_keys(judge, registry_of(real))) == (), "no hold word today"
+
+    def key_hold(self, record):
+        return "form_unknown"
+
+    door = type("_Door", (perfume,), {"hold_words": ("form_unknown", "identity_empty"), "key_hold": key_hold})
+    mixed = type("_Mixed", (perfume,), {"hold_words": ("identity_empty", "bulk", "Bad", "form_unknown")})
+    fake = {"perfume": door(), "makeup": real["makeup"], "skincare": real["skincare"]}
+    want = ("held_form_unknown", "held_identity_empty")
+    assert tuple(hold_keys(judge, registry_of(fake))) == want, "the declared words, in order"
+    two = {"perfume": door(), "other": mixed()}
+    assert tuple(hold_keys(judge, registry_of(two))) == want, "each key once, REASONS and bad words left out"
+    facts = _facts(tmp_path)
+    path = tmp_path / "records.jsonl"
+    path.write_bytes(_enc(_obj()) + b"\n")
+    code, out, err = _run(dry, [str(path), str(facts), "--now", NOW_TEXT], capsys)
+    assert code == 0 and _ints(out)["accepted_a"] == 1, "the real registry: the keys are DRY_KEYS exactly"
+    monkeypatch.setattr(cats, "REGISTRY", fake)
+    code, out, err = _run(dry, [str(path), str(facts), "--now", NOW_TEXT], capsys)
+    assert code == 0, "exit 0 with the row's registry"
+    lines = out.splitlines()
+    assert len(lines) == 1, "one line on stdout"
+    data = json.loads(lines[0])
+    assert list(data) == list(DRY_KEYS) + list(want), "DRY_KEYS, then one key per declared word"
+    assert all(type(v) is int for v in data.values()), "ints only"
+    assert (data["records"], data["held_form_unknown"], data["held_identity_empty"]) == (1, 1, 0)
+    assert (data["accepted_a"], data["cat_perfume"]) == (0, 1), "the record is counted under its hold word"
+    _clean_output(out, err)

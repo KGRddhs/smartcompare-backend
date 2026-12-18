@@ -7,6 +7,11 @@ example and the bad lines), r85 (the schema's structure), r86 (the schema's enum
 patterns, by behaviour), r87 (the two files' hygiene and public text), r88 (what each part says the
 parser does). CONTROL: k03 (no deploy watch list names a new file).
 
+Step 2 RED rows: r28 (the judged lines and the sighting sentence say whose rule), r29 (an
+address with a backslash or a user part is refused), r30 (the score rule's words), r31 (what
+the page did not tell), r32 (the patterns' end), r33 (evidence and promise). CONTROL: k09
+(version 1 pinned by the parser, the schema and the page).
+
 Each RED row opens the page or the schema FIRST through ``_page_bytes()`` / ``_schema_bytes()``
 (an assertion that the file exists), so at base every RED row fails on that AssertionError inside
 its body. The parser and the judge are reached through ``_mod()`` (find_spec and an assertion),
@@ -24,6 +29,7 @@ import importlib.util
 import json
 import os
 import re
+import sys
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -114,7 +120,7 @@ OTHER_CATEGORY = "home_scent"
 SAMPLES = {
     "text": (["x", " padded ", "Testhouse & Sons", "tab\tinside", "caf\u00e9"],
              ["", " ", "\t\n", "\u00a0", "a\x00b"]),
-    "name": (["side-b_1.0", "A"], ["a b", "a/b", " ", "a\u00e9", ""]),
+    "name": (["kite-q_1.0", "A"], ["a b", "a/b", " ", "a\u00e9", ""]),
     "run_id": (["run:2026-11-02.1", "r"], ["run 1", "run/1", " ", ""]),
     "decimal": (["0", "12.5", "12345678901.123456", "007"],
                 ["-1", "1e3", "1.", ".5", "1.1234567", "123456789012", "+1", " 1", ""]),
@@ -226,6 +232,54 @@ STATUS_SAMPLES = (
     ("collection", "refusals_before", (-1, 0, 100000, 100001, False)),
     ("collector", "score", (1000000, 1000001, -1000000, -1000001, True)),
 )
+
+# Step 2: the patterns' end, the address rule, the score's words and the page's new sentences.
+# Every pattern whose field the parser checks by a whole-text match ends with PATTERN_END, which
+# means the end of the text under ECMA 262 and under Python's re alike.
+PATTERN_END = r"(?![\s\S])"
+WHOLE_KINDS = ("name", "run_id", "decimal", "time", "market", "currency", "host", "url", "gtin", "hex64",
+               "category", "okey")
+AT = chr(64)
+URL_BAD = (
+    "https://alpha.example.test/p\\1",
+    "https://alpha.example.test/p?x=a\\b",
+    "https://other.example.test\\" + AT + "alpha.example.test/x",
+    "https://name" + AT + "alpha.example.test/p",
+    "https://name:word" + AT + "alpha.example.test/p",
+    "https://" + AT + "alpha.example.test/p",
+)
+URL_GOOD = (
+    "https://alpha.example.test/p/a" + AT + "b",
+    "https://alpha.example.test/p?x=a" + AT + "b",
+    "https://alpha.example.test:8443/p",
+    "https://shop.alpha.example.test/p",
+)
+URL_PHRASES = ("a backslash anywhere", "a user name or password before the host", "an empty user part",
+               "an at sign in the path or the query is allowed")
+SCORE_PHRASES = ("at most %d digits counted from the first non-zero digit, trailing zeros included",
+                 "the minus sign counts in the %d characters", "a zero always passes")
+OWN_READER_PHRASE = "names a category we do not collect ourselves is not skipped; it is held as category_not_live"
+SIZE_PHRASE = "the category asks for a size (perfume does)"
+SIGHTING_PHRASES = ("size, shade and option", "the shade code")
+TOLD_PHRASES = (
+    ("## The fields", "a lone surrogate escape refuses the line (line_field_type)"),
+    ("## The file", "a byte order mark at the start of the file costs the first line (line_not_json)"),
+    ("## The file", "a whole number of more than 4,300 digits refuses the line (line_not_json)"),
+    ("## The file", "a line made only of white space other than space, tab, carriage return and line feed "
+                    "is not a blank line (line_not_json)"),
+    ("## The formats", "cannot be split into its parts"),
+    ("## The formats", "a full-width sign"),
+    ("## The formats", "an IPv6 bracket left open"),
+)
+PROMISE_PHRASES = (
+    ("## An example", "digest of zeros is a placeholder"),
+    (None, "must be kept by the sender and shown to us on request"),
+    (None, "is no promise that it is stored or shown"),
+    (None, "rules can change"),
+    (None, "a line names the version it follows"),
+)
+DRY = "scripts.kb_import_dry_run"
+CATS = "scripts.kb_import_categories"
 
 
 # ---------------------------------------------------------------------------
@@ -423,7 +477,8 @@ class _Slot:
         self.pattern = node.get("pattern") if pattern is None else pattern
 
     def schema_says(self, value):
-        assert isinstance(self.pattern, str) and self.pattern.startswith("^") and self.pattern.endswith("$"), \
+        assert isinstance(self.pattern, str) and self.pattern.startswith("^") \
+            and self.pattern.endswith(("$", PATTERN_END)), \
             "%s: the schema's pattern is missing or not anchored" % self.label
         return (self.max is None or len(value) <= self.max) and re.fullmatch(self.pattern, value) is not None
 
@@ -522,7 +577,8 @@ def _node_takes(node, value):
     numbers only); a string passes on re.fullmatch of the pattern (it binds strings only)."""
     assert set(node) <= {"type", "minimum", "maximum", "pattern"}, "the node holds a key the model does not know"
     anchored = node.get("pattern")
-    assert anchored is None or (anchored.startswith("^") and anchored.endswith("$")), "the pattern is not anchored"
+    assert anchored is None or (anchored.startswith("^") and anchored.endswith(("$", PATTERN_END))), \
+        "the pattern is not anchored"
     types = node.get("type")
     types = [types] if isinstance(types, str) else list(types or [])
     if isinstance(value, bool):
@@ -662,7 +718,7 @@ def test_import1_r80_field_table_equals_parser():
 
 def test_import1_r81_word_lists_and_identity_words():
     """The word lists equal the parser's tuples word for word, in order; the identity words and
-    the plain_browser rule are the relay's sentences exactly; the stock part names its words."""
+    the plain_browser rule are the page's fixed sentences; the stock part names its words."""
     page = _page()
     rec = _mod(REC)
     part = _part(page, "## The word lists")
@@ -924,3 +980,226 @@ def test_import1_k03_no_watch_pattern_names_the_new_files():
         for pattern in patterns:
             for target in NEW_FILES:
                 assert not _watch_hits(pattern, target), (path.name, pattern, target)
+
+
+# ---------------------------------------------------------------------------
+# step 2 (RED rows r28 to r33; CONTROL row k09)
+# ---------------------------------------------------------------------------
+
+
+def _attr(mod, name):
+    assert hasattr(mod, name), "%s.%s is missing (IMPORT-1 step 2 not built)" % (mod.__name__, name)
+    return getattr(mod, name)
+
+
+def _clear_switches(monkeypatch):
+    for name in list(os.environ):
+        if name.startswith("ENABLE_"):
+            monkeypatch.delenv(name, raising=False)
+
+
+def _refusal(rec, raw):
+    res = _parse(rec, raw)
+    return res.refusal if res.record is None else None
+
+
+def test_import1_r28_judged_lines_and_sighting_say_whose_rule():
+    """The bulk and not_retail lines say the rule is perfume's; the own_reader line says a record
+    that names a category we do not collect is held; the size_missing line says the category asks
+    for a size; the sighting sentence names the shade, the option and the shade code."""
+    page = _page()
+    cats = _mod(CATS)
+    judged = _part(page, "## How a record is judged")
+
+    def bullet(word):
+        found = [line for line in judged if line.startswith("- `%s`" % word)]
+        assert len(found) == 1, "want one line for %s" % word
+        return " ".join(found[0].split())
+
+    bulk = bullet("bulk")
+    for phrase in ("for perfume:", "the size is in grams", "more than %d ml" % cats.RETAIL_ML_MAX):
+        assert phrase in bulk, "the bulk line lacks: %s" % phrase
+    not_retail = bullet("not_retail")
+    for phrase in ("for perfume:", "tester, gift_set, refill, sample or decant"):
+        assert phrase in not_retail, "the not_retail line lacks: %s" % phrase
+    assert OWN_READER_PHRASE in bullet("own_reader"), "the own_reader line lacks its category sentence"
+    assert SIZE_PHRASE in bullet("size_missing"), "the size_missing line lacks: %s" % SIZE_PHRASE
+    sighting = _flat(_part(page, "## Same record, same sighting"))
+    for phrase in SIGHTING_PHRASES + ("whoever sent it",):
+        assert phrase in sighting, "the sighting sentence lacks: %s" % phrase
+
+
+def test_import1_r29_address_with_backslash_or_user_part_refused():
+    """A backslash anywhere and a user part before the host refuse the line (line_field_type) and
+    are not found by the schema's url patterns; an at sign in the path or the query, a port and a
+    subdomain stay good in both; the formats part says so."""
+    page = _page()
+    schema = _schema()
+    rec = _mod(REC)
+    props = schema["properties"]
+    nodes = (("source", "url", props["source"]["properties"]["url"]),
+             ("permission", "terms_url", props["permission"]["properties"]["terms_url"]))
+    for section, field, node in nodes:
+        pattern = node["pattern"]
+        for i, url in enumerate(URL_BAD):
+            assert not _parser_takes(rec, section, field, url), "%s.%s: bad sample %d passes" % (section, field, i)
+            assert re.search(pattern, url) is None, "%s.%s: the pattern finds bad sample %d" % (section, field, i)
+        for i, url in enumerate(URL_GOOD):
+            assert _parser_takes(rec, section, field, url), "%s.%s: good sample %d is refused" % (section, field, i)
+            assert re.fullmatch(pattern, url) is not None, "%s.%s: the pattern refuses good sample %d" % (
+                section, field, i)
+    formats = _flat(_part(page, "## The formats"))
+    for phrase in URL_PHRASES:
+        assert phrase in formats, "the formats part lacks: %s" % phrase
+
+
+def test_import1_r30_score_rule_words():
+    """The page's score rule and the schema's comment say what score_text does, with the numbers
+    of SCORE_DIGITS_MAX and SCORE_TEXT_MAX; neither says significant digits."""
+    page = _page()
+    schema = _schema()
+    rec = _mod(REC)
+    digits = _attr(rec, "SCORE_DIGITS_MAX")
+    want = (SCORE_PHRASES[0] % digits, SCORE_PHRASES[1] % rec.SCORE_TEXT_MAX, SCORE_PHRASES[2])
+    formats = _flat(_part(page, "## The formats"))
+    comment = " ".join(schema["$comment"].split())
+    for phrase in want:
+        assert phrase in formats, "the formats part lacks: %s" % phrase
+        assert phrase in comment, "the schema's comment lacks: %s" % phrase
+    assert "significant digits" not in formats, "the formats part still says significant digits"
+    assert "significant digits" not in comment, "the schema's comment still says significant digits"
+
+
+def test_import1_r31_what_the_page_did_not_tell(monkeypatch, tmp_path, capsys):
+    """Each line the page now tells of is built and gets the word the page names: a lone
+    surrogate escape, an address that cannot be split, a whole number of more than WHOLE_DIGITS_MAX
+    digits (the parser's own bound, with the interpreter's own bound lifted for the check), a byte
+    order mark at the file's start, a line of other white space (through the dry run's count)."""
+    page = _page()
+    rec = _mod(REC)
+    line = _dump(_base())
+    surrogate = _base()
+    surrogate["product"]["title_text"] = "Slate \ud800 Meadow"
+    raw = _dump(surrogate)
+    assert b"\\ud800" in raw
+    assert _refusal(rec, raw) == "line_field_type", "a lone surrogate escape"
+    for i, sign in enumerate(("\uff0f", "\uff1f", "\uff03", "\uff20", "\uff1a")):
+        obj = _base()
+        obj["source"]["url"] = "https://alpha.example.test" + sign + "p/x"
+        assert _refusal(rec, _dump(obj)) == "line_field_type", "a full-width sign in the host part, case %d" % i
+    obj = _base()
+    obj["source"]["url"] = "https://[::1/p"
+    assert _refusal(rec, _dump(obj)) == "line_field_type", "an IPv6 bracket left open"
+    whole_max = _attr(rec, "WHOLE_DIGITS_MAX")
+    assert whole_max == 4300, "WHOLE_DIGITS_MAX"
+    assert "of more than %s digits" % format(whole_max, ",") in TOLD_PHRASES[2][1], "the page's number"
+    text = line.decode("utf-8")
+    assert '"refusals_before":0' in text
+    lift = getattr(sys, "set_int_max_str_digits", None)
+    saved = sys.get_int_max_str_digits() if lift is not None else None
+    if lift is not None:
+        lift(0)  # the interpreter's own bound lifted: the parser's bound alone decides
+    try:
+        for sign in ("", "-"):
+            for digits, word in ((whole_max + 1, "line_not_json"), (whole_max, "line_field_type")):
+                built = text.replace('"refusals_before":0', '"refusals_before":' + sign + "1" * digits)
+                built = built.encode("utf-8")
+                assert len(built) < 65536, "the built line stays under the line bound"
+                assert _refusal(rec, built) == word, "a whole number of %d digits, sign %r" % (digits, sign)
+    finally:
+        if lift is not None:
+            lift(saved)
+    assert _refusal(rec, b"\xef\xbb\xbf" + line) == "line_not_json", "a byte order mark"
+    for i, blank in enumerate((b"\xc2\xa0", b"\x0c", b"\x0b", b" \x0b\t")):
+        assert _refusal(rec, blank) == "line_not_json", "a line of other white space, case %d" % i
+    _clear_switches(monkeypatch)
+    dry = _mod(DRY)
+    _attr(dry, "env_file_above")
+    monkeypatch.setattr(dry, "env_file_above", lambda path: False)
+    other = _base()
+    other["source"]["listing_id"] = "L2"
+    records = tmp_path / "records.jsonl"
+    records.write_bytes(b"\xef\xbb\xbf" + line + b"\n" + b" \t\r\n" + b"\xc2\xa0\n" + b"\x0c\n" + b"\x0b\n"
+                        + _dump(other) + b"\n")
+    facts = tmp_path / "facts.json"
+    facts.write_text(json.dumps({"merchants": []}), encoding="utf-8")
+    capsys.readouterr()
+    code = dry.main([str(records), str(facts), "--now", "2026-11-02T06:00:00Z"])
+    out, _err = capsys.readouterr()
+    assert code == 0, "the dry run reads the file"
+    data = json.loads(out.splitlines()[0])
+    got = (data["lines"], data["line_blank"], data["line_not_json"], data["records"])
+    assert got == (6, 1, 4, 1), "one blank line; the first line and three lines of other white space refused"
+    for heading, phrase in TOLD_PHRASES:
+        assert phrase in _flat(_part(page, heading)), "%s lacks: %s" % (heading, phrase)
+
+
+def test_import1_r32_patterns_end_the_same_for_search_and_full_match():
+    """Every pattern whose field the parser checks by a whole-text match ends with PATTERN_END: a
+    validator that searches and one that matches the whole text agree with the parser on a valid
+    sample with one final line feed (the parser refuses it)."""
+    schema = _schema()
+    rec = _mod(REC)
+    checked = 0
+    for slot in _slots(rec, schema):
+        if slot.kind not in WHOLE_KINDS:
+            continue
+        assert isinstance(slot.pattern, str) and slot.pattern.startswith("^"), "%s: not anchored" % slot.label
+        assert slot.pattern.endswith(PATTERN_END), "%s: the pattern's end" % slot.label
+        valid = list(SAMPLES[slot.kind][0]) + [_gen(slot.kind, slot.bound)]
+        for i, value in enumerate(valid):
+            assert re.search(slot.pattern, value) is not None, "%s: valid sample %d is not found" % (slot.label, i)
+            assert re.search(slot.pattern, value + "\n") is None, "%s: a search passes a final line feed, %d" % (
+                slot.label, i)
+            assert not slot.parser_says(rec, value + "\n"), "%s: the parser takes a final line feed" % slot.label
+        checked += 1
+    assert checked == 17, "the whole-text patterns walked: %d" % checked
+    node = schema["properties"]["collection"]["properties"]["first_status"]
+    assert node["pattern"].startswith("^") and node["pattern"].endswith(PATTERN_END), "first_status's end"
+    assert re.search(node["pattern"], "check_page") is not None
+    assert re.search(node["pattern"], "check_page\n") is None, "first_status: a search passes a final line feed"
+    assert not _parser_takes(rec, "collection", "first_status", "check_page\n")
+    comment = " ".join(schema["$comment"].split())
+    assert "must not use a search" not in comment, "the schema's comment still says a reader must not search"
+
+
+def test_import1_r33_evidence_and_promise():
+    """The page says the example's digest is a placeholder, the evidence file must be kept and shown
+    on request, an accepted record is no promise, and the rules can change."""
+    page = _page()
+    whole = _flat(_lines(page))
+    for heading, phrase in PROMISE_PHRASES:
+        where = whole if heading is None else _flat(_part(page, heading))
+        assert phrase in where, "the page lacks: %s" % phrase
+
+
+def test_import1_k09_version_one_pinned_by_parser_schema_and_page():
+    """CONTROL (green at base): version is the integer 1 for the parser, the schema and the page;
+    a line of version 2 is refused with line_version and the schema takes only 1."""
+    page = _page()
+    schema = _schema()
+    rec = _mod(REC)
+    assert rec.RECORD_VERSION == 1
+    node = schema["properties"]["version"]
+    assert node == {"type": "integer", "const": 1}, "the schema's version node"
+
+    def schema_takes(value):
+        return type(value) is int and value == node["const"]
+
+    cases = ((1, None), (2, "line_version"), (0, "line_version"), (-1, "line_version"),
+             ("1", "line_field_type"), (True, "line_field_type"))
+    for i, (value, want) in enumerate(cases):
+        obj = _base()
+        obj["version"] = value
+        assert _refusal(rec, _dump(obj)) == want, "version case %d" % i
+        assert schema_takes(value) is (want is None), "the schema's answer, version case %d" % i
+    raw = _dump(_base())
+    assert b'"version":1,' in raw
+    assert _refusal(rec, raw.replace(b'"version":1,', b'"version":2.0,', 1)) == "line_field_type", "2.0"
+    rows = _table(_part(page, "## The fields"), FIELDS_HEADER)
+    version = [r for r in rows if (_bare(r[0]), _bare(r[1])) == ("(top)", "version")]
+    assert len(version) == 1 and version[0][4] == "the number 1", "the field table's version rule"
+    bad = [(r[0], _bare(r[1])) for r in _table(_part(page, "## An example"), BAD_HEADER)]
+    assert ("version 2 in place of 1", "line_version") in bad, "the bad-line table's version line"
+    refused = [line for line in _part(page, "## When a line is refused") if line.startswith("- `line_version`")]
+    assert len(refused) == 1 and "other than 1" in refused[0], "the refusal word's rule"
