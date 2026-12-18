@@ -6,12 +6,21 @@ ends the run, reading R1), r46 (the plain bound option, reading R2), r47 (the li
 r49 (env_file_above on a made-up tree, reading R3), r50 (no house import before the env check, by
 ast, reading R3), r51 (the env refusal, reading R3), r57 (the refusal hosts, the stricter and the
 stock counts, readings R4, R5, R7), r58 (DRY_KEYS, reading R10), r62 (R42's dry-run half: a source
-over the plain bound ends the run; a long line is counted). CONTROL row here: k01 (no deploy file
-watches a path of the area; green at base).
+over the plain bound ends the run; a long line is counted), r75 (an interrupt ends the run with one
+fixed line, limit L2), r76 (the module docstring says how to run the tool and its memory, limit
+L3). CONTROL rows here: k01 (no deploy file watches a path of the area; green at base), k04 (the
+plain bound by default and inside the drain of a long line) and k05 (the facts file and the
+options), both limit L4.
 
 The dry run is called through its ``main(argv)``, which returns the exit code; stdout and stderr are
-read with capsys. Every row that runs it replaces ``env_file_above`` by a stub (r49 to r51 test the
-function and the call themselves), so a developer's env file above the checkout never decides a row.
+read with capsys. Every row that runs it replaces ``env_file_above`` by a stub, so a developer's env
+file above the checkout never decides it: through ``_dry`` (r16, r44, r46, r47, r57, r62, r66, r73,
+r75, k04, k05) or by a stub of its own that records the paths it is asked about (r51, r67); these
+rows need nothing of the machine. Two rows call the REAL ``env_file_above`` on a made-up tree under
+tmp_path: r49 and r68. They mean something only when no entry named .env stands in a parent of the
+temporary folder (the function searches every parent of the tree's root); each tests that premise
+first, with os.path.lexists on every parent of tmp_path, and skips with a stated reason when it does
+not hold. r50 reads the script's source by ast and calls nothing.
 A failed run is read by its LAST stderr line (the fixed fail line), no trace and an empty stdout.
 The new modules are reached through ``_mod()`` (find_spec + an assertion), so every RED row fails at
 base on an AssertionError inside its body.
@@ -28,6 +37,7 @@ import fnmatch
 import gzip
 import importlib
 import importlib.util
+import io
 import json
 import os
 import re
@@ -35,6 +45,8 @@ import sys
 import zlib
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+
+from pytest import skip
 
 ROOT = Path(__file__).resolve().parents[1]
 DRY = "scripts.kb_import_dry_run"
@@ -420,7 +432,17 @@ def test_import1_r47_line_cap(monkeypatch, tmp_path, capsys):
 # ---------------------------------------------------------------------------
 
 
+ENV_PREMISE = "an env file stands above the temporary folder: this row cannot test the check here"
+
+
+def _env_above_tmp(tmp_path):
+    """The premise of r49 and r68: True when an entry named .env stands in a parent of tmp_path."""
+    return any(os.path.lexists(str(folder / ".env")) for folder in Path(tmp_path).parents)
+
+
 def test_import1_r49_env_file_above_tree(monkeypatch, tmp_path):
+    if _env_above_tmp(tmp_path):
+        skip(ENV_PREMISE)
     _clear_switches(monkeypatch)
     dry = _mod(DRY)
     fn = _attr(dry, "env_file_above")
@@ -630,6 +652,8 @@ def test_import1_r67_env_check_on_both_paths(monkeypatch, tmp_path, capsys):
 
 
 def test_import1_r68_env_file_in_any_house_folder(monkeypatch, tmp_path):
+    if _env_above_tmp(tmp_path):
+        skip(ENV_PREMISE)
     _clear_switches(monkeypatch)
     dry = _mod(DRY)
     fn = _attr(dry, "env_file_above")
@@ -671,3 +695,125 @@ def test_import1_r73_unforeseen_error_is_one_fixed_line(monkeypatch, tmp_path, c
     code, out, err = _run(dry, [str(path), str(facts), "--now", NOW_TEXT], capsys)
     assert _failed((code, out, err), "internal error (RuntimeError)"), "one fixed line, no trace"
     assert "example.test" not in err and TITLE not in err, "the error's own text is not written"
+
+
+# ---------------------------------------------------------------------------
+# k04: the plain bound: the default with no option, and the bound inside the drain (CONTROL; limit L4)
+# ---------------------------------------------------------------------------
+
+
+def test_import1_k04_plain_bound_default_and_drain(monkeypatch, tmp_path, capsys):
+    dry = _dry(monkeypatch)
+    rec = _mod(REC)
+    orig = _attr(rec, "iter_lines")
+    assert _attr(rec, "DEFAULT_PLAIN_BYTES") == 536870912
+    asked = []
+
+    def spy(fileobj, *args, **kwargs):
+        asked.append((args, dict(kwargs)))
+        return orig(fileobj, *args, **kwargs)
+
+    monkeypatch.setattr(rec, "iter_lines", spy)
+    facts = _facts(tmp_path)
+    path = tmp_path / "records.jsonl"
+    path.write_bytes(_crafted_lines())
+    code, out, err = _run(dry, [str(path), str(facts), "--now", NOW_TEXT], capsys)
+    assert code == 0 and _ints(out) == _crafted_counts(), "no option: the file is read whole"
+    assert len(asked) == 1, "one line reader per run"
+    args, kwargs = asked[0]
+    bound = kwargs.get("max_plain", args[1] if len(args) > 1 else rec.DEFAULT_PLAIN_BYTES)
+    assert bound == 536870912, "no option: the line reader's bound is 512 MiB"
+    monkeypatch.setattr(rec, "iter_lines", orig)
+    # the bound also stops a source inside the drain of an over-long line
+    first = b"%09d\n" % 1
+    data = first + b"x" * 200000 + b"\n" + first
+    too_big = _attr(rec, "SourceTooBig")
+    seen = []
+    raised = False
+    try:
+        for item in rec.iter_lines(io.BytesIO(data), max_plain=100000):
+            seen.append(item)
+    except too_big:
+        raised = True
+    assert raised, "the bound stops the source inside the drain"
+    assert seen == [(1, first)], "the lines before the long line were yielded, the long line not"
+    got = list(rec.iter_lines(io.BytesIO(data), max_plain=300000))
+    assert got == [(1, first), (2, None), (3, first)], "within the bound the long line is drained"
+
+
+# ---------------------------------------------------------------------------
+# k05: the facts file and the options (CONTROL, green at base; limit L4)
+# ---------------------------------------------------------------------------
+
+
+def test_import1_k05_facts_file_and_options(monkeypatch, tmp_path, capsys):
+    dry = _dry(monkeypatch)
+    good = _facts(tmp_path)
+    path = tmp_path / "records.jsonl"
+    path.write_bytes(_crafted_lines())
+    missing = tmp_path / "no-such-facts.json"
+    assert not os.path.lexists(str(missing))
+    result = _run(dry, [str(path), str(missing), "--now", NOW_TEXT], capsys)
+    assert _failed(result, "facts unreadable"), "a facts file that does not exist"
+    bad = tmp_path / "bad-facts.json"
+    for i, data in enumerate((b"{not json", b"\xff\xfe{}", b"")):
+        bad.write_bytes(data)
+        result = _run(dry, [str(path), str(bad), "--now", NOW_TEXT], capsys)
+        assert _failed(result, "facts not json"), "facts that are no JSON, case %d" % i
+    for i, data in enumerate(({"merchants": {}}, {"merchants": "x"}, {"merchants": None}, {"rows": []}, [], 7)):
+        bad.write_text(json.dumps(data), encoding="utf-8")
+        result = _run(dry, [str(path), str(bad), "--now", NOW_TEXT], capsys)
+        assert _failed(result, "facts shape"), "facts whose merchants is no list, case %d" % i
+    options = (
+        [str(path), str(good), "--shape", "C", "--now", NOW_TEXT],
+        [str(path), str(good), "--shape", "a", "--now", NOW_TEXT],
+        [str(path), str(good), "--now", "2026-11-02 06:00:00"],
+        [str(path), str(good), "--now", "2026-11-02T06:00:00"],
+        [str(path), str(good), "--now", "2026-13-02T06:00:00Z"],
+        [str(path), str(good), "--now"],
+        [str(path), "--now", NOW_TEXT],
+        [],
+        [str(path), str(good), "--now", NOW_TEXT, "--verbose"],
+    )
+    for i, argv in enumerate(options):
+        assert _failed(_run(dry, argv, capsys), "bad option"), "bad option, case %d" % i
+    code, out, err = _run(dry, [str(path), str(good), "--now", NOW_TEXT], capsys)
+    assert code == 0 and _ints(out) == _crafted_counts(), "the good facts file and options"
+
+
+# ---------------------------------------------------------------------------
+# r75: Ctrl-C is one fixed line (limit L2)
+# ---------------------------------------------------------------------------
+
+
+def test_import1_r75_interrupt_is_one_fixed_line(monkeypatch, tmp_path, capsys):
+    dry = _dry(monkeypatch)
+    rec = _mod(REC)
+    _attr(rec, "iter_lines")
+    facts = _facts(tmp_path)
+    path = tmp_path / "records.jsonl"
+    path.write_bytes(_crafted_lines())
+
+    def stop(*args, **kwargs):
+        raise KeyboardInterrupt()
+
+    monkeypatch.setattr(rec, "iter_lines", stop)
+    try:
+        result = _run(dry, [str(path), str(facts), "--now", NOW_TEXT], capsys)
+    except KeyboardInterrupt:
+        result = None
+    assert result is not None, "Ctrl-C leaves main with a trace"
+    assert _failed(result, "interrupted"), "Ctrl-C: exit 2, nothing on stdout, one fixed line"
+    assert "KeyboardInterrupt" not in result[2], "no trace"
+
+
+# ---------------------------------------------------------------------------
+# r76: the docstring says how to run the tool and what it costs (limit L3)
+# ---------------------------------------------------------------------------
+
+
+def test_import1_r76_docstring_says_how_to_run_and_its_memory():
+    dry = _mod(DRY)
+    doc = " ".join((dry.__doc__ or "").split())
+    for words in ("-m", "only as a module", "1.5 GB"):
+        assert words in doc, "the docstring says %r" % words

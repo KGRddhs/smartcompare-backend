@@ -4,7 +4,9 @@ orchestrator's reading of the relay's reply.
 RED rows here: r01 (the line refusals in order), r02 (numbers), r03 (the digest), r04 (the round
 trip), r05 (the two shapes, field by field), r42 (the bounded line reader), r43 (a nest of brackets
 never crashes the read), r45 (the bounds), r48 (no pattern sees a text over its bound), r52
-(effective_stock), r53 (the adapter's stock).
+(effective_stock), r53 (the adapter's stock), r74 (a score of more than 28 significant digits
+refuses its line: a score is never rounded; limit L1). CONTROL rows here: k07 (the parser's
+branches) and k08 (the exact edge of the line bound), both limit L4.
 
 The module is reached through ``_mod()`` (find_spec + an assertion), never imported at module top,
 so every RED row fails at base on an AssertionError inside its body.
@@ -680,3 +682,109 @@ def test_import1_r72_repeated_key_refused():
         assert text != good, "case %d changes the line" % i
         assert _refusal(rec, text.encode("utf-8")) == "line_not_json", "a repeated key, case %d" % i
     assert _parse(rec, good.encode("utf-8")).record is not None, "the next line is read"
+
+
+# ---------------------------------------------------------------------------
+# r74: a score is never rounded: more than 28 significant digits refuse the line (limit L1)
+# ---------------------------------------------------------------------------
+
+SCORE_28 = "123456.7890123456789012345678"
+SCORE_28_NEXT = "123456.7890123456789012345677"
+SCORE_29 = "123456.78901234567890123456789"
+
+
+def test_import1_r74_score_never_rounded():
+    rec = _mod()
+    assert len(Decimal(SCORE_29).as_tuple().digits) == 29 and len(Decimal(SCORE_28).as_tuple().digits) == 28
+    over = (SCORE_29, "-" + SCORE_29, "0.12345678901234567890123456789",
+            "123456.78901234567890123456781", "123456.78901234567890123456782")
+    for i, text in enumerate(over):
+        assert len(Decimal(text).as_tuple().digits) == 29
+        assert rec.score_text(Decimal(text)) is None, "a score of 29 significant digits, case %d" % i
+        assert _refusal(rec, _score_line(text)) == "line_field_type", "a line with a 29-digit score, case %d" % i
+        assert _parse(rec, _line(_obj())).record is not None, "the next line is read"
+    a = _parse(rec, _score_line(SCORE_28)).record
+    b = _parse(rec, _score_line(SCORE_28_NEXT)).record
+    assert a is not None and b is not None, "a score of 28 significant digits is taken"
+    assert rec.canonical_obj(a)["collector"]["score"] == SCORE_28, "its text holds all 28 digits"
+    assert rec.canonical_obj(b)["collector"]["score"] == SCORE_28_NEXT
+    assert rec.score_text(Decimal(SCORE_28)) == SCORE_28
+    assert rec.record_digest(a) != rec.record_digest(b), "two scores that differ in the 28th digit"
+    # the cases of r02 and r65 still hold
+    assert _refusal(rec, _score_line("1e400")) == "line_field_type"
+    assert _refusal(rec, _score_line("1000000.5")) == "line_field_type"
+    assert _parse(rec, _score_line("-1000000")).record is not None
+    assert rec.score_text(Decimal("1e-60")) == "0." + "0" * 59 + "1"
+    assert rec.score_text(Decimal("0E+100")) == "0" and rec.score_text(12) == "12"
+    assert rec.canonical_obj(_parse(rec, _score_line("1.10")).record)["collector"]["score"] == "1.1"
+
+
+# ---------------------------------------------------------------------------
+# k07: the parser's branches (CONTROL, green at base; limit L4)
+# ---------------------------------------------------------------------------
+
+
+def test_import1_k07_parser_branches():
+    rec = _mod()
+    many = {"k%d" % i: "x" for i in range(33)}
+    evidence = {"file": "page-1.html", "sha256": HEX_A, "size_word": "1"}
+    cases = (
+        ("line_field_type", _with(("source", "url"), "https://alpha.example.test/p/slate meadow")),
+        ("line_field_type", _with(("source", "url"), "https://alpha.example.test:99999/p/1")),
+        ("line_field_type", _with(("source", "url"), "https://alpha.example.test:0/p/1")),
+        ("line_field_type", _with(("source", "url"), "https://alpha.example.test:abc/p/1")),
+        ("line_field_type", _with(("attributes",), {"widgets": many})),
+        ("line_field_type", _with(("attributes",), {"widgets": {"Bad": "x"}})),
+        ("line_field_type", _with(("attributes",), {"widgets": {"9lives": "x"}})),
+        ("line_field_type", _with(("attributes",), {"widgets": {"a-b": "x"}})),
+        ("line_field_type", _with(("attributes",), {"widgets": {"a" * 65: "x"}})),
+        ("line_field_type", _with(("attributes",), {"widgets": {"weight": 1.5}})),
+        ("line_field_type", _with(("attributes",), {"widgets": {"count": 3}})),
+        ("line_field_type", _with(("attributes",), {"perfume": {"inspired": "yes"}})),
+        ("line_field_type", _with(("attributes",), {"perfume": {"concentration_text": 5}})),
+        ("line_unknown_key", _with(("collection", "evidence"), evidence)),
+        ("line_unknown_key", _with(("attributes",), {"perfume": {"inspired": False, "colour_word": "x"}})),
+        ("line_unknown_key", _with(("attributes",), {"makeup": {"shade_code": "S1", "tone_word": "x"}})),
+    )
+    for i, (want, obj) in enumerate(cases):
+        assert _refusal(rec, _line(obj)) == want, "parser case %d wants %s" % (i, want)
+        assert _parse(rec, _line(_obj())).record is not None, "the line after case %d" % i
+    del many["k32"]
+    assert _parse(rec, _line(_with(("attributes",), {"widgets": many}))).record is not None, "32 keys"
+    assert _parse(rec, _line(_with(("source", "url"), "https://alpha.example.test:443/p/1"))).record is not None
+    for shape in ("A", "B"):
+        for i, raw in enumerate((b"[1, 2]", b"7", b"null", b'"text"')):
+            res = rec.parse_shape_line(raw, 1, NOW, shape, "shape_" + shape.lower(), "r1")
+            assert res.record is None and res.refusal == "line_not_object", "shape %s case %d" % (shape, i)
+
+
+# ---------------------------------------------------------------------------
+# k08: the exact edge of 65,536 bytes plus LF (CONTROL, green at base; limit L4)
+# ---------------------------------------------------------------------------
+
+
+def _padded(size):
+    """A valid line of exactly size bytes: spaces inside the JSON object, after its first brace."""
+    base = _line(_obj())
+    assert base.startswith(b"{") and len(base) < size
+    raw = b"{" + b" " * (size - len(base)) + base[1:]
+    assert len(raw) == size
+    return raw
+
+
+def test_import1_k08_exact_line_edge():
+    rec = _mod()
+    edge, over = _padded(65536), _padded(65537)
+    assert _parse(rec, edge + b"\n").record is not None, "65,536 bytes plus LF is read"
+    assert _parse(rec, edge).record is not None, "65,536 bytes without LF is read"
+    assert _refusal(rec, over + b"\n") == "line_too_long", "one byte more is line_too_long"
+    assert _refusal(rec, over) == "line_too_long"
+    good = _line(_with(("source", "listing_id"), "L2"))
+    got = list(rec.iter_lines(io.BytesIO(edge + b"\n" + over + b"\n" + good + b"\n")))
+    assert [n for n, _ in got] == [1, 2, 3], "line numbers"
+    assert got[0][1] == edge + b"\n", "the reader yields the edge line whole"
+    assert got[1][1] is None, "the reader drains the line one byte longer"
+    assert _parse(rec, got[0][1]).record is not None, "the edge line through the reader is read"
+    assert _refusal(rec, got[1][1]) == "line_too_long", "the drained line is line_too_long"
+    assert _parse(rec, got[2][1]).record is not None, "the next line is read"
+    assert list(rec.iter_lines(io.BytesIO(edge))) == [(1, edge)], "the edge line at the end of the file"

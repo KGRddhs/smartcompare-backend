@@ -5,7 +5,9 @@ RED rows here: r10 (the decision order), r11 (our facts for the host; the candid
 R8), r12 (freshness), r13 (the shapes' verdict), r14 (the category spy), r15 (level and confidence),
 r54 (disguised, reading R6), r55 (the stricter refuses and is flagged, reading R7), r56 (our verdict
 decides, not the status, reading R8), r59 (the judge's constants and the verdict's fields), r60
-(own_reader_hosts).
+(own_reader_hosts). CONTROL row here: k06 (the judge fails closed: a test that raises counts as
+fired, a case that cannot be built is held, a collector's disallow with our terms forbid is not
+stricter; limit L4).
 
 The new modules are reached through ``_mod()`` (find_spec + an assertion), so every RED row fails at
 base on an AssertionError inside its body. The judge is pure: every row passes its own snapshot and
@@ -687,3 +689,45 @@ def test_import1_r71_no_accepted_verdict_without_ids(monkeypatch):
     assert v.product_id is None and v.variant_id is None and v.level is None
     v = kit.verdict(_obj())
     assert v.state == "accepted" and isinstance(v.product_id, str) and isinstance(v.variant_id, str)
+
+
+# ---------------------------------------------------------------------------
+# k06: the judge fails closed (CONTROL, green at base; limit L4)
+# ---------------------------------------------------------------------------
+
+
+def _boom(*args, **kwargs):
+    raise RuntimeError("boom")
+
+
+def test_import1_k06_judge_fails_closed(monkeypatch):
+    _clear_switches(monkeypatch)
+    kit = _Kit()
+    perfume = _attr(kit.cats, "PerfumeModule")
+    registry_of = _attr(kit.cats, "CategoryRegistry")
+    v = kit.verdict(_obj())
+    assert (v.state, v.reason) == ("accepted", "level_a"), "the base record is accepted"
+    # a test whose call raises counts as that test firing: one house call of the test, by a stand-in
+    for method, reason in (("size", "size_missing"), ("is_copy", "copy_scent"), ("pack", "not_retail")):
+        stand_in = type("_Raises", (perfume,), {method: _boom})()
+        v = kit.verdict(_obj(), registry=registry_of({"perfume": stand_in}))
+        assert (v.state, v.reason) == ("held", reason), "a %s call that raises fires its test" % method
+        assert v.level is None and v.product_id is None and v.stricter is False
+    # a case that cannot be built (a thing that is no record) is held terms_not_read
+    snap = kit.snap()
+    for i, thing in enumerate((None, object(), {"source": {"host": HOST}}, "a line of text")):
+        v = kit.judge.judge(thing, snap, kit.registry)
+        assert (v.state, v.reason) == ("held", "terms_not_read"), "no record, case %d" % i
+        assert (v.category, v.stricter, v.level, v.product_id) == ("unknown", False, None, None)
+    # the collector's robots disallow together with OUR terms forbid: robots_disallow, stricter False
+    disallow = _set(_obj(), ("collection", "robots"), "disallow")
+    for i, row in enumerate((_row(tos={"verdict": "pending"}), _row(status="blocked", blocked_reason="tos"))):
+        v = kit.verdict(disallow, [row])
+        assert (v.state, v.reason, v.stricter) == ("refused", "robots_disallow", False), "ours forbid, case %d" % i
+    # a house call of test 3 that raises fires test 3
+    jw = importlib.import_module("app.services.jsonld_widen")
+    _attr(jw, "_challenge_clear")
+    record = kit.record(_obj())
+    monkeypatch.setattr(jw, "_challenge_clear", _boom)
+    v = kit.judge.judge(record, snap, kit.registry)
+    assert (v.state, v.reason) == ("refused", "host_closed"), "a challenge check that raises fires test 3"
