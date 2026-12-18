@@ -11,6 +11,7 @@
       "scripts/feed_reader_zid.py",
       "app/services/kb_text_clean.py",
       "data/feed_walker_brand_spellings.json",
+      "data/perfume_shops.json",
       "railway.feedwalker.json"
     ]
   },
