@@ -48,7 +48,7 @@ MODE_TABLE = ((None, "off"), ("", "off"), ("false", "off"), ("0", "off"), ("no",
 TABLES = ("kb_products", "kb_variants", "kb_offers")
 
 LOG_KEYS = ("words", "shop", "no_size", "excluded", "other_category", "ar_size", "error")
-SAMPLE_CAPS = {"shop": 6, "words": 2, "no_size": 2, "excluded": 2}
+SAMPLE_CAPS = {"shop": 6, "words": 6, "no_size": 2, "excluded": 2}
 LIST_FMT = ("%s perf_list mode=%s hosts=%d hosts_pinned=%d rules_off=%d rules_off_pinned=%d exclude_words=%d "
             "exclude_words_pinned=%d")
 LIST_SKIPPED_FMT = "%s perf_list_skipped (%s)"
@@ -118,7 +118,7 @@ S4 = "Quenvara Candle 200ml"                   # excluded
 S5 = "Quenvara Harbor"                         # no_size
 S6 = "Quenvara Shampoo 250ml"                  # other_category
 S7 = "Replica Quenvara Scent"                  # words, then the counterfeit guard
-S8 = "Quenvara Scent Travel Case"              # words (third: not sampled), then the accessory guard
+S8 = "Quenvara Scent Travel Case"              # words (the third of its host), then the accessory guard
 W0 = "Torlisse Eau de Toilette 75ml"           # the signal
 W1 = "Torlisse Scent"                          # words
 W2 = "Torlisse Mirage 75 " + ML_LONG           # shop (Arabic unit only)
@@ -536,7 +536,7 @@ DRY_HOST_RECORDS = [
     (INFO, _perf_line(SHOP_A, words=3, shop=2, no_size=1, excluded=1, other_category=1, ar_size=1)),
     (INFO, _sample(SHOP_A, "words", S1)), (INFO, _sample(SHOP_A, "shop", S2)), (INFO, _sample(SHOP_A, "shop", S3)),
     (INFO, _sample(SHOP_A, "excluded", S4)), (INFO, _sample(SHOP_A, "no_size", S5)),
-    (INFO, _sample(SHOP_A, "words", S7)),
+    (INFO, _sample(SHOP_A, "words", S7)), (INFO, _sample(SHOP_A, "words", S8)),
     (INFO, _perf_line(WOO_A, words=1, shop=1, ar_size=1)),
     (INFO, _sample(WOO_A, "words", W1)), (INFO, _sample(WOO_A, "shop", W2)),
     (INFO, _perf_line(SHOP_R)),
@@ -614,7 +614,7 @@ def test_rdr_perf_r01_names_and_values():
     assert isinstance(pin, int) and not isinstance(pin, bool) and pin >= 51, "r01: PERFUME_SHOPS_EXCLUDE_WORDS"
     assert fw.PERF_LOG_KEYS == LOG_KEYS, "r01: PERF_LOG_KEYS"
     assert (fw.PERF_SIZE_MIN, fw.PERF_SIZE_MAX) == (5, 250), "r01: PERF_SIZE_MIN, PERF_SIZE_MAX"
-    assert fw.PERF_SAMPLE_CAPS == SAMPLE_CAPS and sum(SAMPLE_CAPS.values()) == 12, "r01: PERF_SAMPLE_CAPS"
+    assert fw.PERF_SAMPLE_CAPS == SAMPLE_CAPS and sum(SAMPLE_CAPS.values()) == 16, "r01: PERF_SAMPLE_CAPS"
     assert fw.PERF_TITLE_CUT == 80, "r01: PERF_TITLE_CUT"
     import dataclasses
 
@@ -1147,7 +1147,7 @@ def test_rdr_perf_r15_samples_and_title(monkeypatch):
             seen[rule] = seen.get(rule, 0) + 1
             kept.append((rule, title))
     assert walk.perf_samples == kept, "r15: the samples differ (%d)" % len(walk.perf_samples)
-    assert len(kept) == 12, "r15: the model keeps %d" % len(kept)
+    assert len(kept) == 13, "r15: the model keeps %d" % len(kept)
     queue[:] = list(order)
     walk = _hw(fw, SHOP_A, "apply", _shops(fw))
     for n in range(len(order)):
@@ -1274,6 +1274,39 @@ def test_rdr_perf_r18_the_committed_list_through_the_loader(monkeypatch):
     cg = _cg()
     for word in ("set", "box", "gift set", "candle", AR_BOX, AR_INCENSE):
         assert tuple(cg.normalize(word)) in shops.exclude, "r18: an expected exclusion entry is missing"
+
+
+#: the 53 starting words of the accepted spec, in its order (Arabic as escapes)
+RELAY_WORDS = (
+    "bakhoor", "bukhoor", "bakhour", "incense", "agarwood", "dukhoon", "dakhoon", "mabkhara", "burner",
+    "charcoal", "candle", "diffuser", "freshener", "room spray", "linen spray", "gift set", "gift box",
+    "gift card", "set", "bundle", "sample", "samples", "vial", "decant", "tester", "tray", "shower gel",
+    "body wash", "deodorant", "sanitizer", "beard", "\u0628\u062e\u0648\u0631",
+    "\u0645\u0628\u062e\u0631\u0629", "\u0645\u0628\u0627\u062e\u0631", "\u0641\u062d\u0645",
+    "\u0634\u0645\u0639\u0629", "\u0634\u0645\u0648\u0639", "\u0641\u0648\u0627\u062d\u0629",
+    "\u0645\u0639\u0637\u0631 \u062c\u0648", "\u0645\u0639\u0637\u0631 \u0645\u0641\u0627\u0631\u0634",
+    "\u062f\u062e\u0648\u0646", "\u0645\u0639\u0645\u0648\u0644", "\u0637\u0642\u0645",
+    "\u0645\u062c\u0645\u0648\u0639\u0629", "\u0628\u0643\u062c", "\u0628\u0648\u0643\u0633",
+    "\u0647\u062f\u064a\u0629", "\u0647\u062f\u0627\u064a\u0627", "\u0639\u064a\u0646\u0629",
+    "\u0639\u064a\u0646\u0627\u062a", "\u0635\u0627\u0628\u0648\u0646", "\u0645\u0632\u064a\u0644",
+    "\u063a\u0633\u0648\u0644",
+)
+
+
+def test_rdr_perf_r24_committed_exclusion_entries_are_words():
+    """R12 (added at the relay's review): every committed exclusion entry is a word or a short phrase (one to
+    three tokens, no full stop, no colon, no digit), and each of the 53 starting words of the accepted spec stands
+    in the list as an entry of its own. The file is read through json, never by its bytes."""
+    common, fw = _mods()
+    name = _need(fw, "PERFUME_SHOPS_FILE")
+    entries = json.loads((ROOT / name).read_text(encoding="utf-8"))["exclude_words"]
+    cg = _cg()
+    bad = [n for n, e in enumerate(entries) if not 1 <= len(cg.normalize(e)) <= 3 or "." in e or ":" in e
+           or any(ch.isdigit() for ch in e)]
+    assert bad == [], "r24: %d entries are not a word or a short phrase (the first at index %d)" % (len(bad), bad[0])
+    missing = [n for n, word in enumerate(RELAY_WORDS) if word not in entries]
+    assert len(RELAY_WORDS) == 53 and missing == [], "r24: %d starting words are not entries of their own" % len(
+        missing)
 
 
 def test_rdr_perf_r19_deploy_file_watches_the_list():

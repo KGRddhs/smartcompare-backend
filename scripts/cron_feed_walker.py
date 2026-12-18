@@ -259,7 +259,7 @@ PERF_LOG_KEYS = ("words", "shop", "no_size", "excluded", "other_category", "ar_s
 PERF_SIZE_MIN, PERF_SIZE_MAX = 5, 250
 #: RDR-PERF, dry mode: at most this many perf_sample lines per rule and host (other_category never), each title
 #: folded to one line and cut to its first PERF_TITLE_CUT characters.
-PERF_SAMPLE_CAPS = {"shop": 6, "words": 2, "no_size": 2, "excluded": 2}
+PERF_SAMPLE_CAPS = {"shop": 6, "words": 6, "no_size": 2, "excluded": 2}
 PERF_TITLE_CUT = 80
 #: RDR-PERF: the Arabic unit: one to four digits (ASCII, Arabic-Indic or extended Arabic-Indic) that no digit, full
 #: stop, comma (the Arabic one too) or Arabic decimal or thousands separator precedes, an optional hyphen between
