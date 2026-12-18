@@ -122,6 +122,7 @@ import logging
 import re
 import sys
 import unicodedata
+from dataclasses import dataclass
 from typing import Any, Dict, FrozenSet, List, Optional, Tuple
 from urllib.parse import urlsplit
 
@@ -234,6 +235,41 @@ CAT_LOG_KEYS = ("dropped", "makeup", "makeup_multi", "makeup_gtin", "haircare", 
                 "acc_skincare", "error")
 #: CAT-1: at most CAT_KIND_LINES_MAX cat_kind lines a run.
 CAT_KIND_LINES_MAX = 100
+#: RDR-PERF: the perfume test's switch (common.run_mode), read once per run at the top of _run. Off (unset, blank,
+#: garbage, false, 0, no, off and the word dry): nothing of the unit runs, its list is never opened and no line of it
+#: is logged. Only for a product whose fragrance signal is missing, two added rules are asked: words (the category
+#: gate finds a concentration or form word in the title or the kinds and no word of another category in the title)
+#: and shop (a host of the list, no word of another category, a size of PERF_SIZE_MIN..PERF_SIZE_MAX ml); an
+#: exclusion word stops both. A truthy word (dry) only counts and samples: every product is kept or dropped as
+#: before. The word apply lets a product a rule accepts go on to the counterfeit and accessory guards, and the four
+#: mappers' size calls also read a size written with the Arabic unit where the Latin reading finds none. Log only:
+#: the counts live in HostWalk.perf, never in a host's counts, the totals or the report.
+PERFUME_TEST_FLAG = "ENABLE_FEED_WALKER_PERFUME_TEST"
+#: RDR-PERF: the perfume shop list (hosts, rules_off, exclude_words), relative to the repository root.
+PERFUME_SHOPS_FILE = "data/perfume_shops.json"
+#: RDR-PERF: the entry counts of PERFUME_SHOPS_FILE as committed (the items of its "hosts", "rules_off" and
+#: "exclude_words" lists). A unit that adds or drops an entry changes the number in the same commit. Only logged
+#: beside the loaded counts, never acted on.
+PERFUME_SHOPS_HOSTS = 51
+PERFUME_SHOPS_RULES_OFF = 1
+PERFUME_SHOPS_EXCLUDE_WORDS = 141
+#: RDR-PERF: the seven integers of the perf and perf_total lines, in line order.
+PERF_LOG_KEYS = ("words", "shop", "no_size", "excluded", "other_category", "ar_size", "error")
+#: RDR-PERF: rule shop needs a size of PERF_SIZE_MIN..PERF_SIZE_MAX ml (both ends in).
+PERF_SIZE_MIN, PERF_SIZE_MAX = 5, 250
+#: RDR-PERF, dry mode: at most this many perf_sample lines per rule and host (other_category never), each title
+#: folded to one line and cut to its first PERF_TITLE_CUT characters.
+PERF_SAMPLE_CAPS = {"shop": 6, "words": 6, "no_size": 2, "excluded": 2}
+PERF_TITLE_CUT = 80
+#: RDR-PERF: the Arabic unit: one to four digits (ASCII, Arabic-Indic or extended Arabic-Indic) that no digit, full
+#: stop, comma (the Arabic one too) or Arabic decimal or thousands separator precedes, an optional hyphen between
+#: optional spaces, then the unit in its long or short spelling as a whole word (no character of the Arabic block
+#: follows, but its comma, semicolon, question mark or full stop).
+_ARABIC_ML = re.compile(r"(?<![0-9\u0660-\u0669\u06f0-\u06f9.,\u060c\u066b\u066c])"
+                        r"([0-9\u0660-\u0669\u06f0-\u06f9]{1,4})\s*-?\s*(?:\u0645\u0644\u064a|\u0645\u0644)"
+                        r"(?![\u0600-\u060b\u060d-\u061a\u061c-\u061e\u0620-\u06d3\u06d5-\u06ff])")
+#: RDR-PERF: the characters a sample title turns into a space (line and paragraph separators are found by category).
+_PERF_BREAKS = frozenset("\r\n\t\x0b\x0c\x85")
 
 
 def feed_walker_mode() -> str:
@@ -296,6 +332,12 @@ def category_count_enabled() -> bool:
     return common.house_flag(CATEGORY_COUNT_FLAG)
 
 
+def perfume_test_mode() -> str:
+    """ENABLE_FEED_WALKER_PERFUME_TEST with common.run_mode, read once per run at the top of _run (RDR-PERF: dry
+    counts and samples, apply lets the two added rules keep a product)."""
+    return common.run_mode(PERFUME_TEST_FLAG)
+
+
 def reader_only_hosts() -> Dict[str, str]:
     """SHOPS-2: host -> ISO-2 country from READER_ONLY_FILE. A missing, unreadable or
     malformed file gives {} (no host gains a reader); a value that is not two
@@ -346,6 +388,53 @@ def zid_list_hosts() -> FrozenSet[str]:
     if not isinstance(hosts, list):
         return frozenset()
     return frozenset(h.strip().lower() for h in hosts if isinstance(h, str) and h.strip())
+
+
+@dataclass(frozen=True)
+class PerfumeShops:
+    """RDR-PERF: the loaded perfume shop list: the hosts and rules_off stripped and lower-cased, each exclusion
+    entry as the tuple of category_gate.normalize's tokens."""
+
+    hosts: FrozenSet[str]
+    rules_off: FrozenSet[str]
+    exclude: Tuple[Tuple[str, ...], ...]
+
+
+def _perf_texts(data: Dict[str, Any], key: str) -> List[str]:
+    """RDR-PERF: the list under ``key`` of the shop list when every item is a text that is not blank; else
+    ValueError."""
+    values = data.get(key)
+    if not isinstance(values, list) or not all(isinstance(v, str) and v.strip() for v in values):
+        raise ValueError(key)
+    return values
+
+
+def perfume_shops() -> PerfumeShops:
+    """RDR-PERF: PERFUME_SHOPS_FILE as a PerfumeShops. A fault is never swallowed: a missing or unreadable file and
+    broken JSON raise as they come; a wrong shape raises ValueError (the top level not an object; "hosts",
+    "rules_off" or "exclude_words" not a list of texts that are not blank; an exclusion entry with no token), and
+    so does an EMPTY category lexicon: both rules read another category's words from it, so without it rule shop
+    would keep every sized product of a listed host. Called only while the switch is not off."""
+    from pathlib import Path
+
+    data = json.loads((Path(__file__).resolve().parent.parent / PERFUME_SHOPS_FILE).read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError("shape")
+    hosts = _perf_texts(data, "hosts")
+    rules_off = _perf_texts(data, "rules_off")
+    words = _perf_texts(data, "exclude_words")
+    from app.services import category_gate as cg
+
+    if not cg.load_lexicon().terms:
+        raise ValueError("lexicon")
+    exclude = []
+    for entry in words:
+        tokens = tuple(cg.normalize(entry))
+        if not tokens:
+            raise ValueError("exclude_words")
+        exclude.append(tokens)
+    return PerfumeShops(hosts=frozenset(h.strip().lower() for h in hosts),
+                        rules_off=frozenset(h.strip().lower() for h in rules_off), exclude=tuple(exclude))
 
 
 def _spelling_text(value: Any) -> Optional[str]:
@@ -647,6 +736,13 @@ class HostWalk:
         self.cat_on = False
         self.cat: Dict[str, int] = {}
         self.cat_kinds: Dict[str, int] = {}
+        # RDR-PERF, set by _run only while the perfume test's switch is not off and its list loaded (else perf_mode
+        # stays off and no hook of the unit runs): the mode, the loaded list, the host's counts (only the fields
+        # bumped) and, in the dry mode, its samples as (rule, title) pairs in the order taken.
+        self.perf_mode = common.MODE_OFF
+        self.perf_shops: Optional[PerfumeShops] = None
+        self.perf: Dict[str, int] = {}
+        self.perf_samples: List[Tuple[str, str]] = []
 
     def bump(self, key: str) -> None:
         common.bump(self.counts, key)
@@ -672,10 +768,11 @@ def _guards(walk: HostWalk, title: str, surface: str, product: Any = None,
     from scripts import seed_spec_spine as ssp
 
     if not ssp._has_fragrance_signal(surface):
-        walk.bump("non_fragrance")
-        if walk.cat_on:
-            _cat_note(walk, "non_fragrance", title, surface, product, kinds)
-        return False
+        if walk.perf_mode == common.MODE_OFF or not _perf_note(walk, title, surface, product, kinds):
+            walk.bump("non_fragrance")
+            if walk.cat_on:
+                _cat_note(walk, "non_fragrance", title, surface, product, kinds)
+            return False
     if ps.is_counterfeit_listing(title):
         walk.bump("counterfeit")
         return False
@@ -685,6 +782,132 @@ def _guards(walk: HostWalk, title: str, surface: str, product: Any = None,
             _cat_note(walk, "accessory", title, surface, product, kinds)
         return False
     return True
+
+
+def _perf_note(walk: HostWalk, title: str, surface: str, product: Any, kinds: Optional[List[Any]]) -> bool:
+    """RDR-PERF, switch not off, a product whose fragrance signal is missing: the verdict of the two added rules
+    into walk.perf (and ar_size for a shop size read by the Arabic unit alone), and in the dry mode a sample within
+    PERF_SAMPLE_CAPS. Every count of the product is applied after all its values are computed. True only in the
+    apply mode when rule words or rule shop accepts. Never raises: a fault counts error and gives False."""
+    try:
+        verdict, arabic = _perf_verdict(walk, title, surface, product, kinds)
+        sample = None
+        if (walk.perf_mode == common.MODE_DRY and verdict in PERF_SAMPLE_CAPS
+                and sum(1 for rule, _ in walk.perf_samples if rule == verdict) < PERF_SAMPLE_CAPS[verdict]):
+            sample = (verdict, _perf_title(title))
+        if verdict is not None:
+            common.bump(walk.perf, verdict)
+            if verdict == "shop" and arabic:
+                common.bump(walk.perf, "ar_size")
+        if sample is not None:
+            walk.perf_samples.append(sample)
+        return walk.perf_mode == common.MODE_APPLY and verdict in ("words", "shop")
+    except Exception:  # noqa: BLE001 - a fault in the unit never changes a walk
+        common.bump(walk.perf, "error")
+        return False
+
+
+def _perf_excluded(tokens: List[str], exclude: Tuple[Tuple[str, ...], ...]) -> bool:
+    """RDR-PERF: True when an exclusion entry stands as a contiguous run of ``tokens``."""
+    for entry in exclude:
+        size = len(entry)
+        if size and any(tuple(tokens[i:i + size]) == entry for i in range(len(tokens) - size + 1)):
+            return True
+    return False
+
+
+def _perf_verdict(walk: HostWalk, title: str, surface: str, product: Any,
+                  kinds: Optional[List[Any]]) -> Tuple[Optional[str], bool]:
+    """RDR-PERF: (verdict, arabic) of one product whose fragrance signal is missing, in this order: a host of
+    rules_off gives None at once; an exclusion entry in the title or in one kind gives excluded; then two scans
+    (the title and the kinds, then the title alone): words (a type word, no word of another category in the
+    title); shop (a host of the list, no word of another category, the size of _perf_rule_size; no_size without
+    one); other_category (a rule's own test met and stopped by a word of another category); else None. The kinds
+    of a call without them are the surface's text after the title, as the category count reads them."""
+    from app.services import category_gate as cg
+
+    shops = walk.perf_shops
+    host = walk.host.strip().lower()
+    if host in shops.rules_off:
+        return None, False
+    if kinds is None:
+        kinds = [surface[len(title):].strip() if surface.startswith(title) else ""]
+    texts = [kind for kind in kinds if isinstance(kind, str)]
+    for text in [title] + texts:
+        if _perf_excluded(cg.normalize(text), shops.exclude):
+            return "excluded", False
+    both = cg.scan([title] + texts)
+    alone = cg.scan([title])
+    if both.fragrance_type and not alone.non_fragrance:
+        return "words", False
+    listed = host in shops.hosts
+    if listed and not both.non_fragrance:
+        ml, arabic = _perf_rule_size(title, product)
+        return ("shop", arabic) if ml is not None else ("no_size", False)
+    if (both.fragrance_type and alone.non_fragrance) or (listed and both.non_fragrance):
+        return "other_category", False
+    return None, False
+
+
+def _perf_rule_size(title: str, product: Any) -> Tuple[Optional[int], bool]:
+    """RDR-PERF, rule shop: (ml, arabic) of the first candidate text (the title, then each variant's title) whose
+    size lies in PERF_SIZE_MIN..PERF_SIZE_MAX: today's reading (_size_ml without a walk), and only where it gives
+    None the Arabic unit's (arabic). (None, False) when no candidate gives such a size."""
+    texts = [title]
+    variants = product.get("variants") if isinstance(product, dict) else None
+    if isinstance(variants, list):
+        texts.extend(v["title"] for v in variants if isinstance(v, dict) and isinstance(v.get("title"), str))
+    for text in texts:
+        ml = _size_ml(None, text)
+        arabic = ml is None
+        if arabic:
+            ml = _arabic_ml(text)
+        if ml is not None and PERF_SIZE_MIN <= ml <= PERF_SIZE_MAX:
+            return ml, arabic
+    return None, False
+
+
+def _arabic_ml(text: Any) -> Optional[int]:
+    """RDR-PERF: the smallest size of ``text`` written with the Arabic unit (_ARABIC_ML), else None (no match, an
+    empty text or not a text). No range check here."""
+    if not isinstance(text, str) or not text:
+        return None
+    values = [int(m.group(1)) for m in _ARABIC_ML.finditer(text)]
+    return min(values) if values else None
+
+
+def _size_ml(walk: Optional[HostWalk], text: Optional[str]) -> Optional[int]:
+    """RDR-PERF: the four mappers' size reading. Today's reading; only in the apply mode, where it gives None, the
+    Arabic unit's (a fault counts error and gives None)."""
+    from app.services import price_service as ps
+
+    ml = ps.extract_size_ml_any(text)
+    if ml is not None or walk is None or walk.perf_mode != common.MODE_APPLY:
+        return ml
+    try:
+        return _arabic_ml(text)
+    except Exception:  # noqa: BLE001 - a fault in the unit never changes a walk
+        common.bump(walk.perf, "error")
+        return None
+
+
+def _perf_title(title: Any) -> str:
+    """RDR-PERF: a sample's title on one line: line breaks, tabs and line or paragraph separators a space; control
+    and format characters dropped; one space per run of spaces; cut to PERF_TITLE_CUT characters (a space left at
+    the end of the cut dropped); the empty result written -."""
+    text = title if isinstance(title, str) else ""
+    text = "".join(" " if ch in _PERF_BREAKS or unicodedata.category(ch) in ("Zl", "Zp") else ch for ch in text)
+    text = "".join(ch for ch in text if unicodedata.category(ch) not in ("Cc", "Cf"))
+    cut = " ".join(text.split())[:PERF_TITLE_CUT].rstrip(" ")
+    return cut or "-"
+
+
+def _log_perf(totals: Dict[str, int]) -> None:
+    """RDR-PERF, switch not off, once per run after the totals line and the category count's last lines: the
+    perf_total line (each field summed over the run's hosts)."""
+    values = [totals.get(key, 0) for key in PERF_LOG_KEYS]
+    logger.info("%s perf_total words=%d shop=%d no_size=%d excluded=%d other_category=%d ar_size=%d error=%d",
+                PREFIX, *values)
 
 
 def _count_clean(walk: HostWalk, brand: str, title: str) -> None:
@@ -781,17 +1004,15 @@ def _offers(walk: HostWalk, vid: str, ml: Any, amount: Any, list_amount: Any, cu
         walk.offer_rows.append(row)
 
 
-def _strict_sizes(title: str, variants: List[Dict[str, Any]]) -> List[Optional[int]]:
+def _strict_sizes(title: str, variants: List[Dict[str, Any]], walk: Optional[HostWalk] = None) -> List[Optional[int]]:
     """Strict mode: each variant's size from its own title, the product title only
     for a one-variant product; the values the variant ids are built from."""
-    from app.services import price_service as ps
-
     sizes: List[Optional[int]] = []
     for v in variants:
         vtitle = v.get("title") if isinstance(v.get("title"), str) else ""
-        ml = ps.extract_size_ml_any(vtitle)
+        ml = _size_ml(walk, vtitle)
         if ml is None and len(variants) == 1:
-            ml = ps.extract_size_ml_any(title)
+            ml = _size_ml(walk, title)
         sizes.append(_ml(ml))
     return sizes
 
@@ -803,7 +1024,7 @@ def _map_variants_strict(walk: HostWalk, pid: str, title: str, variants: List[Di
     ``size_collision`` once and ``size_collision_variants`` once per refused variant."""
     from app.services import price_service as ps
 
-    sizes = _strict_sizes(title, variants)
+    sizes = _strict_sizes(title, variants, walk)
     shared = {ml for ml in sizes if sizes.count(ml) > 1}
     if shared:
         walk.bump("size_collision")
@@ -851,7 +1072,7 @@ def map_shopify(walk: HostWalk, origin: str, product: Any, currency: str, observ
         return
     for v, gtin in zip(variants, gtins, strict=True):
         vtitle = v.get("title") if isinstance(v.get("title"), str) else ""
-        ml = ps.extract_size_ml_any(title + " " + vtitle)
+        ml = _size_ml(walk, title + " " + vtitle)
         vid = _variant(walk, pid, ml, gtin, v.get("sku"), observed)
         if vid is None:
             continue
@@ -1268,7 +1489,7 @@ def map_woo(walk: HostWalk, product: Any, row_cur: Optional[str], observed: Any)
         return
     walk.kept += 1
     walk.sample(name, brand)
-    ml = ps.extract_size_ml_any(name)
+    ml = _size_ml(walk, name)
     vid = _variant(walk, pid, ml, None, product.get("sku"), observed)
     if vid is None:
         return
@@ -1621,10 +1842,30 @@ async def _run(args: argparse.Namespace, mode: str, client: Any) -> int:
     cat_on = category_count_enabled()
     cat_totals: Dict[str, int] = {}
     cat_kinds: Dict[str, List[int]] = {}
+    # RDR-PERF: the perfume test's switch, read once per run; while it is off, or its list does not load (one
+    # WARNING with the type name, then the run goes on as off), no hook of the unit runs and no other line of it is
+    # logged. The run's totals: each field summed over the hosts.
+    perf_mode = perfume_test_mode()
+    perf_shops: Optional[PerfumeShops] = None
+    perf_totals: Dict[str, int] = {}
+    if perf_mode != common.MODE_OFF:
+        try:
+            perf_shops = perfume_shops()
+        except Exception as exc:  # noqa: BLE001 - a list that does not load runs the walk as off
+            logger.warning("%s perf_list_skipped (%s)", PREFIX, type(exc).__name__)
+            perf_mode = common.MODE_OFF
+        else:
+            logger.info("%s perf_list mode=%s hosts=%d hosts_pinned=%d rules_off=%d rules_off_pinned=%d "
+                        "exclude_words=%d exclude_words_pinned=%d", PREFIX, perf_mode, len(perf_shops.hosts),
+                        PERFUME_SHOPS_HOSTS, len(perf_shops.rules_off), PERFUME_SHOPS_RULES_OFF,
+                        len(perf_shops.exclude), PERFUME_SHOPS_EXCLUDE_WORDS)
     for row, entry in select_hosts(rows):
         walk = HostWalk(row, entry)
         if cat_on:
             walk.cat_on = True
+        if perf_mode != common.MODE_OFF:
+            walk.perf_mode = perf_mode
+            walk.perf_shops = perf_shops
         if stop is not None:
             walk.throttle_on = True
             walk.throttle_stop = stop
@@ -1662,6 +1903,19 @@ async def _run(args: argparse.Namespace, mode: str, client: Any) -> int:
                     seen[1] += 1
             except Exception as exc:  # noqa: BLE001 - one host's category line never ends the run
                 logger.warning("%s cat_skipped host=%s (%s)", PREFIX, walk.host, type(exc).__name__)
+        if perf_mode != common.MODE_OFF:
+            # RDR-PERF: the host's perf line, then (dry only) its samples in the order taken, then its counts into
+            # the run's totals; a fault is one WARNING with its type name and never ends the run.
+            try:
+                values = [walk.perf.get(key, 0) for key in PERF_LOG_KEYS]
+                logger.info("%s perf host=%s words=%d shop=%d no_size=%d excluded=%d other_category=%d ar_size=%d "
+                            "error=%d", PREFIX, walk.host, *values)
+                for rule, text in walk.perf_samples:
+                    logger.info("%s perf_sample host=%s rule=%s title=%s", PREFIX, walk.host, rule, text)
+                for key, value in zip(PERF_LOG_KEYS, values, strict=True):
+                    common.bump(perf_totals, key, value)
+            except Exception as exc:  # noqa: BLE001 - one host's perf lines never end the run
+                logger.warning("%s perf_skipped host=%s (%s)", PREFIX, walk.host, type(exc).__name__)
         if stop is not None:
             if walk.throttle_status is not None:
                 logger.info("%s throttle host=%s status=%d retry_after=%s at=%s", PREFIX, walk.host,
@@ -1717,6 +1971,11 @@ async def _run(args: argparse.Namespace, mode: str, client: Any) -> int:
             _log_cat(cat_totals, cat_kinds)
         except Exception as exc:  # noqa: BLE001 - the category lines never end the run
             logger.warning("%s cat_lines_skipped (%s)", PREFIX, type(exc).__name__)
+    if perf_mode != common.MODE_OFF:
+        try:
+            _log_perf(perf_totals)
+        except Exception as exc:  # noqa: BLE001 - the perf lines never end the run
+            logger.warning("%s perf_lines_skipped (%s)", PREFIX, type(exc).__name__)
     common.write_report(args.report, report)
     return 0
 

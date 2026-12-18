@@ -93,7 +93,7 @@ CHILD_MARKER = "product"
 PRODUCT_ID_RE = re.compile(r"/p(\d+)/?$")
 LANG_RE = re.compile(r"(en|ar)(-[a-z]{2})?")
 GONE = (404, 410)
-GONE_CAP = 3
+GONE_CAP = 10
 PREFIX = "[FEED_WALKER]"
 SKU_MAX = 128
 GRAPH_DEPTH = 3
@@ -547,7 +547,7 @@ def _map_page(hw: Any, url: str, res: Any, row_cur: str, fw: Any, observed: Any)
         return
     hw.kept += 1
     hw.sample(name, p["brand"])
-    ml = ps.extract_size_ml_any(name)
+    ml = fw._size_ml(hw, name)
     vid = fw._variant(hw, pid, ml, gtin, p["sku"], observed)
     if vid is None:
         return

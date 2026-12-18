@@ -291,7 +291,7 @@ def test_rdr_zid_r01_module_and_knobs(monkeypatch):
     assert zr.FLAG == ZID, "FLAG"
     assert zr.PRODUCT_MARKERS == ("/products/",), "PRODUCT_MARKERS"
     assert zr.GONE == (404, 410), "GONE"
-    assert zr.GONE_CAP == 3, "GONE_CAP"
+    assert zr.GONE_CAP == 10, "GONE_CAP"
     for raw, want in DELAY_TABLE:
         d09._set(monkeypatch, DELAY_KNOB, raw)
         got = zr.delay_seconds()
@@ -679,19 +679,32 @@ def test_rdr_zid_r15_challenge_checked_before_gone(monkeypatch, tmp_path):
 
 def test_rdr_zid_r16_gone_cap_ends_the_host(monkeypatch, tmp_path):
     rt = routes()
-    rt[ORIGIN + "/sitemaps/products-1.xml"] = (200, XML, PRODUCTS_XML_5)
-    rt[CEDAR_URL] = (404, HTML, "")
-    # /products/pale-reed and /products/slow-tide have no route: the rig answers 404
+    # eleven dead product pages, keys of equal width (dead-reed-01 .. dead-reed-11): none has a route, the rig
+    # answers 404
+    dead = [ORIGIN + "/products/dead-reed-%02d" % i for i in range(1, 12)]
+    rt[ORIGIN + "/sitemaps/products-1.xml"] = (200, XML, _urlset(dead))
     rig, rep = _walk(monkeypatch, tmp_path, [zid_row()], rt, switch="apply", walker="apply", name="cap.json")
     h = _zid_host(rep)
     assert h["reason"] == "zid_gone_cap", "reason %s" % h["reason"]
-    assert h["counts"].get("zid_gone") == 3, "zid_gone %s" % h["counts"].get("zid_gone")
+    assert h["counts"].get("zid_gone") == 10, "zid_gone %s" % h["counts"].get("zid_gone")
     pages = [u for u in rig.urls() if "/products/" in _path(u)]
-    assert len(pages) == 3, "%d product-page requests" % len(pages)
-    assert pages[-1] == ORIGIN + "/products/slow-tide", "last product page %s" % _path(pages[-1])
-    assert not [u for u in pages if u.endswith(("/still-moss", "/warm-flint"))], "read past the gone cap"
+    assert len(pages) == 10, "%d product-page requests" % len(pages)
+    assert pages[-1] == dead[9], "last product page %s" % _path(pages[-1])
+    assert dead[10] not in rig.urls(), "read past the gone cap"
     up = _upserts(rig)
     assert sum(up.values()) == 0, "upserts %s" % up
+    # nine dead pages and one good page: under the cap, the walk ends ok and the good page's row is written
+    rt = routes()
+    rt[ORIGIN + "/sitemaps/products-1.xml"] = (200, XML, _urlset(dead[:9] + [CEDAR_URL]))
+    rig, rep = _walk(monkeypatch, tmp_path, [zid_row()], rt, switch="apply", walker="apply",
+                     name="gone_nine.json")
+    h = _zid_host(rep)
+    assert h["reason"] == "ok", "nine dead: reason %s" % h["reason"]
+    assert h["counts"].get("zid_gone") == 9, "nine dead: zid_gone %s" % h["counts"].get("zid_gone")
+    pages = [u for u in rig.urls() if "/products/" in _path(u)]
+    assert len(pages) == 10, "nine dead: %d product-page requests" % len(pages)
+    up = _upserts(rig)
+    assert up["kb_products"] == 1, "nine dead: upserts %s" % up
     rt = routes()
     rt[ORIGIN + "/sitemaps/products-1.xml"] = (404, XML, "")
     rig, rep = _walk(monkeypatch, tmp_path, [zid_row()], rt, name="gone_sitemap.json")
