@@ -1,7 +1,7 @@
-"""RDR-PERF2 rows: the nightly reader's reviewed perfume list, version 2 (the switch stays at dry).
+"""RDR-PERF2 rows: the nightly reader's reviewed perfume list, version 2 (the switch is not touched).
 
-The operator's reading of a dry night named nine shapes that the two added rules of the perfume test still keep
-although they are no single perfume. Version 2 answers them with 37 more exclusion words, two patterns of the
+A review of a count-only run named nine shapes that the two added rules of the perfume test still keep
+although they are no single perfume. Version 2 answers them with 35 more exclusion words, two patterns of the
 walker read on the title only (a free-gift line, a multi-pack) and a smaller size bound for rule shop (5 to 150 ml).
 RED rows (test_rdr_perf_vNN_*) fail at base on an AssertionError inside their body; CONTROL rows
 (test_rdr_perf_kNN_*) pass at base and after the build. Every verdict row reads the real path: the gate's real
@@ -39,10 +39,10 @@ AR_ASSORTMENT = "\u062a\u0634\u0643\u064a\u0644\u0629"  # an assortment
 AR_HOUSE = "\u0627\u0644\u0628\u064a\u062a"  # the house
 AR_HOME = "\u0627\u0644\u0645\u0646\u0632\u0644"  # the home
 
-#: the 37 entries version 2 appends after the 141 of version 1, in file order (Arabic as escapes)
+#: the 35 entries version 2 appends after the 141 of version 1, in file order (Arabic as escapes)
 V2_ENTRIES = (
     "deo", "deos", "anti perspirant", "matching", "trio", "trios", "duo", "duos", "assorted", "scent collection",
-    "mist collection", "mini collection", "free gift", "pcs", "pieces",
+    "mist collection", "mini collection", "free gift",
     "\u062f\u064a\u0648\u062f\u0631\u0646\u062a",
     "\u062f\u064a\u0648\u062f\u0648\u0631\u0627\u0646\u062a",
     "\u0645\u0636\u0627\u062f \u0644\u0644\u062a\u0639\u0631\u0642",
@@ -69,11 +69,11 @@ V2_ENTRIES = (
 #: words the list does not take: bare words a shop's own line names use, entries no title could reach, the short
 #: Arabic spelling of deo (also two scent names), the Arabic powder of the oud (a perfume's name), bare tokens
 NOT_TAKEN = (
-    "collection", "gift", "pc", "powder", "off", "perfume collection", "fragrance collection",
+    "collection", "gift", "pc", "pcs", "pieces", "powder", "off", "perfume collection", "fragrance collection",
     AR_COLLECTION, AR_COLLECTION_2, AR_ASSORTMENT, "\u062f\u064a\u0648",
     "\u0628\u0648\u062f\u0631\u0629 \u0627\u0644\u0639\u0648\u062f", AR_POWDER, AR_BOX,
 )
-LIST_COUNT = 178
+LIST_COUNT = 176
 V1_COUNT = 141
 SIZE_BOUND = (5, 150)
 
@@ -218,8 +218,10 @@ def test_rdr_perf_v04_shape4_free_gift_line(monkeypatch):
 
 
 def test_rdr_perf_v05_shape5_multi_pack(monkeypatch):
-    """Shape 5: "10 ML OIL x 3 PC", "10ML X 3 PC", "3pcs", "x3pcs", "4 pieces", "12pcs" and "x 12 pc" are
-    excluded; "x 1 pc", "1pcs", a single bottle and a kind with a pack mark stay kept."""
+    """Shape 5, through the committed list: "10 ML OIL x 3 PC", "10ML X 3 PC", "3pcs", "x3pcs", "3 pcs",
+    "4 pieces", "12pcs" and "x 12 pc" (a count of two or more) are excluded by the pattern; a single bottle
+    written "x 1 pc", "1pcs", "1 pcs" or "1 pieces" (a count of one), a single bottle and a kind with a pack mark
+    (glued or spaced) stay kept: the patterns read the title only."""
     _check("v05", [
         ("Quorvelle Velvet 10 ML OIL x 3 PC", [], None, EXCLUDED),
         ("Quorvelle Velvet 10ML X 3 PC", [], None, EXCLUDED),
@@ -232,6 +234,10 @@ def test_rdr_perf_v05_shape5_multi_pack(monkeypatch):
         ("Quorvelle Velvet 1pcs 10ml", [], None, SHOP),
         ("Quorvelle Velvet 10ml", [], None, SHOP),
         ("Quorvelle Velvet 10ml", ["Velvet x3pcs"], None, SHOP),
+        ("Quorvelle Velvet 3 pcs 10ml", [], None, EXCLUDED),
+        ("Quorvelle Velvet 1 pcs 10ml", [], None, SHOP),
+        ("Quorvelle Velvet 1 pieces 10ml", [], None, SHOP),
+        ("Quorvelle Velvet 10ml", ["Velvet x 3 pcs"], None, SHOP),
     ], monkeypatch)
 
 
@@ -325,21 +331,21 @@ def test_rdr_perf_k01_what_is_right_stays(monkeypatch):
 # ------------------------------------------------------------------------------------------------------------------
 
 def test_rdr_perf_v10_the_list_through_the_loader(monkeypatch):
-    """Through the walker's loader: 178 entries and the pin equal to it; each of the 37 new entries is
+    """Through the walker's loader: 176 entries and the pin equal to it; each of the 35 new entries is
     an entry (as normalized tokens); no two entries alike; none of the words the list does not take is an entry."""
     common, fw, shops = _committed(monkeypatch)
     assert len(shops.exclude) == LIST_COUNT, "v10: %d exclusion entries" % len(shops.exclude)
     assert fw.PERFUME_SHOPS_EXCLUDE_WORDS == LIST_COUNT, "v10: the pin is %d" % fw.PERFUME_SHOPS_EXCLUDE_WORDS
     cg = _rp()._cg()
     missing = [n for n, word in enumerate(V2_ENTRIES) if tuple(cg.normalize(word)) not in shops.exclude]
-    assert len(V2_ENTRIES) == 37 and missing == [], "v10: %d new entries are missing" % len(missing)
+    assert len(V2_ENTRIES) == 35 and missing == [], "v10: %d new entries are missing" % len(missing)
     assert len(set(shops.exclude)) == len(shops.exclude), "v10: two exclusion entries alike"
     taken = [n for n, word in enumerate(NOT_TAKEN) if tuple(cg.normalize(word)) in shops.exclude]
     assert taken == [], "v10: %d words the list does not take are entries" % len(taken)
 
 
 def test_rdr_perf_v11_the_new_entries_follow_version_one():
-    """Through json: the file's exclusion list is 178 texts and its last 37 are the new entries in their
+    """Through json: the file's exclusion list is 176 texts and its last 35 are the new entries in their
     order, after the 141 of version 1."""
     common, fw = _rp()._mods()
     entries = json.loads((ROOT / fw.PERFUME_SHOPS_FILE).read_text(encoding="utf-8"))["exclude_words"]
@@ -392,9 +398,10 @@ def test_rdr_perf_v13_the_two_patterns():
 
 
 def test_rdr_perf_v14_patterns_in_the_verdict(monkeypatch):
-    """In _perf_verdict on the counting stand-in gate and an empty exclusion list: a title a pattern stops is
-    excluded before any normalize or scan, at a listed host and at another; a title no pattern stops goes on; a kind
-    is never read by the patterns; a host of rules_off is asked nothing; the dry note counts and samples it as
+    """In _perf_verdict on the counting stand-in gate and an empty exclusion list: a title a pattern stops (a
+    free-gift end, a pack count of two or more) is excluded before any normalize or scan, at a listed host and at
+    another; a title no pattern stops (a pack count of one among them) goes on; a kind is never read by the
+    patterns; a host of rules_off is asked nothing; the dry note counts and samples it as
     excluded, exactly like a list word."""
     rp = _rp()
     common, fw = rp._mods()
