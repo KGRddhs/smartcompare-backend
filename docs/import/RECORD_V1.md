@@ -1,6 +1,6 @@
 # Outside product records, version 1
 
-This page is for people who write product records for us. It says what a record of version 1 is, how a file of records is read, when a line is refused and how a record is judged. It describes what the parser and the judge do today. How a file is delivered and what is stored are described elsewhere when they exist. An accepted record is no promise that it is stored or shown. These rules can change; a line names the version it follows in its field `version`.
+This page is for people who write product records for us. It says what a record of version 1 is, how a file of records is read, when a line is refused and how a record is judged. It describes what the parser and the judge do today. How a file is delivered and what is stored are described elsewhere when they exist. An accepted record is no promise that it is stored or shown. These rules can change, also within one version; a line names the version it follows in its field `version`.
 
 The file record_v1.schema.json beside this page states the same record as a JSON Schema. Every host and every name on this page is made up.
 
@@ -8,7 +8,9 @@ The file record_v1.schema.json beside this page states the same record as a JSON
 
 A record is one JSON object on one line: one size or shade of one product, seen once in one shop.
 
-It holds `version` (always 1) and nine sections, each a JSON object: collector, source, collection, permission, product, identifiers, variant, attributes and offer. All nine sections must be present. Inside a section, a field that is not required may be left out or written as null; both mean the same.
+A product record holds `version` (always 1) and nine sections, each a JSON object: collector, source, collection, permission, product, identifiers, variant, attributes and offer. All nine sections must be present. Inside a section, a field that is not required may be left out or written as null; both mean the same.
+
+A line can also be a refusal line (see A refusal line).
 
 ## The file
 
@@ -43,7 +45,7 @@ Three more cases: a byte order mark at the start of the file costs the first lin
 | collection | identity | word | no | what the tool is, by the three identity words below |
 | collection | robots | word | no | what the collector found in the shop's robots file |
 | collection | first_status | integer | no | the first answer of the shop's server: an integer from 100 to 599, or the word check_page when a check page came first |
-| collection | refusals_before | integer | no | how many refusals the collector met at this host before this record: an integer from 0 to 100000 |
+| collection | refusals_before | integer | no | how many refusals the collector met at this host in the same run before this record, a throttle included: an integer from 0 to 100000; one or more closes the host |
 | collection | observed_at | time | yes | when the listing was seen |
 | collection | evidence | object | no | the saved page or feed the record was read from (see below) |
 | permission | terms | word | no | what the collector found in the shop's terms |
@@ -71,7 +73,7 @@ Three more cases: a byte order mark at the start of the file costs the first lin
 
 The section attributes has no row in this table; its own part below says what it may hold.
 
-The evidence object has exactly two keys, both required: `file` (a text of at most 256 characters, the name of the saved page or feed) and `sha256` (64 lower-case hex characters, the digest of that file). The file named by `evidence` must be kept by the sender and shown to us on request.
+The evidence object has exactly two keys, both required: `file` (a text of at most 256 characters, the name of the saved page or feed) and `sha256` (64 lower-case hex characters, the digest of that file). The file named by `evidence` must be kept by the sender for at least 90 days after the record was sent, and shown to us on request.
 
 Every text is measured as it was sent (padding counts) and must not be blank. A text must not hold a NUL character, and a lone surrogate escape refuses the line (line_field_type).
 
@@ -151,6 +153,33 @@ A line that cannot be read as a record is refused with one of these words. The t
 
 Each line stands alone: a refused line never stops the next one.
 
+## A refusal line
+
+A collector that stops at a refusal has no product to send. It writes a refusal line instead: `version` 1 and one object `refusal`, with no product. A refusal line stands in a file of records like any other line: one JSON object on one line, whose top keys are exactly `version` and `refusal`.
+
+| field | type | required | rule |
+| --- | --- | --- | --- |
+| collector | object | no | the collector's name, run_id and tool, with the rules of a product record and no score; when it is given it must be an object, and null refuses the line (line_section_type); left out, the line has no collector name |
+| host | host | yes | the host that refused (see the formats) |
+| url | url | yes | the address that was refused; on refusal.host or a subdomain of it (line_url_host) |
+| observed_at | time | yes | when the refusal was met; at most five minutes after the time of reading (line_future) |
+| first_status | integer | yes | the refusal: an integer from 400 to 599 other than 404 and 410, or the word check_page |
+| method | word | no | how the address was read, by the method list |
+| client_name | text | no | the client string the tool sent; at most 256 characters |
+| identity | word | no | what the tool is, by the three identity words |
+
+first_status must be a refusal (a status of 400 to 599 other than 404 and 410, or check_page); otherwise the line is refused (line_field_type). A key the refusal line does not know, at the top, in `refusal` or in its collector, refuses the line (line_unknown_key); so does a product line that also carries the key `refusal`. The file refusal_v1.schema.json beside this page states the refusal line as a JSON Schema.
+
+A refusal line is never judged as a product; it closes the host for every collector, or marks a throttle for its own collector, as a record with that first status would. A first status of 429, 502, 503 or 504 is a throttle; every other refusal closes the host.
+
+A line we refuse closes its host for every collector when we can read the host and the line carries the key `refusal` (whatever it holds or its status says), a first status that is a refusal, or a count of 1 or more refusals before it.
+
+An example, on one line (the host and every name in it are made up):
+
+```text
+{"version":1,"refusal":{"collector":{"name":"example-collector","run_id":"run-1","tool":"example tool"},"host":"alpha.example.test","url":"https://alpha.example.test/p/slate-meadow","observed_at":"2026-11-02T05:00:00Z","first_status":403,"method":"open_page","client_name":"ExampleReader/1.0","identity":"named"}}
+```
+
 ## Stock
 
 The stock of a record is in_stock only when the record says in_stock and names where it was seen (stock_seen_in). A record that says in_stock without stock_seen_in is unknown. The words out_of_stock and preorder are kept as they are, and a record without a stock word is unknown. Stock that the page or feed does not state is never in stock.
@@ -168,15 +197,15 @@ The states:
 
 The reasons:
 
-- `past_refusal` (refused): the collector met a refusal at this host: a first status of 401, 403, 407, 429 or 503, the word check_page, or refusals_before of 1 or more.
+- `past_refusal` (refused): the collector met a refusal at this host: a first status of 400 to 599 other than 404 and 410, the word check_page, or refusals_before of 1 or more; or the same collector met a throttle at this host (a first status of 429, 502, 503 or 504) in the same run, or in the 24 hours before this record. Records without a collector name count as one collector; a throttle reaches the hosts under it and the shop we know it as.
 - `disguised` (refused): the identity is disguised, or plain_browser with a method other than open_page.
-- `host_closed` (refused): our own facts close the host.
+- `host_closed` (refused): our own facts close the host, or a refusal that any collector met at this host, at a host above it within its own domain, or at the shop we know it as, closed it. The host stays closed until we clear it; a record seen while it was closed stays refused after the clear. A refusal reported without its time (a count of refusals before it when its own first status is no closing, or a refused line whose time does not read or lies in the future) closes the host from no beginning: after the clear, every record seen before the clear stays refused.
 - `robots_disallow` (refused): our reading of the host's robots file disallows the address, or the record's robots word is disallow.
 - `terms_forbid` (refused): our reading of the host's terms is anything but allowed, or the record's terms word is forbidden.
 - `terms_not_read` (held): we hold no facts for the host, or no verdict on its terms.
 - `robots_not_read` (held): we hold no current reading of the host's robots file that covers the address.
 - `method_unknown` (held): one of the seven collection fields is missing: method, client_name, identity, robots, first_status, refusals_before or evidence.
-- `own_reader` (skipped): we already collect this shop ourselves; a shop never has two sources. Of the named categories, a record that names a category we do not collect ourselves is not skipped; it is held as category_not_live.
+- `own_reader` (skipped): we already collect this shop ourselves; a shop never has two sources for one category. Of the named categories, a record that names a category we do not collect ourselves is not skipped; it is judged by the tests that follow.
 - `category_not_live` (held): the record's category is not live today, or the record is not a product of it (for perfume: its words do not name a perfume, or it is an accessory).
 - `size_missing` (held): no size can be read and the category asks for a size (perfume does); for perfume a size is read in ml as a whole number from 1 to 5,000, in oz, or in g.
 - `price_unclear` (held): the price kind is from or member; price_seen_in is missing; the method is search_extract; where the price was seen does not fit the method; list_amount is not above amount; or amount is not a price above zero.
@@ -191,7 +220,9 @@ The reasons:
 
 Our own reading of a shop's terms and robots file decides. A collector's refusing word refuses too. A collector's word that allows never outweighs our own reading.
 
-A record collected past a refusal (a first status of 401, 403, 407, 429, 503, a check page, or a refusal before) or by a disguised tool is refused whoever sends it.
+A record collected past a refusal (a first status of 400 to 599 other than 404 and 410, a check page, or a refusal before it in the same run) or by a disguised tool is refused whoever sends it.
+
+A first status below 400, and 404 and 410, are no refusal.
 
 A record without its method, client name, identity, robots word, first status, refusals count and evidence is held.
 

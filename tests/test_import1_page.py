@@ -12,6 +12,11 @@ address with a backslash or a user part is refused), r30 (the score rule's words
 the page did not tell), r32 (the patterns' end), r33 (evidence and promise). CONTROL: k09
 (version 1 pinned by the parser, the schema and the page).
 
+Step 2, unit U0b: RED rows r96 (the refusal schema file) and r97 (the page's refusal part and its
+sentences); r80, r82, r87, r88 and k03 are re-pinned to the new part and the new file, r28 and r33
+to the reworded own_reader, rules and evidence sentences, and r31 pins that the schema's address
+pattern takes an address the parser cannot split (a known gap its comment names).
+
 Each RED row opens the page or the schema FIRST through ``_page_bytes()`` / ``_schema_bytes()``
 (an assertion that the file exists), so at base every RED row fails on that AssertionError inside
 its body. The parser and the judge are reached through ``_mod()`` (find_spec and an assertion),
@@ -37,7 +42,8 @@ from urllib.parse import urlsplit
 ROOT = Path(__file__).resolve().parents[1]
 PAGE_REL = "docs/import/RECORD_V1.md"
 SCHEMA_REL = "docs/import/record_v1.schema.json"
-NEW_FILES = (PAGE_REL, SCHEMA_REL)
+REFUSAL_SCHEMA_REL = "docs/import/refusal_v1.schema.json"
+NEW_FILES = (PAGE_REL, SCHEMA_REL, REFUSAL_SCHEMA_REL)
 REC = "scripts.kb_import_record"
 JUDGE = "scripts.kb_import_judge"
 NOW = datetime(2026, 11, 2, 6, 0, tzinfo=timezone.utc)
@@ -49,9 +55,11 @@ EXAMPLE_OBSERVED = "2026-11-02T05:00:00Z"
 
 HEADINGS = (
     "## What a record is", "## The file", "## The fields", "## The word lists", "## The formats",
-    "## The attributes", "## When a line is refused", "## Stock", "## How a record is judged",
+    "## The attributes", "## When a line is refused", "## A refusal line", "## Stock",
+    "## How a record is judged",
     "## Same record, same sighting", "## An example",
 )
+REFUSAL_HEADING = "## A refusal line"
 FIELDS_HEADER = ("section", "field", "type", "required", "rule")
 LISTS_HEADER = ("list", "words")
 FORMATS_HEADER = ("format", "rule", "longest")
@@ -192,7 +200,7 @@ BAD_CHANGES = {
 # a number or a file name is refused (a host of any suffix, an abbreviation written with dots).
 DOTTED_RE = re.compile(r"(?<![A-Za-z0-9_.-])[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)+")
 NUMBER_RE = re.compile(r"[0-9]+(?:\.[0-9]+)+")
-FILE_NAMES = ("record_v1.schema.json", "RECORD_V1.md", "page-1.html")
+FILE_NAMES = ("record_v1.schema.json", "RECORD_V1.md", "page-1.html", "refusal_v1.schema.json")
 URL_RE = re.compile(r"[a-z][a-z0-9+.-]*://[^\s)\"'<>`]*", re.IGNORECASE)
 ENV_RE = re.compile(r"""(?:getenv|environ\.get|environ\[)\(?\s*["']([A-Z][A-Z0-9]*_[A-Z0-9_]+)["']""")
 COMMENT_WORDS = ("byte", "repeated key", "refusal", "source.url", "future", "score", "line", "order")
@@ -200,9 +208,9 @@ SCHEMA_TOP = ("$schema", "$id", "title", "description", "$comment", "type", "req
               "additionalProperties", "properties")
 SHAPE_FUNCTIONS = ("adapt_shape", "_shape_evidence")
 
-# r82: the judged part's rule sentences (the statuses of the first from the judge's REFUSAL_STATUSES).
-JUDGED_RULE = ("A record collected past a refusal (a first status of %s, a check page, or a refusal "
-               "before) or by a disguised tool is refused whoever sends it.")
+# r82: the judged part's rule sentences (the statuses of the first from the judge's NO_REFUSAL_STATUSES).
+JUDGED_RULE = ("A record collected past a refusal (a first status of 400 to 599 other than %s, a check page, "
+               "or a refusal before it in the same run) or by a disguised tool is refused whoever sends it.")
 JUDGED_SENTENCES = (
     "A record without its method, client name, identity, robots word, first status, refusals count "
     "and evidence is held.",
@@ -219,6 +227,7 @@ PART_PHRASES = {
     "## The attributes": ("today only perfume records can be accepted",),
     "## When a line is refused": ("the first test that fails names the line",
                                   "a refused line never stops the next one"),
+    "## A refusal line": ("no product",),
     "## Stock": ("is never in stock",),
     "## How a record is judged": ("the first reason that fires names the record",),
     "## Same record, same sighting": ("key order, white space and null against absent do not matter",
@@ -258,7 +267,9 @@ URL_PHRASES = ("a backslash anywhere", "a user name or password before the host"
                "an at sign in the path or the query is allowed")
 SCORE_PHRASES = ("at most %d digits counted from the first non-zero digit, trailing zeros included",
                  "the minus sign counts in the %d characters", "a zero always passes")
-OWN_READER_PHRASE = "names a category we do not collect ourselves is not skipped; it is held as category_not_live"
+OWN_READER_PHRASE = ("we already collect this shop ourselves; a shop never has two sources for one category. Of "
+                     "the named categories, a record that names a category we do not collect ourselves is not "
+                     "skipped; it is judged by the tests that follow.")
 SIZE_PHRASE = "the category asks for a size (perfume does)"
 SIGHTING_PHRASES = ("size, shade and option", "the shade code")
 TOLD_PHRASES = (
@@ -273,9 +284,11 @@ TOLD_PHRASES = (
 )
 PROMISE_PHRASES = (
     ("## An example", "digest of zeros is a placeholder"),
-    (None, "must be kept by the sender and shown to us on request"),
+    (None, "The file named by `evidence` must be kept by the sender for at least 90 days after the record "
+           "was sent, and shown to us on request."),
     (None, "is no promise that it is stored or shown"),
-    (None, "rules can change"),
+    (None, "These rules can change, also within one version; a line names the version it follows in its "
+           "field `version`."),
     (None, "a line names the version it follows"),
 )
 DRY = "scripts.kb_import_dry_run"
@@ -745,9 +758,10 @@ def test_import1_r82_refusals_states_reasons_in_order():
     judged_part = _part(page, "## How a record is judged")
     judged = _bullets(judged_part)
     assert judged == list(judge.STATES) + list(judge.REASONS), judged
-    statuses = ", ".join(str(s) for s in judge.REFUSAL_STATUSES if isinstance(s, int))
+    no_refusal = _attr(judge, "NO_REFUSAL_STATUSES")
+    statuses = " and ".join(str(s) for s in no_refusal if type(s) is int and s >= 400)
     flat = _flat(judged_part)
-    assert statuses in flat, "the judged part lacks the refusal statuses"
+    assert "400 to 599 other than " + statuses in flat, "the judged part lacks the refusal statuses"
     assert JUDGED_RULE % statuses in flat, "the judged part lacks the refusal rule"
     for i, sentence in enumerate(JUDGED_SENTENCES):
         assert sentence in flat, "the judged part lacks its rule sentence %d" % (i + 2)
@@ -922,11 +936,13 @@ def test_import1_r87_hygiene_and_public_text():
     numbers and file names; no name of a house module or switch and no word of the first input."""
     page_data = _disk_bytes(_page_bytes())
     schema_data = _disk_bytes(_schema_bytes())
+    refusal_data = _disk_bytes(_refusal_schema_bytes())
     rec = _mod(REC)
     judge = _mod(JUDGE)
     forbidden = _house_names(rec, judge) + _shape_words(rec, judge)
-    paths = _dotted_paths(rec)
-    for rel, data in ((PAGE_REL, page_data), (SCHEMA_REL, schema_data)):
+    paths = _dotted_paths(rec) | {"refusal.%s" % f for f in _attr(rec, "REFUSAL_FIELDS")}
+    files = ((PAGE_REL, page_data), (SCHEMA_REL, schema_data), (REFUSAL_SCHEMA_REL, refusal_data))
+    for rel, data in files:
         assert all(b < 128 for b in data), "%s: not ASCII" % rel
         assert b"\r" not in data, "%s: CR found" % rel
         assert data.endswith(b"\n") and not data.endswith(b"\n\n"), "%s: want one final newline" % rel
@@ -941,8 +957,9 @@ def test_import1_r87_hygiene_and_public_text():
         hits = sum(1 for name in forbidden
                    if re.search(r"(?<![A-Za-z0-9_])%s(?![A-Za-z0-9_])" % re.escape(name), text))
         assert hits == 0, "%s: %d names of a house module, a switch or the first input" % (rel, hits)
-    text = schema_data.decode("ascii")
-    assert text == json.dumps(json.loads(text), indent=2) + "\n", "the schema is not written with indent 2"
+    for rel, data in ((SCHEMA_REL, schema_data), (REFUSAL_SCHEMA_REL, refusal_data)):
+        text = data.decode("ascii")
+        assert text == json.dumps(json.loads(text), indent=2) + "\n", "%s is not written with indent 2" % rel
 
 
 def test_import1_r88_parts_say_what_the_parser_does():
@@ -1005,8 +1022,9 @@ def _refusal(rec, raw):
 
 def test_import1_r28_judged_lines_and_sighting_say_whose_rule():
     """The bulk and not_retail lines say the rule is perfume's; the own_reader line says a record
-    that names a category we do not collect is held; the size_missing line says the category asks
-    for a size; the sighting sentence names the shade, the option and the shade code."""
+    that names a category we do not collect is judged by the tests that follow; the size_missing
+    line says the category asks for a size; the sighting sentence names the shade, the option and
+    the shade code."""
     page = _page()
     cats = _mod(CATS)
     judged = _part(page, "## How a record is judged")
@@ -1090,6 +1108,10 @@ def test_import1_r31_what_the_page_did_not_tell(monkeypatch, tmp_path, capsys):
     obj = _base()
     obj["source"]["url"] = "https://[::1/p"
     assert _refusal(rec, _dump(obj)) == "line_field_type", "an IPv6 bracket left open"
+    pattern = _schema()["properties"]["source"]["properties"]["url"]["pattern"]
+    unsplit = ["https://alpha.example.test" + s + "p/x" for s in ("\uff0f", "\uff1f", "\uff03", "\uff20", "\uff1a")]
+    assert all(re.fullmatch(pattern, u) for u in unsplit + ["https://[::1/p"]), (
+        "the schema's address pattern takes an address the parser cannot split (a known gap its comment names)")
     whole_max = _attr(rec, "WHOLE_DIGITS_MAX")
     assert whole_max == 4300, "WHOLE_DIGITS_MAX"
     assert "of more than %s digits" % format(whole_max, ",") in TOLD_PHRASES[2][1], "the page's number"
@@ -1171,6 +1193,8 @@ def test_import1_r33_evidence_and_promise():
     for heading, phrase in PROMISE_PHRASES:
         where = whole if heading is None else _flat(_part(page, heading))
         assert phrase in where, "the page lacks: %s" % phrase
+    assert PROMISE_PHRASES[3][1] in _flat(_lines(page)[:5]), (
+        "the sentence that the rules can change stands within the page's first five lines")
 
 
 def test_import1_k09_version_one_pinned_by_parser_schema_and_page():
@@ -1203,3 +1227,169 @@ def test_import1_k09_version_one_pinned_by_parser_schema_and_page():
     assert ("version 2 in place of 1", "line_version") in bad, "the bad-line table's version line"
     refused = [line for line in _part(page, "## When a line is refused") if line.startswith("- `line_version`")]
     assert len(refused) == 1 and "other than 1" in refused[0], "the refusal word's rule"
+
+
+# ---------------------------------------------------------------------------------------------
+# step 2, unit U0b: the refusal line on the page and in its own schema file (RED rows r96, r97)
+# ---------------------------------------------------------------------------------------------
+
+REFUSAL_SCHEMA_ID = "urn:import-refusal:v1"
+REFUSAL_FIELDS_HEADER = ("field", "type", "required", "rule")
+REFUSAL_NODE_KEYS = {"type", "minimum", "maximum", "pattern", "not"}
+# The record schema's node of each refusal field that is checked as on a product line.
+REFUSAL_SAME_NODE = {
+    "host": ("source", "host"), "url": ("source", "url"), "observed_at": ("collection", "observed_at"),
+    "method": ("collection", "method"), "client_name": ("collection", "client_name"),
+    "identity": ("collection", "identity"),
+}
+STATUS_PROBES = (99, 100, 200, 301, 304, 399, 400, 401, 403, 404, 410, 429, 499, 500, 502, 504, 599, 600,
+                 "check_page", "check", "403", True, False, None)
+# The page's sentences of unit U0b (the statuses are built from the judge's constants).
+WHAT_PHRASES = ("A product record holds `version` (always 1) and nine sections",
+                "A line can also be a refusal line (see A refusal line).")
+REFUSALS_BEFORE_RULE = ("how many refusals the collector met at this host in the same run before this record, "
+                        "a throttle included: an integer from 0 to 100000; one or more closes the host")
+PAST_RULE = ("the collector met a refusal at this host: a first status of 400 to 599 other than %s, the word "
+             "check_page, or refusals_before of 1 or more; or the same collector met a throttle at this host "
+             "(a first status of %s) in the same run, or in the %d hours before this record.")
+CLOSED_RULE = ("our own facts close the host, or a refusal that any collector met at this host, at a host above "
+               "it within its own domain, or at the shop we know it as, closed it. The host stays closed until "
+               "we clear it; a record seen while it was closed stays refused after the clear.")
+NO_REFUSAL_SENTENCE = "A first status below 400, and %s, are no refusal."
+REFUSAL_PART_PHRASES = (
+    "A collector that stops at a refusal has no product to send. It writes a refusal line instead: `version` 1 "
+    "and one object `refusal`, with no product.",
+    "first_status must be a refusal (a status of 400 to 599 other than %s, or check_page); otherwise the line "
+    "is refused (line_field_type)",
+    "A refusal line is never judged as a product; it closes the host for every collector, or marks a throttle "
+    "for its own collector, as a record with that first status would",
+    "A line we refuse closes its host for every collector when we can read the host and the line carries the "
+    "key `refusal` (whatever it holds or its status says), a first status that is a refusal, or a count of 1 or "
+    "more refusals before it",
+)
+SPLIT_CLAUSE = ("an address the parser cannot split (a full-width form of the slash, the question mark, the "
+                "hash, the at sign or the colon in the host part, or an IPv6 bracket left open) is refused")
+
+
+def _refusal_schema_bytes():
+    path = ROOT / REFUSAL_SCHEMA_REL
+    assert path.is_file(), "docs/import/refusal_v1.schema.json does not exist (IMPORT-1 step 2 U0b not built)"
+    return path.read_bytes()
+
+
+def _refusal_schema():
+    return json.loads(_refusal_schema_bytes().decode("utf-8"))
+
+
+def _refusal_node_takes(node, value):
+    """A stdlib model of the refusal schema's first_status node: _node_takes, and a `not` that holds an
+    enum of integers the node refuses."""
+    assert set(node) <= REFUSAL_NODE_KEYS, "the node holds a key the model does not know"
+    banned = node.get("not")
+    if banned is not None:
+        assert set(banned) == {"enum"} and all(type(v) is int for v in banned["enum"]), "the node's not"
+        if type(value) is int and value in banned["enum"]:
+            return False
+    return _node_takes({k: v for k, v in node.items() if k != "not"}, value)
+
+
+def _statuses(judge):
+    no_refusal = _attr(judge, "NO_REFUSAL_STATUSES")
+    throttles = [str(s) for s in _attr(judge, "THROTTLE_STATUSES")]
+    other = " and ".join(str(s) for s in no_refusal if type(s) is int and s >= 400)
+    return other, ", ".join(throttles[:-1]) + " or " + throttles[-1], _attr(judge, "THROTTLE_HOURS")
+
+
+def test_import1_r96_refusal_schema():
+    """The second schema file states the refusal line: its top keys, its fields, the required four;
+    every field node but first_status is the record schema's node of that field; first_status takes
+    exactly the statuses the judge reads as a refusal."""
+    schema = _refusal_schema()
+    record_schema = _schema()
+    rec = _mod(REC)
+    judge = _mod(JUDGE)
+    top = tuple(_attr(rec, "REFUSAL_TOP_KEYS"))
+    fields = tuple(_attr(rec, "REFUSAL_FIELDS"))
+    collector_fields = tuple(_attr(rec, "REFUSAL_COLLECTOR_FIELDS"))
+    required = tuple(_attr(rec, "REFUSAL_REQUIRED"))
+    status_kind = _attr(judge, "status_kind")
+    assert schema["$schema"] == DRAFT and schema["$id"] == REFUSAL_SCHEMA_ID, "$schema and $id"
+    assert isinstance(schema["title"], str) and schema["title"].strip(), "title"
+    assert isinstance(schema["description"], str) and schema["description"].strip(), "description"
+    assert schema["type"] == "object" and schema["additionalProperties"] is False, "the top object"
+    assert schema["required"] == list(top) and list(schema["properties"]) == list(top), "the top keys"
+    props = record_schema["properties"]
+    assert schema["properties"]["version"] == props["version"], "version is the record schema's node"
+    node = schema["properties"]["refusal"]
+    assert node.get("type") == "object" and node.get("additionalProperties") is False, "the refusal object"
+    assert list(node["properties"]) == list(fields), "the refusal fields in order"
+    assert node.get("required") == list(required), "the required four"
+    fnodes = node["properties"]
+    collector = fnodes["collector"]
+    types = collector.get("type")
+    assert "object" in ([types] if isinstance(types, str) else list(types or [])), "collector is an object"
+    assert collector.get("additionalProperties") is False, "collector holds no other key"
+    assert list(collector["properties"]) == list(collector_fields), "the collector's fields"
+    for name in collector_fields:
+        assert collector["properties"][name] == props["collector"]["properties"][name], "collector.%s" % name
+    for name, (section, field) in REFUSAL_SAME_NODE.items():
+        assert fnodes[name] == props[section]["properties"][field], "%s is the record schema's node" % name
+    status = fnodes["first_status"]
+    assert isinstance(status.get("pattern"), str) and status["pattern"].startswith("^") \
+        and status["pattern"].endswith(PATTERN_END), "first_status's pattern is anchored at both ends"
+    for i, value in enumerate(STATUS_PROBES):
+        want = status_kind(value) is not None
+        assert _refusal_node_takes(status, value) is want, "first_status probe %d" % i
+
+
+def test_import1_r97_refusal_page_part():
+    """The page says what unit U0b does: the product record and the refusal line, the refusals
+    count, past_refusal, host_closed, the rule and its no-refusal sentence, the new part with its
+    table, its sentences and its example; the schema's comment names the address the parser cannot
+    split."""
+    page = _page()
+    rec = _mod(REC)
+    judge = _mod(JUDGE)
+    other, throttles, hours = _statuses(judge)
+    fields = tuple(_attr(rec, "REFUSAL_FIELDS"))
+    required = tuple(_attr(rec, "REFUSAL_REQUIRED"))
+    what = _flat(_part(page, "## What a record is"))
+    for phrase in WHAT_PHRASES:
+        assert phrase in what, "the record part lacks: %s" % phrase
+    rows = _table(_part(page, "## The fields"), FIELDS_HEADER)
+    cell = [r[4] for r in rows if (_bare(r[0]), _bare(r[1])) == ("collection", "refusals_before")]
+    assert len(cell) == 1 and REFUSALS_BEFORE_RULE in cell[0], "the refusals_before rule"
+    judged = _part(page, "## How a record is judged")
+
+    def bullet(word):
+        found = [line for line in judged if line.startswith("- `%s`" % word)]
+        assert len(found) == 1, "want one line for %s" % word
+        return " ".join(found[0].split())
+
+    assert PAST_RULE % (other, throttles, hours) in bullet("past_refusal"), "the past_refusal line"
+    assert CLOSED_RULE in bullet("host_closed"), "the host_closed line"
+    flat = _flat(judged)
+    assert JUDGED_RULE % other in flat, "the judged part's rule"
+    assert NO_REFUSAL_SENTENCE % other in flat, "the judged part's no-refusal sentence"
+    part = _part(page, REFUSAL_HEADING)
+    words = _flat(part)
+    for i, phrase in enumerate(REFUSAL_PART_PHRASES):
+        want = phrase % other if "%s" in phrase else phrase
+        assert want in words, "the refusal part lacks its sentence %d" % (i + 1)
+    table = _table(part, REFUSAL_FIELDS_HEADER)
+    assert [_bare(r[0]) for r in table] == list(fields), "the refusal part's field table"
+    for row in table:
+        assert row[2] == ("yes" if _bare(row[0]) in required else "no"), ("required", row[0], row[2])
+        assert row[3].strip(), ("rule is blank", row[0])
+    assert "```text" in part, "the refusal part's example block"
+    i = part.index("```text")
+    assert "```" in part[i + 1:], "the refusal part's example block is not closed"
+    body = part[i + 1:part.index("```", i + 1)]
+    assert len(body) == 1, "the refusal part's example holds one line"
+    res = _parse(rec, body[0].encode("utf-8"))
+    assert res.record is None and res.refusal is None, "the refusal example is refused: %s" % res.refusal
+    line = res.refusal_line
+    assert line is not None and line.host == HOST, "the refusal example's host"
+    assert _attr(judge, "status_kind")(line.first_status) is not None, "the refusal example's first status"
+    comment = " ".join(_schema()["$comment"].split())
+    assert SPLIT_CLAUSE in comment, "the schema's comment names the address the parser cannot split"

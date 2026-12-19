@@ -8,14 +8,21 @@ word refuses too, and such a verdict is flagged ``stricter``. App modules are im
 the test that needs them. A category module may hold a record under a word of its own declared
 hold words at one door (after currency_mismatch, before brand_unclear); any other answer but
 none holds the record as brand_unclear. The base module and the perfume module declare none.
+
+The refusal memory is pure too. Every 4xx and 5xx first answer but 404 and 410 is a refusal;
+429, 502, 503 and 504 are throttles. A closing of a host key is an interval (open until it is
+cleared; no lower end when the time of the refusal is not known); a throttle is a span of marks
+of one collector's run, in force for that run and 24 hours after its last mark. Both reach a
+record through every form of its host: the chains of its address and of its source host, our
+row's host and the stop key. ``RefusalMemory`` gathers them from one file and is bounded.
 """
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from decimal import Decimal
-from typing import Any, Callable, Dict, FrozenSet, Iterable, Optional, Tuple
+from typing import Any, Callable, Dict, FrozenSet, Iterable, Mapping, Optional, Tuple
 
 from scripts import kb_import_record as rec
 
@@ -29,7 +36,11 @@ REASONS = (
 REJUDGE_REASONS = ("terms_not_read", "robots_not_read", "currency_mismatch")
 OWN_READER_MECHANISMS = ("shopify", "woo_store_json", "salla_pages", "zid")
 OWN_READER_CATEGORIES = ("perfume",)
-REFUSAL_STATUSES = (401, 403, 407, 429, 503, "check_page")
+NO_REFUSAL_STATUSES = (304, 404, 410)   # with every status below 400: no refusal
+THROTTLE_STATUSES = (429, 502, 503, 504)
+THROTTLE_HOURS = 24
+STOP_KEY = "stop.import.invalid"   # the key of the stop closing: no shop, no row, no alias
+MAX_REFUSAL_ENTRIES = 100000   # keys and mark times of one RefusalMemory (read at each count)
 OPEN_BLOCKED_REASONS = ("robots_disallow", "tos", "robots_unreadable")
 PAGE_METHODS = ("open_page", "sitemap_page")
 FEED_METHODS = ("platform_feed", "partner_export")
@@ -45,10 +56,29 @@ DOOR_CLOSED = "brand_unclear"
 
 
 @dataclass(frozen=True)
+class Closing:
+    """One closing of a host key: open while cleared_at is None; no lower end while opened_at is None."""
+
+    opened_at: Optional[datetime]
+    cleared_at: Optional[datetime] = None
+
+
+@dataclass(frozen=True)
+class Throttle:
+    """One throttle span of a (host key, collector name): its run, its first and its last mark."""
+
+    run_id: Optional[str]
+    marked_at: datetime
+    last_marked_at: Optional[datetime] = None   # None: one mark (the span ends at marked_at)
+
+
+@dataclass(frozen=True)
 class FactsSnapshot:
     now: datetime
     by_host: Dict[str, Dict[str, Any]]
     own_reader: FrozenSet[str]
+    closings: Mapping[str, Tuple[Closing, ...]] = field(default_factory=dict)
+    throttles: Mapping[Tuple[str, Optional[str]], Tuple[Throttle, ...]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -71,9 +101,33 @@ def _common() -> Any:
     return common
 
 
-def build_snapshot(rows: Iterable[Any], now: datetime, own_reader: Iterable[str]) -> FactsSnapshot:
-    return FactsSnapshot(now=now, by_host=_common().rows_by_host(rows),
-                         own_reader=frozenset(own_reader or ()))
+def build_snapshot(rows: Iterable[Any], now: datetime, own_reader: Iterable[str],
+                   closings: Optional[Mapping[str, Tuple[Closing, ...]]] = None,
+                   throttles: Optional[Mapping[Tuple[str, Optional[str]], Tuple[Throttle, ...]]] = None
+                   ) -> FactsSnapshot:
+    by_host = _common().rows_by_host(rows)
+    return FactsSnapshot(now=now, by_host=by_host, own_reader=frozenset(own_reader or ()),
+                         closings=_aliased(closings or {}, by_host, lambda k: k),
+                         throttles=_aliased(throttles or {}, by_host, lambda k: k[0]))
+
+
+def _alias(key: str, by_host: Dict[str, Dict[str, Any]]) -> str:
+    """Across time: the key of TODAY's facts row for a stored key ("" when none or the same)."""
+    row = _common().merchant_for_host(by_host, key)
+    alias = host_key(row.get("host")) if isinstance(row, dict) else ""
+    return alias if alias != key else ""
+
+
+def _aliased(entries: Mapping[Any, Tuple[Any, ...]], by_host: Dict[str, Dict[str, Any]],
+             host_of: Callable[[Any], str]) -> Dict[Any, Tuple[Any, ...]]:
+    """Every stored closing or span also under its key's row host as our facts read now."""
+    out: Dict[Any, Tuple[Any, ...]] = dict(entries)
+    for key, items in entries.items():
+        alias = _alias(host_of(key), by_host)
+        if alias:
+            moved = alias if isinstance(key, str) else (alias,) + tuple(key[1:])
+            out[moved] = tuple(out.get(moved, ())) + tuple(items)
+    return out
 
 
 def _fragrance_entry(entry: Dict[str, Any]) -> bool:
@@ -110,12 +164,53 @@ def own_reader_hosts(rows: Iterable[Any], lists: Iterable[Iterable[Any]]) -> Fro
     return frozenset(out)
 
 
-def has_past_refusal(record: Any) -> bool:
-    """Test 1: the collector met a refusal at this host (a refusal status or a refusal before)."""
+def status_kind(status: Any) -> Optional[str]:
+    """One first answer as "closing", "throttle" or None; every other 4xx and 5xx closes."""
+    if type(status) is str:
+        return "closing" if status == rec.STATUS_WORD else None
+    if type(status) is not int or status < 400 or status > 599 or status in NO_REFUSAL_STATUSES:
+        return None
+    return "throttle" if status in THROTTLE_STATUSES else "closing"
+
+
+def refusal_kind(record: Any) -> Optional[str]:
+    """The refusal a record reports itself: a closing status or a refusal before it closes."""
     col = record.collection
-    status, before = col.first_status, col.refusals_before
-    refused = isinstance(status, (int, str)) and not isinstance(status, bool) and status in REFUSAL_STATUSES
-    return refused or (type(before) is int and before >= 1)
+    kind = status_kind(col.first_status)
+    before = col.refusals_before
+    if kind == "closing" or (type(before) is int and before >= 1):
+        return "closing"
+    return kind
+
+
+def has_past_refusal(record: Any) -> bool:
+    """Test 1's own half: the collector met a refusal at this host (the name stays: T-PAGE r84 reads it)."""
+    return refusal_kind(record) is not None
+
+
+def host_key(host: Any) -> str:
+    """The one form of a host in the refusal memory (deny_hosts.normalize_host: lower case, no port,
+    no trailing dot, ONE leading www. dropped; a www host of two labels keeps its www); "" for anything else."""
+    from app.services import deny_hosts as dh
+
+    key = dh.normalize_host(host)
+    if key and "." not in key and isinstance(host, str):
+        kept = dh.normalize_host("a." + host.strip())   # the same rule, the www kept behind a fixed label
+        key = kept[2:] if kept.startswith("a.") else key
+    return key
+
+
+def host_chain(host: Any) -> Tuple[str, ...]:
+    """The host's key and every parent of it down to its registrable domain (deny_hosts's rule)."""
+    from app.services import deny_hosts as dh
+
+    key = host_key(host)
+    labels = key.split(".") if key else []
+    if len(labels) < 2:
+        return (key,) if key else ()
+    generic = len(labels) >= 3 and len(labels[-1]) == 2 and labels[-2] in dh._GENERIC_SECOND_LEVELS
+    keep = 3 if generic else 2
+    return tuple(".".join(labels[i:]) for i in range(len(labels) - keep + 1))
 
 
 def _decimal(text: Any) -> Optional[Decimal]:
@@ -128,6 +223,165 @@ def hold_words(module: Any) -> Tuple[str, ...]:
     if not isinstance(words, (tuple, list)):
         return ()
     return tuple(w for w in words if type(w) is str and HOLD_WORD_RE.fullmatch(w) and w not in REASONS)
+
+
+class TooManyRefusals(Exception):
+    """The refusal memory passed MAX_REFUSAL_ENTRIES keys and mark times."""
+
+
+def _spans(times: Iterable[datetime]) -> Tuple[Tuple[datetime, datetime], ...]:
+    """Mark times folded into spans: a new span starts past THROTTLE_HOURS after the previous mark."""
+    out = []
+    first = last = None
+    for moment in sorted(times):
+        if first is None:
+            first = last = moment
+        elif moment - last > timedelta(hours=THROTTLE_HOURS):
+            out.append((first, last))
+            first = last = moment
+        else:
+            last = moment
+    if first is not None:
+        out.append((first, last))
+    return tuple(out)
+
+
+class RefusalMemory:
+    """The closings and throttle spans one file reports (a reader's first pass builds it).
+
+    Pure: it reads the records, the refusal lines, the refused lines and our rows by host; never a clock,
+    a setting or a store. Bounded: at most MAX_REFUSAL_ENTRIES keys and mark times in all, else TooManyRefusals.
+    It keeps per closing key the earliest report time, or no lower end once a report without a time stands
+    (a count report, a refused line without a readable time); per (key, collector name, run id) the set of
+    mark times. A closing or a mark is recorded under host_key of the host and, for a closing, also under
+    our row's host key; a mark under our row's host key when we have a row, else under the host's.
+    Nothing a file reports is recorded under STOP_KEY.
+    """
+
+    def __init__(self, by_host: Dict[str, Dict[str, Any]]) -> None:
+        self.by_host = by_host
+        self._opened: Dict[str, Optional[datetime]] = {}
+        self._marks: Dict[Tuple[str, Optional[str], Optional[str]], set] = {}
+        self._entries = 0
+
+    def _count(self) -> None:
+        self._entries += 1
+        if self._entries > MAX_REFUSAL_ENTRIES:
+            raise TooManyRefusals("over the bound of the refusal memory")
+
+    def _keys(self, host: Any) -> Tuple[str, str]:
+        """(host_key of the host, host_key of our row's host, or "" when we have no row)."""
+        row = _common().merchant_for_host(self.by_host, host) if isinstance(host, str) else None
+        return host_key(host), (host_key(row.get("host")) if isinstance(row, dict) else "")
+
+    def _open(self, keys: Iterable[str], opened: Optional[datetime]) -> bool:
+        """Open a closing under each key; never under the stop key (no line of a file may close everything).
+        True when a key was taken."""
+        taken = {k for k in keys if k and k != STOP_KEY}
+        for key in taken:
+            if key not in self._opened:
+                self._count()
+                self._opened[key] = opened
+            else:
+                old = self._opened[key]
+                self._opened[key] = None if old is None or opened is None else min(old, opened)
+        return bool(taken)
+
+    def _mark(self, key: str, name: Optional[str], run: Optional[str], moment: Optional[datetime]) -> None:
+        if not key or key == STOP_KEY:
+            return
+        if moment is None:  # a mark without a readable time closes the key with no lower end (stricter)
+            self._open((key,), None)
+            return
+        group = (key, name, run)
+        times = self._marks.get(group)
+        if times is None:
+            self._count()
+            times = self._marks[group] = set()
+        if moment not in times:
+            self._count()
+            times.add(moment)
+
+    def add_record(self, record: Any) -> None:
+        """A record that reports a refusal itself (refusal_kind): a closing or a throttle mark."""
+        kind = refusal_kind(record)
+        if kind is None:
+            return
+        own, row_key = self._keys(record.source.host)
+        seen = rec.observed_at_of(record)
+        if kind == "closing":
+            by_status = status_kind(record.collection.first_status) == "closing"
+            self._open((own, row_key), seen if by_status else None)  # a count report: no lower end
+        else:
+            self._mark(row_key or own, record.collector.name, record.collector.run_id, seen)
+
+    def add_refusal_line(self, line: Any) -> None:
+        """A refusal line (status_kind of its first_status): it closes, or marks its own collector."""
+        kind = status_kind(line.first_status)
+        if kind is None:
+            return
+        own, row_key = self._keys(line.host)
+        moment = rec.parse_utc(line.observed_at)
+        if kind == "closing":
+            self._open((own, row_key), moment)
+        else:
+            self._mark(row_key or own, line.collector.name, line.collector.run_id, moment)
+
+    def add_bad_line(self, obj: Any, timed: bool = True) -> bool:
+        """The bad-line rule: a refused line that still says a refusal closes its host (never a throttle:
+        its collector name is not trusted). The closing opens at the line's time when that reads, the
+        line reports a closing status (or a throttle status without a count) and timed is True; else
+        with no lower end (timed=False: a line refused for a time in the future). True when it opened."""
+        if not isinstance(obj, dict):
+            return False
+        carries = rec.REFUSAL_KEY in obj
+        inner = obj.get(rec.REFUSAL_KEY) if isinstance(obj.get(rec.REFUSAL_KEY), dict) else {}
+        source = obj.get("source") if isinstance(obj.get("source"), dict) else {}
+        col = obj.get("collection") if isinstance(obj.get("collection"), dict) else {}
+        if carries:  # whatever the key holds or its status says
+            host = inner.get("host") if inner.get("host") is not None else source.get("host")
+            seen = inner.get("observed_at") if inner.get("observed_at") is not None else col.get("observed_at")
+            by_time = True
+        else:
+            kind = status_kind(col.get("first_status"))
+            before = col.get("refusals_before")
+            count = type(before) is int and before >= 1
+            if kind is None and not count:
+                return False
+            by_time = kind == "closing" or (kind == "throttle" and not count)  # a count: no lower end
+            host, seen = source.get("host"), col.get("observed_at")
+        if not rec._host(host):
+            return False
+        opened = rec.parse_utc(seen) if by_time and timed else None
+        return self._open((host_key(host),), opened)
+
+    def closings(self, known: Optional[Mapping[str, Tuple[Closing, ...]]] = None
+                 ) -> Dict[str, Tuple[Closing, ...]]:
+        """The closings already known, and one open Closing per key this file reports."""
+        out = {key: tuple(items) for key, items in dict(known or {}).items()}
+        for key, opened in self._opened.items():
+            out[key] = out.get(key, ()) + (Closing(opened),)
+        return out
+
+    def throttles(self, known: Optional[Mapping[Tuple[str, Optional[str]], Tuple[Throttle, ...]]] = None
+                  ) -> Dict[Tuple[str, Optional[str]], Tuple[Throttle, ...]]:
+        """The spans already known, and the spans of this file's marks, per (key, collector name)."""
+        out = {key: tuple(items) for key, items in dict(known or {}).items()}
+        for (key, name, run), times in self._marks.items():
+            spans = tuple(Throttle(run, first, last if last != first else None)
+                          for first, last in _spans(times))
+            out[(key, name)] = out.get((key, name), ()) + spans
+        return out
+
+    def new_closing_keys(self, known: Optional[Mapping[str, Tuple[Closing, ...]]] = None) -> FrozenSet[str]:
+        """The keys this file closes that had no open closing in known."""
+        known = known or {}
+        return frozenset(key for key in self._opened
+                         if not any(c.cleared_at is None for c in known.get(key, ())))
+
+    def new_throttle_keys(self, known: Any = None) -> FrozenSet[Tuple[str, Optional[str]]]:
+        """The (key, collector name) pairs this file marks."""
+        return frozenset((key, name) for key, name, _run in self._marks)
 
 
 class _Case:
@@ -190,8 +444,49 @@ class _Case:
 
     # ---- the tests, in the order of REASONS ---------------------------------------------------
 
+    def memory_keys(self) -> FrozenSet[str]:
+        """The keys under which a refusal reaches this record: the address's and the source host's chains,
+        the row's host and the stop key."""
+        keys = set(host_chain(rec._url_host(self.url))) | set(host_chain(self.record.source.host))
+        row_host = self.row.get("host") if self.row is not None else None
+        if isinstance(row_host, str) and host_key(row_host):
+            keys.add(host_key(row_host))
+        keys.add(STOP_KEY)
+        return frozenset(keys)
+
+    def _closed_by_memory(self) -> bool:
+        closings = self.facts.closings
+        if not closings:
+            return False
+        seen = rec.observed_at_of(self.record)
+        for key in self.memory_keys():
+            for closing in closings.get(key, ()):
+                if closing.cleared_at is None or seen is None:
+                    return True
+                if (closing.opened_at is None or closing.opened_at <= seen) and seen <= closing.cleared_at:
+                    return True
+        return False
+
+    def _throttled(self) -> bool:
+        throttles = self.facts.throttles
+        if not throttles:
+            return False
+        name = self.record.collector.name
+        run = self.record.collector.run_id
+        seen = rec.observed_at_of(self.record)
+        for key in self.memory_keys():
+            for mark in throttles.get((key, name), ()):
+                if run is not None and mark.run_id == run:
+                    return True
+                if seen is None:
+                    return True
+                last = mark.last_marked_at or mark.marked_at
+                if mark.marked_at <= seen <= last + timedelta(hours=THROTTLE_HOURS):
+                    return True
+        return False
+
     def t_past_refusal(self) -> bool:
-        return has_past_refusal(self.record)
+        return has_past_refusal(self.record) or self._throttled()
 
     def t_disguised(self) -> bool:
         identity, method = self.col.identity, self.col.method
@@ -204,6 +499,8 @@ class _Case:
         from app.services import jsonld_widen as jw
 
         if self.row_failed:
+            return True
+        if self._closed_by_memory():
             return True
         if dh.is_denied_host(self.record.source.host) or dh.is_denied_url(self.url):
             return True
@@ -267,7 +564,8 @@ class _Case:
                                        col.first_status, col.refusals_before, col.evidence))
 
     def t_own_reader(self) -> bool:
-        if self.category in rec.CATEGORY_FIELDS and self.category not in OWN_READER_CATEGORIES:
+        named = isinstance(self.category, str) and self.category in rec.CATEGORY_FIELDS
+        if named and self.category not in OWN_READER_CATEGORIES:
             return False
         own = self.facts.own_reader
         if self.record.source.host in own:

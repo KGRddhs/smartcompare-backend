@@ -14,6 +14,10 @@ options), both limit L4.
 Step 2 RED row: r27 (one key held_<word> per hold word a module of the registry
 declares, after DRY_KEYS; none today).
 
+Step 2, unit U0b: RED rows r92 (two passes and the refusal memory), r93 and r94 (two fail-closed
+guards of the hold words) and r95 (builder_refused); DRY_KEYS gains six keys at its end; r16 and r57
+move their refusing lines to hosts of their own and count the memory's keys.
+
 The dry run is called through its ``main(argv)``, which returns the exit code; stdout and stderr are
 read with capsys. Every row that runs it replaces ``env_file_above`` by a stub, so a developer's env
 file above the checkout never decides it: through ``_dry`` (r16, r44, r46, r47, r57, r62, r66, r73,
@@ -80,6 +84,8 @@ DRY_KEYS = (
        "cat_perfume", "cat_makeup", "cat_skincare", "cat_other", "cat_unknown",
        "conf_high", "conf_medium", "conf_low",
        "stock_stated", "stock_unstated", "hosts_with_refusal", "refused_stricter")
+    + ("refusal_lines", "closings_new", "closings_own_reader", "throttle_marks", "builder_refused",
+       "refusals_from_bad_lines")
 )
 
 
@@ -208,7 +214,7 @@ def _crafted_lines():
         _enc(_set(l1, ("collector", "name"), "col_two")),                               # 3 same sighting
         b"",                                                                            # 4 blank
         b"{not json",                                                                   # 5 not json
-        _enc(_set(_obj(listing="L6"), ("collection", "first_status"), 403)),            # 6 past refusal
+        _enc(_set(_obj("epsilon.example.test", "L6"), ("collection", "first_status"), 403)),  # 6 past refusal
         _enc(_set(_obj("beta.example.test", "L7"), ("offer", "stock_seen_in"), None)),  # 7 own reader
         _enc(_obj("gamma.example.test", "L8")),                                         # 8 host closed
         _enc(_set(_obj(listing="L9"), ("collection", "robots"), "disallow")),           # 9 stricter
@@ -230,6 +236,7 @@ def _crafted_counts():
         "cat_perfume": 7, "cat_makeup": 1,
         "conf_medium": 2, "conf_low": 1,
         "stock_stated": 7, "stock_unstated": 1, "hosts_with_refusal": 1, "refused_stricter": 1,
+        "closings_new": 1,
     })
     return want
 
@@ -565,8 +572,8 @@ def test_import1_r57_refusal_hosts_and_stock(monkeypatch, tmp_path, capsys):
     dry = _dry(monkeypatch)
     facts = _facts(tmp_path)
     lines = [
-        _set(_obj(listing="L1"), ("collection", "refusals_before"), 2),
-        _set(_obj(listing="L2"), ("collection", "first_status"), 503),
+        _set(_obj("zeta.example.test", "L1"), ("collection", "refusals_before"), 2),
+        _set(_obj("zeta.example.test", "L2"), ("collection", "first_status"), 503),
         _set(_obj("gamma.example.test", "L3"), ("collection", "first_status"), "check_page"),
         _set(_obj("beta.example.test", "L4"), ("collection", "first_status"), 404),
         _set(_obj(listing="L5"), ("permission", "terms"), "forbidden"),
@@ -587,6 +594,9 @@ def test_import1_r57_refusal_hosts_and_stock(monkeypatch, tmp_path, capsys):
     assert data["refused_stricter"] == 1, "terms forbidden by the collector only"
     assert data["stock_stated"] == 5, "in_stock with a place"
     assert data["stock_unstated"] == 1, "in_stock without a place"
+    want = {"refusal_lines": 0, "closings_new": 3, "closings_own_reader": 0, "throttle_marks": 1,
+            "builder_refused": 0, "refusals_from_bad_lines": 1}
+    assert {k: data[k] for k in want} == want, "the memory's counts: zeta, gamma and the refused line's host"
     _clean_output(out, err)
 
 
@@ -721,10 +731,10 @@ def test_import1_k04_plain_bound_default_and_drain(monkeypatch, tmp_path, capsys
     path.write_bytes(_crafted_lines())
     code, out, err = _run(dry, [str(path), str(facts), "--now", NOW_TEXT], capsys)
     assert code == 0 and _ints(out) == _crafted_counts(), "no option: the file is read whole"
-    assert len(asked) == 1, "one line reader per run"
-    args, kwargs = asked[0]
-    bound = kwargs.get("max_plain", args[1] if len(args) > 1 else rec.DEFAULT_PLAIN_BYTES)
-    assert bound == 536870912, "no option: the line reader's bound is 512 MiB"
+    assert len(asked) == 2, "two line readers per run (the two passes)"
+    for args, kwargs in asked:
+        bound = kwargs.get("max_plain", args[1] if len(args) > 1 else rec.DEFAULT_PLAIN_BYTES)
+        assert bound == 536870912, "no option: the line reader's bound is 512 MiB"
     monkeypatch.setattr(rec, "iter_lines", orig)
     # the bound also stops a source inside the drain of an over-long line
     first = b"%09d\n" % 1
@@ -744,7 +754,8 @@ def test_import1_k04_plain_bound_default_and_drain(monkeypatch, tmp_path, capsys
 
 
 # ---------------------------------------------------------------------------
-# k05: the facts file and the options (CONTROL, green at base; limit L4)
+# k05: the facts file and the options (CONTROL, green before and after every unit but while
+# DRY_KEYS is re-pinned ahead of the build; limit L4)
 # ---------------------------------------------------------------------------
 
 
@@ -863,3 +874,237 @@ def test_import1_r27_dry_hold_keys(monkeypatch, tmp_path, capsys):
     assert (data["records"], data["held_form_unknown"], data["held_identity_empty"]) == (1, 1, 0)
     assert (data["accepted_a"], data["cat_perfume"]) == (0, 1), "the record is counted under its hold word"
     _clean_output(out, err)
+
+
+# ---------------------------------------------------------------------------------------------
+# step 2, unit U0b: the dry run reads the file twice and keeps a refusal memory (RED rows r92 to
+# r95; r93 and r94 are the two fail-closed guards)
+# ---------------------------------------------------------------------------------------------
+
+JUDGE = "scripts.kb_import_judge"
+CATS = "scripts.kb_import_categories"
+U0B_KEYS = ("refusal_lines", "closings_new", "closings_own_reader", "throttle_marks", "builder_refused",
+            "refusals_from_bad_lines")
+MEMORY_SENTENCE = ("The first of its two passes keeps at most 100,000 refusal keys and times (about 30 MB) "
+                   "and ends the run past them.")
+
+
+def _at(host, listing, moment, name="col_two", run="run-9", status=200):
+    obj = _obj(host, listing)
+    obj["collector"]["name"] = name
+    obj["collector"]["run_id"] = run
+    obj["collection"]["first_status"] = status
+    obj["collection"]["observed_at"] = _iso(moment)
+    return obj
+
+
+def _refusal_line(host, moment, name="col_one", run="run-1", status=403):
+    return {"version": 1,
+            "refusal": {"collector": {"name": name, "run_id": run, "tool": "tool one"}, "host": host,
+                        "url": _origin(host) + "/p/slate-meadow", "observed_at": _iso(moment),
+                        "first_status": status, "method": "open_page", "client_name": "TestReader/1.0",
+                        "identity": "named"}}
+
+
+def _facts_with(tmp_path, rows, **extra):
+    data = {"merchants": rows}
+    data.update(extra)
+    path = tmp_path / "facts.json"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    return path
+
+
+def _records(tmp_path, objs, name="records.jsonl"):
+    path = tmp_path / name
+    path.write_bytes(b"\n".join(_enc(o) for o in objs) + b"\n")
+    return path
+
+
+def _counted(dry, records, facts, capsys):
+    code, out, err = _run(dry, [str(records), str(facts), "--now", NOW_TEXT], capsys)
+    assert code == 0, "exit 0"
+    _clean_output(out, err)
+    return _ints(out)
+
+
+def test_import1_r92_dry_two_passes(monkeypatch, tmp_path, capsys):
+    dry = _dry(monkeypatch)
+    judge = _mod(JUDGE)
+    _attr(judge, "RefusalMemory")
+    assert tuple(DRY_KEYS[-len(U0B_KEYS):]) == U0B_KEYS, "the six new keys close DRY_KEYS"
+    doc = " ".join((dry.__doc__ or "").split())
+    assert MEMORY_SENTENCE in doc, "the docstring says what the first pass keeps"
+    hotel, kilo, lima, alpha = "hotel.example.test", "kilo.example.test", "lima.example.test", "alpha.example.test"
+    mike, november, oscar = "mike.example.test", "november.example.test", "oscar.example.test"
+    t = NOW - timedelta(hours=1)
+    hour = timedelta(hours=1)
+    day = timedelta(days=1)
+    bad = _at(lima, "L8", t - hour, status=403)
+    bad["offer"]["amount"] = "abc"
+    ahead = _at(november, "L12", NOW + hour, status=403)   # an hour ahead; refused for its extra key
+    ahead["note"] = "x"
+    near = _at(oscar, "L13", NOW + timedelta(minutes=4), status=403)   # inside the five minutes allowed
+    near["note"] = "x"
+    lines = [
+        _at(hotel, "L1", t - 2 * hour),                                  # 1 closed by line 5
+        _at(kilo, "L2", t - 3 * hour, "col_one", "run-1"),               # 2 the run of line 3's throttle
+        _at(kilo, "L3", t - 2 * hour, "col_one", "run-1", 429),          # 3 a throttle
+        _at(kilo, "L4", t - hour),                                       # 4 another collector: accepted
+        _refusal_line(hotel, t - 3 * hour),                              # 5 a refusal line
+        _at(kilo, "L6", t - hour, "col_one", "run-1"),                   # 6 the run of line 3's throttle
+        _at(hotel, "L7", t),                                             # 7 closed by line 5
+        bad,                                                             # 8 refused; it closes lima
+        _at(lima, "L9", t),                                              # 9 closed by line 8
+        _at(alpha, "L10", t - hour),                                     # 10 accepted
+        _refusal_line(mike, NOW + hour),                                 # 11 line_future; closes mike
+        ahead,                                                           # 12 line_unknown_key; closes november
+        near,                                                            # 13 line_unknown_key; closes oscar
+    ]
+    records = _records(tmp_path, lines)
+    timed_at = []
+    real_bad_line = judge.RefusalMemory.add_bad_line
+
+    def spy(self, obj, *args, **kwargs):
+        timed = kwargs.get("timed", args[0] if args else True)
+        part = None
+        if isinstance(obj, dict):
+            part = obj.get("refusal") if "refusal" in obj else obj.get("source")
+        timed_at.append((part.get("host") if isinstance(part, dict) else None, timed))
+        return real_bad_line(self, obj, *args, **kwargs)
+
+    monkeypatch.setattr(judge.RefusalMemory, "add_bad_line", spy)
+    rows = [_row(alpha), _row(hotel), _row(kilo), _row(lima)]
+    want = dict.fromkeys(DRY_KEYS, 0)
+    want.update({
+        "lines": 13, "line_unknown_key": 2, "line_field_type": 1, "line_future": 1, "records": 8,
+        "refused_past_refusal": 3, "refused_host_closed": 3, "accepted_a": 2,
+        "cat_perfume": 8, "conf_medium": 2, "stock_stated": 8, "hosts_with_refusal": 2,
+        "refusal_lines": 1, "closings_new": 5, "closings_own_reader": 0, "throttle_marks": 1,
+        "builder_refused": 0, "refusals_from_bad_lines": 4,
+    })
+    assert _counted(dry, records, _facts_with(tmp_path, rows), capsys) == want, "the counts of two passes"
+    assert sorted(timed_at) == [(lima, True), (mike, False), (november, False), (oscar, True)], (
+        "the first pass gives timed=False to every refused line that claims a time past the future bound, "
+        "whatever word refused it, and to no other")
+    shopify = [{"mechanism": "shopify", "currency": "BHD", "order": 1}]
+    own_rows = [_row(alpha), _row(hotel, registry=shopify), _row(kilo), _row(lima)]
+    want["closings_own_reader"] = 1
+    assert _counted(dry, records, _facts_with(tmp_path, own_rows), capsys) == want, "a closing at our own host"
+    # what is already known: cleared closings, closings with no lower end, throttle spans
+    plain = [_row(alpha)]
+    cleared = {"host": alpha, "opened_at": _iso(NOW - 10 * day), "cleared_at": _iso(NOW - 5 * day)}
+    pair = _records(tmp_path, [_at(alpha, "L1", NOW - 7 * day), _at(alpha, "L2", NOW - day)], "cleared.jsonl")
+    data = _counted(dry, pair, _facts_with(tmp_path, plain, import_closings=[cleared]), capsys)
+    assert (data["refused_host_closed"], data["accepted_a"], data["closings_new"]) == (1, 1, 0), "a cleared closing"
+    lower = {"host": alpha, "opened_at": None, "cleared_at": _iso(NOW - 5 * day)}
+    old = _records(tmp_path, [_at(alpha, "L1", NOW - 370 * day)], "old.jsonl")
+    data = _counted(dry, old, _facts_with(tmp_path, plain, import_closings=[lower]), capsys)
+    assert data["refused_host_closed"] == 1, "a closing with no lower end reaches a year back"
+    stop = {"host": judge.STOP_KEY, "opened_at": None, "cleared_at": None}
+    data = _counted(dry, old, _facts_with(tmp_path, plain, import_closings=[stop]), capsys)
+    assert (data["refused_host_closed"], data["closings_new"]) == (1, 0), (
+        "a known stop closing reads and refuses every record")
+    span = {"host": alpha, "collector": "col_one", "run_id": "run-7", "marked_at": _iso(NOW - 3 * day),
+            "last_marked_at": _iso(NOW - 2 * day)}
+    pair = _records(tmp_path, [_at(alpha, "L1", NOW - 36 * hour, "col_one", "run-1"),
+                               _at(alpha, "L2", NOW - 12 * hour, "col_one", "run-1")], "span.jsonl")
+    data = _counted(dry, pair, _facts_with(tmp_path, plain, import_throttles=[span]), capsys)
+    assert (data["refused_past_refusal"], data["accepted_a"], data["throttle_marks"]) == (1, 1, 0), "a span"
+    malformed = (
+        ("import_closings", {"host": alpha, "opened_at": "not a time", "cleared_at": None}),
+        ("import_closings", {"host": alpha, "opened_at": _iso(NOW - 2 * day), "cleared_at": _iso(NOW - 3 * day)}),
+        ("import_closings", {"host": alpha + "/p", "opened_at": _iso(NOW - 2 * day), "cleared_at": None}),
+        ("import_throttles", {"host": "kilo example.test", "collector": "col_one", "run_id": "run-7",
+                              "marked_at": _iso(NOW - 2 * day)}),
+    )
+    for i, (key, entry) in enumerate(malformed):
+        facts = _facts_with(tmp_path, plain, **{key: [entry]})
+        result = _run(dry, [str(old), str(facts), "--now", NOW_TEXT], capsys)
+        assert _failed(result, "facts shape"), "a malformed %s entry, case %d" % (key, i)
+    late = {"host": alpha, "collector": "col_one", "run_id": "run-7", "marked_at": _iso(NOW - 2 * day),
+            "last_marked_at": _iso(NOW - 3 * day)}
+    facts = _facts_with(tmp_path, plain, import_throttles=[late])
+    result = _run(dry, [str(old), str(facts), "--now", NOW_TEXT], capsys)
+    assert _failed(result, "facts shape"), "an import_throttles entry whose last mark lies before its first"
+    single = {"host": alpha, "collector": "col_one", "run_id": "run-7", "marked_at": _iso(NOW - 36 * hour)}
+    pair = _records(tmp_path, [_at(alpha, "L1", NOW - 30 * hour, "col_one", "run-1"),
+                               _at(alpha, "L2", NOW - 6 * hour, "col_one", "run-1")], "single.jsonl")
+    data = _counted(dry, pair, _facts_with(tmp_path, plain, import_throttles=[single]), capsys)
+    assert (data["refused_past_refusal"], data["accepted_a"], data["throttle_marks"]) == (1, 1, 0), (
+        "a mark with no last_marked_at refuses inside its window only")
+    # past the memory's cap the run ends and prints nothing
+    _attr(judge, "MAX_REFUSAL_ENTRIES")
+    monkeypatch.setattr(judge, "MAX_REFUSAL_ENTRIES", 3)
+    many = _records(tmp_path, [_at("c%d.example.test" % i, "L%d" % i, t, status=403) for i in range(1, 7)],
+                    "many.jsonl")
+    result = _run(dry, [str(many), str(_facts_with(tmp_path, plain)), "--now", NOW_TEXT], capsys)
+    assert _failed(result, "records too many refusals"), "past the memory cap"
+    _clean_output(result[1], result[2])
+
+
+def test_import1_r93_hold_words_that_raise_declare_nothing(monkeypatch, tmp_path, capsys):
+    dry = _dry(monkeypatch)
+    hold_keys = _attr(dry, "hold_keys")
+    cats = _mod(CATS)
+    judge = _mod(JUDGE)
+    perfume = _attr(cats, "PerfumeModule")
+    real = _attr(cats, "REGISTRY")
+
+    def raising(self):
+        raise RuntimeError("boom")
+
+    broken = type("_Broken", (perfume,), {"hold_words": property(raising)})
+    fake = {"perfume": broken(), "makeup": real["makeup"], "skincare": real["skincare"]}
+    try:
+        keys, raised = tuple(hold_keys(judge, _attr(cats, "CategoryRegistry")(fake))), None
+    except Exception as exc:  # the row's own failure text, never a raise of the row
+        keys, raised = None, type(exc).__name__
+    assert raised is None, "hold_keys raised %s on a module whose hold_words raises" % raised
+    assert keys == (), "a module whose hold_words raises declares nothing"
+    monkeypatch.setattr(cats, "REGISTRY", fake)
+    records = _records(tmp_path, [_obj()])
+    data = _counted(dry, records, _facts(tmp_path), capsys)
+    assert (data["records"], data["accepted_a"]) == (1, 1), "the run ends with its counts"
+
+
+def test_import1_r94_held_word_outside_the_counter_fails_closed(monkeypatch, tmp_path, capsys):
+    dry = _dry(monkeypatch)
+    _attr(dry, "hold_keys")
+    cats = _mod(CATS)
+    perfume = _attr(cats, "PerfumeModule")
+    registry_cls = _attr(cats, "CategoryRegistry")
+
+    def key_hold(self, record):
+        return "form_unknown"
+
+    door = type("_Door", (perfume,), {"hold_words": ("form_unknown",), "key_hold": key_hold})()
+
+    class _Reach(registry_cls):
+        """A registry whose get reaches a module that its modules do not hold."""
+
+        def get(self, name):
+            return door if name == "perfume" else registry_cls.get(self, name)
+
+    monkeypatch.setattr(cats, "CategoryRegistry", _Reach)
+    records = _records(tmp_path, [_obj()])
+    data = _counted(dry, records, _facts(tmp_path), capsys)
+    assert (data["records"], data["held_brand_unclear"], data["accepted_a"]) == (1, 1, 0), (
+        "a held word the counter does not hold is counted under held_brand_unclear")
+
+
+def test_import1_r95_builder_refused(monkeypatch, tmp_path, capsys):
+    dry = _dry(monkeypatch)
+    cats = _mod(CATS)
+    perfume = _attr(cats, "PerfumeModule")
+    _attr(perfume, "build_rows")
+    stale = _set(_obj(listing="L2"), ("collection", "observed_at"), _iso(NOW - timedelta(days=8)))
+    records = _records(tmp_path, [_obj(listing="L1"), stale])
+    facts = _facts(tmp_path)
+    product, variant, offer = {"id": "p"}, {"id": "v"}, {"id": "o"}
+    table = (((None, None, []), 2), ((product, None, []), 2), ((product, variant, []), 1),
+             ((product, variant, [offer]), 0))
+    for i, (answer, want) in enumerate(table):
+        monkeypatch.setattr(perfume, "build_rows", lambda self, record, verdict, row, _a=answer: _a)
+        data = _counted(dry, records, facts, capsys)
+        assert (data["accepted_a"], data["accepted_stale"]) == (2, 1), "builder case %d: two accepted" % i
+        assert data["builder_refused"] == want, "builder case %d" % i
