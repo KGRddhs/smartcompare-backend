@@ -9,10 +9,11 @@ sends what it sends today, request for request.
 Hermetic: the writers' own stand-ins (the feed walker's FakeClient, the ingest job's _KbClient, the enrich
 job's _Client) are extended here by small subclasses that keep a store, apply the filters an update or a read
 carries and model the store's seen-order check (first_seen <= last_seen) by raising. No request leaves a row
-and no row needs a database. Every switch is set inside the row. Every key and host is invented, under
-example.test; a failure message names a row, a column or a count, never a page or a product.
-The sibling test files' rows assume the switch is absent in the test environment; every row here that
-sets it proves at its end, through the built-in fixture's undo, that it leaves no value behind.
+and no row needs a database. Every switch is set inside the row. Every key and host is invented: under
+example.test in this file, and the borrowed sibling worlds' own invented hosts; a failure message names a
+row, a column or a count, never a page or a product.
+Three sibling test files whose rows pin exact request sequences clear the switch themselves before their rows
+run (row r38 holds them to it).
 """
 import ast
 import copy
@@ -80,17 +81,6 @@ def _mode(monkeypatch, value):
         monkeypatch.delenv(FLAG, raising=False)
     else:
         monkeypatch.setenv(FLAG, value)
-
-
-#: the switch as the test environment holds it before any row (the sibling files' rows assume it absent)
-_AT_START = os.environ.get(FLAG)
-
-
-def _leaves_nothing(monkeypatch):
-    """The built-in fixture restores the environment: after its undo the switch holds what it held before."""
-    monkeypatch.undo()
-    same = os.environ.get(FLAG) == _AT_START
-    assert same, "the switch kept a value after the row"
 
 
 def _common():
@@ -424,7 +414,6 @@ def test_inc_seen_r01_mode_table(monkeypatch):
         _mode(monkeypatch, value)
         assert writer_mode() == want, ("kb_seed_common", value)
         assert ingest_mode() == want, ("kb_ingest", value)
-    _leaves_nothing(monkeypatch)
 
 
 def test_inc_seen_r02_switch_read_once_per_run(monkeypatch):
@@ -457,7 +446,6 @@ def test_inc_seen_r02_switch_read_once_per_run(monkeypatch):
     reads.clear()
     op.ingest(kb_client, op.OperatorIngest(**d16._body(og_image=None, specs={}, captured_at=_iso(120))), now)
     assert len(reads) == 1, ("operator reads", len(reads))
-    _leaves_nothing(monkeypatch)
 
 
 # ---------------------------------------------------------------------------
@@ -479,7 +467,6 @@ def test_inc_seen_r03_writer_older_read_leaves_row(monkeypatch, caplog):
     (upd,) = client.updates()
     assert ("lte", ("last_seen", _z(0)), {}) in upd.ops, "no lte filter on the update"
     assert upd.ops[0] == ("update", ({c: new[c] for c in SET},), {}), "the update's arguments"
-    _leaves_nothing(monkeypatch)
 
 
 def test_inc_seen_r04_writer_equal_time_updates(monkeypatch, caplog):
@@ -493,7 +480,6 @@ def test_inc_seen_r04_writer_equal_time_updates(monkeypatch, caplog):
     assert raised is None, raised
     assert _four(client.row(0)) == _four(new), "the equal-time update did not land"
     assert _seen_lines(caplog, WRITER) == [_line(WRITER, "apply", reobserved=1, updated=1)]
-    _leaves_nothing(monkeypatch)
 
 
 def test_inc_seen_r05_writer_newer_moves_all_four(monkeypatch, caplog):
@@ -507,7 +493,6 @@ def test_inc_seen_r05_writer_newer_moves_all_four(monkeypatch, caplog):
     assert raised is None, raised
     assert _four(client.row(0)) == _four(new), "the newer update did not land"
     assert _seen_lines(caplog, WRITER) == [_line(WRITER, "apply", reobserved=1, updated=1)]
-    _leaves_nothing(monkeypatch)
 
 
 def test_inc_seen_r06_writer_before_first_seen_kept(monkeypatch, caplog):
@@ -521,7 +506,6 @@ def test_inc_seen_r06_writer_before_first_seen_kept(monkeypatch, caplog):
     assert raised is None, raised
     assert client.row(0) == stored, "the row moved"
     assert _seen_lines(caplog, WRITER) == [_line(WRITER, "apply", reobserved=1, stale=1)]
-    _leaves_nothing(monkeypatch)
 
 
 def test_inc_seen_r07_writer_one_refused_row_counted(monkeypatch, caplog):
@@ -537,7 +521,6 @@ def test_inc_seen_r07_writer_one_refused_row_counted(monkeypatch, caplog):
     assert [client.row(i)["last_seen"] for i in range(4)] == [_iso(0), _iso(-1440), _iso(0), _iso(0)]
     assert _warnings(caplog, WRITER) == [(logging.WARNING, "[KB_WRITER] offer_update_failed (RuntimeError)")]
     assert _seen_lines(caplog, WRITER) == [_line(WRITER, "apply", reobserved=4, updated=3, failed=1)]
-    _leaves_nothing(monkeypatch)
 
 
 def test_inc_seen_r08_walker_host_write_goes_on(monkeypatch, caplog):
@@ -552,7 +535,6 @@ def test_inc_seen_r08_walker_host_write_goes_on(monkeypatch, caplog):
     _walker()._write_host(writer, walk)
     assert not [r for r in caplog.records if "write failed" in r.getMessage()], "a host-level write failure"
     assert [client.row(i)["last_seen"] for i in (0, 2, 3)] == [_iso(0)] * 3
-    _leaves_nothing(monkeypatch)
 
 
 def test_inc_seen_r09_dry_writes_as_off_and_counts(monkeypatch, caplog):
@@ -585,7 +567,6 @@ def test_inc_seen_r09_dry_writes_as_off_and_counts(monkeypatch, caplog):
     assert _seen_lines(caplog, WRITER) == [
         "[KB_WRITER] offer_seen mode=dry reobserved=3 repeat=0 updated=1 stale=0 back=1 before_first=1 "
         "unread=0 failed=1 lost=1"]
-    _leaves_nothing(monkeypatch)
 
 
 def test_inc_seen_r10_dry_read_fault_counts_unread(monkeypatch, caplog):
@@ -603,7 +584,6 @@ def test_inc_seen_r10_dry_read_fault_counts_unread(monkeypatch, caplog):
         sent[value] = client.requests(("upsert", "update"))
     assert sent["true"] == sent[None], "dry writes differ"
     assert _seen_lines(caplog, WRITER) == [_line(WRITER, "dry", reobserved=2, updated=2, unread=2)]
-    _leaves_nothing(monkeypatch)
 
 
 def _logger_calls(path):
@@ -661,7 +641,6 @@ def test_inc_seen_r11_new_log_lines_constant(monkeypatch, caplog):
     for msg in mine:
         assert "example.test" not in msg and "http" not in msg and "seen-v" not in msg, "a key or host logged"
         assert not re.search(r"\d{4}-\d\d-\d\d", msg), "a time logged"
-    _leaves_nothing(monkeypatch)
 
 
 def test_inc_seen_r12_writer_repeated_key_newer_read(monkeypatch, caplog):
@@ -686,7 +665,6 @@ def test_inc_seen_r12_writer_repeated_key_newer_read(monkeypatch, caplog):
     assert _call(lambda: _writer(client).offers(copy.deepcopy(rows))) is None
     assert client.updates() == [] and client.row(8)["last_seen"] == _iso(10), "dry sent the repeat"
     assert _seen_lines(caplog, WRITER) == [_line(WRITER, "dry", repeat=1)]
-    _leaves_nothing(monkeypatch)
 
 
 def test_inc_seen_r13_writer_loss_count(monkeypatch, caplog):
@@ -702,7 +680,6 @@ def test_inc_seen_r13_writer_loss_count(monkeypatch, caplog):
     assert raised == "RuntimeError", raised
     assert _seen_lines(caplog, WRITER) == [_line(WRITER, "apply", reobserved=4, updated=2, failed=1, lost=2)]
     assert [client.row(i)["last_seen"] for i in range(4)] == [_iso(0), _iso(0), _iso(-1440), _iso(-1440)]
-    _leaves_nothing(monkeypatch)
 
 
 # ---------------------------------------------------------------------------
@@ -774,7 +751,6 @@ def test_inc_seen_r14_enrich_leg_goes_on_after_refused_row(monkeypatch, caplog):
     assert _warnings(caplog, WRITER) == [(logging.WARNING, "[KB_WRITER] offer_update_failed (RuntimeError)")]
     assert _seen_lines(caplog, WRITER) == [_line(WRITER, "apply", reobserved=1, failed=1),
                                            _line(WRITER, "apply", reobserved=1, updated=1)]
-    _leaves_nothing(monkeypatch)
 
 
 def test_inc_seen_r15_enrich_stamp_is_fetch_time_under_apply(monkeypatch):
@@ -800,7 +776,6 @@ def test_inc_seen_r15_enrich_stamp_is_fetch_time_under_apply(monkeypatch):
         for row in order:
             assert _call(lambda r=row: writer.offers([dict(r)])) is None
         assert (client.row(0)["last_seen"], client.row(0)["in_stock"]) == (_iso(90), False), "write order"
-    _leaves_nothing(monkeypatch)
 
 
 # ---------------------------------------------------------------------------
@@ -908,7 +883,6 @@ def test_inc_seen_r22_ingest_job_goes_on_after_refused_row(monkeypatch, caplog):
         assert re.search(r"\boffer_updates=%d\b" % (0 if refuse else 1), jobs[0]), (refuse, "offer_updates")
     assert tails[True] == tails[False] and tails[True], "the job stopped after the refused update"
     assert len(_warnings(caplog, INGEST)) == 1
-    _leaves_nothing(monkeypatch)
 
 
 def test_inc_seen_r23_operator_call_guarded_and_raising(monkeypatch, caplog):
@@ -934,7 +908,6 @@ def test_inc_seen_r23_operator_call_guarded_and_raising(monkeypatch, caplog):
     raised = _call(lambda: ki._offer_rows_changed(client2, kb, offers2, returned2, {"offer_updates": 0}))
     assert raised == "RuntimeError", raised
     assert _seen_lines(caplog, INGEST) == [_line(INGEST, "apply", reobserved=1, failed=1)]
-    _leaves_nothing(monkeypatch)
 
 
 # ---------------------------------------------------------------------------
@@ -958,7 +931,6 @@ def test_inc_seen_r24_writer_three_answers(monkeypatch, caplog):
         assert _call(lambda c=client, o=out: o.append(_writer(c).offers([_offer(0, 0)]))) is None, name
         assert out == [want.get("updated", 0)], (name, out)
         assert _seen_lines(caplog, WRITER) == [_line(WRITER, "apply", reobserved=1, **want)], name
-    _leaves_nothing(monkeypatch)
 
 
 def test_inc_seen_r25_ingest_three_answers(monkeypatch, caplog):
@@ -1055,7 +1027,254 @@ def test_inc_seen_r27_enrich_harvest_stamps_fetch_time(monkeypatch):
     _clean(monkeypatch)
     _mode(monkeypatch, "apply")
     assert _harvest_last_seen(monkeypatch) == _iso(90), "the enrich offer is not stamped at its fetch"
-    _leaves_nothing(monkeypatch)
+
+
+# ---------------------------------------------------------------------------
+# RED rows: a time the guard cannot use, a read answer that is no list, the writer's own counts
+# ---------------------------------------------------------------------------
+
+#: a time that cannot be parsed, one that carries no zone, one at the edge of the range, and the type name
+#: each costs its row under apply (a time that parses to nothing is the fixed word ValueError)
+BAD_TIMES = (("not-a-time", "ValueError"), (_t(0).replace(tzinfo=None).isoformat(), "ValueError"),
+             ("0001-01-01T00:00:00+05:00", "OverflowError"))
+
+
+def _bad(i, text, **kw):
+    row = _offer(i, 0, **kw)
+    row["last_seen"] = text
+    return row
+
+
+def test_inc_seen_r28_writer_bad_time_costs_one_row(monkeypatch, caplog):
+    """Under apply a time that cannot be parsed, carries no zone or lies at the edge of the range costs its own
+    row only: counted failed, one WARNING with the type name, no request for it, the next row sent."""
+    _clean(monkeypatch)
+    _mode(monkeypatch, "apply")
+    caplog.set_level(logging.INFO)
+    for text, name in BAD_TIMES:
+        caplog.clear()
+        client = SeenClient([_stored(0, -1440, -1440), _stored(1, -1440, -1440)], check=False)
+        out = []
+        raised = _call(lambda c=client, o=out, t=text: o.append(_writer(c).offers([_bad(0, t), _offer(1, 0)])))
+        assert raised is None, (name, raised)
+        assert out == [1], (name, out)
+        assert [client.row(i)["last_seen"] for i in (0, 1)] == [_iso(-1440), _iso(0)], name
+        ups = client.updates()
+        assert len(ups) == 1 and ("eq", ("variant_id", _vid(1)), {}) in ups[0].ops, (name, "the requests sent")
+        assert _warnings(caplog, WRITER) == [(logging.WARNING, "[KB_WRITER] offer_update_failed (%s)" % name)], name
+        assert _seen_lines(caplog, WRITER) == [_line(WRITER, "apply", reobserved=2, updated=1, failed=1)], name
+
+
+def test_inc_seen_r29_ingest_bad_time_costs_one_row(monkeypatch, caplog):
+    """The ingest path with catch: the same three times each cost their own row only."""
+    _clean(monkeypatch)
+    caplog.set_level(logging.INFO)
+    for text, name in BAD_TIMES:
+        caplog.clear()
+        client = SeenKbClient({OFFERS: [_stored(0, -1440, -1440), _stored(1, -1440, -1440)]}, check=False)
+        counts, raised = _ingest_apply(client, [_bad(0, text), _offer(1, 0)])
+        assert raised is None, (name, raised)
+        assert counts == {"offer_updates": 1}, (name, counts)
+        assert [client.row(i)["last_seen"] for i in (0, 1)] == [_iso(-1440), _iso(0)], name
+        ups = [o for o in client.ops if o["table"] == OFFERS and o["op"] == "update"]
+        assert len(ups) == 1 and ["eq", ["variant_id", _vid(1)], {}] in ups[0]["filters"], (name, "the requests")
+        assert _warnings(caplog, INGEST) == [(logging.WARNING, "[KB_INGEST] offer_update_failed (%s)" % name)], name
+        assert _seen_lines(caplog, INGEST) == [_line(INGEST, "apply", reobserved=2, updated=1, failed=1)], name
+
+
+def test_inc_seen_r30_operator_bad_time_raises(monkeypatch, caplog):
+    """The operator's exact call keeps its raise for the same three times: no request for the row, no WARNING,
+    one counts line with failed 1."""
+    _clean(monkeypatch)
+    _mode(monkeypatch, "apply")
+    caplog.set_level(logging.INFO)
+    ki, kb = _ingest(), _kb()
+    for text, name in BAD_TIMES:
+        caplog.clear()
+        stored = _stored(0, -1440, -1440)
+        client = SeenKbClient({OFFERS: [stored]}, check=False)
+        offers = [_bad(0, text, stock=None, rung="operator")]
+        returned = ki._insert_ignore(client, OFFERS, offers, tuple(kb.KB_OFFER_OBSERVATION_KEY))
+        raised = _call(lambda c=client, o=offers, r=returned:
+                       ki._offer_rows_changed(c, kb, o, r, {"offer_updates": 0}))
+        assert raised == name, (name, raised)
+        assert client.row(0) == stored, (name, "the row moved")
+        assert [o for o in client.ops if o["op"] == "update"] == [], (name, "an update was sent")
+        assert _warnings(caplog, INGEST) == [], name
+        assert _seen_lines(caplog, INGEST) == [_line(INGEST, "apply", reobserved=1, failed=1)], name
+
+
+def test_inc_seen_r31_writer_dry_answer_no_list_unread(monkeypatch, caplog):
+    """At the count-only mode a read answer that is no list counts its chunk unread, never as nothing stored;
+    the writes stay today's."""
+    _clean(monkeypatch)
+    caplog.set_level(logging.INFO)
+
+    class _NoList(SeenClient):
+        read_answer = None
+
+        def answer_for(self, q):
+            return self.read_answer if q.kind() == "select" else super().answer_for(q)
+    stored = [_stored(0, -1440, 120), _stored(2, -1440, 120)]
+    rows = [_offer(0, 0), _offer(2, 0)]
+    for data in (None, {}):
+        sent = {}
+        for value in (None, "true"):
+            _mode(monkeypatch, value)
+            caplog.clear()
+            client = _NoList(stored)
+            client.read_answer = data
+            raised = _call(lambda c=client: _writer(c).offers(copy.deepcopy(rows)))
+            assert raised is None, (data, value, raised)
+            sent[value] = client.requests(("upsert", "update"))
+        assert sent["true"] == sent[None], (data, "dry writes differ")
+        assert _seen_lines(caplog, WRITER) == [_line(WRITER, "dry", reobserved=2, updated=2, unread=2)], data
+
+
+def test_inc_seen_r32_ingest_dry_answer_no_list_unread(monkeypatch, caplog):
+    """The ingest path at the count-only mode: a read answer that is no list counts its rows unread."""
+    _clean(monkeypatch)
+    caplog.set_level(logging.INFO)
+    ki, kb = _ingest(), _kb()
+    params = inspect.signature(ki._offer_rows_changed).parameters
+    assert "mode" in params and "catch" in params, "_offer_rows_changed takes no mode / catch (INC-SEEN not built)"
+
+    class _NoList(SeenKbClient):
+        read_answer = None
+
+        def _execute(self, q):
+            resp = super()._execute(q)
+            return s17._Resp(self.read_answer) if q.op == "select" else resp
+    for data in (None, {}):
+        caplog.clear()
+        client = _NoList({OFFERS: [_stored(0, -1440, 120), _stored(2, -1440, 120)]})
+        client.read_answer = data
+        rows = [_offer(0, 0), _offer(2, 0)]
+        returned = ki._insert_ignore(client, OFFERS, rows, tuple(kb.KB_OFFER_OBSERVATION_KEY))
+        counts = {"offer_updates": 0}
+        raised = _call(lambda c=client, r=rows, d=returned, n=counts:
+                       ki._offer_rows_changed(c, kb, r, d, n, mode="dry", catch=True))
+        assert raised is None, (data, raised)
+        assert counts == {"offer_updates": 2}, (data, counts)
+        assert len([o for o in client.ops if o["op"] == "select"]) == 1, (data, "one read")
+        assert _seen_lines(caplog, INGEST) == [_line(INGEST, "dry", reobserved=2, updated=2, unread=2)], data
+
+
+def test_inc_seen_r33_writer_apply_counts(monkeypatch):
+    """Under apply the writer's own counts carry the rows updated, stale and failed of a call, of a call that
+    raises too."""
+    _clean(monkeypatch)
+    _mode(monkeypatch, "apply")
+    names = ("kb_offers_sent", "offer_updates", "offer_stale", "offer_failed")
+    client = SeenClient([_stored(0, -1440, -1440), _stored(1, -1440, -1440), _stored(2, -1440, 120),
+                         _stored(3, -1440, -1440)], fail=_refuse_writer(1))
+    writer = _writer(client)
+    raised = _call(lambda: writer.offers([_offer(i, 0) for i in range(4)]))
+    assert raised is None, raised
+    assert {k: writer.counts.get(k, 0) for k in names} == {
+        "kb_offers_sent": 4, "offer_updates": 2, "offer_stale": 1, "offer_failed": 1}, "a call that goes through"
+    rows = [_offer(i, 0) for i in range(4)]
+    url2 = rows[2]["canonical_url"]
+    client = SeenClient([_stored(i, -1440, -1440) for i in range(4)],
+                        build_fail=lambda name, a: name == "update" and a[0].get("canonical_url") == url2)
+    writer = _writer(client)
+    assert _call(lambda: writer.offers(rows)) == "RuntimeError", "the fault outside the per-row catch"
+    assert {k: writer.counts.get(k, 0) for k in names} == {
+        "kb_offers_sent": 4, "offer_updates": 2, "offer_stale": 0, "offer_failed": 1}, "a call that raises"
+
+
+def test_inc_seen_r34_writer_repeated_key_older_read_stale(monkeypatch, caplog):
+    """Under apply a later row of a key the call inserted whose time is OLDER than the inserted row's is counted
+    stale and leaves the row."""
+    _clean(monkeypatch)
+    _mode(monkeypatch, "apply")
+    caplog.set_level(logging.INFO)
+    client = SeenClient()
+    raised = _call(lambda: _writer(client).offers([_offer(8, 30, stock=False), _offer(8, 10, stock=True)]))
+    assert raised is None, raised
+    got = client.row(8)
+    assert (got["first_seen"], got["last_seen"], got["in_stock"]) == (_iso(30), _iso(30), False), "the row moved"
+    assert _seen_lines(caplog, WRITER) == [_line(WRITER, "apply", reobserved=1, repeat=1, stale=1)]
+    ups = client.updates()
+    assert len(ups) == 1 and ("lte", ("last_seen", _z(10)), {}) in ups[0].ops, "the guarded update"
+
+
+def test_inc_seen_r35_ingest_repeated_key_older_read_stale(monkeypatch, caplog):
+    """The ingest path: a later row of a key the call inserted, older than the inserted row, is counted stale."""
+    _clean(monkeypatch)
+    caplog.set_level(logging.INFO)
+    client = SeenKbClient({OFFERS: []})
+    counts, raised = _ingest_apply(client, [_offer(8, 30, stock=False), _offer(8, 10, stock=True)])
+    assert raised is None, raised
+    assert counts == {"offer_updates": 0}, counts
+    got = client.row(8)
+    assert (got["first_seen"], got["last_seen"], got["in_stock"]) == (_iso(30), _iso(30), False), "the row moved"
+    assert _seen_lines(caplog, INGEST) == [_line(INGEST, "apply", reobserved=1, repeat=1, stale=1)]
+
+
+def test_inc_seen_r36_writer_dry_bad_time_chunk_unread(monkeypatch, caplog):
+    """At the count-only mode a chunk holding a time that cannot be read counts unread and is not read; the
+    other shop's chunk is read; the writes stay today's."""
+    _clean(monkeypatch)
+    caplog.set_level(logging.INFO)
+    stored = [_stored(0, -1440, -1440), _stored(1, -1440, -1440), _stored(2, -1440, -1440, merchant=SHOP_B)]
+    rows = [_bad(0, "not-a-time"), _offer(1, 0), _offer(2, 0, merchant=SHOP_B)]
+    sent = {}
+    for value in (None, "true"):
+        _mode(monkeypatch, value)
+        caplog.clear()
+        client = SeenClient(stored, check=False)
+        assert _call(lambda c=client: _writer(c).offers(copy.deepcopy(rows))) is None, value
+        sent[value] = client
+    writes = ("upsert", "update")
+    assert sent["true"].requests(writes) == sent[None].requests(writes), "dry writes differ"
+    assert [ops[1][1][1] for _table, ops in sent["true"].requests(("select",))] == [SHOP_B], "the reads"
+    assert _seen_lines(caplog, WRITER) == [_line(WRITER, "dry", reobserved=3, updated=3, unread=2)]
+
+
+def test_inc_seen_r37_ingest_dry_bad_time_unread(monkeypatch, caplog):
+    """The ingest path at the count-only mode: a time that cannot be read counts unread and sends no read."""
+    _clean(monkeypatch)
+    caplog.set_level(logging.INFO)
+    ki, kb = _ingest(), _kb()
+    params = inspect.signature(ki._offer_rows_changed).parameters
+    assert "mode" in params and "catch" in params, "_offer_rows_changed takes no mode / catch (INC-SEEN not built)"
+    client = SeenKbClient({OFFERS: [_stored(0, -1440, -1440), _stored(1, -1440, -1440)]}, check=False)
+    rows = [_bad(0, "not-a-time"), _offer(1, 0)]
+    returned = ki._insert_ignore(client, OFFERS, rows, tuple(kb.KB_OFFER_OBSERVATION_KEY))
+    counts = {"offer_updates": 0}
+    raised = _call(lambda: ki._offer_rows_changed(client, kb, rows, returned, counts, mode="dry", catch=True))
+    assert raised is None, raised
+    assert counts == {"offer_updates": 2}, counts
+    assert [o for o in client.ops if o["op"] == "select"] == [], "a read was sent"
+    assert _seen_lines(caplog, INGEST) == [_line(INGEST, "dry", reobserved=2, updated=2, unread=2)]
+
+
+SIBLING_FILES = ("tests/test_s81_s17_kb_ingest.py", "tests/test_s81_s19_gap_queue.py",
+                 "tests/test_s81_d16_operator_ingest.py")
+
+
+def _cleared_names(path):
+    """The text constants of ``path``'s own list of names cleared from the environment before its rows run:
+    the tuple bound to CLEARED_ENV, and the tuple its ``_env`` fixture loops over."""
+    tree = ast.parse((ROOT / path).read_text(encoding="utf-8"))
+    parts = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "CLEARED_ENV"
+                                                for t in node.targets):
+            parts.append(node.value)
+        elif isinstance(node, ast.FunctionDef) and node.name == "_env":
+            parts.extend(loop.iter for loop in ast.walk(node) if isinstance(loop, ast.For))
+    return {c.value for part in parts for c in ast.walk(part)
+            if isinstance(c, ast.Constant) and isinstance(c.value, str)}
+
+
+def test_inc_seen_r38_sibling_files_clear_the_switch():
+    """Three sibling test files pin exact request sequences with the switch absent: each one's own list of
+    names cleared from the environment before its rows run holds the switch's name."""
+    for path in SIBLING_FILES:
+        assert FLAG in _cleared_names(path), (path, "does not clear the switch")
+
 
 # ---------------------------------------------------------------------------
 # CONTROL rows: off is today, request for request
@@ -1104,7 +1323,6 @@ def test_inc_seen_c01_walker_writer_off_sends_today(monkeypatch, caplog):
         assert all(_payload_order_ok(ops) for _table, ops in client.requests()), value
         assert writer.counts["offer_updates"] == 4, value
         assert [r for r in caplog.records if r.name in d09.G2_LOGGERS] == [], (value, "records")
-    _leaves_nothing(monkeypatch)
 
 
 def test_inc_seen_c02_enrich_writer_off_sends_today(monkeypatch, caplog):
@@ -1128,7 +1346,6 @@ def test_inc_seen_c02_enrich_writer_off_sends_today(monkeypatch, caplog):
         assert client.requests() == want, (value, "requests")
         assert all(_payload_order_ok(ops) for _table, ops in client.requests()), value
         assert [r for r in caplog.records if r.name == "kb_seed_common"] == [], (value, "records")
-    _leaves_nothing(monkeypatch)
 
 
 def test_inc_seen_c03_ingest_path_off_sends_today(monkeypatch, caplog):
@@ -1155,7 +1372,6 @@ def test_inc_seen_c03_ingest_path_off_sends_today(monkeypatch, caplog):
         assert all(list(o["payload"]) == list(SET) for o in client.ops if o["op"] == "update"), value
         assert counts == {"offer_updates": 4}, (value, counts)
         assert [r for r in caplog.records if r.getMessage().startswith(INGEST)] == [], (value, "records")
-    _leaves_nothing(monkeypatch)
 
 
 def test_inc_seen_c04_operator_route_off_sends_today(monkeypatch, caplog):
@@ -1214,7 +1430,6 @@ def test_inc_seen_c04_operator_route_off_sends_today(monkeypatch, caplog):
             for upd in [o for o in client.ops if o["table"] == OFFERS and o["op"] == "update"]:
                 assert list(upd["payload"]) == list(SET), (value, step, "payload order")
         assert not [r for r in caplog.records if "offer_seen" in r.getMessage()], (value, "records")
-    _leaves_nothing(monkeypatch)
 
 
 def test_inc_seen_c05_walker_run_off_words_equal_unset(monkeypatch, caplog):
@@ -1247,7 +1462,6 @@ def test_inc_seen_c05_walker_run_off_words_equal_unset(monkeypatch, caplog):
                        [(r.name, r.levelno, r.getMessage()) for r in caplog.records if r.name in d09.G2_LOGGERS])
     for value, got in runs.items():
         assert got == runs[None], (value, "differs from the absent switch")
-    _leaves_nothing(monkeypatch)
 
 
 def test_inc_seen_c06_ingest_job_off_words_equal_unset(monkeypatch, caplog):
@@ -1269,7 +1483,6 @@ def test_inc_seen_c06_ingest_job_off_words_equal_unset(monkeypatch, caplog):
         runs[value] = _entries(client)
     for value, got in runs.items():
         assert got == runs[None], (value, "differs from the absent switch")
-    _leaves_nothing(monkeypatch)
 
 
 def test_inc_seen_c07_operator_ingest_off_words_equal_unset(monkeypatch, caplog):
@@ -1293,7 +1506,6 @@ def test_inc_seen_c07_operator_ingest_off_words_equal_unset(monkeypatch, caplog)
         runs[value] = (_entries(client), [(r.name, r.levelno, r.getMessage()) for r in caplog.records])
     for value, got in runs.items():
         assert got == runs[None], (value, "differs from the absent switch")
-    _leaves_nothing(monkeypatch)
 
 
 def test_inc_seen_c08_store_client_update_returns_rows():
@@ -1326,7 +1538,6 @@ def test_inc_seen_c10_enrich_harvest_off_keeps_run_start(monkeypatch):
         _clean(monkeypatch)
         _mode(monkeypatch, value)
         assert _harvest_last_seen(monkeypatch) == _iso(0), (value, "the enrich offer left the run's start")
-    _leaves_nothing(monkeypatch)
 
 
 def test_inc_seen_c11_gaps_update_unguarded_under_apply(monkeypatch):
@@ -1348,4 +1559,54 @@ def test_inc_seen_c11_gaps_update_unguarded_under_apply(monkeypatch):
         ups = [ops for table, ops in sent[value] if table == "kb_gaps" and ops[0][0] == "update"]
         assert len(ups) == 1 and [name for name, _a, _k in ups[0]] == ["update", "eq", "eq"], (value, "filters")
     assert sent["apply"] == sent[None], "the gaps requests moved under apply"
-    _leaves_nothing(monkeypatch)
+
+
+def test_inc_seen_c12_writer_dry_counts_as_today(monkeypatch):
+    """At the count-only mode the writer's own counts are today's, on a call that goes through and on one that
+    raises: the update count is added only after the loop, and no key is added."""
+    worlds = (([_stored(0, -1440, 120), _stored(2, -1440, 120)], [_offer(0, 0), _offer(2, 0)], None,
+               {"kb_offers_sent": 2, "offer_updates": 2}),
+              ([_stored(0, -1440, -1440), _stored(1, 60, 60), _stored(2, -1440, 120)],
+               [_offer(i, 0) for i in range(4)], "RuntimeError", {"kb_offers_sent": 4}))
+    for stored, rows, want_raise, want in worlds:
+        for value in (None, "true"):
+            _clean(monkeypatch)
+            _mode(monkeypatch, value)
+            writer = _writer(SeenClient(stored))
+            raised = _call(lambda w=writer, r=rows: w.offers(copy.deepcopy(r)))
+            assert raised == want_raise, (value, raised)
+            assert dict(writer.counts) == want, (value, dict(writer.counts))
+
+
+CODE_FILES = ("scripts/kb_seed_common.py", "scripts/cron_kb_enrich.py", "app/services/kb_ingest.py")
+_ENV_CALLS = ("setdefault", "pop", "update", "clear", "popitem", "__setitem__", "__delitem__")
+
+
+def _env_writes(path):
+    """The lines of ``path`` that write the process environment: an assignment into or a deletion from the
+    environment mapping, or a call that sets or removes a variable."""
+    tree = ast.parse((ROOT / path).read_text(encoding="utf-8"))
+    found = []
+    for node in ast.walk(tree):
+        targets = []
+        if isinstance(node, (ast.Assign, ast.Delete)):
+            targets = node.targets
+        elif isinstance(node, (ast.AugAssign, ast.AnnAssign)):
+            targets = [node.target]
+        for target in targets:
+            for part in ast.walk(target):
+                if isinstance(part, (ast.Subscript, ast.Attribute)) and "environ" in ast.unparse(part):
+                    found.append(node.lineno)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+            func = node.func
+            if func.attr in ("putenv", "unsetenv") or (
+                    func.attr in _ENV_CALLS and "environ" in ast.unparse(func.value)):
+                found.append(node.lineno)
+    return sorted(set(found))
+
+
+def test_inc_seen_c13_code_files_never_write_environment():
+    """None of the three code files of this change writes the process environment: no assignment into the
+    environment mapping, no call that sets or removes a variable."""
+    for path in CODE_FILES:
+        assert _env_writes(path) == [], (path, "writes the environment")

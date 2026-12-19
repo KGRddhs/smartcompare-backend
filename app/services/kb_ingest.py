@@ -681,8 +681,10 @@ def _offer_rows_seen(client: Any, kb: Any, sent: List[Dict[str, Any]], inserted:
                 tally["unread"] += len(pairs)
                 continue
             data = getattr(resp, "data", None)
-            stored = {_row_key(s, observed): s
-                      for s in (data if isinstance(data, list) else []) if isinstance(s, dict)}
+            if not isinstance(data, list):
+                tally["unread"] += len(pairs)
+                continue
+            stored = {_row_key(s, observed): s for s in data if isinstance(s, dict)}
             for row, new in pairs:
                 old = stored.get(_row_key(row, observed))
                 if old is None:
@@ -704,11 +706,10 @@ def _offer_rows_seen(client: Any, kb: Any, sent: List[Dict[str, Any]], inserted:
                 query.execute()
                 tally["updated"] += 1
                 continue
-            stamp = _seen_utc(_seen_at(row.get("last_seen")))
-            if stamp is None:
-                tally["failed"] += 1
-                continue
             try:
+                stamp = _seen_utc(_seen_at(row.get("last_seen")))
+                if stamp is None:
+                    raise ValueError("offer last_seen is not an aware time")
                 resp = query.lte("last_seen", stamp).execute()
             except Exception as exc:  # noqa: BLE001 - one refused row never ends the job (INC-SEEN)
                 if not catch:

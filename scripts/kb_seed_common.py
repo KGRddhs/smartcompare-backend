@@ -508,11 +508,10 @@ class KbWriter:
                     query.execute()
                     tally["updated"] += 1
                     continue
-                stamp = seen_utc(seen_at(row.get("last_seen")))
-                if stamp is None:
-                    tally["failed"] += 1
-                    continue
                 try:
+                    stamp = seen_utc(seen_at(row.get("last_seen")))
+                    if stamp is None:
+                        raise ValueError("offer last_seen is not an aware time")
                     resp = query.lte("last_seen", stamp).execute()
                 except Exception as exc:  # noqa: BLE001 - one refused row never ends the writer's call (INC-SEEN)
                     tally["failed"] += 1
@@ -530,18 +529,22 @@ class KbWriter:
             tally["lost"] = len(reobserved) - sent
             raise
         finally:
-            self.counts["offer_updates"] += tally["updated"]
-            self.counts["offer_stale"] += tally["stale"]
-            self.counts["offer_failed"] += tally["failed"]
+            if apply:
+                self.counts["offer_updates"] += tally["updated"]
+                self.counts["offer_stale"] += tally["stale"]
+                self.counts["offer_failed"] += tally["failed"]
             if tally["reobserved"] or tally["repeat"]:
                 logger.info("%s offer_seen mode=%s reobserved=%d repeat=%d updated=%d stale=%d back=%d "
                             "before_first=%d unread=%d failed=%d lost=%d", OFFER_SEEN_PREFIX, self.seen_mode,
                             *[tally[k] for k in OFFER_SEEN_KEYS])
+        if not apply:
+            self.counts["offer_updates"] += tally["updated"]
         return tally["updated"]
 
     def _seen_probe(self, key_cols: Sequence[str], reobserved: List[Dict[str, Any]], tally: Dict[str, int]) -> None:
         """INC-SEEN dry: per merchant and SEEN_READ_BATCH chunk ONE read of the stored times later than the
-        chunk's oldest new time; counts before_first and back; a read that raises counts its chunk unread."""
+        chunk's oldest new time; counts before_first and back; a read that raises or answers no list counts
+        its chunk unread."""
         columns = ",".join(tuple(key_cols) + ("first_seen", "last_seen"))
         by_merchant: Dict[str, List[Dict[str, Any]]] = {}
         for row in reobserved:
@@ -562,8 +565,10 @@ class KbWriter:
                     tally["unread"] += len(chunk)
                     continue
                 data = getattr(resp, "data", None)
-                stored = {tuple(_norm(s.get(c)) for c in key_cols): s
-                          for s in (data if isinstance(data, list) else []) if isinstance(s, dict)}
+                if not isinstance(data, list):
+                    tally["unread"] += len(chunk)
+                    continue
+                stored = {tuple(_norm(s.get(c)) for c in key_cols): s for s in data if isinstance(s, dict)}
                 for row, new in zip(chunk, times):
                     old = stored.get(tuple(_norm(row.get(c)) for c in key_cols))
                     if old is None:

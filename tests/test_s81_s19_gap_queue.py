@@ -116,7 +116,7 @@ def _vid(pid, size_ml):
 
 @pytest.fixture(autouse=True)
 def _env(monkeypatch):
-    for name in (FLAG, FILL, WEB) + KNOBS:
+    for name in (FLAG, FILL, WEB, "ENABLE_KB_OFFER_SEEN_GUARD") + KNOBS:
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(_common(), "_now", lambda: NOW)
     from app.services import llm_spend_breaker as br
