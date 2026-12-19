@@ -375,13 +375,49 @@ def _norm(value: Any) -> str:
     return str(value)
 
 
+#: INC-SEEN: the offer writer's switch, read once per run (when the run builds its KbWriter). Off: the
+#: re-observation update as before. Dry (a truthy value): the same writes, plus one read per merchant and
+#: SEEN_READ_BATCH re-observations that counts the updates that would move a time back or that the seen-order
+#: check would refuse. Apply: an update touches a row only when its stored last_seen is not later than the
+#: new one, a later row of a key the call inserted is sent to that update, and one refused row is counted and
+#: never ends the call.
+OFFER_SEEN_FLAG = "ENABLE_KB_OFFER_SEEN_GUARD"
+OFFER_SEEN_PREFIX = "[KB_WRITER]"
+OFFER_SEEN_KEYS = ("reobserved", "repeat", "updated", "stale", "back", "before_first", "unread", "failed", "lost")
+SEEN_READ_BATCH = 25
+
+
+def offer_seen_mode() -> str:
+    """INC-SEEN: off | dry | apply of OFFER_SEEN_FLAG (run_mode's table)."""
+    return run_mode(OFFER_SEEN_FLAG)
+
+
+def seen_at(value: Any) -> Optional[datetime]:
+    """INC-SEEN: an aware time from a stored or builder time text, else None."""
+    if not isinstance(value, str):
+        return None
+    try:
+        moment = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return moment if moment.tzinfo is not None else None
+
+
+def seen_utc(moment: Optional[datetime]) -> Optional[str]:
+    """INC-SEEN: the filter's time text, UTC with microseconds and 'Z' (an equal time compares equal)."""
+    if moment is None:
+        return None
+    return moment.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+
+
 class KbWriter:
     """Insert-ignore writes of builder outputs; a row whose key set is not the
     builder's exact key set is counted ``not_built`` and never sent."""
 
-    def __init__(self, client: Any) -> None:
+    def __init__(self, client: Any, seen_mode: Optional[str] = None) -> None:
         self.client = client
         self.counts: Counter = Counter()
+        self.seen_mode = offer_seen_mode() if seen_mode is None else seen_mode
 
     def _built(self, table: str, rows: Sequence[Any]) -> List[Dict[str, Any]]:
         keys = set(kb_leaf().KB_BUILDER_KEYS[table])
@@ -420,23 +456,128 @@ class KbWriter:
     def offers(self, rows: Sequence[Any]) -> int:
         """Insert-ignore on the observation key; every row the insert did not
         return is a re-observation: ONE update of the KB_OFFER_UPSERT_SET columns
-        (never captured_at / first_seen) per row. Returns the update count."""
+        (never captured_at / first_seen) per row. Returns the update count.
+        INC-SEEN: dry and apply as OFFER_SEEN_FLAG says."""
         kb = kb_leaf()
         key_cols = kb.KB_OFFER_OBSERVATION_KEY
         built = self._built(KB_OFFERS_TABLE, rows)
         inserted = self._send(KB_OFFERS_TABLE, built, ",".join(key_cols))
         seen = {tuple(_norm(r.get(c)) for c in key_cols) for r in inserted}
-        updates = 0
+        if self.seen_mode not in (MODE_DRY, MODE_APPLY):
+            updates = 0
+            for row in built:
+                if tuple(_norm(row.get(c)) for c in key_cols) in seen:
+                    continue
+                query = self.client.table(KB_OFFERS_TABLE).update({k: row[k] for k in kb.KB_OFFER_UPSERT_SET})
+                for col in key_cols:
+                    query = query.eq(col, row[col])
+                query.execute()
+                updates += 1
+            self.counts["offer_updates"] += updates
+            return updates
+        return self._offers_seen(kb, key_cols, built, seen)
+
+    def _offers_seen(self, kb: Any, key_cols: Sequence[str], built: List[Dict[str, Any]], seen: set) -> int:
+        """INC-SEEN dry / apply (OFFER_SEEN_FLAG). Returns the rows updated. An update answer that carries no
+        rows at all is counted unread, never as zero touched."""
+        tally = dict.fromkeys(OFFER_SEEN_KEYS, 0)
+        apply = self.seen_mode == MODE_APPLY
+        first: set = set()
+        reobserved: List[Dict[str, Any]] = []
         for row in built:
-            if tuple(_norm(row.get(c)) for c in key_cols) in seen:
-                continue
-            query = self.client.table(KB_OFFERS_TABLE).update({k: row[k] for k in kb.KB_OFFER_UPSERT_SET})
-            for col in key_cols:
-                query = query.eq(col, row[col])
-            query.execute()
-            updates += 1
-        self.counts["offer_updates"] += updates
-        return updates
+            key = tuple(_norm(row.get(c)) for c in key_cols)
+            if key in seen:
+                if key not in first:
+                    first.add(key)
+                    continue
+                tally["repeat"] += 1
+                if not apply:
+                    continue
+            reobserved.append(row)
+        tally["reobserved"] = len(reobserved)
+        if not apply:
+            self._seen_probe(key_cols, reobserved, tally)
+        sent = 0
+        try:
+            for row in reobserved:
+                query = self.client.table(KB_OFFERS_TABLE).update({k: row[k] for k in kb.KB_OFFER_UPSERT_SET})
+                for col in key_cols:
+                    query = query.eq(col, row[col])
+                sent += 1
+                if not apply:
+                    query.execute()
+                    tally["updated"] += 1
+                    continue
+                try:
+                    stamp = seen_utc(seen_at(row.get("last_seen")))
+                    if stamp is None:
+                        raise ValueError("offer last_seen is not an aware time")
+                    resp = query.lte("last_seen", stamp).execute()
+                except Exception as exc:  # noqa: BLE001 - one refused row never ends the writer's call (INC-SEEN)
+                    tally["failed"] += 1
+                    logger.warning("%s offer_update_failed (%s)", OFFER_SEEN_PREFIX, type(exc).__name__)
+                    continue
+                data = getattr(resp, "data", None)
+                if data is None:
+                    tally["unread"] += 1
+                elif data:
+                    tally["updated"] += 1
+                else:
+                    tally["stale"] += 1
+        except Exception:
+            tally["failed"] += 1
+            tally["lost"] = len(reobserved) - sent
+            raise
+        finally:
+            if apply:
+                self.counts["offer_updates"] += tally["updated"]
+                self.counts["offer_stale"] += tally["stale"]
+                self.counts["offer_failed"] += tally["failed"]
+            if tally["reobserved"] or tally["repeat"]:
+                logger.info("%s offer_seen mode=%s reobserved=%d repeat=%d updated=%d stale=%d back=%d "
+                            "before_first=%d unread=%d failed=%d lost=%d", OFFER_SEEN_PREFIX, self.seen_mode,
+                            *[tally[k] for k in OFFER_SEEN_KEYS])
+        if not apply:
+            self.counts["offer_updates"] += tally["updated"]
+        return tally["updated"]
+
+    def _seen_probe(self, key_cols: Sequence[str], reobserved: List[Dict[str, Any]], tally: Dict[str, int]) -> None:
+        """INC-SEEN dry: per merchant and SEEN_READ_BATCH chunk ONE read of the stored times later than the
+        chunk's oldest new time; counts before_first and back; a read that raises or answers no list counts
+        its chunk unread."""
+        columns = ",".join(tuple(key_cols) + ("first_seen", "last_seen"))
+        by_merchant: Dict[str, List[Dict[str, Any]]] = {}
+        for row in reobserved:
+            by_merchant.setdefault(str(row.get("merchant_id")), []).append(row)
+        for merchant in sorted(by_merchant):
+            group = by_merchant[merchant]
+            for i in range(0, len(group), SEEN_READ_BATCH):
+                chunk = group[i:i + SEEN_READ_BATCH]
+                times = [seen_at(r.get("last_seen")) for r in chunk]
+                if None in times:
+                    tally["unread"] += len(chunk)
+                    continue
+                try:
+                    resp = (self.client.table(KB_OFFERS_TABLE).select(columns).eq("merchant_id", merchant)
+                            .in_("variant_id", sorted({str(r.get("variant_id")) for r in chunk}))
+                            .gt("last_seen", seen_utc(min(times))).execute())
+                except Exception:  # noqa: BLE001 - the dry read never changes a write
+                    tally["unread"] += len(chunk)
+                    continue
+                data = getattr(resp, "data", None)
+                if not isinstance(data, list):
+                    tally["unread"] += len(chunk)
+                    continue
+                stored = {tuple(_norm(s.get(c)) for c in key_cols): s for s in data if isinstance(s, dict)}
+                for row, new in zip(chunk, times):
+                    old = stored.get(tuple(_norm(row.get(c)) for c in key_cols))
+                    if old is None:
+                        continue
+                    first, last = seen_at(old.get("first_seen")), seen_at(old.get("last_seen"))
+                    if first is not None and first > new:
+                        tally["before_first"] += 1
+                    elif last is not None and last > new:
+                        tally["back"] += 1
 
     def gaps(self, rows: Sequence[Any]) -> int:
         """Insert-ignore on (product_key, field); a re-discovery updates
