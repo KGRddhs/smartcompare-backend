@@ -129,6 +129,11 @@ OFFER_SEEN_FLAG = "ENABLE_KB_OFFER_SEEN_GUARD"
 _OFFER_SEEN_KEYS: Tuple[str, ...] = (
     "reobserved", "repeat", "updated", "stale", "back", "before_first", "unread", "failed", "lost",
 )
+#: INC-SEENb: under apply with catch (the ingest job's path), this many failed offer updates IN A ROW end the call: no
+#: further update of that call is sent and the last error is raised. A touched, stale or unread answer
+#: sets the count back to 0; off, the count-only mode and the operator's route (no catch) never count.
+#: The reader jobs' writer holds the same number.
+SEEN_FAIL_RUN = 5
 
 
 def offer_seen_mode() -> str:
@@ -622,7 +627,8 @@ def _offer_rows_changed(client: Any, kb: Any, sent: List[Dict[str, Any]],
     """Every offer the insert did not return is a re-observation: ONE update of
     KB_OFFER_UPSERT_SET filtered on the observation key. INC-SEEN: ``mode`` None reads
     the switch now (the operator's request); dry counts, apply adds last_seen <= its own
-    time; ``catch`` (run_job) counts a raising update and goes on."""
+    time; ``catch`` (run_job) counts a raising update and goes on, until SEEN_FAIL_RUN
+    in a row (INC-SEENb)."""
     observed = kb.KB_OFFER_OBSERVATION_KEY
     inserted = {_row_key(r, observed) for r in returned}
     mode = offer_seen_mode() if mode is None else mode
@@ -695,6 +701,7 @@ def _offer_rows_seen(client: Any, kb: Any, sent: List[Dict[str, Any]], inserted:
                 elif last_seen is not None and last_seen > new:
                     tally["back"] += 1
     sent_n = 0
+    fail_run = 0
     try:
         for row in reobserved:
             query = client.table(KB_OFFERS_TABLE).update(
@@ -711,13 +718,17 @@ def _offer_rows_seen(client: Any, kb: Any, sent: List[Dict[str, Any]], inserted:
                 if stamp is None:
                     raise ValueError("offer last_seen is not an aware time")
                 resp = query.lte("last_seen", stamp).execute()
-            except Exception as exc:  # noqa: BLE001 - one refused row never ends the job (INC-SEEN)
+            except Exception as exc:  # noqa: BLE001 - one refused row never ends the job, until SEEN_FAIL_RUN in a row (INC-SEEN)
                 if not catch:
                     raise
                 tally["failed"] += 1
                 logger.warning("[KB_INGEST] offer_update_failed (%s)", type(exc).__name__)
+                fail_run += 1
+                if fail_run >= SEEN_FAIL_RUN:
+                    raise
                 continue
             data = getattr(resp, "data", None)
+            fail_run = 0
             if data is None:
                 tally["unread"] += 1
             elif data:
@@ -725,7 +736,8 @@ def _offer_rows_seen(client: Any, kb: Any, sent: List[Dict[str, Any]], inserted:
             else:
                 tally["stale"] += 1
     except Exception:
-        tally["failed"] += 1
+        if fail_run < SEEN_FAIL_RUN:  # a run's last failure is counted already
+            tally["failed"] += 1
         tally["lost"] = len(reobserved) - sent_n
         raise
     finally:
