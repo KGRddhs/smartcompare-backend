@@ -1,0 +1,18 @@
+{
+  "$schema": "https://railway.com/railway.schema.json",
+  "build": {
+    "watchPatterns": [
+      "scripts/cron_kb_import.py",
+      "scripts/kb_import_record.py",
+      "scripts/kb_import_judge.py",
+      "scripts/kb_import_categories.py",
+      "scripts/kb_import_plan.py",
+      "scripts/kb_seed_common.py",
+      "railway.kbimport.json"
+    ]
+  },
+  "deploy": {
+    "startCommand": "python -m scripts.cron_kb_import",
+    "restartPolicyType": "NEVER"
+  }
+}

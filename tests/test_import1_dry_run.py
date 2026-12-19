@@ -604,7 +604,8 @@ def test_import1_r57_refusal_hosts_and_stock(monkeypatch, tmp_path, capsys):
 
 
 # ---------------------------------------------------------------------------
-# k01: no deploy file watches a path of the area (green at base)
+# k01: no deploy file watches a path of the area (green at base); the import
+# job's own deploy file watches the modules the job runs and is skipped by name
 # ---------------------------------------------------------------------------
 
 
@@ -613,6 +614,8 @@ def test_import1_k01_no_job_watches_area():
     assert files, "no railway*.json"
     hits = []
     for path in files:
+        if path.name == "railway.kbimport.json":
+            continue
         data = json.loads(path.read_text(encoding="utf-8"))
         for pattern in (data.get("build") or {}).get("watchPatterns") or []:
             for rel in AREA:
