@@ -6,6 +6,8 @@
 -- any rollback. It reads the grants of every grantee itself (aclexplode of the table, the
 -- column and the function ACLs, with acldefault where an ACL is empty), never only the
 -- grants of two named roles.
+-- The rollback refuses while a closing row, a throttle span row or an imported offer row
+-- stands, so before any rollback: K04 reads 0 rows for kb_import_host_closings and kb_import_throttles, K11 0 and K15 0, and K16 readable true.
 -- After the apply only a role that may read the five new tables can run this check: the
 -- role that owns them, service_role, or a superuser. Any other role stops with permission
 -- denied on the first of them. A role that may read them but not past their row security
@@ -14,10 +16,12 @@
 -- Each section with its ONE expected answer BEFORE the apply and its ONE expected answer
 -- AFTER it. STOP means: apply nothing, change nothing, and tell the operator the line seen.
 --   K01 server: version_at_least_150000. BEFORE true. AFTER true. STOP on false.
+--       Below version 15 the check itself stops with an ERROR line (it calls regexp_count, a
+--       function of version 15 and later), and that ERROR line is the STOP.
 --   K02 core: kb_products present, kb_offers present. BEFORE true and true. AFTER true and
 --       true. STOP on false.
---   K03 objects: present, for each of the five tables; row_security and policies for each
---       present table. BEFORE present false five times and no other K03 row (STOP on any
+--   K03 objects: present (any relation of that name: the up file's guard tests the same), for
+--       each of the five tables; row_security and policies for each present table. BEFORE present false five times and no other K03 row (STOP on any
 --       true: the up file would refuse). AFTER present true five times; row_security true
 --       and policies 0 for each.
 --   K04 rows: the row count of each present table. BEFORE no row (no table yet). AFTER 0 for
@@ -65,9 +69,11 @@
 --   K14 cleared_by_ruling: one row per ruling word with the count of closings it cleared.
 --       BEFORE no row. AFTER no row. Later, the operator matches every word to a ruling of
 --       its own.
---   K15 import_offers_standing: kb_offers rows whose id is an offer id of
---       kb_import_records and whose last_seen equals that row's stamp (0 when the table is
---       absent). BEFORE 0. AFTER 0. Also 0 before any rollback. Counts only.
+--   K15 import_offers_standing: kb_offers rows that still carry the import's own stamp: whose
+--       id is an offer id of kb_import_records and whose last_seen equals that row's stamp (0
+--       when the table is absent). A row our own readers observed again carries their time
+--       and is not counted. BEFORE 0. AFTER 0. Also 0 before any rollback (the rollback
+--       refuses otherwise). Counts only.
 --   K16 offers_readable, for the role that runs this check: bypassrls, member_of_owner,
 --       force_row_security, readable. BEFORE readable true for the role that will apply
 --       the file; STOP otherwise (the guard of the up file would refuse). AFTER readable
@@ -204,7 +210,7 @@ grid AS (
     'K03 objects',
     t.tab,
     'present',
-    (EXISTS (SELECT 1 FROM imp_rel AS ir WHERE ir.relname = t.tab))::text
+    (to_regclass('public.' || t.tab) IS NOT NULL)::text
   FROM tabs AS t
   UNION ALL
   SELECT

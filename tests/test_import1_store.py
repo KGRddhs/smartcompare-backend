@@ -184,6 +184,7 @@ INDEX_TIME_COLUMNS = ("observed_at", "created_at")
 DOWN_STMTS = (
     "BEGIN",
     "SET LOCAL lock_timeout = '5s'",
+    "SET LOCAL row_security = off",
     "DO $$",
     "DROP FUNCTION IF EXISTS public.kb_import_staging_size()",
     "DROP FUNCTION IF EXISTS public.kb_import_prune(text, integer, integer, integer)",
@@ -198,6 +199,50 @@ DOWN_STMTS = (
     "DROP TABLE IF EXISTS public.kb_import_records",
     "COMMIT",
 )
+
+#: The rollback guard's three refusals, in their order: an open closing; any closing or span row, open
+#: or cleared; an offer row with the import's own stamp.
+ROLLBACK_RAISES = (
+    "'059 rollback: % open host closing(s); save and clear them first (SITTING_059.md)'",
+    "'059 rollback: % closing row(s) and % throttle span row(s) stand; save them, then delete them as the "
+    "owning role (SITTING_059.md)'",
+    "'059 rollback: % imported offer row(s) stand; the import job takes them down first (SITTING_059.md)'",
+)
+
+#: The fixed text of the two later refusals up to their last percent sign (the sitting page quotes each).
+ROLLBACK_FIXED = tuple(
+    dict.fromkeys(p.strip() for r in ROLLBACK_RAISES[1:] for p in r.strip("'").split("%")[:-1] if p.strip())
+)
+
+#: The rollback guard's test for an offer row with the import's own stamp (the check's K15 counts the same).
+OWN_OFFER_STANDS = "o.id IN (r.offer_id_a, r.offer_id_b) AND o.last_seen = r.offer_stamp"
+
+#: The three lease functions' bodies, compacted with comments dropped: what makes one run exclude another.
+LEASE_BOUNDS = (
+    "IF p_holder IS NULL OR p_holder !~ '^[a-z0-9][a-z0-9-]{7,63}$' OR p_seconds IS NULL OR p_seconds < 60 "
+    "OR p_seconds > 3600 THEN RAISE EXCEPTION '%s: bounds out of range'; END IF;"
+)
+LEASE_BODIES = {
+    "kb_import_lease_take": (
+        "DECLARE v_holder text; BEGIN " + LEASE_BOUNDS % "kb_import_lease_take"
+        + " INSERT INTO public.kb_import_lease AS l (lease, holder, taken_at, expires_at)"
+        " VALUES ('import', p_holder, now(), now() + make_interval(secs => p_seconds))"
+        " ON CONFLICT (lease) DO UPDATE SET holder = excluded.holder, taken_at = excluded.taken_at,"
+        " expires_at = excluded.expires_at WHERE l.expires_at <= now() RETURNING l.holder INTO v_holder;"
+        " RETURN v_holder IS NOT DISTINCT FROM p_holder; END"
+    ),
+    "kb_import_lease_renew": (
+        "DECLARE v_count integer; BEGIN " + LEASE_BOUNDS % "kb_import_lease_renew"
+        + " UPDATE public.kb_import_lease AS l SET expires_at = now() + make_interval(secs => p_seconds)"
+        " WHERE l.lease = 'import' AND l.holder = p_holder AND l.expires_at > now();"
+        " GET DIAGNOSTICS v_count = ROW_COUNT; RETURN v_count = 1; END"
+    ),
+    "kb_import_lease_give": (
+        "DECLARE v_count integer; BEGIN UPDATE public.kb_import_lease AS l SET expires_at = now()"
+        " WHERE l.lease = 'import' AND l.holder = p_holder AND l.expires_at > now();"
+        " GET DIAGNOSTICS v_count = ROW_COUNT; RETURN v_count = 1; END"
+    ),
+}
 
 #: The raises of the assert block.
 ASSERT_RAISES = (
@@ -229,6 +274,23 @@ EVERY_GRANTEE = (
     "pg_catalog.aclexplode(coalesce(p.proacl, pg_catalog.acldefault('f', p.proowner))) AS x",
 )
 
+#: The assert block's conditions, compacted: what each raise tests, not only its message.
+ASSERT_CONDITIONS = (
+    "FOREACH t IN ARRAY ARRAY[ 'kb_import_records', 'kb_import_bodies', 'kb_import_host_closings', "
+    "'kb_import_throttles', 'kb_import_lease' ] LOOP",
+    "WHERE ns.nspname = 'public' AND pc.relname = t AND pc.relrowsecurity ) THEN "
+    "RAISE EXCEPTION '059 assert: % is missing or has row level security off', t;",
+    "IF EXISTS (SELECT 1 FROM pg_catalog.pg_policy AS po WHERE po.polrelid = ('public.' || t)::regclass) THEN "
+    "RAISE EXCEPTION '059 assert: % holds a policy', t;",
+    "IF EXISTS ( SELECT 1 FROM pg_catalog.pg_constraint AS k WHERE k.contype = 'f' AND k.conrelid = "
+    "('public.' || t)::regclass ) THEN RAISE EXCEPTION '059 assert: % holds a foreign key', t;",
+    "IF n <> 5 THEN RAISE EXCEPTION '059 assert: service_role holds SELECT on % of the five tables', n;",
+    "AND p.prosecdef = f.definer AND p.proconfig @> ARRAY['search_path=public'] "
+    "AND has_function_privilege('service_role', p.oid, 'EXECUTE') "
+    "AND position('execute' in lower(p.prosrc)) = 0 ) <> 1;",
+    "IF n <> 6 THEN RAISE EXCEPTION '059 assert: % kb_import_ functions, not 6', n;",
+)
+
 GUARD_ROW_SECURITY = (
     "RAISE EXCEPTION '059 guard: the sitting role would read kb_offers through its row security "
     "(an empty read)'"
@@ -240,10 +302,21 @@ OWN_OFFERS_GONE = (
     "AND o.last_seen = r.offer_stamp )"
 )
 
+#: The prune's fourth delete: a body goes when it is older than p_body_hours OR its row is neither held
+#: nor group-held.
+R4_KEEP = (
+    "b.created_at < now() - make_interval(hours => p_body_hours) OR NOT EXISTS ( SELECT 1 FROM "
+    "public.kb_import_records AS r WHERE r.record_sha256 = b.record_sha256 AND (r.state = 'held' OR "
+    "r.group_holds IS NOT NULL) )"
+)
+
 #: The check file's header (its comments before the WITH line) holds each of these.
 CHECK_HEADER_NEEDLES = (
     "every grantee",
     "After the apply only a role that may read the five new tables can run this check",
+    "service_role_differences 67",
+    "before any rollback: K04 reads 0 rows for kb_import_host_closings and kb_import_throttles, "
+    "K11 0 and K15 0",
 )
 
 #: The check file's rows and the names they print (found in its SQL with the comments dropped).
@@ -293,7 +366,14 @@ SITTING_NEEDLES = (
     "Nothing is applied by the merge.",
     "You paste the check yourself, before and after the apply",
     "a fresh paste",
-) + ASSERT_FIXED
+    "Before the first import",
+    "you delete the saved rows yourself, as the owning role",
+    "(0) The import service is off; no import apply runs until (8) says so (the take-down run of (2) is "
+    "the one run of the job before then).",
+    "K11 0 and K15 0, and K16 readable true",
+    'query would be affected by row-level security policy for table "kb_offers"',
+    "are met by the way through",
+) + ASSERT_FIXED + ROLLBACK_FIXED
 
 LOCAL_RUN_HEADS = (
     "## What is run, where",
@@ -352,12 +432,17 @@ LOCAL_RUN_NEEDLES = (
 #: Every step ID the local-run page must carry.
 LOCAL_RUN_IDS = (
     ("L01", "G01", "L02", "L03", "L04", "K0", "G04", "U01", "K1", "L05", "G02", "G03", "U01b")
-    + tuple("T%02d" % n for n in range(1, 28))
-    + tuple("P%02d" % n for n in range(1, 27))
+    + tuple("T%02d" % n for n in range(1, 33))
+    + tuple("P%02d" % n for n in range(1, 30))
     + ("P18b", "P18c", "P18d", "P18e")
     + tuple("N%02d" % n for n in range(1, 12))
     + ("K2", "D00", "D01", "D02", "U03", "D03")
     + tuple("M%d" % n for n in range(1, 13))
+    + ("L06", "L07", "K0r", "G04k", "G04c", "G04d", "K1r", "L05k", "G03a", "G03b")
+    + ("P15b", "P16b", "P16c", "P16d", "P18a", "P22b", "P23b", "N06b", "N06c", "N10b")
+    + ("K2r", "D00k", "D00c", "D01k", "K3", "K3r", "U03k", "D04", "M12k", "H01", "H01k", "U04", "U04k")
+    + ("D05", "D06", "D07", "D08")
+    + ("D05v", "D05a", "D06a", "D07a", "D08a", "D08k", "D09a", "D09", "D09k")
 )
 
 #: Every row the local-run page must see refused, in its own section.
@@ -455,6 +540,10 @@ OBJECT_NAME = re.compile(
 )
 #: In a later step only this file may name them, each on one constant line.
 C01_ALLOWED_FILE = "scripts/cron_kb_import.py"
+
+#: The check's body_unqualified pattern as Python reads it (\m and \M read as \b): a relation after from,
+#: join, update or into not written with public. (in comments and literals too, as the server counts).
+BODY_UNQUALIFIED = re.compile(r"\b(from|join|update|into)\s+(?!\s|public[.]|[pv]_|set\b)", re.I)
 
 
 # ---------------------------------------------------------------------------
@@ -605,6 +694,29 @@ def _assert_lists(raw: str) -> dict:
     out = {}
     for rel, priv, cols in re.findall(r"\('(kb_import_\w+)', '(INSERT|UPDATE)', ARRAY\[(.*?)\]\)", body, re.S):
         out["%s %s" % (priv, rel)] = re.findall(r"'(\w+)'", cols)
+    return out
+
+
+def _raw_bodies(raw: str) -> dict:
+    """name -> the body of each function as the server keeps it (comments and literals in)."""
+    out = {}
+    pat = r"CREATE FUNCTION public\.(kb_import_\w+)\s*\([^)]*\)\s*.*?\bAS \$\$(.*?)\$\$;"
+    for m in re.finditer(pat, raw, re.DOTALL):
+        assert m.group(1) not in out, "doubled %s" % m.group(1)
+        out[m.group(1)] = m.group(2)
+    return out
+
+
+def _want_lists(check: str) -> dict:
+    """The check file's own list of column grants (its want block), "PRIVILEGE table" -> columns."""
+    sql = _sql_without_comments(check)
+    assert sql.count("want AS (") == 1 and sql.count("got AS (") == 1, "want and got once each"
+    block = sql.split("want AS (", 1)[1].split("got AS (", 1)[0]
+    out = {}
+    for rel, priv, cols in re.findall(r"\('(kb_import_\w+)', '(INSERT|UPDATE)', ARRAY\[(.*?)\]\)", block, re.S):
+        key = "%s %s" % (priv, rel)
+        assert key not in out, "two lists for %s" % key
+        out[key] = re.findall(r"'(\w+)'", cols)
     return out
 
 
@@ -761,8 +873,8 @@ def test_import1_s05_column_grants_exact():
     for key, cols in COLUMN_GRANTS.items():
         assert len(got[key]) == len(set(got[key])), key
         assert set(got[key]) == set(cols), (key, sorted(set(got[key]) ^ set(cols)))
-    assert len(COLUMN_GRANTS["INSERT kb_import_records"]) == 29
-    assert len(COLUMN_GRANTS["UPDATE kb_import_records"]) == 15
+    assert len(got["INSERT kb_import_records"]) == 29
+    assert len(got["UPDATE kb_import_records"]) == 15
     for table, not_insert in NOT_INSERT.items():
         cols = _columns(_create_table(raw, table))
         insert = set(COLUMN_GRANTS["INSERT " + table])
@@ -778,6 +890,10 @@ def test_import1_s05_column_grants_exact():
     assert sorted(want) == sorted(got), sorted(want)
     for key in got:
         assert sorted(want[key]) == sorted(got[key]), key
+    check = _want_lists(_require(CHECK))
+    assert sorted(check) == sorted(got), sorted(check)
+    for key in got:
+        assert sorted(check[key]) == sorted(got[key]), key
 
 
 def test_import1_s06_grants_and_revokes_service_role_only():
@@ -806,6 +922,8 @@ def test_import1_s06_grants_and_revokes_service_role_only():
         grant = "GRANT EXECUTE ON FUNCTION public.%s(%s) TO service_role" % (name, sig)
         assert st.index(grant) > st.index(revoke), name
     assert len([s for s in st if s.startswith("REVOKE ")]) == 11
+    for t in TABLES:
+        assert st.count("ALTER TABLE public.%s ENABLE ROW LEVEL SECURITY" % t) == 1, t
 
 
 def test_import1_s07_definer_functions_under_lease():
@@ -830,6 +948,8 @@ def test_import1_s07_definer_functions_under_lease():
         assert lease in body, name
         assert bounds in body, name
         assert body.index(bounds) < body.index(lease), name
+    for name, want in LEASE_BODIES.items():
+        assert _compact(fns[name][2]) == want, name
 
 
 def test_import1_s08_retention_by_own_offer_rows():
@@ -858,6 +978,7 @@ def test_import1_s08_retention_by_own_offer_rows():
     assert "variant_id" not in r3 and "merchant_id" not in r3
     assert "b.created_at < now() - make_interval(hours => p_body_hours)" in r4
     assert "(r.state = 'held' OR r.group_holds IS NOT NULL)" in r4
+    assert R4_KEEP in r4
     code = _strip_comments(raw)
     assert not re.search(r"\bDELETE\s+FROM\s+(?:public\.)?kb_import_(?:host_closings|throttles)\b", code)
     assert not re.search(r"\bTRUNCATE\b", code, re.I)
@@ -890,16 +1011,46 @@ def test_import1_s09_octet_bounds_and_five_indexes():
 def test_import1_s10_rollback_raises_over_open_closing():
     raw = _require(DOWN)
     assert _stmts(raw) == list(DOWN_STMTS), _stmts(raw)
+    stmts = _stmts(raw)
+    off = "SET LOCAL row_security = off"
+    assert stmts.count(off) == 1, "row security off once"
+    assert stmts.index(DOWN_STMTS[1]) < stmts.index(off) < stmts.index("DO $$"), "row security off first"
     body = _compact(_dollar_body(raw, "guard"))
-    lock = "LOCK TABLE public.kb_import_host_closings IN SHARE MODE;"
-    count = "WHERE c.cleared_at IS NULL"
-    raise_ = (
-        "RAISE EXCEPTION '059 rollback: % open host closing(s); save and clear them first "
-        "(SITTING_059.md)', open_count;"
+    locks = (
+        "LOCK TABLE public.kb_import_host_closings IN SHARE MODE;",
+        "LOCK TABLE public.kb_import_throttles IN SHARE MODE;",
+        "LOCK TABLE public.kb_import_records IN SHARE MODE;",
     )
-    for needle in (lock, count, raise_):
-        assert needle in body, needle
-    assert body.index(lock) < body.index(count) < body.index(raise_)
+    count = "WHERE c.cleared_at IS NULL"
+    test = "IF open_count > 0 THEN"
+    tests = ("IF closing_count > 0 OR span_count > 0 THEN", "IF offer_count > 0 THEN")
+    branch = "IF to_regclass('public.kb_import_records') IS NOT NULL"
+    third = "SELECT count(*) INTO offer_count FROM public.kb_offers AS o"
+    raises = tuple("RAISE EXCEPTION %s," % r for r in ROLLBACK_RAISES)
+    for needle in locks + (count, test) + tests + (branch, third) + raises:
+        assert body.count(needle) == 1, needle
+    at = [body.index(r) for r in raises]
+    assert at == sorted(at), "the three refusals out of order"
+    assert body.index(locks[0]) < body.index(count) < body.index(test) < at[0]
+    assert body.index(locks[1]) < at[1]
+    assert at[0] < body.index(tests[0]) < at[1], "the second refusal's condition before its raise"
+    assert at[1] < body.index(tests[1]) < at[2], "the third refusal's condition before its raise"
+    assert body.index(locks[1]) < body.index(branch) < body.index(locks[2]) < body.index(third) < at[2], (
+        "the records lock after the throttles lock, inside its branch, before the third count"
+    )
+    assert raises[0] + " open_count;" in body
+    before = _strip_literals(body[:at[1]]).split(";")
+    every = [s for s in before if "count(*)" in s and "FROM public.kb_import_host_closings" in s]
+    every = [s for s in every if "cleared_at" not in s]
+    spans = [s for s in before if "count(*)" in s and "FROM public.kb_import_throttles" in s]
+    assert every and spans, "the second refusal counts every closing and every span"
+    stamp = _strip_literals(body[:at[2]]).split(";")
+    offers = [_compact(s) for s in stamp if "FROM public.kb_offers AS o" in s]
+    assert len(offers) == 1, len(offers)
+    for needle in ("count(*)", "public.kb_import_records AS r", OWN_OFFER_STANDS):
+        assert needle in offers[0], needle
+    code = _strip_literals(body).upper()
+    assert "DROP " not in code and "DELETE " not in code and "TRUNCATE" not in code
     assert "CASCADE" not in _code(raw).upper()
 
 
@@ -915,6 +1066,8 @@ def test_import1_s11_assert_every_grantee():
         assert needle in body, needle[:60]
     assert "x.grantee NOT IN (pc.relowner, sr)" in body
     assert "x.grantee NOT IN (p.proowner, sr)" in body
+    for needle in ASSERT_CONDITIONS:
+        assert needle in body, needle[:60]
 
 
 def test_import1_s12_paste_safe_bytes():
@@ -1015,6 +1168,14 @@ def test_import1_s13_papers():
     for needle in LOCAL_RUN_NEEDLES + NAMED:
         assert needle in run, needle
     assert "Server version:" in _section(run, "## Results"), "Server version: outside the results"
+    table = re.findall(r"(?m)^\|([^|\n]*)\|([^|\n]*)\|", _section(run, "## Results"))
+    results = [(a.strip(), b.strip()) for a, b in table]
+    results = [(a, b) for a, b in results if a != "ID" and not re.fullmatch(r"-+", a)]
+    ids = [a for a, _ in results]
+    assert ids and len(ids) == len(set(ids)), "an ID twice in the results"
+    assert [a for a, b in results if b != "PASS" and not b.startswith("NOT RUN")] == [], "a result not PASS"
+    steps = set(re.findall(r"(?m)^- ([A-Z]\d+[a-z]*'?)(?![\w'])", run))
+    assert set(ids) == steps, sorted(set(ids) ^ steps)
     assert re.search(r"^- D00c\b[^\n]*\(service_role\)", run, re.M), "D00c names its role"
     for rid in LOCAL_RUN_IDS:
         assert re.search(r"(?<![\w'])%s(?![\w'])" % re.escape(rid), run), rid
@@ -1106,6 +1267,9 @@ def test_import1_s18_clear_compares_and_sets():
     )
     assert raise_ in rest and rest.index(raise_) < rest.index("UPDATE public.kb_import_host_closings")
     assert "SET cleared_at = now(), clear_ruling = p_ruling" in update
+    assert body.count(raise_) == 2, "the clear tests the count before and after its update"
+    after = rest.split("UPDATE public.kb_import_host_closings AS c", 1)[1].split(";", 1)[1].strip()
+    assert after == "GET DIAGNOSTICS v_count = ROW_COUNT; " + raise_ + " RETURN v_count; END", after
 
 
 def test_import1_s19_closings_open_without_lower_end():
@@ -1160,6 +1324,13 @@ def test_import1_s21_bodies_name_qualified_relations():
         assert "format(" not in body.lower(), name
     assert _relations_named("UPDATE kb_x SET a = 1; x FOR UPDATE; ON CONFLICT (k) DO UPDATE SET a = 1") == ["kb_x"]
     assert "position('execute' in lower(p.prosrc)) = 0" in _compact(_dollar_body(raw, "assert"))
+    raw_bodies = _raw_bodies(raw)
+    assert sorted(raw_bodies) == sorted(fns), sorted(raw_bodies)
+    for name, body in raw_bodies.items():
+        assert "execute" not in body.lower(), name
+        assert BODY_UNQUALIFIED.findall(body) == [], (name, BODY_UNQUALIFIED.findall(body))
+    assert BODY_UNQUALIFIED.findall("  -- rows from kb_offers\n") == ["from"]
+    assert BODY_UNQUALIFIED.findall("FROM public.x FOR UPDATE; DO UPDATE\n SET a = 1 INTO v_a") == []
 
 
 def test_import1_s22_takedown_write_states():

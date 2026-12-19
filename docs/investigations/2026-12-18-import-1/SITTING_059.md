@@ -52,9 +52,10 @@ How you take a file: open it on the main branch of the repository, open its plai
    and press Run once. You must see a grid of four columns (section, object, fact, value)
    and no line that starts with ERROR. The operator reads it with you: K01 true; K02 true
    twice; K03 present false five times; K05 present false six times and count 0; K09 14;
-   K11 0; K13 0; K16 readable true for your own role. Any other value: STOP, change
-   nothing, apply nothing, and tell the operator the line you saw (if K16 reads readable
-   false, the up file would refuse with its guard line).
+   K11 0; K13 0; K16 readable true for your own role; every other row as the check's header
+   gives it for BEFORE. Any other value of these facts, or any row against the check's
+   header: STOP, change nothing, apply nothing, and tell the operator the line you saw (if
+   K16 reads readable false, the up file would refuse with its guard line).
 3. OWNER STEP 2: open a new, empty query. Paste the whole of
    migrations/059_import1_staging.sql (the file of the main branch, all of it, from its
    first line "-- Migration 059" to its last line "COMMIT;"). Do not run it yet.
@@ -72,7 +73,9 @@ How you take a file: open it on the main branch of the repository, open its plai
    body_unqualified 0; K06 exactly the service_role rows listed in the check's header,
    other_grantees 0, service_role_differences 0; K07 and K08 as the header says; K09 14;
    K10 above 0 for each table; K11 0; K12 held_now false; K13 0; K14 no row; K15 0; K16
-   readable true. Any other value: STOP, change nothing, and tell the operator the line.
+   readable true; every other row as the check's header gives it for AFTER. Any other value
+   of these facts, or any row against the check's header: STOP, change nothing, and tell the
+   operator the line.
 7. If the outcome of OWNER STEP 4 is unknown (the page closed, the network fell): you paste
    the check yourself as in OWNER STEP 1, in a new query, and the operator reads it with
    you. K03 present true five times means the one transaction committed whole: go on with
@@ -105,37 +108,71 @@ angle brackets is filled in by the server):
 - canceling statement due to lock timeout (another writer held a table for five seconds:
   the operator may ask you to run OWNER STEP 4 once more; never on your own)
 
+The rollback, pasted only for the undo below, refuses with one of these lines and changes
+nothing:
+- 059 rollback: <count> open host closing(s); save and clear them first (SITTING_059.md)
+- 059 rollback: <count> closing row(s) and <count> throttle span row(s) stand; save them, then
+  delete them as the owning role (SITTING_059.md)
+- 059 rollback: <count> imported offer row(s) stand; the import job takes them down first
+  (SITTING_059.md)
+- query would be affected by row-level security policy for table "kb_offers" (the server's own
+  line, when the role that runs the rollback reads kb_offers through its row security): a STOP;
+  nothing was dropped; the rollback is run as the role that owns the tables (if you ran it as
+  that role, tell the operator: row security is forced on kb_offers).
+
 ## Undo
 
-Only on a ruled rollback, and only in this order. While no import has ever run (the check,
-pasted by you, reads K04 rows 0 for each of the five tables, K11 0 and K15 0), steps (0),
-(2) and (6) are empty: there is nothing to take down, nothing to clear and nothing to close
-again; (1) saves nothing; go on with (3).
-- (0) The import service is off. The job's take-down run, with the stop key as its host and
-  a ruling word not used before, takes every source out, and the check, pasted by you,
-  reads K15 0. Seven days have passed since the last import apply (the second belt).
-- (1) The operator's helper saves EVERY closing (open and cleared, with its times and
-  ruling word) and EVERY throttle span privately: never in the repository, a log, a message
-  or a public page. The save is made as the import job's own role (service_role), which
-  may read these tables and passes their row security; never as another role: a role that
-  reads them through their row security sees no row and would save nothing. The check,
-  pasted by you, reads K11 first.
-- (2) The job's clear run clears each open saved closing with the rollback's ruling word
-  (the take-down's stop closing included).
-- (3) The check, pasted by you: K11 0.
-- (4) OWNER STEPS 2 to 4 with migrations/rollback/059_import1_staging.sql in place of the up
+Only on a ruled rollback, and only in this order. The rollback locks the closings, the
+throttle spans and the staged records and refuses, changing nothing, while a closing is
+open, while any closing row or throttle span row stands (open or cleared), or while an offer
+row with the import's own stamp stands; its three lines are listed above. The first
+refusal's words "save and clear them first" are met by the way through: save, then delete
+as the owning role.
+
+Before the first import all three tables are empty and the rollback applies as it is: the
+check, pasted by you, reads K04 rows 0 for each of the five tables, K11 0 and K15 0, and K16
+readable true; go on with (6).
+
+Once rows stand, the way through, in this order:
+- (0) The import service is off; no import apply runs until (8) says so (the take-down run of (2) is
+  the one run of the job before then).
+- (1) The operator saves EVERY closing (open and cleared, with its times and ruling word) and
+  EVERY throttle span privately: never in the repository, a log, a message or a public page.
+  The save is read as the owning role or as service_role: both may read these tables past
+  their row security; never as another role, which sees no row and would save nothing.
+  Before the save, the check, pasted by you, reads K04 for kb_import_host_closings and
+  kb_import_throttles; the save holds as many rows of each as K04 shows.
+- (2) The job's take-down run, with the stop key as its host and a ruling word not used
+  before, takes every source out; the check, pasted by you, reads K15 0. K15 0 means that no
+  offer row that still carries the import's own stamp stands; a row our own readers observed
+  again carries their time and stays as theirs. The operator saves the closing the take-down
+  added, as in (1). Seven days have passed since the last import apply (the second belt).
+- (3) The check, pasted by you: K04 for the two tables reads as many rows as the operator
+  saved.
+- (4) Then you delete the saved rows yourself, as the owning role (the role you apply the
+  files as, which owns these tables): open a new, empty query, paste the block below whole,
+  and press Run once. It deletes the throttle spans, then the closings, and nothing else.
+
+      DELETE FROM public.kb_import_throttles;
+      DELETE FROM public.kb_import_host_closings;
+
+- (5) The check, pasted by you: K04 rows 0 for kb_import_host_closings and
+  kb_import_throttles, K11 0 and K15 0, and K16 readable true (K15's 0 counts only what the
+  reading role may see; the rollback itself stops with an error line when its role reads the
+  offers table through row security). Any other value: STOP, and tell the operator the line.
+- (6) OWNER STEPS 2 to 4 with migrations/rollback/059_import1_staging.sql in place of the up
   file: from its first line "-- Rollback of migration 059 (IMPORT-1 STAGING)." to its last
   line "COMMIT;"; the operator computes its sha256 before the sitting and compares it as in
-  OWNER STEP 3. While K11 is above 0 it locks the closings and refuses with
-  "059 rollback: <count> open host closing(s); save and clear them first (SITTING_059.md)"
-  and changes nothing: then STOP and tell the operator the line.
-- (5) The check, pasted by you: K03 present false five times; K05 present false six times
+  OWNER STEP 3. If it answers with one of the rollback lines above (the three of the file, or the
+  server's line on row security), it changed nothing:
+  STOP and tell the operator the line.
+- (7) The check, pasted by you: K03 present false five times; K05 present false six times
   and count 0; K09 14.
-- (6) After any later re-apply, the job's re-close run inserts every saved closing and span
+- (8) After any later re-apply, the job's re-close run inserts every saved closing and span
   again, and the job's clear clears again only the ones that were cleared when they were
-  saved at (1), BEFORE any import apply; the import service stays off until it has. The
-  closings that were open at (1), the undo's stop closing among them, come back OPEN, so
-  nothing is imported until the operator clears the stop key by its own word.
+  saved, BEFORE any import apply; the import service stays off until it has. The closings
+  that were open when they were saved, the undo's stop closing among them, come back OPEN,
+  so nothing is imported until the operator clears the stop key by its own word.
 
 ## What this sitting does not prove
 
@@ -143,6 +180,16 @@ again; (1) saves nothing; go on with (3).
   LOCAL_RUN_059.md (a throwaway local PostgreSQL, invented rows); production runs
   PostgreSQL 17, and that page records the version it ran on.
 - The bytes per row are the design's arithmetic until K10 reads them on real rows.
-- Your own writes as the owner are bound by this page, not by a grant: the owner passes its
-  own grants and the row security of its own tables. K14 shows every clear by its ruling
-  word, so the operator sees a clear it did not rule.
+- Your own writes as the owner are bound by this page, not by a grant: the owner holds every
+  right on these tables, DELETE and TRUNCATE among them, and passes their row security. K14
+  shows the count of clears per ruling word: a word used again shows only as a changed
+  count, and a row the owner deletes does not show at all.
+- The lease guards the clear and the prune; the import job's other writes rely on the job
+  taking it.
+- The functions name every table with its schema; the built-in functions they call are
+  found through their search path public. Whether a role other than the owner may create
+  objects in schema public is not read by the check.
+- The prune reads kb_offers as its owner, and the guard tests that read once, at the apply.
+  A later change of the owner of kb_offers, or FORCE ROW LEVEL SECURITY on it, would let the
+  prune see no offer row and drop the staging rows of offer rows that still stand.
+- The rollback does not test that the import service is off; step (0) of the undo says so.

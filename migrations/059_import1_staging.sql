@@ -18,17 +18,20 @@
 --       refusal closed that host for every collector, or per host and ruling
 --       word of the operator's take-down, with the time it opened (NULL: no
 --       lower end); open until kb_import_clear_host sets cleared_at with the
---       ruling word. Never deleted: a cleared closing still refuses the
+--       ruling word. Never deleted while the tables stand; the rollback
+--       refuses while a row stands: a cleared closing still refuses the
 --       records observed inside it.
 --   S4  public.kb_import_throttles: one throttle span per host, collector,
 --       run and file: marks less than a day apart share one row. Never
---       deleted: a record of any age is judged against every span.
+--       deleted while the tables stand; the rollback refuses while a row
+--       stands: a record of any age is judged against every span.
 --   S5  public.kb_import_lease: the one-run exclusion, one row with an expiry.
 --   F1  kb_import_lease_take, kb_import_lease_renew, kb_import_lease_give.
 --   F2  kb_import_clear_host: the operator's clear, under the lease; it clears
 --       only the set the operator ruled on (host, time seen, count) or raises.
 --   F3  kb_import_prune: the retention rule, under the lease; the only delete
---       of these tables; an offer row stays while kb_offers holds one of its
+--       of these tables by a role other than the owner; an offer row stays
+--       while kb_offers holds one of its
 --       own rows (its id with its stamp).
 --   F4  kb_import_staging_size: rows, held rows, bodies, open closings, bytes.
 --   No foreign key (the kb_gaps pattern), so the 056 counts of foreign keys
@@ -38,7 +41,9 @@
 -- REVOKE ALL from PUBLIC, anon, authenticated and service_role on every table
 -- and function; then service_role gets SELECT on the tables, INSERT and UPDATE
 -- on the listed columns only, and EXECUTE on the functions. No DELETE and no
--- TRUNCATE for any role: rows leave only through kb_import_prune. F1 to F3
+-- TRUNCATE for any role but the owner (who deletes saved closings and spans
+-- only on the rollback's way through): rows leave otherwise only through
+-- kb_import_prune. F1 to F3
 -- are SECURITY DEFINER with search_path public, every name qualified, no SQL
 -- built from an argument. kb_import_prune reads kb_offers as its owner: the
 -- guard refuses a sitting role that would read it through its row security.
@@ -368,6 +373,9 @@ BEGIN
    WHERE c.cleared_at IS NULL AND c.created_at <= p_seen_before
      AND (c.host = p_host OR (p_subdomains AND right(c.host, char_length(p_host) + 1) = '.' || p_host));
   GET DIAGNOSTICS v_count = ROW_COUNT;
+  IF v_count <> p_expect THEN
+    RAISE EXCEPTION 'kb_import_clear_host: % open closing(s) match, the ruling names %', v_count, p_expect;
+  END IF;
   RETURN v_count;
 END
 $$;
@@ -536,9 +544,10 @@ COMMENT ON TABLE public.kb_import_records IS
 COMMENT ON TABLE public.kb_import_bodies IS
 'IMPORT-1: the record of a held or group-held row, kept for a bounded time by kb_import_prune. Service role only.';
 COMMENT ON TABLE public.kb_import_host_closings IS
-'IMPORT-1: a host closed for every collector by a refusal or a take-down; open until kb_import_clear_host. Never deleted. Service role only.';
+'IMPORT-1: a host closed for every collector by a refusal or a take-down; open until kb_import_clear_host. '
+'Never deleted while the tables stand; the rollback refuses while a row stands. Service role only.';
 COMMENT ON TABLE public.kb_import_throttles IS
-'IMPORT-1: a throttle span of one collector and run at a host. Never deleted. Service role only.';
+'IMPORT-1: a throttle span of one collector and run at a host. Never deleted while the tables stand; the rollback refuses while a row stands. Service role only.';
 COMMENT ON TABLE public.kb_import_lease IS
 'IMPORT-1: the one-run exclusion of the import job, one row with an expiry. Service role only.';
 

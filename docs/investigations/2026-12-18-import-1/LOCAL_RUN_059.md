@@ -244,14 +244,32 @@ Each step names its role. A superuser step inserts its invented rows with create
 
 ## Again, down, up
 
+The rollback refuses, changing nothing, in three cases tested in this order: an open closing; any
+closing row or throttle span row, open or cleared; an offer row with the import's own stamp. D00 shows
+the first refusal; D05 and D06 the second alone; D07 the third alone; D01 that the second is tested
+before the third; D08 the way through; D09 that the rollback stops with the server's own error, and
+drops nothing, when its role reads kb_offers through row security.
 - T20 (superuser) one fresh open closing on 'ember-nine.example.test': EXPECTED INSERT 0 1.
 - K2 (sitting) the check: EXPECTED it runs whole with no error.
 - K2r (sitting) K11 (open closings) and K15 (the import's own offer rows standing): EXPECTED 1, 1 (the offer N04 kept).
 - D00 (sitting) the rollback migrations/rollback/059_import1_staging.sql: EXPECTED "059 rollback: 1 open host closing(s); save and clear them first (SITTING_059.md)", P0001.
 - D00k (sitting) kb_import_ tables and functions: EXPECTED 5, 6 (every object still present).
 - D00c (service_role) renew; the clear of T20's host with the ruling word 'ruling-7' and expect 1 under the lease; the open closings (K11); every clear_ruling word with its count (K14): EXPECTED t; 1; 0; ruling-1 5, ruling-3 1, ruling-5 1, ruling-6 2, ruling-7 1, ruling-8 1.
-- D01 (sitting) the rollback: EXPECTED COMMIT.
-- D01k (sitting) kb_import_ tables and functions; foreign keys into kb_* tables: EXPECTED 0, 0; 14 (every object gone, K09 14).
+- D01 (sitting) the rollback, with cleared closings, throttle spans and the offer N04 kept standing: EXPECTED "throttle span row(s) stand; save them, then delete them as the owning role (SITTING_059.md)" (the second refusal; its counts are those of the steps above), P0001.
+- D01k (sitting) kb_import_ tables and functions; foreign keys into kb_* tables: EXPECTED 5, 6; 14 (the refusal changed nothing).
+- D05v (service_role) whether closing rows and throttle span rows stand, read as the role that may save them: EXPECTED t, t.
+- D05a (sitting) the import's own offer rows taken down by id and stamp (`DELETE FROM public.kb_offers AS o USING public.kb_import_records AS r WHERE o.id IN (r.offer_id_a, r.offer_id_b) AND o.last_seen = r.offer_stamp;`, standing in for the job's take-down), then `DELETE FROM public.kb_import_throttles;` as the owning role; then whether closing rows stand, the open closings, the throttle spans and K15: EXPECTED t, 0, 0, 0.
+- D05 (sitting) the rollback with a CLEARED closing alone: EXPECTED "closing row(s) and 0 throttle span row(s) stand; save them, then delete them as the owning role (SITTING_059.md)", P0001.
+- D06a (sitting) `DELETE FROM public.kb_import_host_closings;` as the owning role; one throttle span on 'ember-nine.example.test'; then the closings, the throttle spans and K15: EXPECTED 0, 1, 0.
+- D06 (sitting) the rollback with a throttle span alone: EXPECTED "059 rollback: 0 closing row(s) and 1 throttle span row(s) stand; save them, then delete them as the owning role (SITTING_059.md)", P0001.
+- D07a (sitting) the span deleted; one written staging row with an offer id and its stamp, and an invented 045 offer that carries them; then the closings, the throttle spans and K15: EXPECTED 0, 0, 1.
+- D07 (sitting) the rollback with a standing imported offer row alone: EXPECTED "059 rollback: 1 imported offer row(s) stand; the import job takes them down first (SITTING_059.md)", P0001.
+- D09a (sitting) `ALTER TABLE public.kb_offers FORCE ROW LEVEL SECURITY;` as the owning role, in the state D07 leaves (one imported offer row stands; no closing; no span); then relforcerowsecurity of kb_offers: EXPECTED t.
+- D09 (sitting) the rollback migrations/rollback/059_import1_staging.sql with row security forced on kb_offers: EXPECTED `query would be affected by row-level security policy for table "kb_offers"`, 42501 (the rollback turns row security off for its own reads: a read that row security would filter stops with an error and never counts 0; nothing is dropped).
+- D09k (sitting) `ALTER TABLE public.kb_offers NO FORCE ROW LEVEL SECURITY;` then relforcerowsecurity of kb_offers, the kb_import_ tables and K15: EXPECTED f, 5, 1 (the five tables stand; the offer row still counts).
+- D08a (sitting) that offer taken down by id and stamp; then the closings, the throttle spans and K15: EXPECTED 0, 0, 0.
+- D08 (sitting) the rollback with the three empty (staging rows without a standing offer remain): EXPECTED COMMIT.
+- D08k (sitting) kb_import_ tables and functions; foreign keys into kb_* tables: EXPECTED 0, 0; 14 (every object gone, K09 14).
 - K3 (sitting) the check APPLY_059_CHECK.sql after the rollback: EXPECTED it runs whole with no error (the BEFORE answers of its header again).
 - K3r (sitting) the same SELECT as K0r: EXPECTED t, t, t, 0, 0, 14, 0, t (the answers of K0r, before any apply: no kb_import_ relation and no kb_import_ function).
 - D02 (sitting) the rollback again: EXPECTED COMMIT (nothing to drop).
@@ -287,12 +305,17 @@ Each mutant is a copy of the up file with ONE exact change, run whole as sitting
 - The hosted platform and its SQL editor.
 - Any row from production.
 - The time of one prune call over the rows of P25: a time on a throwaway cluster says nothing about the time of a call on the store.
+- The clear's second count test (after its update, on the update's own row count): it needs a second
+  connection that commits a closing between the clear's two statements; the test file pins its text.
+- The lock on the staged records (held from the rollback's third count to its drops): it needs a second
+  connection that writes between two statements; the test file pins its text.
+- PostgreSQL 17: the run's version is the one its Results name.
 
 ## Results
 
 Run on 19 Dec 2026, before the merge, on a throwaway local PostgreSQL made only for this run and removed
 after it. A PASS on a step that must be refused means the refusal was seen with the SQLSTATE written
-beside it. PASS or FAIL per ID: 211 of 211 steps came out as this page expects.
+beside it. PASS or FAIL per ID: 224 of 224 steps came out as this page expects.
 
 | ID | Result | SQLSTATE seen |
 |---|---|---|
@@ -481,8 +504,21 @@ beside it. PASS or FAIL per ID: 211 of 211 steps came out as this page expects.
 | D00 | PASS | P0001 |
 | D00k | PASS |  |
 | D00c | PASS |  |
-| D01 | PASS |  |
+| D01 | PASS | P0001 |
 | D01k | PASS |  |
+| D05v | PASS |  |
+| D05a | PASS |  |
+| D05 | PASS | P0001 |
+| D06a | PASS |  |
+| D06 | PASS | P0001 |
+| D07a | PASS |  |
+| D07 | PASS | P0001 |
+| D09a | PASS |  |
+| D09 | PASS | 42501 |
+| D09k | PASS |  |
+| D08a | PASS |  |
+| D08 | PASS |  |
+| D08k | PASS |  |
 | K3 | PASS |  |
 | K3r | PASS |  |
 | D02 | PASS |  |
