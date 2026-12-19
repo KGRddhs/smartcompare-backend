@@ -385,6 +385,13 @@ OFFER_SEEN_FLAG = "ENABLE_KB_OFFER_SEEN_GUARD"
 OFFER_SEEN_PREFIX = "[KB_WRITER]"
 OFFER_SEEN_KEYS = ("reobserved", "repeat", "updated", "stale", "back", "before_first", "unread", "failed", "lost")
 SEEN_READ_BATCH = 25
+#: INC-SEENb: under apply, this many failed offer updates IN A ROW on one writer, in one call or across
+#: its calls, end the call in which the last of them falls: no further update of that call is sent and
+#: that failure's own error is raised, so the caller's own handler acts as for any raising write. Only a
+#: touched, stale or unread answer sets the count back to 0 (not the end of a call, not the raise), so
+#: while the store keeps failing every later call ends at its first failed update. Off and the
+#: count-only mode never touch the count. app/services/kb_ingest.py holds the same number.
+SEEN_FAIL_RUN = 5
 
 
 def offer_seen_mode() -> str:
@@ -418,6 +425,7 @@ class KbWriter:
         self.client = client
         self.counts: Counter = Counter()
         self.seen_mode = offer_seen_mode() if seen_mode is None else seen_mode
+        self.seen_fail_run = 0  # INC-SEENb: failed offer updates in a row under apply, across calls
 
     def _built(self, table: str, rows: Sequence[Any]) -> List[Dict[str, Any]]:
         keys = set(kb_leaf().KB_BUILDER_KEYS[table])
@@ -498,6 +506,7 @@ class KbWriter:
         if not apply:
             self._seen_probe(key_cols, reobserved, tally)
         sent = 0
+        at_bound = False
         try:
             for row in reobserved:
                 query = self.client.table(KB_OFFERS_TABLE).update({k: row[k] for k in kb.KB_OFFER_UPSERT_SET})
@@ -516,8 +525,13 @@ class KbWriter:
                 except Exception as exc:  # noqa: BLE001 - one refused row never ends the writer's call (INC-SEEN)
                     tally["failed"] += 1
                     logger.warning("%s offer_update_failed (%s)", OFFER_SEEN_PREFIX, type(exc).__name__)
+                    self.seen_fail_run += 1
+                    if self.seen_fail_run >= SEEN_FAIL_RUN:
+                        at_bound = True
+                        raise
                     continue
                 data = getattr(resp, "data", None)
+                self.seen_fail_run = 0
                 if data is None:
                     tally["unread"] += 1
                 elif data:
@@ -525,7 +539,8 @@ class KbWriter:
                 else:
                     tally["stale"] += 1
         except Exception:
-            tally["failed"] += 1
+            if not at_bound:  # the bound's own failure is counted already
+                tally["failed"] += 1
             tally["lost"] = len(reobserved) - sent
             raise
         finally:
