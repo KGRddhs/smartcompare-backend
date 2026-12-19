@@ -31,6 +31,9 @@ A failed run is read by its LAST stderr line (the fixed fail line), no trace and
 The new modules are reached through ``_mod()`` (find_spec + an assertion), so every RED row fails at
 base on an AssertionError inside its body.
 
+Step 3: CONTROL rows k13 (import_throttles given as no list is a facts shape failure) and
+k14 (the bad-line rule on a line of another shape reads the adapted object).
+
 Every host is invented under example.test; brands and titles are invented ("Testhouse Alpha",
 "Slate Meadow"). No row opens a socket; files are written under tmp_path only.
 Hygiene: pure ASCII, LF.
@@ -1131,3 +1134,50 @@ def test_import1_r95_builder_refused(monkeypatch, tmp_path, capsys):
     data = _counted(dry, records, facts, capsys)
     assert (data["accepted_a"], data["accepted_stale"], data["builder_refused"]) == (2, 1, 2), (
         "a builder that raises builds nothing: counted, and the run ends with exit 0")
+
+
+# ---------------------------------------------------------------------------------------------
+# Step 3: CONTROL rows k13 and k14 (green at base and after)
+# ---------------------------------------------------------------------------------------------
+
+
+def test_import1_k13_import_throttles_not_a_list(monkeypatch, tmp_path, capsys):
+    """CONTROL: import_throttles given as an object, a text or a number fails on the facts shape."""
+    dry = _dry(monkeypatch)
+    alpha = "alpha.example.test"
+    old = _records(tmp_path, [_at(alpha, "L1", NOW - timedelta(days=370))], "old.jsonl")
+    for i, value in enumerate(({}, "spans", 7)):
+        facts = _facts_with(tmp_path, [_row(alpha)], import_throttles=value)
+        result = _run(dry, [str(old), str(facts), "--now", NOW_TEXT], capsys)
+        assert _failed(result, "facts shape"), "import_throttles that is no list, case %d" % i
+
+
+def test_import1_k14_bad_line_of_another_shape(monkeypatch):
+    """CONTROL: on a refused line of shape A the bad-line rule reads the object the shape adapter
+    gives (with the shape's collector name and the dry run's run id); on a version-1 line it reads
+    the object as it is; a line that is no object feeds nothing."""
+    dry = _dry(monkeypatch)
+    judge = _mod(JUDGE)
+    rec = _mod(REC)
+    bad_line = _attr(dry, "_bad_line")
+    lima = "lima.example.test"
+    adapted = _at(lima, "L8", NOW - timedelta(hours=3), status=403)
+    seen = []
+
+    def adapt(obj, shape, collector_name, run_id):
+        seen.append((shape, collector_name, run_id))
+        return copy.deepcopy(adapted)
+
+    monkeypatch.setattr(rec, "adapt_shape", adapt)
+    raw = json.dumps({"item": "of shape A"}).encode("utf-8")
+    memory = judge.RefusalMemory({})
+    assert bad_line(raw, "A", memory, NOW) is True, "the adapted line closes its host"
+    assert seen == [("A", "shape_a", "dry_run")], "the adapter is asked once, with the shape's names"
+    assert set(dict(memory.closings())) == {lima}, "the adapted object's host is closed"
+    del seen[:]
+    memory = judge.RefusalMemory({})
+    assert bad_line(raw, "v1", memory, NOW) is False, "a version-1 line is read as it is"
+    assert seen == [], "a version-1 line is not adapted"
+    memory = judge.RefusalMemory({})
+    assert bad_line(json.dumps(["a", "list"]).encode("utf-8"), "A", memory, NOW) is False, "no object"
+    assert not dict(memory.closings()), "no object: no closing"

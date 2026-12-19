@@ -23,6 +23,11 @@ The new modules are reached through ``_mod()`` (find_spec + an assertion), so ev
 base on an AssertionError inside its body. The judge is pure: every row passes its own snapshot and
 its own clock; nothing is fetched.
 
+Step 3: RED rows r98 (in the bad-line rule only, a first status written as three ASCII
+digits in text reads as that number) and r99 (the categories module's stamp keyword); CONTROL rows
+k11 (the host rules give the same keys with their switch set and unset) and k12 (the refusal line's
+refusals and a url on a subdomain of its host); k10 also walks the host rules the memory reads.
+
 Every host is invented under example.test; brands and titles are invented ("Testhouse Alpha",
 "Slate Meadow"). No row opens a socket; the switches of the environment are cleared per row.
 Hygiene: pure ASCII, LF.
@@ -34,6 +39,7 @@ import copy
 import dataclasses
 import importlib
 import importlib.util
+import inspect
 import json
 import os
 from datetime import datetime, timedelta, timezone
@@ -1565,8 +1571,9 @@ def test_import1_k10_no_switch_and_no_clock_in_the_judge():
     whose name or attribute is now, utcnow, today, time, monotonic or perf_counter), and the scripts
     of the record, the judge and the categories read nothing of the process environment (no name,
     attribute or import environ or getenv). The dry run's script is not walked: it is the caller and
-    reads its own arguments. At base none of the three holds one; the unit adds none. The walk covers
-    these three scripts only: a module they import (the host rules) is outside it."""
+    reads its own arguments. At base none of the three holds one; the unit adds none. The walk also
+    covers the host rules module's normalize_host and its _GENERIC_SECOND_LEVELS assignment, which
+    the memory reads: no environment read and no call of that module's switch inside them."""
     root = Path(__file__).resolve().parents[1] / "scripts"
     clock = ("now", "utcnow", "today", "time", "monotonic", "perf_counter")
     env = ("environ", "getenv")
@@ -1588,3 +1595,148 @@ def test_import1_k10_no_switch_and_no_clock_in_the_judge():
             assert word(node) not in env, "scripts/%s reads the environment at line %d" % (name, line)
             if name == "kb_import_judge.py" and isinstance(node, ast.Call):
                 assert word(node.func) not in clock, "the judge calls a clock at line %d" % line
+    hosts_path = root.parent / "app" / "services" / "deny_hosts.py"
+    assert hosts_path.is_file(), "app/services/deny_hosts.py is missing"
+    read = {}
+    for top in ast.parse(hosts_path.read_text(encoding="utf-8")).body:
+        if isinstance(top, ast.FunctionDef) and top.name == "normalize_host":
+            read["normalize_host"] = top
+        targets = top.targets if isinstance(top, ast.Assign) else (
+            [top.target] if isinstance(top, ast.AnnAssign) else [])
+        if any(isinstance(t, ast.Name) and t.id == "_GENERIC_SECOND_LEVELS" for t in targets):
+            read["_GENERIC_SECOND_LEVELS"] = top
+    assert sorted(read) == ["_GENERIC_SECOND_LEVELS", "normalize_host"], "the host rules the memory reads"
+    for label, top in sorted(read.items()):
+        for node in ast.walk(top):
+            line = getattr(node, "lineno", 0)
+            assert word(node) not in env, "%s reads the environment at line %d" % (label, line)
+            if isinstance(node, ast.Call):
+                assert word(node.func) != "data_guards_v2_enabled", "%s reads the switch at line %d" % (label, line)
+
+
+# ---- Step 3 ----------------------------------------------------------------------------------
+
+DIGITS_HOST = "tri-digit.example.test"
+HOSTS_SWITCH = "ENABLE_DATA_GUARDS_V2"
+
+
+def _when(text):
+    """A stored time text as an aware datetime (a Z or an offset)."""
+    return datetime.fromisoformat(str(text).replace("Z", "+00:00"))
+
+
+def test_import1_r98_bad_line_status_written_as_digits(monkeypatch):
+    """RED: in the bad-line rule only, a first status (the refusal object's or the collection's) that is
+    a text of exactly three ASCII digits reads as that number: "403" closes at the line's time, "429"
+    and "503" close (a bad line never marks), "200" and "404" stay no refusal; any other text stays what
+    it was, and status_kind itself is unchanged."""
+    _clear_switches(monkeypatch)
+    kit = _Kit()
+    memory_cls = _new(kit, "RefusalMemory")
+    closing = _new(kit, "Closing")
+    t = NOW - 3 * HOUR
+
+    def line(status, before=0, carrying=False):
+        obj = _at(DIGITS_HOST, t, "col_one", "run-1", status, before)
+        obj["offer"]["amount"] = "abc"
+        if carrying:
+            obj["refusal"] = None
+        return obj
+
+    inner = _refusal_obj(name="c" * 65, first_status="403")
+    inner["collection"] = {"refusals_before": 2}
+    opens = (
+        (line("403"), DIGITS_HOST, t),
+        (line("429"), DIGITS_HOST, t),
+        (line("503"), DIGITS_HOST, t),
+        (line("403", before=2, carrying=True), DIGITS_HOST, t),
+        (inner, HOST, EXAMPLE_TIME),
+    )
+    for i, (obj, host, opened) in enumerate(opens):
+        memory = memory_cls({})
+        assert memory.add_bad_line(obj) is True, "digits case %d opens a closing" % i
+        assert _plain(memory.closings()) == {host: (closing(opened),)}, "digits case %d: at its time" % i
+        assert not dict(memory.throttles()), "digits case %d: never a throttle" % i
+    for i, status in enumerate(("200", "404", " 403", "403 ", "4030", "40", "\u0664\u0660\u0663", "403.0", "+403")):
+        memory = memory_cls({})
+        assert memory.add_bad_line(line(status)) is False, "text status case %d feeds nothing" % i
+        assert not dict(memory.closings()), "text status case %d: no closing" % i
+    for status in ("403", "429", "200"):
+        assert kit.judge.status_kind(status) is None, "status_kind of a text is unchanged"
+
+
+def test_import1_r99_categories_stamp_keyword(monkeypatch):
+    """RED: the category module's build_rows takes one keyword stamp, default None: given, every offer's
+    first_seen and last_seen are the stamp while captured_at stays the record's own time and every other
+    field is today's; None (or no keyword) keeps today's rows."""
+    _clear_switches(monkeypatch)
+    kit = _Kit()
+    module = kit.registry.get("perfume")
+    params = inspect.signature(module.build_rows).parameters
+    assert "stamp" in params, "build_rows takes no stamp keyword"
+    assert params["stamp"].default is None, "the stamp keyword's default is not None"
+    record = kit.record(_obj())
+    verdict = kit.judge.judge(record, kit.snap(), kit.registry)
+    assert (verdict.state, verdict.fresh) == ("accepted", True), "the base record is accepted and fresh"
+    today = module.build_rows(record, verdict, _row())
+    assert today[2], "the base record builds an offer"
+    assert module.build_rows(record, verdict, _row(), stamp=None) == today, "stamp None keeps today's rows"
+    stamp = NOW - 3 * HOUR
+    product, variant, offers = module.build_rows(record, verdict, _row(), stamp=stamp)
+    assert (product, variant) == today[:2], "the product and the size do not move"
+    assert len(offers) == len(today[2]), "as many offers as today"
+    seen = ("first_seen", "last_seen")
+    for i, (got, was) in enumerate(zip(offers, today[2])):
+        assert _when(got["first_seen"]) == stamp, "offer %d: first_seen is the stamp" % i
+        assert _when(got["last_seen"]) == stamp, "offer %d: last_seen is the stamp" % i
+        assert got["captured_at"] == was["captured_at"], "offer %d: captured_at is the record's time" % i
+        rest = {k: v for k, v in got.items() if k not in seen}
+        assert rest == {k: v for k, v in was.items() if k not in seen}, "offer %d: every other field" % i
+
+
+def test_import1_k11_host_rules_switch_does_not_move_host_keys(monkeypatch):
+    """CONTROL: host_key and host_chain give the same answers with the host rules module's switch set
+    truthy and unset (the memory reads no setting through them)."""
+    _clear_switches(monkeypatch)
+    kit = _Kit()
+    hosts = ("Shop.example.test", "www.shop.example.test", "a.b.shop.example.test.", "shop.example.test:8443",
+             "www.example.test", "m.shop.example.test", "example.test", "", "  ", None, 7)
+    unset = [(kit.judge.host_key(h), kit.judge.host_chain(h)) for h in hosts]
+    for value in ("true", "1", "yes"):
+        monkeypatch.setenv(HOSTS_SWITCH, value)
+        got = [(kit.judge.host_key(h), kit.judge.host_chain(h)) for h in hosts]
+        assert got == unset, "the host keys move with the switch set to case %s" % len(value)
+    monkeypatch.delenv(HOSTS_SWITCH, raising=False)
+
+
+def test_import1_k12_refusal_line_refusals(monkeypatch):
+    """CONTROL: a refusal line whose refusal is no object, or whose collector is given as a non-object,
+    is line_section_type; a missing version is line_required; a version written as text is
+    line_field_type; a url on a subdomain of the line's host is taken, one on another host is not."""
+    _clear_switches(monkeypatch)
+    kit = _Kit()
+
+    def parsed(obj):
+        return kit.rec.parse_line(json.dumps(obj).encode("utf-8"), 1, NOW)
+
+    no_object = copy.deepcopy(REFUSAL_EXAMPLE)
+    no_object["refusal"] = "closed"
+    no_version = copy.deepcopy(REFUSAL_EXAMPLE)
+    del no_version["version"]
+    text_version = dict(copy.deepcopy(REFUSAL_EXAMPLE), version="1")
+    cases = (
+        (no_object, "line_section_type"),
+        (_refusal_obj(collector=7), "line_section_type"),
+        (_refusal_obj(collector="col_one"), "line_section_type"),
+        (_refusal_obj(collector=["col_one"]), "line_section_type"),
+        (no_version, "line_required"),
+        (text_version, "line_field_type"),
+        (_refusal_obj(url="https://beta.example.test/p/1"), "line_url_host"),
+        (_refusal_obj(host="m." + HOST, url=ORIGIN + "/p/1"), "line_url_host"),
+    )
+    for i, (obj, want) in enumerate(cases):
+        got = parsed(obj)
+        assert (got.refusal, got.refusal_line) == (want, None), "refusal line case %d: %s" % (i, got.refusal)
+    taken = parsed(_refusal_obj(url="https://m.%s/p/1" % HOST))
+    assert taken.refusal is None and taken.refusal_line is not None, "a url on a subdomain of the host"
+    assert taken.refusal_line.host == HOST, "the line keeps its own host"
