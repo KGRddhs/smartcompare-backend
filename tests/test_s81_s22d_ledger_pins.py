@@ -26,7 +26,7 @@ ROWS = ("test_i2_camera_flag_off_no_metadata_llm", "test_i6_off_camera_real_comp
 NODES = [(ROWS[0], "false"), (ROWS[0], None), (ROWS[1], None), (ROWS[1], "false")]
 S22_LF_SHA = {
     "tests/test_s81_s22_compare_runs.py": "db13c005e04f3e9986190a538f6baa77ddaa587178ab1677f8399360922000eb",
-    "tests/test_s81_s22_judge.py": "8e29fb51d526b1c9d9fc62959b3ac35c1961ae697eb0346cdd2df9aa003a2aae",
+    "tests/test_s81_s22_judge.py": "fa8a027cb2f246d5a9ccad4da5f512c0a8761174b2f8a98cd72c1e5c1f7541ff",
     "tests/test_s81_s22_gate_rows.py": "fc22cc7e1313694520409605f3e31ba8f6760e69100c53540ce32011ae6e61b2",
 }
 

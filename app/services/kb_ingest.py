@@ -123,6 +123,39 @@ def field_status_metadata_enabled() -> bool:
     return os.getenv("ENABLE_FIELD_STATUS_METADATA", "false").strip().lower() in _TRUTHY
 
 
+#: INC-SEEN: the offer writer's switch (the jobs' table, kb_parse.key_mode), read once per job (run_job) and once
+#: per operator request (through _offer_rows_changed). The reader jobs' writer reads the same name.
+OFFER_SEEN_FLAG = "ENABLE_KB_OFFER_SEEN_GUARD"
+_OFFER_SEEN_KEYS: Tuple[str, ...] = (
+    "reobserved", "repeat", "updated", "stale", "back", "before_first", "unread", "failed", "lost",
+)
+
+
+def offer_seen_mode() -> str:
+    """off | dry | apply of OFFER_SEEN_FLAG. Read once per job or request."""
+    from app.services import kb_parse
+
+    return kb_parse.key_mode(os.getenv(OFFER_SEEN_FLAG))
+
+
+def _seen_at(value: Any) -> Optional[datetime]:
+    """INC-SEEN: an aware time from a stored or builder time text, else None."""
+    if not isinstance(value, str):
+        return None
+    try:
+        moment = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return moment if moment.tzinfo is not None else None
+
+
+def _seen_utc(moment: Optional[datetime]) -> Optional[str]:
+    """INC-SEEN: the filter's time text, UTC with microseconds and 'Z'."""
+    if moment is None:
+        return None
+    return moment.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+
+
 def gap_max() -> int:
     """``KB_INGEST_GAP_MAX``: default 16, clamped 1..64; unset, blank, garbage, inf,
     nan or <= 0 fall back to the default."""
@@ -584,20 +617,123 @@ def _insert_ignore(client: Any, table: str, rows: List[Dict[str, Any]],
 
 
 def _offer_rows_changed(client: Any, kb: Any, sent: List[Dict[str, Any]],
-                        returned: List[Dict[str, Any]], counts: Dict[str, int]) -> None:
+                        returned: List[Dict[str, Any]], counts: Dict[str, int],
+                        mode: Optional[str] = None, catch: bool = False) -> None:
     """Every offer the insert did not return is a re-observation: ONE update of
-    KB_OFFER_UPSERT_SET filtered on the observation key."""
+    KB_OFFER_UPSERT_SET filtered on the observation key. INC-SEEN: ``mode`` None reads
+    the switch now (the operator's request); dry counts, apply adds last_seen <= its own
+    time; ``catch`` (run_job) counts a raising update and goes on."""
     observed = kb.KB_OFFER_OBSERVATION_KEY
     inserted = {_row_key(r, observed) for r in returned}
+    mode = offer_seen_mode() if mode is None else mode
+    if mode not in ("dry", "apply"):
+        for row in sent:
+            if _row_key(row, observed) in inserted:
+                continue
+            query = client.table(KB_OFFERS_TABLE).update(
+                {col: row[col] for col in kb.KB_OFFER_UPSERT_SET})
+            for col in observed:
+                query = query.eq(col, row[col])
+            query.execute()
+            counts["offer_updates"] += 1
+        return
+    _offer_rows_seen(client, kb, sent, inserted, counts, mode, catch)
+
+
+def _offer_rows_seen(client: Any, kb: Any, sent: List[Dict[str, Any]], inserted: set,
+                     counts: Dict[str, int], mode: str, catch: bool) -> None:
+    """INC-SEEN dry / apply of _offer_rows_changed. ``counts`` gets offer_updates only
+    (run_job's dict has fixed keys); the tally goes to one INFO line. An update answer that
+    carries no rows at all is counted unread, never as zero touched."""
+    observed = kb.KB_OFFER_OBSERVATION_KEY
+    tally = dict.fromkeys(_OFFER_SEEN_KEYS, 0)
+    apply = mode == "apply"
+    first: set = set()
+    reobserved: List[Dict[str, Any]] = []
     for row in sent:
-        if _row_key(row, observed) in inserted:
-            continue
-        query = client.table(KB_OFFERS_TABLE).update(
-            {col: row[col] for col in kb.KB_OFFER_UPSERT_SET})
-        for col in observed:
-            query = query.eq(col, row[col])
-        query.execute()
-        counts["offer_updates"] += 1
+        key = _row_key(row, observed)
+        if key in inserted:
+            if key not in first:
+                first.add(key)
+                continue
+            tally["repeat"] += 1
+            if not apply:
+                continue
+        reobserved.append(row)
+    tally["reobserved"] = len(reobserved)
+    if not apply and reobserved:
+        times = [_seen_at(r.get("last_seen")) for r in reobserved]
+        by_merchant: Dict[str, List[Tuple[Dict[str, Any], datetime]]] = {}
+        if None in times:
+            tally["unread"] += len(reobserved)
+        else:
+            for row, new in zip(reobserved, times):
+                by_merchant.setdefault(str(row.get("merchant_id")), []).append((row, new))
+        for merchant in sorted(by_merchant):
+            pairs = by_merchant[merchant]
+            try:
+                resp = (client.table(KB_OFFERS_TABLE)
+                        .select(",".join(tuple(observed) + ("first_seen", "last_seen")))
+                        .eq("merchant_id", merchant)
+                        .in_("variant_id", sorted({str(r.get("variant_id")) for r, _ in pairs}))
+                        .gt("last_seen", _seen_utc(min(t for _, t in pairs))).execute())
+            except Exception:  # noqa: BLE001 - the dry read never changes a write
+                tally["unread"] += len(pairs)
+                continue
+            data = getattr(resp, "data", None)
+            if not isinstance(data, list):
+                tally["unread"] += len(pairs)
+                continue
+            stored = {_row_key(s, observed): s for s in data if isinstance(s, dict)}
+            for row, new in pairs:
+                old = stored.get(_row_key(row, observed))
+                if old is None:
+                    continue
+                first_seen, last_seen = _seen_at(old.get("first_seen")), _seen_at(old.get("last_seen"))
+                if first_seen is not None and first_seen > new:
+                    tally["before_first"] += 1
+                elif last_seen is not None and last_seen > new:
+                    tally["back"] += 1
+    sent_n = 0
+    try:
+        for row in reobserved:
+            query = client.table(KB_OFFERS_TABLE).update(
+                {col: row[col] for col in kb.KB_OFFER_UPSERT_SET})
+            for col in observed:
+                query = query.eq(col, row[col])
+            sent_n += 1
+            if not apply:
+                query.execute()
+                tally["updated"] += 1
+                continue
+            try:
+                stamp = _seen_utc(_seen_at(row.get("last_seen")))
+                if stamp is None:
+                    raise ValueError("offer last_seen is not an aware time")
+                resp = query.lte("last_seen", stamp).execute()
+            except Exception as exc:  # noqa: BLE001 - one refused row never ends the job (INC-SEEN)
+                if not catch:
+                    raise
+                tally["failed"] += 1
+                logger.warning("[KB_INGEST] offer_update_failed (%s)", type(exc).__name__)
+                continue
+            data = getattr(resp, "data", None)
+            if data is None:
+                tally["unread"] += 1
+            elif data:
+                tally["updated"] += 1
+            else:
+                tally["stale"] += 1
+    except Exception:
+        tally["failed"] += 1
+        tally["lost"] = len(reobserved) - sent_n
+        raise
+    finally:
+        counts["offer_updates"] += tally["updated"]
+        if tally["reobserved"] or tally["repeat"]:
+            logger.info("[KB_INGEST] offer_seen mode=%s reobserved=%d repeat=%d updated=%d stale=%d back=%d "
+                        "before_first=%d unread=%d failed=%d lost=%d", mode,
+                        *[tally[k] for k in _OFFER_SEEN_KEYS])
 
 
 def _bump_gaps(client: Any, gaps: List[Dict[str, Any]], returned: List[Dict[str, Any]],
@@ -655,6 +791,7 @@ def run_job(snap: Dict[str, Any]) -> None:
     if client is None:
         logger.warning("[KB_INGEST] no service-role client")
         return
+    seen_mode = offer_seen_mode()
     from app.services import live_robots
     from app.services.price_service import OFFICIAL_BRAND_DOMAINS, _GENUINE_BH_SOURCE_METHODS
 
@@ -768,7 +905,7 @@ def run_job(snap: Dict[str, Any]) -> None:
     offers = _insert_ignore(client, KB_OFFERS_TABLE, rows[KB_OFFERS_TABLE],
                             tuple(kb.KB_OFFER_OBSERVATION_KEY))
     counts["offers"] = len(offers)
-    _offer_rows_changed(client, kb, rows[KB_OFFERS_TABLE], offers, counts)
+    _offer_rows_changed(client, kb, rows[KB_OFFERS_TABLE], offers, counts, mode=seen_mode, catch=True)
     counts["images"] = len(_insert_ignore(
         client, KB_IMAGES_TABLE, rows[KB_IMAGES_TABLE], ("product_id", "url")))
     counts["reviews"] = len(_insert_ignore(

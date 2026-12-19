@@ -321,6 +321,13 @@ class EnrichRun:
             self._merchants = read_merchants(self.client)
         return self._merchants
 
+    def _offer_stamp(self) -> datetime:
+        """INC-SEEN: an offer's stamp. Apply (the writer's mode): the fetch's own time (harvest runs right
+        after the fetch returns); off and dry: the run's start, as before."""
+        if getattr(self.writer, "seen_mode", None) == common.MODE_APPLY:
+            return common._now()
+        return self.now
+
     # -- the single flight (fail-closed) ---------------------------------------
     def acquire(self, product_key: str) -> Optional[str]:
         if self.redis is None:
@@ -384,6 +391,7 @@ class EnrichRun:
         = the stored offer a refresh re-observes (its variant and size are kept)."""
         from app.services import jsonld_widen, kb_ingest, price_service
 
+        stamp = self._offer_stamp()  # INC-SEEN: taken before the extraction and any write
         kb = common.kb_leaf()
         host = row.get("host")
         filled: Set[str] = set()
@@ -414,7 +422,7 @@ class EnrichRun:
         built = kb.build_offer_row(
             variant_id=variant_id, merchant_id=host, market=market, amount=amount,
             observed_currency=price.get("currency"), evidence_rung=rung,
-            canonical_url=kb.canonical_offer_url(final_url), captured_at=self.now, size_ml=size_ml,
+            canonical_url=kb.canonical_offer_url(final_url), captured_at=stamp, size_ml=size_ml,
             in_stock=stock if isinstance(stock, bool) else None)
         if built is not None:
             self.writer.offers([built])

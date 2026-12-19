@@ -302,7 +302,7 @@ class H:
 
 @pytest.fixture(autouse=True)
 def _env(monkeypatch):
-    for name in (FLAG, KNOB):
+    for name in (FLAG, KNOB, "ENABLE_KB_OFFER_SEEN_GUARD"):
         monkeypatch.delenv(name, raising=False)
     yield
 
