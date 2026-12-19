@@ -241,6 +241,9 @@ Each step names its role. A superuser step inserts its invented rows with create
 - N10 (superuser) an offer row 3 days old whose offer_id_a an invented 045 offer holds with a DIFFERENT last_seen (a house re-observation moved it): EXPECTED 0, 0, 1, 0.
 - N10b (superuser) the same with a newer row of its pair, both one day old: EXPECTED 0, 1, 0, 0.
 - N11 (superuser) two offer rows of one pair none of whose ids stands, the older stored 1 hour ago: EXPECTED 0, 0, 0, 0; its created_at moved 13 hours back: 0, 1, 0, 0.
+- P30a (sitting) `ALTER TABLE public.kb_offers FORCE ROW LEVEL SECURITY;` as the owning role, in the state N11 leaves (the written row N04 kept, 3 days old, whose offer row stands with its stamp: a prune that could not see that offer row would delete it); then relforcerowsecurity of kb_offers: EXPECTED t.
+- P30 (service_role) renew; then `kb_import_prune('run-bbbb2222', 2, 20, 5000)` with row security forced on kb_offers: EXPECTED `query would be affected by row-level security policy for table "kb_offers"`, 42501 (the prune turns row security off for its own reads: its read of kb_offers stops with the server's error, and the call deletes nothing).
+- P30k (sitting) `ALTER TABLE public.kb_offers NO FORCE ROW LEVEL SECURITY;` then relforcerowsecurity of kb_offers, the row N04 kept in kb_import_records, and its offer row with its stamp in kb_offers: EXPECTED f, 1, 1 (both still stand).
 
 ## Again, down, up
 
@@ -315,7 +318,7 @@ Each mutant is a copy of the up file with ONE exact change, run whole as sitting
 
 Run on 19 Dec 2026, before the merge, on a throwaway local PostgreSQL made only for this run and removed
 after it. A PASS on a step that must be refused means the refusal was seen with the SQLSTATE written
-beside it. PASS or FAIL per ID: 224 of 224 steps came out as this page expects.
+beside it. PASS or FAIL per ID: 227 of 227 steps came out as this page expects.
 
 | ID | Result | SQLSTATE seen |
 |---|---|---|
@@ -498,6 +501,9 @@ beside it. PASS or FAIL per ID: 224 of 224 steps came out as this page expects.
 | N10 | PASS |  |
 | N10b | PASS |  |
 | N11 | PASS |  |
+| P30a | PASS |  |
+| P30 | PASS | 42501 |
+| P30k | PASS |  |
 | T20 | PASS |  |
 | K2 | PASS |  |
 | K2r | PASS |  |

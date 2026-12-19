@@ -69,7 +69,8 @@ How you take a file: open it on the main branch of the repository, open its plai
    fresh copy from main) and press Run once. The operator reads it with you: K03 present
    true, row_security true and policies 0 for the five tables; K04 rows 0; K05 present
    true for the six functions and count 6, security_definer true for five and false for
-   kb_import_staging_size, search_path_set true, body_names_execute false,
+   kb_import_staging_size, search_path_set true, row_security_off true for kb_import_prune
+   and false for the other five, body_names_execute false,
    body_unqualified 0; K06 exactly the service_role rows listed in the check's header,
    other_grantees 0, service_role_differences 0; K07 and K08 as the header says; K09 14;
    K10 above 0 for each table; K11 0; K12 held_now false; K13 0; K14 no row; K15 0; K16
@@ -190,6 +191,7 @@ Once rows stand, the way through, in this order:
   found through their search path public. Whether a role other than the owner may create
   objects in schema public is not read by the check.
 - The prune reads kb_offers as its owner, and the guard tests that read once, at the apply.
-  A later change of the owner of kb_offers, or FORCE ROW LEVEL SECURITY on it, would let the
-  prune see no offer row and drop the staging rows of offer rows that still stand.
+  If, after a later change of the owner of kb_offers or FORCE ROW LEVEL SECURITY on it, row
+  security would filter that read, the prune stops with the server's error line and prunes
+  nothing until the operator has put it right.
 - The rollback does not test that the import service is off; step (0) of the undo says so.

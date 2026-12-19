@@ -10,7 +10,9 @@
 --      cleared closing still refuses the records observed inside it);
 --   3. while an offer row with the import's own stamp stands in kb_offers: a
 --      row whose id is an offer id of kb_import_records and whose last_seen
---      equals that row's stamp (the rows the check's K15 counts).
+--      equals that row's stamp (the rows the check's K15 counts). The count
+--      is taken from the staged records that hold an offer id, each joined to
+--      kb_offers by its key, so it is bounded by the records that wrote an offer.
 -- Before the third count it also locks kb_import_records in SHARE mode: no
 -- staged record, and so no new offer id, is written between that count and
 -- the drops. It does not hold an offer row written later for an id that is
@@ -61,11 +63,15 @@ BEGIN
   END IF;
   IF to_regclass('public.kb_import_records') IS NOT NULL AND to_regclass('public.kb_offers') IS NOT NULL THEN
     LOCK TABLE public.kb_import_records IN SHARE MODE;
-    SELECT count(*) INTO offer_count FROM public.kb_offers AS o
-     WHERE EXISTS (
-       SELECT 1 FROM public.kb_import_records AS r
-        WHERE o.id IN (r.offer_id_a, r.offer_id_b) AND o.last_seen = r.offer_stamp
-     );
+    SELECT count(*) INTO offer_count FROM (
+      SELECT o.id FROM public.kb_import_records AS r
+        JOIN public.kb_offers AS o ON o.id = r.offer_id_a AND o.last_seen = r.offer_stamp
+       WHERE r.offer_id_a IS NOT NULL
+      UNION
+      SELECT o.id FROM public.kb_import_records AS r
+        JOIN public.kb_offers AS o ON o.id = r.offer_id_b AND o.last_seen = r.offer_stamp
+       WHERE r.offer_id_b IS NOT NULL
+    ) AS own;
     IF offer_count > 0 THEN
       RAISE EXCEPTION '059 rollback: % imported offer row(s) stand; the import job takes them down first (SITTING_059.md)',
         offer_count;

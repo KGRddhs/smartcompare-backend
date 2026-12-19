@@ -46,7 +46,9 @@
 -- kb_import_prune. F1 to F3
 -- are SECURITY DEFINER with search_path public, every name qualified, no SQL
 -- built from an argument. kb_import_prune reads kb_offers as its owner: the
--- guard refuses a sitting role that would read it through its row security.
+-- guard refuses a sitting role that would read it through its row security,
+-- and the prune runs with row security off, so a later read of kb_offers that
+-- row security would filter stops with the server's error and deletes nothing.
 -- No user or device column. The import job deletes from kb_offers only rows
 -- it inserted itself, by their id and its stamp.
 --
@@ -385,6 +387,7 @@ RETURNS jsonb
 LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path = public
+SET row_security = off
 AS $$
 DECLARE
   v_unwritten integer;

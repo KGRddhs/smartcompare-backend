@@ -214,8 +214,30 @@ ROLLBACK_FIXED = tuple(
     dict.fromkeys(p.strip() for r in ROLLBACK_RAISES[1:] for p in r.strip("'").split("%")[:-1] if p.strip())
 )
 
-#: The rollback guard's test for an offer row with the import's own stamp (the check's K15 counts the same).
-OWN_OFFER_STANDS = "o.id IN (r.offer_id_a, r.offer_id_b) AND o.last_seen = r.offer_stamp"
+#: The rollback guard's third count, compacted: the offer rows with the import's own stamp, read from the
+#: staged records that hold an offer id, each joined to kb_offers by its key, once for each id column (the
+#: check's K15 counts the same).
+OWN_JOINS = tuple(
+    "SELECT o.id FROM public.kb_import_records AS r JOIN public.kb_offers AS o ON o.id = r.offer_id_%s "
+    "AND o.last_seen = r.offer_stamp WHERE r.offer_id_%s IS NOT NULL" % (c, c)
+    for c in ("a", "b")
+)
+OWN_FROM_STAGED = OWN_JOINS[0] + " UNION " + OWN_JOINS[1]
+
+#: The forms that would walk every offer row first (neither the third count nor K15 holds one).
+OFFERS_WALKED_FIRST = (
+    "FROM public.kb_offers AS o WHERE EXISTS",
+    "IN (r.offer_id_a, r.offer_id_b)",
+    "FROM public.kb_offers",
+)
+
+#: The prune's own setting: a read of kb_offers that row security would filter stops with the server's error.
+ROW_SECURITY_OFF = "SET row_security = off"
+
+#: The check's K05 fact for that setting, compacted, read the same way as search_path_set.
+K05_ROW_SECURITY = (
+    "('row_security_off', (('row_security=off' = ANY(coalesce(f.proconfig, ARRAY[]::text[]))))::text)"
+)
 
 #: The three lease functions' bodies, compacted with comments dropped: what makes one run exclude another.
 LEASE_BOUNDS = (
@@ -317,6 +339,7 @@ CHECK_HEADER_NEEDLES = (
     "service_role_differences 67",
     "before any rollback: K04 reads 0 rows for kb_import_host_closings and kb_import_throttles, "
     "K11 0 and K15 0",
+    "row_security_off true for kb_import_prune and false for the other five",
 )
 
 #: The check file's rows and the names they print (found in its SQL with the comments dropped).
@@ -324,6 +347,7 @@ CHECK_NEEDLES = (
     "version_at_least_150000",
     "body_unqualified",
     "search_path_set",
+    "row_security_off",
     "body_names_execute",
     "other_grantees",
     "service_role_differences",
@@ -373,6 +397,8 @@ SITTING_NEEDLES = (
     "K11 0 and K15 0, and K16 readable true",
     'query would be affected by row-level security policy for table "kb_offers"',
     "are met by the way through",
+    "row_security_off true for kb_import_prune and false for the other five",
+    "prunes nothing until the operator has put it right",
 ) + ASSERT_FIXED + ROLLBACK_FIXED
 
 LOCAL_RUN_HEADS = (
@@ -443,6 +469,7 @@ LOCAL_RUN_IDS = (
     + ("K2r", "D00k", "D00c", "D01k", "K3", "K3r", "U03k", "D04", "M12k", "H01", "H01k", "U04", "U04k")
     + ("D05", "D06", "D07", "D08")
     + ("D05v", "D05a", "D06a", "D07a", "D08a", "D08k", "D09a", "D09", "D09k")
+    + ("P30a", "P30", "P30k")
 )
 
 #: Every row the local-run page must see refused, in its own section.
@@ -955,6 +982,14 @@ def test_import1_s07_definer_functions_under_lease():
 def test_import1_s08_retention_by_own_offer_rows():
     raw = _require(UP)
     body = _compact(_functions(raw)["kb_import_prune"][2])
+    fns = _functions(raw)
+    assert _strip_comments(raw).count(ROW_SECURITY_OFF) == 1, "the row security setting once in the up file"
+    assert raw.count("\nSET search_path = public\n%s\n" % ROW_SECURITY_OFF) == 1, "right after the search path"
+    head = fns["kb_import_prune"][1]
+    assert head.endswith("SET search_path = public " + ROW_SECURITY_OFF), head
+    for name, _sig in FUNCTIONS:
+        if name != "kb_import_prune":
+            assert "row_security" not in fns[name][1] + fns[name][2], name
     parts = body.split("DELETE FROM ")[1:]
     assert len(parts) == 4, len(parts)
     r1, r2, r3, r4 = [p.split("GET DIAGNOSTICS", 1)[0] for p in parts]
@@ -1025,7 +1060,7 @@ def test_import1_s10_rollback_raises_over_open_closing():
     test = "IF open_count > 0 THEN"
     tests = ("IF closing_count > 0 OR span_count > 0 THEN", "IF offer_count > 0 THEN")
     branch = "IF to_regclass('public.kb_import_records') IS NOT NULL"
-    third = "SELECT count(*) INTO offer_count FROM public.kb_offers AS o"
+    third = "SELECT count(*) INTO offer_count FROM ( %s ) AS own;" % OWN_FROM_STAGED
     raises = tuple("RAISE EXCEPTION %s," % r for r in ROLLBACK_RAISES)
     for needle in locks + (count, test) + tests + (branch, third) + raises:
         assert body.count(needle) == 1, needle
@@ -1045,10 +1080,10 @@ def test_import1_s10_rollback_raises_over_open_closing():
     spans = [s for s in before if "count(*)" in s and "FROM public.kb_import_throttles" in s]
     assert every and spans, "the second refusal counts every closing and every span"
     stamp = _strip_literals(body[:at[2]]).split(";")
-    offers = [_compact(s) for s in stamp if "FROM public.kb_offers AS o" in s]
-    assert len(offers) == 1, len(offers)
-    for needle in ("count(*)", "public.kb_import_records AS r", OWN_OFFER_STANDS):
-        assert needle in offers[0], needle
+    offers = [_compact(s) for s in stamp if "public.kb_offers" in s]
+    assert offers == [third[:-1]], offers
+    for form in OFFERS_WALKED_FIRST:
+        assert form not in body, form
     code = _strip_literals(body).upper()
     assert "DROP " not in code and "DELETE " not in code and "TRUNCATE" not in code
     assert "CASCADE" not in _code(raw).upper()
@@ -1133,6 +1168,17 @@ def test_import1_s13_papers():
         assert needle in header_text, needle
     for needle in CHECK_NEEDLES + NAMED + TABLES + tuple(n for n, _ in FUNCTIONS):
         assert needle in sql_only, needle
+    flat = _compact(sql_only)
+    assert flat.count(K05_ROW_SECURITY) == 1, "the K05 fact row_security_off once"
+    assert "('security_definer'" in flat and "'K06 grantees'" in flat, "the K05 facts and K06"
+    k05_at = flat.index(K05_ROW_SECURITY)
+    assert flat.index("('security_definer'") < k05_at < flat.index("'K06 grantees'"), "among the K05 facts"
+    assert "'K15 import_offers_standing'" in sql_only and "'K16 " in sql_only, "K15 and K16"
+    k15 = sql_only[sql_only.index("'K15 import_offers_standing'"):sql_only.index("'K16 ")]
+    k15 = _compact("".join(re.findall(r"'((?:[^']|'')*)'", k15)))
+    assert "count(*)" in k15 and OWN_FROM_STAGED in k15, "K15 counts from the staged records"
+    for form in OFFERS_WALKED_FIRST:
+        assert form not in k15, form
     faults = {}
     for path in (CHECK, UP, DOWN):
         bad = _char_concat_faults(_require(path))
@@ -1155,6 +1201,7 @@ def test_import1_s13_papers():
         assert re.search(r"^%d\. " % n, sitting, re.M), "step %d" % n
     for needle in SITTING_NEEDLES:
         assert needle in compact, needle
+    assert "would let the prune see no offer row" not in compact, "the prune's old limit"
     assert set(re.findall(r"\b\d{4,}\b", sitting)) <= {"150000", "2026"}
     # The local-run page: its heads, its step IDs and the rows it must see refused.
     run = _require(LOCAL_RUN)
@@ -1179,6 +1226,22 @@ def test_import1_s13_papers():
     assert re.search(r"^- D00c\b[^\n]*\(service_role\)", run, re.M), "D00c names its role"
     for rid in LOCAL_RUN_IDS:
         assert re.search(r"(?<![\w'])%s(?![\w'])" % re.escape(rid), run), rid
+    prune = _section(run, "## Prune")
+    steps30 = {}
+    for rid in ("P30a", "P30", "P30k"):
+        found = re.findall(r"(?m)^- %s (.*)$" % rid, prune)
+        assert len(found) == 1, rid
+        steps30[rid] = found[0]
+    assert "FORCE ROW LEVEL SECURITY" in steps30["P30a"] and "NO FORCE" not in steps30["P30a"], steps30["P30a"]
+    refused = (
+        "kb_import_prune",
+        'query would be affected by row-level security policy for table "kb_offers"',
+        "42501",
+    )
+    for needle in refused:
+        assert needle in steps30["P30"], needle
+    assert "NO FORCE ROW LEVEL SECURITY" in steps30["P30k"], steps30["P30k"]
+    assert prune.index("- P30a ") < prune.index("- P30 ") < prune.index("- P30k "), "P30a, P30, P30k in order"
     assert run.count("## Rows that must be REFUSED") == 1, "the refused head once"
     section = _section(run, "## Rows that must be REFUSED")
     starts = []

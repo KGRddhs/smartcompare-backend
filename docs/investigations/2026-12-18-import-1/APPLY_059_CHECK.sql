@@ -30,7 +30,8 @@
 --       BEFORE present false six times and the count 0, and no other K05 row; STOP otherwise
 --       (the guard of the up file would refuse). AFTER present true six times and the count
 --       6; security_definer true for five and false for kb_import_staging_size;
---       search_path_set true; body_names_execute false (no SQL built from an argument);
+--       search_path_set true; row_security_off true for kb_import_prune and false for the
+--       other five; body_names_execute false (no SQL built from an argument);
 --       body_unqualified 0 (every relation named inside a body is written with public.).
 --   K06 grantees (every grantee): one row per object, grantee and privilege, the owner
 --       left out, and two summary rows. BEFORE no object row; other_grantees 0 and
@@ -265,6 +266,7 @@ grid AS (
     VALUES
     ('security_definer', f.prosecdef::text),
     ('search_path_set', (('search_path=public' = ANY(coalesce(f.proconfig, ARRAY[]::text[]))))::text),
+    ('row_security_off', (('row_security=off' = ANY(coalesce(f.proconfig, ARRAY[]::text[]))))::text),
     ('body_names_execute', (position('execute' IN lower(f.prosrc)) > 0)::text),
     (
       'body_unqualified',
@@ -459,8 +461,11 @@ grid AS (
     CASE
       WHEN to_regclass('public.kb_import_records') IS NULL OR to_regclass('public.kb_offers') IS NULL THEN '0'
       ELSE (xpath('/row/n/text()', query_to_xml(
-        'SELECT count(*) AS n FROM public.kb_offers AS o WHERE EXISTS (SELECT 1 FROM public.kb_import_records AS r'
-        || ' WHERE o.id IN (r.offer_id_a, r.offer_id_b) AND o.last_seen = r.offer_stamp)',
+        'SELECT count(*) AS n FROM (SELECT o.id FROM public.kb_import_records AS r'
+        || ' JOIN public.kb_offers AS o ON o.id = r.offer_id_a AND o.last_seen = r.offer_stamp'
+        || ' WHERE r.offer_id_a IS NOT NULL UNION SELECT o.id FROM public.kb_import_records AS r'
+        || ' JOIN public.kb_offers AS o ON o.id = r.offer_id_b AND o.last_seen = r.offer_stamp'
+        || ' WHERE r.offer_id_b IS NOT NULL) AS own',
         false, true, ''
       )))[1]::text
     END
