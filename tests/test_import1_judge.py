@@ -1232,7 +1232,7 @@ def test_import1_r39_host_forms(monkeypatch):
     odd = report(SHOP)
     odd["source"]["url"] = "https://SHOP.Example.Test.:8443/p/slate-meadow"
     assert set(_plain(_memory(kit, [_row()], [odd]).closings())) == {SHOP}, "an odd address form"
-    # a closing at a host refuses the hosts under it, never the parent or a sibling
+    # a closing at a host refuses the records at that host and under it
     snap = _memsnap(kit, closings={SHOP: (closing(T_ZERO),)})
     for host in ("a." + SHOP, "b.a." + SHOP):
         assert _judged(kit, _at(host, later), snap).reason == "host_closed", "under a closed host"
@@ -1272,7 +1272,7 @@ def test_import1_r40_keys_follow_facts(monkeypatch):
     v = _judged(kit, _at("www." + SHOP, t + 5 * HOUR), _memsnap(kit, rows=[_row(host=SHOP)], closings=closings))
     assert (v.state, v.reason) == ("refused", "host_closed"), "a closing joins the row added later"
     v = _judged(kit, _at("www." + SHOP, t + 5 * HOUR), _memsnap(kit, rows=[_row()], closings=closings))
-    assert v.reason != "host_closed", "no row joins them: the shop stays open above the closed host"
+    assert v.reason != "host_closed", "no row joins them: another host of the shop is not closed by this closing"
 
 
 # ---- r41: the stop key ----------------------------------------------------------------------
@@ -1297,8 +1297,12 @@ def test_import1_r41_stop_key(monkeypatch):
     snap = _memsnap(kit, closings={stop: (closing(None, t1),)})
     assert _judged(kit, _at(HOST, t1 - SECOND), snap).reason == "host_closed", "seen before the clear"
     assert _judged(kit, _at(HOST, t1 + SECOND), snap).reason == "level_a", "seen after the clear"
-    # an outside line never reaches the stop key, nor its www form (HOSTILE-1); the memory as r78 builds it
+    # an outside line never reaches the stop key, nor its www form; the memory as r78 builds it
     seen = NOW - 3 * HOUR
+    for i, at in enumerate((stop, "www." + stop)):
+        premise = _refusal_obj(name="c" * 65, host=at, url="https://%s/p/1" % at)
+        got = kit.rec.parse_line(json.dumps(premise).encode("utf-8"), 1, NOW).refusal
+        assert got == "line_field_type", "the parser refuses the refused fixture, case %d: %s" % (i, got)
     for i, at in enumerate((stop, "www." + stop)):
         where = {"host": at, "url": "https://%s/p/1" % at}
         line = kit.rec.parse_line(json.dumps(_refusal_obj(**where)).encode("utf-8"), 1, NOW).refusal_line
@@ -1318,6 +1322,35 @@ def test_import1_r41_stop_key(monkeypatch):
         memory = _memory(kit, [])
         memory.add_refusal_line(slow)
         assert not dict(memory.throttles()), "a throttle line marks nothing at the stop key, case %d" % i
+    # a row of ours that the row lookup finds for the stop key (a row at the key itself, and one at its
+    # parent: the lookup walks to parents) changes nothing: nothing is recorded under any key
+    common = importlib.import_module("scripts.kb_seed_common")
+    where = {"host": stop, "url": "https://%s/p/1" % stop}
+    line = kit.rec.parse_line(json.dumps(_refusal_obj(**where)).encode("utf-8"), 1, NOW).refusal_line
+    assert line is not None, "a refusal line at the stop key parses"
+    for i, row_host in enumerate((stop, stop.split(".", 1)[1])):
+        rows = [_row(host=row_host)]
+        assert common.merchant_for_host(common.rows_by_host(rows), stop) is not None, (
+            "the premise: the row lookup finds our row for the stop key, case %d" % i)
+        memory = _memory(kit, rows)
+        memory.add_refusal_line(line)
+        assert not dict(memory.closings()) and not dict(memory.throttles()), (
+            "a refusal line at the stop key records nothing under our row, case %d" % i)
+        for status in (403, 429):
+            memory = _memory(kit, rows, [_at(stop, seen, "col_one", "run-1", status)])
+            assert not dict(memory.closings()) and not dict(memory.throttles()), (
+                "a %d record at the stop key records nothing under our row, case %d" % (status, i))
+        memory = _memory(kit, rows)
+        assert memory.add_bad_line(_refusal_obj(name="c" * 65, **where)) is False, (
+            "a refused line that carries the refusal key feeds nothing under our row, case %d" % i)
+        assert not dict(memory.closings()) and not dict(memory.throttles()), (
+            "a refused line at the stop key records nothing under our row, case %d" % i)
+        if i == 0:   # our row AT the stop key: a throttle at a host below it is never marked under that key
+            below = "a." + stop
+            assert common.merchant_for_host(common.rows_by_host(rows), below) is not None, (
+                "the premise: the row lookup finds our row for a host below the stop key")
+            memory = _memory(kit, rows, [_at(below, seen, "col_one", "run-1", 429)])
+            assert not dict(memory.throttles()), "a 429 below the stop key under our row at it marks nothing"
 
 
 # ---- r77: the night -------------------------------------------------------------------------
@@ -1348,6 +1381,14 @@ def test_import1_r77_throttle_night(monkeypatch):
     for i, (moment, want) in enumerate(((t + 30 * HOUR, "past_refusal"), (t + 64 * HOUR, "past_refusal"),
                                         (t + 64 * HOUR + SECOND, "level_a"))):
         assert _judged(kit, _at(HOST, moment, "col_one", "run-2"), snap).reason == want, "span case %d" % i
+    # a record with no collector name marks its host under the name None; it binds nameless records only
+    marks = _plain(_memory(kit, [_row()], [_at(HOST, t, None, "run-1", 429)]).throttles())
+    assert set(marks) == {(HOST, None)}, "a throttle with no collector name is marked under the name None"
+    snap = _memsnap(kit, throttles=marks)
+    v = _judged(kit, _at(HOST, t + HOUR, None, "run-2"), snap)
+    assert v.reason == "past_refusal", "a record with no name inside the window of a nameless mark"
+    v = _judged(kit, _at(HOST, t + HOUR, "col_one", "run-2"), snap)
+    assert v.reason == "level_a", "a record with a name is not refused by a nameless mark"
 
 
 # ---- r78: the memory is pure and bounded ----------------------------------------------------
@@ -1405,6 +1446,10 @@ def test_import1_r78_memory_pure(monkeypatch):
     spans = marks((t, "run-1"), (t + 25 * HOUR, "run-1"))[(HOST, "col_one")]
     ends = sorted((s.marked_at, s.last_marked_at or s.marked_at) for s in spans)
     assert ends == [(t, t), (t + 25 * HOUR, t + 25 * HOUR)], "marks more than a day apart: two spans"
+    got = marks((t, "run-1"), (t + 24 * HOUR, "run-1"))
+    assert got == {(HOST, "col_one"): (throttle("run-1", t, t + 24 * HOUR),)}, "marks exactly a day apart: one span"
+    spans = marks((t, "run-1"), (t + 24 * HOUR + SECOND, "run-1"))[(HOST, "col_one")]
+    assert len(spans) == 2, "marks a day and a second apart: two spans"
     spans = marks((t, "run-1"), (t + 2 * HOUR, "run-2"))[(HOST, "col_one")]
     assert sorted(s.run_id for s in spans) == ["run-1", "run-2"], "the times of one run stay together"
     base = kit.record(_at("zulu.example.test", t, "col_one", "run-1", 429))
@@ -1426,6 +1471,9 @@ def test_import1_r78_memory_pure(monkeypatch):
 
     monkeypatch.setattr(kit.judge, "MAX_REFUSAL_ENTRIES", 5)
     assert not overflows(2) and overflows(10), "the cap is read from MAX_REFUSAL_ENTRIES"
+    # one (key, collector, run) group is one entry and each mark time one more: 4 marks hold 5, 5 marks make 6
+    assert not overflows(4), "a memory of exactly 5 entries under a cap of 5 holds"
+    assert overflows(5), "the entry that makes 6 under a cap of 5 raises"
     monkeypatch.setattr(kit.judge, "MAX_REFUSAL_ENTRIES", 100000)
     assert overflows(100001), "100,001 distinct marks pass the cap"
 
@@ -1438,6 +1486,9 @@ def test_import1_r79_bad_line_rule(monkeypatch):
     kit = _Kit()
     memory_cls = _new(kit, "RefusalMemory")
     closing = _new(kit, "Closing")
+    for i, fixture in enumerate((_refusal_obj(name="c" * 65), _refusal_obj(name="c" * 65, first_status=200))):
+        got = kit.rec.parse_line(json.dumps(fixture).encode("utf-8"), 1, NOW).refusal
+        assert got == "line_field_type", "the parser refuses the refused fixture, case %d: %s" % (i, got)
     lima = "lima.example.test"
     t = NOW - 3 * HOUR
 
@@ -1449,6 +1500,10 @@ def test_import1_r79_bad_line_rule(monkeypatch):
             obj[section][field] = value
         return obj
 
+    def carrying(obj):
+        obj["refusal"] = None
+        return obj
+
     opens = (
         (_refusal_obj(name="c" * 65), HOST, EXAMPLE_TIME),
         (_refusal_obj(first_status=200), HOST, EXAMPLE_TIME),
@@ -1457,6 +1512,10 @@ def test_import1_r79_bad_line_rule(monkeypatch):
         (product(collection__observed_at="yesterday"), lima, None),
         (product(status=429, before=1), lima, None),
         (product(status=429), lima, t),
+        (carrying(product(status=200, before=2)), lima, None),
+        (carrying(product(status=429, before=2)), lima, None),
+        (carrying(product(status=403, before=2)), lima, t),
+        (_refusal_obj(name="c" * 65, first_status=200), HOST, EXAMPLE_TIME),
     )
     for i, (obj, host, opened) in enumerate(opens):
         memory = memory_cls({})
@@ -1506,7 +1565,8 @@ def test_import1_k10_no_switch_and_no_clock_in_the_judge():
     whose name or attribute is now, utcnow, today, time, monotonic or perf_counter), and the scripts
     of the record, the judge and the categories read nothing of the process environment (no name,
     attribute or import environ or getenv). The dry run's script is not walked: it is the caller and
-    reads its own arguments. At base none of the three holds one; the unit adds none."""
+    reads its own arguments. At base none of the three holds one; the unit adds none. The walk covers
+    these three scripts only: a module they import (the host rules) is outside it."""
     root = Path(__file__).resolve().parents[1] / "scripts"
     clock = ("now", "utcnow", "today", "time", "monotonic", "perf_counter")
     env = ("environ", "getenv")

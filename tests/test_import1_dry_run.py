@@ -931,7 +931,7 @@ def test_import1_r92_dry_two_passes(monkeypatch, tmp_path, capsys):
     dry = _dry(monkeypatch)
     judge = _mod(JUDGE)
     _attr(judge, "RefusalMemory")
-    assert tuple(DRY_KEYS[-len(U0B_KEYS):]) == U0B_KEYS, "the six new keys close DRY_KEYS"
+    assert tuple(_attr(dry, "DRY_KEYS"))[-len(U0B_KEYS):] == U0B_KEYS, "the six new keys close DRY_KEYS"
     doc = " ".join((dry.__doc__ or "").split())
     assert MEMORY_SENTENCE in doc, "the docstring says what the first pass keeps"
     hotel, kilo, lima, alpha = "hotel.example.test", "kilo.example.test", "lima.example.test", "alpha.example.test"
@@ -1016,11 +1016,19 @@ def test_import1_r92_dry_two_passes(monkeypatch, tmp_path, capsys):
         ("import_closings", {"host": alpha + "/p", "opened_at": _iso(NOW - 2 * day), "cleared_at": None}),
         ("import_throttles", {"host": "kilo example.test", "collector": "col_one", "run_id": "run-7",
                               "marked_at": _iso(NOW - 2 * day)}),
+        ("import_throttles", {"host": alpha, "collector": 7, "run_id": "run-7",
+                              "marked_at": _iso(NOW - 2 * day)}),
+        ("import_throttles", {"host": alpha, "collector": "col_one", "run_id": 7,
+                              "marked_at": _iso(NOW - 2 * day)}),
+        ("import_throttles", {"host": alpha, "collector": "col_one", "run_id": "run-7"}),
     )
     for i, (key, entry) in enumerate(malformed):
         facts = _facts_with(tmp_path, plain, **{key: [entry]})
         result = _run(dry, [str(old), str(facts), "--now", NOW_TEXT], capsys)
         assert _failed(result, "facts shape"), "a malformed %s entry, case %d" % (key, i)
+    facts = _facts_with(tmp_path, plain, import_closings={})
+    result = _run(dry, [str(old), str(facts), "--now", NOW_TEXT], capsys)
+    assert _failed(result, "facts shape"), "import_closings that is no list"
     late = {"host": alpha, "collector": "col_one", "run_id": "run-7", "marked_at": _iso(NOW - 2 * day),
             "last_marked_at": _iso(NOW - 3 * day)}
     facts = _facts_with(tmp_path, plain, import_throttles=[late])
@@ -1032,6 +1040,13 @@ def test_import1_r92_dry_two_passes(monkeypatch, tmp_path, capsys):
     data = _counted(dry, pair, _facts_with(tmp_path, plain, import_throttles=[single]), capsys)
     assert (data["refused_past_refusal"], data["accepted_a"], data["throttle_marks"]) == (1, 1, 0), (
         "a mark with no last_marked_at refuses inside its window only")
+    # the file closes a host whose known closing is open (no new closing) or cleared (a new closing)
+    shut = _records(tmp_path, [_at(alpha, "L1", NOW - hour, status=403)], "shut.jsonl")
+    still = {"host": alpha, "opened_at": _iso(NOW - 10 * day), "cleared_at": None}
+    data = _counted(dry, shut, _facts_with(tmp_path, plain, import_closings=[still]), capsys)
+    assert data["closings_new"] == 0, "a host whose known closing is open is no new closing"
+    data = _counted(dry, shut, _facts_with(tmp_path, plain, import_closings=[cleared]), capsys)
+    assert data["closings_new"] == 1, "a host whose known closing is cleared is closed anew"
     # past the memory's cap the run ends and prints nothing
     _attr(judge, "MAX_REFUSAL_ENTRIES")
     monkeypatch.setattr(judge, "MAX_REFUSAL_ENTRIES", 3)
@@ -1108,3 +1123,11 @@ def test_import1_r95_builder_refused(monkeypatch, tmp_path, capsys):
         data = _counted(dry, records, facts, capsys)
         assert (data["accepted_a"], data["accepted_stale"]) == (2, 1), "builder case %d: two accepted" % i
         assert data["builder_refused"] == want, "builder case %d" % i
+
+    def raising(self, record, verdict, row):
+        raise RuntimeError("no rows")
+
+    monkeypatch.setattr(perfume, "build_rows", raising)
+    data = _counted(dry, records, facts, capsys)
+    assert (data["accepted_a"], data["accepted_stale"], data["builder_refused"]) == (2, 1, 2), (
+        "a builder that raises builds nothing: counted, and the run ends with exit 0")

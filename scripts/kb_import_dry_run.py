@@ -297,7 +297,7 @@ class _Counter:
             self.refusal_hosts.add(record.source.host)
 
     def builder_refused(self, record: Any, verdict: Any) -> bool:
-        """Answer 8: an accepted record whose module builds no product, no variant or, when fresh, no offer."""
+        """An accepted record whose module builds no product, no variant or, when fresh, no offer."""
         try:
             module = self.registry.get(verdict.category)
             row = self.judge._common().merchant_for_host(self.facts.by_host, record.source.host)

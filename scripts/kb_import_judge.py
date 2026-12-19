@@ -184,7 +184,7 @@ def refusal_kind(record: Any) -> Optional[str]:
 
 
 def has_past_refusal(record: Any) -> bool:
-    """Test 1's own half: the collector met a refusal at this host (the name stays: T-PAGE r84 reads it)."""
+    """Test 1's own half: the collector met a refusal at this host (the name is kept: other code reads it)."""
     return refusal_kind(record) is not None
 
 
@@ -304,6 +304,8 @@ class RefusalMemory:
 
     def add_record(self, record: Any) -> None:
         """A record that reports a refusal itself (refusal_kind): a closing or a throttle mark."""
+        if host_key(record.source.host) == STOP_KEY:  # a line at the stop key records nothing, under no key
+            return
         kind = refusal_kind(record)
         if kind is None:
             return
@@ -317,6 +319,8 @@ class RefusalMemory:
 
     def add_refusal_line(self, line: Any) -> None:
         """A refusal line (status_kind of its first_status): it closes, or marks its own collector."""
+        if host_key(line.host) == STOP_KEY:  # a line at the stop key records nothing, under no key
+            return
         kind = status_kind(line.first_status)
         if kind is None:
             return
@@ -328,24 +332,31 @@ class RefusalMemory:
             self._mark(row_key or own, line.collector.name, line.collector.run_id, moment)
 
     def add_bad_line(self, obj: Any, timed: bool = True) -> bool:
-        """The bad-line rule: a refused line that still says a refusal closes its host (never a throttle:
-        its collector name is not trusted). The closing opens at the line's time when that reads, the
-        line reports a closing status (or a throttle status without a count) and timed is True; else
-        with no lower end (timed=False: a line refused for a time in the future). True when it opened."""
+        """The bad-line rule: a refused line that still says a refusal closes its host for every collector
+        and never marks a throttle (its collector name is not trusted). A line that carries the key
+        `refusal` always closes, whatever the key holds or its status says; another line closes when it
+        reports a refusal status or a count. The time rule is a well-formed line's: with the status the
+        refusal object's own first_status when it holds one, else the collection's, and the count
+        collection.refusals_before of 1 or more, the closing opens at the line's time when the status is
+        a closing or there is no count, that time reads and timed is True; else with no lower end
+        (timed=False: a line refused for a time in the future). It records under the host's own key; the
+        snapshot's alias carries the closing to the key of the row we know the host as, so it reaches as
+        far as a well-formed line's. True when it opened."""
         if not isinstance(obj, dict):
             return False
         carries = rec.REFUSAL_KEY in obj
         inner = obj.get(rec.REFUSAL_KEY) if isinstance(obj.get(rec.REFUSAL_KEY), dict) else {}
         source = obj.get("source") if isinstance(obj.get("source"), dict) else {}
         col = obj.get("collection") if isinstance(obj.get("collection"), dict) else {}
-        if carries:  # whatever the key holds or its status says
+        before = col.get("refusals_before")
+        count = type(before) is int and before >= 1
+        if carries:  # it always opens, whatever the key holds or its status says
             host = inner.get("host") if inner.get("host") is not None else source.get("host")
             seen = inner.get("observed_at") if inner.get("observed_at") is not None else col.get("observed_at")
-            by_time = True
+            status = inner.get("first_status", col.get("first_status"))
+            by_time = status_kind(status) == "closing" or not count  # a count: no lower end
         else:
             kind = status_kind(col.get("first_status"))
-            before = col.get("refusals_before")
-            count = type(before) is int and before >= 1
             if kind is None and not count:
                 return False
             by_time = kind == "closing" or (kind == "throttle" and not count)  # a count: no lower end

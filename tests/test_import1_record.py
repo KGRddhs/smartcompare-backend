@@ -1008,11 +1008,26 @@ def test_import1_r90_refusal_line():
         (_with(("refusal", "observed_at"), "2026-11-03T06:00:00Z", _refusal_example()), "line_future"),
         (_with(("version",), 2, _refusal_example()), "line_version"),
         (_with(("refusal", "collector"), None, _refusal_example()), "line_section_type"),
+        # the field rules of a product line hold for a refusal line's fields too
+        (_with(("refusal", "collector", "name"), "c" * 65, _refusal_example()), "line_field_type"),
+        (_with(("refusal", "collector", "run_id"), 7, _refusal_example()), "line_field_type"),
+        (_with(("refusal", "method"), "by_hand", _refusal_example()), "line_field_type"),
+        (_with(("refusal", "identity"), "hidden", _refusal_example()), "line_field_type"),
+        (_with(("refusal", "host"), "alpha example.test", _refusal_example()), "line_field_type"),
+        (_with(("refusal", "client_name"), "c" * 257, _refusal_example()), "line_field_type"),
+        (_with(("refusal",), "a refusal", _refusal_example()), "line_section_type"),
+        (_with(("refusal", "collector"), "example-collector", _refusal_example()), "line_section_type"),
+        (_with(("version",), _DROP, _refusal_example()), "line_required"),
+        (_with(("version",), "1", _refusal_example()), "line_field_type"),
     )
     for i, (obj, word) in enumerate(refused):
         got = _parse(rec, _line(obj))
         assert got.refusal_line is None and got.record is None, "refused refusal line %d" % i
         assert got.refusal == word, "refused refusal line %d: %s" % (i, got.refusal)
+    below = _with(("refusal", "url"), "https://m.%s/p/1" % HOST, _refusal_example())
+    taken = _parse(rec, _line(below)).refusal_line
+    assert taken is not None and (taken.host, taken.url) == (HOST, below["refusal"]["url"]), (
+        "a url on a subdomain of the refusal's host is taken")
     shaped = rec.parse_shape_line(_line(_refusal_example()), 1, NOW, "A", "shape_a", "dry_run")
     assert getattr(shaped, "refusal_line", None) is None, "a shape line never yields a refusal line"
     product = _parse(rec, _line(_obj())).record
