@@ -741,3 +741,34 @@ def test_inc_seenb_c10_writer_count_untouched_at_off_and_count_only(monkeypatch,
         out = []
         exc = _catch(lambda w=writer, o=out: o.append(w.offers(_offers(range(6, 10)))))
         assert exc is None and out == [0], (value, "four failures under apply ended the call")
+
+
+def test_inc_seenb_r23_writer_build_fault_after_the_bound_counts_once(monkeypatch, caplog):
+    """After a call ended at the bound, a call whose first update fails while it is being built (outside the
+    per-row catch) is counted as that call's one failure: its line reads failed 1 and lost the rest."""
+    _apply(monkeypatch, caplog)
+    raised, state = [], {"build": False}
+    client = seen.SeenClient(_stored_rows(7), fail=_writer_refuser(range(7), raised),
+                             build_fail=lambda name, a: state["build"] and name == "update")
+    writer = seen._writer(client)
+    exc = _catch(lambda: writer.offers(_offers(range(7))))
+    assert exc is not None and len(raised) == RUN and exc is raised[RUN - 1], "the first call did not end at the bound"
+    caplog.clear()
+    state["build"] = True
+    exc = _catch(lambda: writer.offers(_offers(range(7))))
+    assert exc is not None and exc not in raised, "the build's own error did not reach the caller"
+    assert _seen_lines_one(caplog, seen.WRITER) == [seen._line(seen.WRITER, "apply", reobserved=7, failed=1,
+                                                               lost=7)]
+
+
+def test_inc_seenb_c11_ingest_count_is_one_calls_own(monkeypatch, caplog):
+    """The ingest path's count is one call's own: two calls in a row with four refused updates each end
+    neither call."""
+    _apply(monkeypatch, caplog)
+    raised = []
+    client = _ingest_client(4, range(4), raised)
+    for turn in (1, 2):
+        counts, exc = _ingest_call(client, _offers(range(4)), mode="apply", catch=True)
+        assert exc is None, (turn, "the call ended")
+        assert counts == {"offer_updates": 0}, (turn, counts)
+    assert len(raised) == 8, "an update of the second call was not sent"

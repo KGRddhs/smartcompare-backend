@@ -627,7 +627,8 @@ def _offer_rows_changed(client: Any, kb: Any, sent: List[Dict[str, Any]],
     """Every offer the insert did not return is a re-observation: ONE update of
     KB_OFFER_UPSERT_SET filtered on the observation key. INC-SEEN: ``mode`` None reads
     the switch now (the operator's request); dry counts, apply adds last_seen <= its own
-    time; ``catch`` (run_job) counts a raising update and goes on."""
+    time; ``catch`` (run_job) counts a raising update and goes on, until SEEN_FAIL_RUN
+    in a row (INC-SEENb)."""
     observed = kb.KB_OFFER_OBSERVATION_KEY
     inserted = {_row_key(r, observed) for r in returned}
     mode = offer_seen_mode() if mode is None else mode
@@ -717,7 +718,7 @@ def _offer_rows_seen(client: Any, kb: Any, sent: List[Dict[str, Any]], inserted:
                 if stamp is None:
                     raise ValueError("offer last_seen is not an aware time")
                 resp = query.lte("last_seen", stamp).execute()
-            except Exception as exc:  # noqa: BLE001 - one refused row never ends the job (INC-SEEN)
+            except Exception as exc:  # noqa: BLE001 - one refused row never ends the job, until SEEN_FAIL_RUN in a row (INC-SEEN)
                 if not catch:
                     raise
                 tally["failed"] += 1

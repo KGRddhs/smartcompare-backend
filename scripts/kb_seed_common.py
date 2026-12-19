@@ -380,7 +380,7 @@ def _norm(value: Any) -> str:
 #: SEEN_READ_BATCH re-observations that counts the updates that would move a time back or that the seen-order
 #: check would refuse. Apply: an update touches a row only when its stored last_seen is not later than the
 #: new one, a later row of a key the call inserted is sent to that update, and one refused row is counted and
-#: never ends the call.
+#: never ends the call, until SEEN_FAIL_RUN in a row (INC-SEENb).
 OFFER_SEEN_FLAG = "ENABLE_KB_OFFER_SEEN_GUARD"
 OFFER_SEEN_PREFIX = "[KB_WRITER]"
 OFFER_SEEN_KEYS = ("reobserved", "repeat", "updated", "stale", "back", "before_first", "unread", "failed", "lost")
@@ -522,7 +522,7 @@ class KbWriter:
                     if stamp is None:
                         raise ValueError("offer last_seen is not an aware time")
                     resp = query.lte("last_seen", stamp).execute()
-                except Exception as exc:  # noqa: BLE001 - one refused row never ends the writer's call (INC-SEEN)
+                except Exception as exc:  # noqa: BLE001 - one refused row never ends the writer's call, until SEEN_FAIL_RUN in a row (INC-SEEN)
                     tally["failed"] += 1
                     logger.warning("%s offer_update_failed (%s)", OFFER_SEEN_PREFIX, type(exc).__name__)
                     self.seen_fail_run += 1
