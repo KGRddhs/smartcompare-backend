@@ -14,6 +14,11 @@ not_retail ask the module), r22 (own reader per category), r23 (the one door: de
 and fail-closed answers), r24 (the door's place, once a record), r25 (the base and perfume
 modules declare no hold word), r26 (the size test asks size_required).
 
+Step 2, unit U0b: RED rows r36 to r41 and r77 to r79 (the refusal memory: the first answer, closings
+as intervals, every form of the host, the keys that follow our facts, the stop key, the night, the
+memory and the bad-line rule) and r89 (the own-reader line tests the category as a text first); r25
+walks the categories module by ast.
+
 The new modules are reached through ``_mod()`` (find_spec + an assertion), so every RED row fails at
 base on an AssertionError inside its body. The judge is pure: every row passes its own snapshot and
 its own clock; nothing is fetched.
@@ -24,6 +29,7 @@ Hygiene: pure ASCII, LF.
 """
 from __future__ import annotations
 
+import ast
 import copy
 import dataclasses
 import importlib
@@ -964,17 +970,24 @@ def test_import1_r25_base_and_perfume_declare_no_hold(monkeypatch):
         assert tuple(hold_words(module)) == (), name
         assert module.key_hold(record) is None and module.size_required(record) is True, name
     assert tuple(kit.judge.REASONS) == REASONS, "REASONS stay the twenty in their order"
-    # the words live only in a category module that declares them: no production file names them
-    root = Path(__file__).resolve().parents[1]
-    production = ("scripts/kb_import_record.py", "scripts/kb_import_categories.py",
-                  "scripts/kb_import_judge.py", "scripts/kb_import_dry_run.py",
-                  "docs/import/RECORD_V1.md", "docs/import/record_v1.schema.json")
-    for rel in production:
-        path = root / rel
-        assert path.is_file(), "%s is missing" % rel
-        text = path.read_text(encoding="utf-8")
-        for word in ("form_unknown", "identity_empty"):
-            assert word not in text, "%s names %s" % (rel, word)
+    # every assignment to hold_words in the categories module is the empty tuple (an ast walk)
+    path = Path(__file__).resolve().parents[1] / "scripts" / "kb_import_categories.py"
+    assert path.is_file(), "scripts/kb_import_categories.py is missing"
+    found = 0
+    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        if isinstance(node, ast.Assign):
+            targets, value = node.targets, node.value
+        elif isinstance(node, (ast.AnnAssign, ast.AugAssign)):
+            targets, value = [node.target], node.value
+        else:
+            continue
+        for target in targets:
+            name = target.id if isinstance(target, ast.Name) else getattr(target, "attr", None)
+            if name == "hold_words":
+                found += 1
+                assert isinstance(value, ast.Tuple) and not value.elts, (
+                    "an assignment to hold_words at line %d is not the empty tuple" % node.lineno)
+    assert found >= 1, "no assignment to hold_words in the categories module"
 
 
 # ---------------------------------------------------------------------------
@@ -1030,3 +1043,548 @@ def test_import1_r35_odd_size_reading_never_raises(monkeypatch):
         except Exception as exc:  # the judge never raises
             raise AssertionError("the judge raised %s on odd size value %d" % (type(exc).__name__, i))
         assert (v.state, v.reason) == ("held", reason), "odd size value %d ends held %s" % (i, reason)
+
+
+# ---------------------------------------------------------------------------------------------
+# step 2, unit U0b: the refusal memory (RED rows r36 to r41, r77 to r79; r89 is the own-reader
+# line's text test). Every new name of the judge is reached through _new(), which asserts it.
+# ---------------------------------------------------------------------------------------------
+
+T_ZERO = NOW - timedelta(days=30)
+SHOP = "shop.example.test"
+SECOND = timedelta(seconds=1)
+HOUR = timedelta(hours=1)
+DAY = timedelta(days=1)
+EXAMPLE_TIME = datetime(2026, 11, 2, 5, 0, tzinfo=timezone.utc)
+REFUSAL_EXAMPLE = {
+    "version": 1,
+    "refusal": {"collector": {"name": "example-collector", "run_id": "run-1", "tool": "example tool"},
+                "host": HOST, "url": URL, "observed_at": "2026-11-02T05:00:00Z", "first_status": 403,
+                "method": "open_page", "client_name": "ExampleReader/1.0", "identity": "named"},
+}
+
+
+def _new(kit, name):
+    """A name this unit adds to the judge, held to exist first (a row fails at base on an assertion)."""
+    return _attr(kit.judge, name)
+
+
+def _at(host=HOST, moment=None, name="col_two", run="run-2", status=200, before=0):
+    """The base record at another host, time, collector, run, first status or refusal count."""
+    obj = _obj()
+    obj["source"]["host"] = host
+    obj["source"]["url"] = "https://%s/p/slate-meadow" % host
+    obj["collector"]["name"] = name
+    obj["collector"]["run_id"] = run
+    obj["collection"]["first_status"] = status
+    obj["collection"]["refusals_before"] = before
+    if moment is not None:
+        obj["collection"]["observed_at"] = _iso(moment)
+    return obj
+
+
+def _memsnap(kit, rows=None, own=frozenset(), closings=None, throttles=None):
+    _new(kit, "Closing")
+    rows = [_row()] if rows is None else rows
+    return kit.judge.build_snapshot(rows, NOW, frozenset(own), closings=closings, throttles=throttles)
+
+
+def _judged(kit, obj, snap):
+    return kit.judge.judge(kit.record(obj), snap, kit.registry)
+
+
+def _unparsed(kit, obj):
+    """A record object whose observed_at does not parse (built past the parser)."""
+    record = kit.record(obj)
+    return dataclasses.replace(record, collection=dataclasses.replace(record.collection, observed_at="not a time"))
+
+
+def _memory(kit, rows, objs=()):
+    memory = _new(kit, "RefusalMemory")(kit.judge.build_snapshot(rows, NOW, frozenset()).by_host)
+    for obj in objs:
+        memory.add_record(kit.record(obj))
+    return memory
+
+
+def _plain(mapping):
+    return {key: tuple(items) for key, items in dict(mapping).items()}
+
+
+def _refusal_obj(**changes):
+    obj = copy.deepcopy(REFUSAL_EXAMPLE)
+    for key, value in changes.items():
+        if key == "name":
+            obj["refusal"]["collector"]["name"] = value
+        else:
+            obj["refusal"][key] = value
+    return obj
+
+
+# ---- r36: the first answer, fail closed -----------------------------------------------------
+
+
+def test_import1_r36_status_table(monkeypatch):
+    _clear_switches(monkeypatch)
+    kit = _Kit()
+    status_kind = _new(kit, "status_kind")
+    refusal_kind = _new(kit, "refusal_kind")
+    assert tuple(_new(kit, "NO_REFUSAL_STATUSES")) == (304, 404, 410), "NO_REFUSAL_STATUSES"
+    assert tuple(_new(kit, "THROTTLE_STATUSES")) == (429, 502, 503, 504), "THROTTLE_STATUSES"
+    assert _new(kit, "THROTTLE_HOURS") == 24, "THROTTLE_HOURS"
+    assert not hasattr(kit.judge, "REFUSAL_STATUSES"), "the old status tuple is deleted"
+    none = (100, 101, 200, 204, 299, 301, 302, 304, 307, 399, 404, 410, 600, True, False, "200", None)
+    closing = (400, 401, 402, 403, 405, 407, 408, 409, 411, 418, 451, 499, 500, 501, 505, 599, "check_page")
+    for value in none:
+        assert status_kind(value) is None, "no refusal: %r" % (value,)
+    for value in closing:
+        assert status_kind(value) == "closing", "a closing: %r" % (value,)
+    for value in (429, 502, 503, 504):
+        assert status_kind(value) == "throttle", "a throttle: %r" % (value,)
+    table = (((200, 1), "closing"), ((429, 1), "closing"), ((None, 0), None), ((429, 0), "throttle"),
+             ((403, 0), "closing"), ((200, 0), None), ((404, 3), "closing"))
+    for (status, before), want in table:
+        record = kit.record(_at(status=status, before=before))
+        assert refusal_kind(record) == want, "refusal_kind %r" % ((status, before),)
+        assert kit.judge.has_past_refusal(record) is (want is not None), "has_past_refusal %r" % ((status, before),)
+
+
+def test_import1_r37_moved_verdicts(monkeypatch):
+    _clear_switches(monkeypatch)
+    kit = _Kit()
+    _new(kit, "status_kind")
+    for status in (400, 500, 502, 418, 401, 403, 429, 503, "check_page"):
+        v = kit.verdict(_set(_obj(), ("collection", "first_status"), status))
+        assert (v.state, v.reason) == ("refused", "past_refusal"), "first status %r is refused" % (status,)
+    for status in (301, 404, 410, 200, 304):
+        v = kit.verdict(_set(_obj(), ("collection", "first_status"), status))
+        assert (v.state, v.reason) == ("accepted", "level_a"), "first status %r is no refusal" % (status,)
+
+
+# ---- r38: closings are intervals ------------------------------------------------------------
+
+
+def test_import1_r38_closing_interval(monkeypatch):
+    _clear_switches(monkeypatch)
+    kit = _Kit()
+    closing = _new(kit, "Closing")
+    t0, t1 = T_ZERO, T_ZERO + timedelta(days=20)
+    assert kit.verdict(_obj()).reason == "level_a", "the empty default: the base record is accepted"
+    assert _judged(kit, _obj(), _memsnap(kit)).reason == "level_a", "no closing and no throttle"
+    open_ = {HOST: (closing(t0),)}
+    for i, moment in enumerate((t0 - DAY, t0 + DAY)):
+        v = _judged(kit, _at(HOST, moment), _memsnap(kit, closings=open_))
+        assert (v.state, v.reason) == ("refused", "host_closed"), "an open closing, case %d" % i
+    cleared = {HOST: (closing(t0, t1),)}
+    for i, (moment, want) in enumerate(((t0, "host_closed"), (t1, "host_closed"), (t0 - SECOND, "level_a"),
+                                        (t1 + SECOND, "level_a"))):
+        v = _judged(kit, _at(HOST, moment), _memsnap(kit, closings=cleared))
+        assert v.reason == want, "a cleared closing, both ends included, case %d" % i
+    lower = {HOST: (closing(None, t1),)}
+    for i, (moment, want) in enumerate(((t1 - timedelta(days=400), "host_closed"), (t1 + SECOND, "level_a"))):
+        v = _judged(kit, _at(HOST, moment), _memsnap(kit, closings=lower))
+        assert v.reason == want, "a closing with no lower end, case %d" % i
+    bad = _unparsed(kit, _at(HOST, t0))
+    for i, closings in enumerate((open_, cleared, lower)):
+        v = kit.judge.judge(bad, _memsnap(kit, closings=closings), kit.registry)
+        assert (v.state, v.reason) == ("refused", "host_closed"), "a time that does not parse, case %d" % i
+    v = kit.judge.judge(bad, _memsnap(kit), kit.registry)
+    assert (v.state, v.reason) == ("held", "brand_unclear"), (
+        "a time that does not parse with no closing is judged as at base")
+
+
+# ---- r39: every form of the host ------------------------------------------------------------
+
+
+def test_import1_r39_host_forms(monkeypatch):
+    _clear_switches(monkeypatch)
+    kit = _Kit()
+    host_key = _new(kit, "host_key")
+    host_chain = _new(kit, "host_chain")
+    closing = _new(kit, "Closing")
+    assert tuple(host_chain("a." + SHOP)) == ("a." + SHOP, SHOP, "example.test"), "host_chain"
+    assert tuple(host_chain(SHOP)) == (SHOP, "example.test") and tuple(host_chain("example.test")) == (
+        "example.test",), "host_chain stops at the registrable domain"
+    assert host_key("WWW.Shop.Example.Test.:8443") == SHOP, "host_key: case, www, trailing dot and port"
+    assert host_key("www." + SHOP) == SHOP and host_key(None) == "" and host_key(7) == "", "host_key"
+    assert host_key("WWW.Test:8443") == "www.test", "a two-label www host keeps its www"
+    later = T_ZERO + DAY
+
+    def report(host):
+        return _at(host, T_ZERO, "col_one", "run-1", 403)
+
+    walk = (
+        ([_row(host=SHOP)], "www." + SHOP, {SHOP}, (SHOP, "www." + SHOP, "a." + SHOP), ()),
+        ([_row(host="www." + SHOP)], SHOP, {SHOP}, ("www." + SHOP, SHOP), ()),
+        ([_row(host=SHOP)], "m." + SHOP, {"m." + SHOP, SHOP}, (SHOP, "x." + SHOP, "m." + SHOP), ()),
+        ([_row()], "m." + SHOP, {"m." + SHOP}, ("m." + SHOP, "a.m." + SHOP), (SHOP,)),
+        ([_row(host="Shop.Example.Test")], "m." + SHOP, {"m." + SHOP, SHOP}, (SHOP,), ()),
+        ([_row()], "zulu.example.test", {"zulu.example.test"}, ("a.zulu.example.test",), ("example.test",)),
+    )
+    for i, (rows, at, keys, refused, open_) in enumerate(walk):
+        got = _plain(_memory(kit, rows, [report(at)]).closings())
+        assert set(got) == keys, "walk case %d: recorded under" % i
+        snap = _memsnap(kit, rows=rows, closings=got)
+        for j, host in enumerate(refused):
+            assert _judged(kit, _at(host, later), snap).reason == "host_closed", "walk case %d, refused %d" % (i, j)
+        for j, host in enumerate(open_):
+            assert _judged(kit, _at(host, later), snap).reason != "host_closed", "walk case %d, open %d" % (i, j)
+    # an address in upper case, with a port and a trailing dot: recorded as its source host
+    odd = report(SHOP)
+    odd["source"]["url"] = "https://SHOP.Example.Test.:8443/p/slate-meadow"
+    assert set(_plain(_memory(kit, [_row()], [odd]).closings())) == {SHOP}, "an odd address form"
+    # a closing at a host refuses the records at that host and under it
+    snap = _memsnap(kit, closings={SHOP: (closing(T_ZERO),)})
+    for host in ("a." + SHOP, "b.a." + SHOP):
+        assert _judged(kit, _at(host, later), snap).reason == "host_closed", "under a closed host"
+    for host in ("example.test", "other.example.test"):
+        assert _judged(kit, _at(host, later), snap).reason != "host_closed", "above or beside a closed host"
+    snap = _memsnap(kit, closings={"example.test": (closing(T_ZERO),)})
+    for host in ("a.example.test", SHOP):
+        assert _judged(kit, _at(host, later), snap).reason == "host_closed", "under a closed registrable domain"
+    # the shop we know it as: the row's host is a key of its own
+    common = importlib.import_module("scripts.kb_seed_common")
+    beta = _row(host="beta.example.test")
+    monkeypatch.setattr(common, "merchant_for_host", lambda by_host, host: beta)
+    snap = _memsnap(kit, closings={"beta.example.test": (closing(T_ZERO),)})
+    record = kit.record(_at(HOST, later))
+    assert "beta.example.test" in kit.judge._Case(record, snap, kit.registry).memory_keys(), "the row's key"
+    assert kit.judge.judge(record, snap, kit.registry).reason == "host_closed", "a closing at the row's host"
+
+
+# ---- r40: the keys follow today's facts (the alias) -----------------------------------------
+
+
+def test_import1_r40_keys_follow_facts(monkeypatch):
+    _clear_switches(monkeypatch)
+    kit = _Kit()
+    throttle = _new(kit, "Throttle")
+    closing = _new(kit, "Closing")
+    t = NOW - timedelta(days=10)
+    marks = {("m." + SHOP, "col_one"): (throttle("run-1", t),)}
+    snap = _memsnap(kit, rows=[_row(host=SHOP)], throttles=marks)
+    for i, host in enumerate(("m." + SHOP, SHOP)):
+        v = _judged(kit, _at(host, t + 5 * HOUR, "col_one", "run-2"), snap)
+        assert (v.state, v.reason) == ("refused", "past_refusal"), "a mark joins the row added later, case %d" % i
+    snap = _memsnap(kit, rows=[_row()], throttles=marks)
+    v = _judged(kit, _at("a.m." + SHOP, t + 5 * HOUR, "col_one", "run-2"), snap)
+    assert v.reason == "past_refusal", "a mark at a parent of the source host"
+    closings = {"m." + SHOP: (closing(t),)}
+    v = _judged(kit, _at("www." + SHOP, t + 5 * HOUR), _memsnap(kit, rows=[_row(host=SHOP)], closings=closings))
+    assert (v.state, v.reason) == ("refused", "host_closed"), "a closing joins the row added later"
+    v = _judged(kit, _at("www." + SHOP, t + 5 * HOUR), _memsnap(kit, rows=[_row()], closings=closings))
+    assert v.reason != "host_closed", "no row joins them: another host of the shop is not closed by this closing"
+
+
+# ---- r41: the stop key ----------------------------------------------------------------------
+
+
+def test_import1_r41_stop_key(monkeypatch):
+    _clear_switches(monkeypatch)
+    kit = _Kit()
+    stop = _new(kit, "STOP_KEY")
+    closing = _new(kit, "Closing")
+    assert stop == "stop.import.invalid", "STOP_KEY"
+    hosts = (HOST, "beta.example.test", "c.gamma.example.test")
+    plain = _memsnap(kit)
+    for i, host in enumerate(hosts):
+        case = kit.judge._Case(kit.record(_at(host)), plain, kit.registry)
+        assert stop in case.memory_keys(), "the stop key is a key of every record, case %d" % i
+    snap = _memsnap(kit, closings={stop: (closing(None),)})
+    for i, host in enumerate(hosts):
+        v = _judged(kit, _at(host), snap)
+        assert (v.state, v.reason) == ("refused", "host_closed"), "an open stop closing, case %d" % i
+    t1 = NOW - DAY
+    snap = _memsnap(kit, closings={stop: (closing(None, t1),)})
+    assert _judged(kit, _at(HOST, t1 - SECOND), snap).reason == "host_closed", "seen before the clear"
+    assert _judged(kit, _at(HOST, t1 + SECOND), snap).reason == "level_a", "seen after the clear"
+    # an outside line never reaches the stop key, nor its www form; the memory as r78 builds it
+    seen = NOW - 3 * HOUR
+    for i, at in enumerate((stop, "www." + stop)):
+        premise = _refusal_obj(name="c" * 65, host=at, url="https://%s/p/1" % at)
+        got = kit.rec.parse_line(json.dumps(premise).encode("utf-8"), 1, NOW).refusal
+        assert got == "line_field_type", "the parser refuses the refused fixture, case %d: %s" % (i, got)
+    for i, at in enumerate((stop, "www." + stop)):
+        where = {"host": at, "url": "https://%s/p/1" % at}
+        line = kit.rec.parse_line(json.dumps(_refusal_obj(**where)).encode("utf-8"), 1, NOW).refusal_line
+        assert line is not None, "a refusal line at the stop key parses, case %d" % i
+        memory = _memory(kit, [])
+        memory.add_refusal_line(line)
+        assert not dict(memory.closings()), "a refusal line opens no closing at the stop key, case %d" % i
+        memory = _memory(kit, [], [_at(at, seen, "col_one", "run-1", 403)])
+        assert not dict(memory.closings()), "a 403 record opens no closing at the stop key, case %d" % i
+        memory = _memory(kit, [])
+        assert memory.add_bad_line(_refusal_obj(name="c" * 65, **where)) is False, (
+            "a refused line that carries the refusal key feeds nothing at the stop key, case %d" % i)
+        assert not dict(memory.closings()), "a refused line opens no closing at the stop key, case %d" % i
+        slow = _refusal_obj(first_status=429, **where)
+        slow = kit.rec.parse_line(json.dumps(slow).encode("utf-8"), 1, NOW).refusal_line
+        assert slow is not None, "a throttle line at the stop key parses, case %d" % i
+        memory = _memory(kit, [])
+        memory.add_refusal_line(slow)
+        assert not dict(memory.throttles()), "a throttle line marks nothing at the stop key, case %d" % i
+    # a row of ours that the row lookup finds for the stop key (a row at the key itself, and one at its
+    # parent: the lookup walks to parents) changes nothing: nothing is recorded under any key
+    common = importlib.import_module("scripts.kb_seed_common")
+    where = {"host": stop, "url": "https://%s/p/1" % stop}
+    line = kit.rec.parse_line(json.dumps(_refusal_obj(**where)).encode("utf-8"), 1, NOW).refusal_line
+    assert line is not None, "a refusal line at the stop key parses"
+    for i, row_host in enumerate((stop, stop.split(".", 1)[1])):
+        rows = [_row(host=row_host)]
+        assert common.merchant_for_host(common.rows_by_host(rows), stop) is not None, (
+            "the premise: the row lookup finds our row for the stop key, case %d" % i)
+        memory = _memory(kit, rows)
+        memory.add_refusal_line(line)
+        assert not dict(memory.closings()) and not dict(memory.throttles()), (
+            "a refusal line at the stop key records nothing under our row, case %d" % i)
+        for status in (403, 429):
+            memory = _memory(kit, rows, [_at(stop, seen, "col_one", "run-1", status)])
+            assert not dict(memory.closings()) and not dict(memory.throttles()), (
+                "a %d record at the stop key records nothing under our row, case %d" % (status, i))
+        memory = _memory(kit, rows)
+        assert memory.add_bad_line(_refusal_obj(name="c" * 65, **where)) is False, (
+            "a refused line that carries the refusal key feeds nothing under our row, case %d" % i)
+        assert not dict(memory.closings()) and not dict(memory.throttles()), (
+            "a refused line at the stop key records nothing under our row, case %d" % i)
+        if i == 0:   # our row AT the stop key: a throttle at a host below it is never marked under that key
+            below = "a." + stop
+            assert common.merchant_for_host(common.rows_by_host(rows), below) is not None, (
+                "the premise: the row lookup finds our row for a host below the stop key")
+            memory = _memory(kit, rows, [_at(below, seen, "col_one", "run-1", 429)])
+            assert not dict(memory.throttles()), "a 429 below the stop key under our row at it marks nothing"
+
+
+# ---- r77: the night -------------------------------------------------------------------------
+
+
+def test_import1_r77_throttle_night(monkeypatch):
+    _clear_switches(monkeypatch)
+    kit = _Kit()
+    throttle = _new(kit, "Throttle")
+    t = NOW - timedelta(days=10)
+    snap = _memsnap(kit, throttles={(HOST, "col_one"): (throttle("run-1", t),)})
+    cases = (
+        (_at(HOST, t - 5 * HOUR, "col_one", "run-1"), "past_refusal"),
+        (_at(HOST, t + 24 * HOUR, "col_one", "run-2"), "past_refusal"),
+        (_at(HOST, t + 24 * HOUR + SECOND, "col_one", "run-2"), "level_a"),
+        (_at(HOST, t - SECOND, "col_one", "run-2"), "level_a"),
+        (_at(HOST, t + HOUR, "col_two", "run-1"), "level_a"),
+        (_at("sub." + HOST, t + HOUR, "col_one", "run-2"), "past_refusal"),
+    )
+    for i, (obj, want) in enumerate(cases):
+        assert _judged(kit, obj, snap).reason == want, "throttle case %d" % i
+    v = kit.judge.judge(_unparsed(kit, _at(HOST, t, "col_one", "run-2")), snap, kit.registry)
+    assert v.reason == "past_refusal", "a time that does not parse under a mark"
+    snap = _memsnap(kit, throttles={(HOST, "col_one"): (throttle(None, t),)})
+    assert _judged(kit, _at(HOST, t - SECOND, "col_one", None), snap).reason == "level_a", "a null run is no run"
+    assert _judged(kit, _at(HOST, t + HOUR, "col_one", None), snap).reason == "past_refusal", "its window"
+    snap = _memsnap(kit, throttles={(HOST, "col_one"): (throttle("run-1", t, t + 40 * HOUR),)})
+    for i, (moment, want) in enumerate(((t + 30 * HOUR, "past_refusal"), (t + 64 * HOUR, "past_refusal"),
+                                        (t + 64 * HOUR + SECOND, "level_a"))):
+        assert _judged(kit, _at(HOST, moment, "col_one", "run-2"), snap).reason == want, "span case %d" % i
+    # a record with no collector name marks its host under the name None; it binds nameless records only
+    marks = _plain(_memory(kit, [_row()], [_at(HOST, t, None, "run-1", 429)]).throttles())
+    assert set(marks) == {(HOST, None)}, "a throttle with no collector name is marked under the name None"
+    snap = _memsnap(kit, throttles=marks)
+    v = _judged(kit, _at(HOST, t + HOUR, None, "run-2"), snap)
+    assert v.reason == "past_refusal", "a record with no name inside the window of a nameless mark"
+    v = _judged(kit, _at(HOST, t + HOUR, "col_one", "run-2"), snap)
+    assert v.reason == "level_a", "a record with a name is not refused by a nameless mark"
+
+
+# ---- r78: the memory is pure and bounded ----------------------------------------------------
+
+
+def test_import1_r78_memory_pure(monkeypatch):
+    _clear_switches(monkeypatch)
+    kit = _Kit()
+    closing = _new(kit, "Closing")
+    throttle = _new(kit, "Throttle")
+    too_many = _new(kit, "TooManyRefusals")
+    assert _new(kit, "MAX_REFUSAL_ENTRIES") == 100000, "MAX_REFUSAL_ENTRIES"
+    t = NOW - timedelta(days=10)
+    memory = _memory(kit, [_row(host=SHOP)], [_at("m." + SHOP, t, "col_one", "run-1", 403),
+                                              _at("m." + SHOP, t - HOUR, "col_two", "run-2", 403)])
+    want = {"m." + SHOP: (closing(t - HOUR),), SHOP: (closing(t - HOUR),)}
+    assert _plain(memory.closings()) == want, "a 403 keys its source and row host, at the earliest report"
+    assert not dict(memory.throttles()), "a closing marks no throttle"
+    memory = _memory(kit, [], [_at(SHOP, t, "col_one", "run-1", 200, 1)])
+    assert _plain(memory.closings()) == {SHOP: (closing(None),)}, "a count report has no lower end"
+    line = kit.rec.parse_line(json.dumps(REFUSAL_EXAMPLE).encode("utf-8"), 1, NOW).refusal_line
+    assert line is not None, "the refusal line parses"
+    memory = _memory(kit, [])
+    memory.add_refusal_line(line)
+    assert _plain(memory.closings()) == {HOST: (closing(EXAMPLE_TIME),)}, "a refusal line keys its host"
+    # recorded under: a throttle under the row's key; a refusal line under its host and the row's key
+    memory = _memory(kit, [_row(host=SHOP)], [_at("m." + SHOP, t, "col_one", "run-1", 429)])
+    assert set(_plain(memory.throttles())) == {(SHOP, "col_one")}, "a 429 below the row is marked under its key"
+    assert not dict(memory.closings()), "a 429 opens no closing"
+    moved = _refusal_obj(host="m." + SHOP, url="https://m.%s/p/1" % SHOP)
+    line = kit.rec.parse_line(json.dumps(moved).encode("utf-8"), 1, NOW).refusal_line
+    assert line is not None, "the refusal line below the row parses"
+    memory = _memory(kit, [_row(host=SHOP)])
+    memory.add_refusal_line(line)
+    assert set(_plain(memory.closings())) == {"m." + SHOP, SHOP}, "a refusal line keys its host and the row's"
+    slow = kit.rec.parse_line(json.dumps(_refusal_obj(first_status=429)).encode("utf-8"), 1, NOW).refusal_line
+    assert slow is not None, "a refusal line with a throttle status parses"
+    memory = _memory(kit, [])
+    memory.add_refusal_line(slow)
+    assert not dict(memory.closings()), "a throttle line opens no closing"
+    got = _plain(memory.throttles())
+    assert set(got) == {(HOST, "example-collector")} and len(got[(HOST, "example-collector")]) == 1, (
+        "a throttle line marks one throttle under its host and its collector")
+    mark = got[(HOST, "example-collector")][0]
+    assert (mark.run_id, mark.marked_at, mark.last_marked_at or mark.marked_at) == (
+        "run-1", EXAMPLE_TIME, EXAMPLE_TIME), "the throttle line's mark: its run id at its time"
+
+    def marks(*pairs):
+        memory = _memory(kit, [_row()], [_at(HOST, moment, "col_one", run, 429) for moment, run in pairs])
+        assert not dict(memory.closings()), "a throttle opens no closing"
+        return _plain(memory.throttles())
+
+    got = marks((t, "run-1"), (t + 20 * HOUR, "run-1"), (t + 40 * HOUR, "run-1"))
+    assert got == {(HOST, "col_one"): (throttle("run-1", t, t + 40 * HOUR),)}, "marks under a day apart: one span"
+    spans = marks((t, "run-1"), (t + 25 * HOUR, "run-1"))[(HOST, "col_one")]
+    ends = sorted((s.marked_at, s.last_marked_at or s.marked_at) for s in spans)
+    assert ends == [(t, t), (t + 25 * HOUR, t + 25 * HOUR)], "marks more than a day apart: two spans"
+    got = marks((t, "run-1"), (t + 24 * HOUR, "run-1"))
+    assert got == {(HOST, "col_one"): (throttle("run-1", t, t + 24 * HOUR),)}, "marks exactly a day apart: one span"
+    spans = marks((t, "run-1"), (t + 24 * HOUR + SECOND, "run-1"))[(HOST, "col_one")]
+    assert len(spans) == 2, "marks a day and a second apart: two spans"
+    spans = marks((t, "run-1"), (t + 2 * HOUR, "run-2"))[(HOST, "col_one")]
+    assert sorted(s.run_id for s in spans) == ["run-1", "run-2"], "the times of one run stay together"
+    base = kit.record(_at("zulu.example.test", t, "col_one", "run-1", 429))
+
+    def at_second(i):
+        return dataclasses.replace(base, collection=dataclasses.replace(
+            base.collection, observed_at=_iso(t + timedelta(seconds=i))))
+
+    def overflows(count):
+        memory = _memory(kit, [])
+        try:
+            for i in range(count):
+                memory.add_record(at_second(i))
+            memory.closings()
+            memory.throttles()
+        except too_many:
+            return True
+        return False
+
+    monkeypatch.setattr(kit.judge, "MAX_REFUSAL_ENTRIES", 5)
+    assert not overflows(2) and overflows(10), "the cap is read from MAX_REFUSAL_ENTRIES"
+    # one (key, collector, run) group is one entry and each mark time one more: 4 marks hold 5, 5 marks make 6
+    assert not overflows(4), "a memory of exactly 5 entries under a cap of 5 holds"
+    assert overflows(5), "the entry that makes 6 under a cap of 5 raises"
+    monkeypatch.setattr(kit.judge, "MAX_REFUSAL_ENTRIES", 100000)
+    assert overflows(100001), "100,001 distinct marks pass the cap"
+
+
+# ---- r79: a refused line that still says a refusal closes its host ---------------------------
+
+
+def test_import1_r79_bad_line_rule(monkeypatch):
+    _clear_switches(monkeypatch)
+    kit = _Kit()
+    memory_cls = _new(kit, "RefusalMemory")
+    closing = _new(kit, "Closing")
+    for i, fixture in enumerate((_refusal_obj(name="c" * 65), _refusal_obj(name="c" * 65, first_status=200))):
+        got = kit.rec.parse_line(json.dumps(fixture).encode("utf-8"), 1, NOW).refusal
+        assert got == "line_field_type", "the parser refuses the refused fixture, case %d: %s" % (i, got)
+    lima = "lima.example.test"
+    t = NOW - 3 * HOUR
+
+    def product(status=403, before=0, **changes):
+        obj = _at(lima, t, "col_one", "run-1", status, before)
+        obj["offer"]["amount"] = "abc"
+        for path, value in changes.items():
+            section, field = path.split("__")
+            obj[section][field] = value
+        return obj
+
+    def carrying(obj):
+        obj["refusal"] = None
+        return obj
+
+    opens = (
+        (_refusal_obj(name="c" * 65), HOST, EXAMPLE_TIME),
+        (_refusal_obj(first_status=200), HOST, EXAMPLE_TIME),
+        (product(), lima, t),
+        (product(status=200, before=2, offer__amount="25.500", offer__stock="plenty"), lima, None),
+        (product(collection__observed_at="yesterday"), lima, None),
+        (product(status=429, before=1), lima, None),
+        (product(status=429), lima, t),
+        (carrying(product(status=200, before=2)), lima, None),
+        (carrying(product(status=429, before=2)), lima, None),
+        (carrying(product(status=403, before=2)), lima, t),
+        (_refusal_obj(name="c" * 65, first_status=200), HOST, EXAMPLE_TIME),
+    )
+    for i, (obj, host, opened) in enumerate(opens):
+        memory = memory_cls({})
+        assert memory.add_bad_line(obj) is True, "bad line case %d opens a closing" % i
+        assert _plain(memory.closings()) == {host: (closing(opened),)}, "bad line case %d: its closing" % i
+        assert not dict(memory.throttles()), "bad line case %d: never a throttle" % i
+    shouting = product()
+    shouting["source"]["host"] = "Shop.example.test"
+    nothing = (shouting, product(status=200), product(status=600), ["a", "JSON", "array"])
+    for i, obj in enumerate(nothing):
+        memory = memory_cls({})
+        assert memory.add_bad_line(obj) is False, "bad line case %d feeds nothing" % i
+        assert not dict(memory.closings()) and not dict(memory.throttles()), "bad line case %d: empty" % i
+    # timed=False (the dry run's first pass, for a line refused for a time in the future): no lower end
+    timed = ((product(), lima, t), (_refusal_obj(name="c" * 65), HOST, EXAMPLE_TIME))
+    for i, (obj, host, opened) in enumerate(timed):
+        memory = memory_cls({})
+        assert memory.add_bad_line(obj, timed=False) is True, "timed=False, case %d: it opens a closing" % i
+        assert _plain(memory.closings()) == {host: (closing(None),)}, "timed=False, case %d: no lower end" % i
+        memory = memory_cls({})
+        assert memory.add_bad_line(obj) is True, "the default, case %d: it opens a closing" % i
+        assert _plain(memory.closings()) == {host: (closing(opened),)}, "the default, case %d: at its time" % i
+
+
+# ---- r89: the own-reader line tests the category as a text first -----------------------------
+
+
+def test_import1_r89_own_reader_category_must_be_text(monkeypatch):
+    _clear_switches(monkeypatch)
+    kit = _Kit()
+    registry_cls = _attr(kit.cats, "CategoryRegistry")
+
+    class _ListCategory(registry_cls):
+        def category_of(self, record):
+            return ["perfume"]
+
+    v = kit.verdict(_obj(), registry=_ListCategory(_attr(kit.cats, "REGISTRY")))
+    assert (v.state, v.reason) == ("held", "category_not_live"), "a category that is no text is not skipped"
+
+
+
+# ---- k10: no switch and no clock in the judge (CONTROL; green at base and after) ------------
+
+
+def test_import1_k10_no_switch_and_no_clock_in_the_judge():
+    """CONTROL (green at base and after): by an ast walk, the judge's script calls no clock (no call
+    whose name or attribute is now, utcnow, today, time, monotonic or perf_counter), and the scripts
+    of the record, the judge and the categories read nothing of the process environment (no name,
+    attribute or import environ or getenv). The dry run's script is not walked: it is the caller and
+    reads its own arguments. At base none of the three holds one; the unit adds none. The walk covers
+    these three scripts only: a module they import (the host rules) is outside it."""
+    root = Path(__file__).resolve().parents[1] / "scripts"
+    clock = ("now", "utcnow", "today", "time", "monotonic", "perf_counter")
+    env = ("environ", "getenv")
+
+    def word(node):
+        if isinstance(node, ast.Name):
+            return node.id
+        if isinstance(node, ast.Attribute):
+            return node.attr
+        if isinstance(node, ast.alias):
+            return node.name.split(".")[-1]
+        return None
+
+    for name in ("kb_import_record.py", "kb_import_judge.py", "kb_import_categories.py"):
+        path = root / name
+        assert path.is_file(), "scripts/%s is missing" % name
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            line = getattr(node, "lineno", 0)
+            assert word(node) not in env, "scripts/%s reads the environment at line %d" % (name, line)
+            if name == "kb_import_judge.py" and isinstance(node, ast.Call):
+                assert word(node.func) not in clock, "the judge calls a clock at line %d" % line

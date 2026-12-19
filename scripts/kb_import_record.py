@@ -8,6 +8,12 @@ MAX_LINE_BYTES + 1 bytes and a source whose plain bytes pass the bound raises So
 Every length bound is tested before a pattern runs on a text: the compiled patterns below are
 module attributes and are only ever called on a text that already passed its length test.
 Nothing here reads a setting, a file or the network.
+
+A line whose object carries the top key ``refusal`` is a refusal line: a collector's report of a
+refusal it stopped at, with no product (record version 1, second kind). ``parse_line`` gives it as
+a frozen ``RefusalLine``; it is never a ``Record``. Its first status is tested by the judge's own
+``status_kind``, imported inside that one test, so this module imports no house module when it is
+loaded.
 """
 from __future__ import annotations
 
@@ -51,6 +57,12 @@ LINE_REFUSALS = (
 SECTIONS = ("collector", "source", "collection", "permission", "product", "identifiers", "variant",
             "attributes", "offer")
 TOP_KEYS = ("version",) + SECTIONS
+REFUSAL_KEY = "refusal"
+REFUSAL_TOP_KEYS = ("version", REFUSAL_KEY)
+REFUSAL_FIELDS = ("collector", "host", "url", "observed_at", "first_status", "method", "client_name",
+                  "identity")
+REFUSAL_COLLECTOR_FIELDS = ("name", "run_id", "tool")
+REFUSAL_REQUIRED = ("host", "url", "observed_at", "first_status")
 SECTION_FIELDS: Dict[str, Tuple[str, ...]] = {
     "collector": ("name", "run_id", "tool", "score"),
     "source": ("host", "url", "market", "listing_id", "variant_id"),
@@ -214,9 +226,25 @@ class Record:
 
 
 @dataclass(frozen=True)
+class RefusalLine:
+    """A collector's report of a refusal it stopped at: no product (record version 1, second kind)."""
+
+    version: int
+    collector: Collector          # score always None
+    host: str
+    url: str
+    observed_at: str
+    first_status: Any
+    method: Optional[str] = None
+    client_name: Optional[str] = None
+    identity: Optional[str] = None
+
+
+@dataclass(frozen=True)
 class LineResult:
     record: Optional[Record] = None
     refusal: Optional[str] = None
+    refusal_line: Optional[RefusalLine] = None
 
 
 # ---------------------------------------------------------------------------
@@ -581,7 +609,64 @@ def _build(obj: Dict[str, Any]) -> Record:
     )
 
 
+# Each field of a refusal line is checked as the same field of a product line.
+_REFUSAL_CHECKS = {
+    "host": ("source", "host"), "url": ("source", "url"), "observed_at": ("collection", "observed_at"),
+    "first_status": ("collection", "first_status"), "method": ("collection", "method"),
+    "client_name": ("collection", "client_name"), "identity": ("collection", "identity"),
+}
+
+
+def _judge_refusal_line(obj: Dict[str, Any], now: Optional[datetime]) -> LineResult:
+    """A refusal line: the tests of _first_refusal in their order, then the RefusalLine."""
+    from scripts import kb_import_judge as judge  # inside: no house module is imported at load
+
+    version = obj.get("version")
+    if type(version) is int and version != RECORD_VERSION:
+        return LineResult(refusal="line_version")
+    inner = obj.get(REFUSAL_KEY)
+    collector = inner.get("collector") if isinstance(inner, dict) else None
+    if any(k not in REFUSAL_TOP_KEYS for k in obj):
+        return LineResult(refusal="line_unknown_key")
+    if isinstance(inner, dict) and any(k not in REFUSAL_FIELDS for k in inner):
+        return LineResult(refusal="line_unknown_key")
+    if isinstance(collector, dict) and any(k not in REFUSAL_COLLECTOR_FIELDS for k in collector):
+        return LineResult(refusal="line_unknown_key")
+    # present, the collector must be an object (null included); absent, the line has no name
+    if not isinstance(inner, dict) or ("collector" in inner and not isinstance(collector, dict)):
+        return LineResult(refusal="line_section_type")
+    if version is None or any(inner.get(f) is None for f in REFUSAL_REQUIRED):
+        return LineResult(refusal="line_required")
+    if type(version) is not int:
+        return LineResult(refusal="line_field_type")
+    collector = collector or {}
+    for name in REFUSAL_COLLECTOR_FIELDS:
+        value = collector.get(name)
+        if value is not None and not _CHECKS[("collector", name)](value):
+            return LineResult(refusal="line_field_type")
+    for name, place in _REFUSAL_CHECKS.items():
+        value = inner.get(name)
+        if value is not None and not _CHECKS[place](value):
+            return LineResult(refusal="line_field_type")
+    if judge.status_kind(inner["first_status"]) is None:  # an answer that is no refusal
+        return LineResult(refusal="line_field_type")
+    host = inner["host"]
+    url_host = _url_host(inner["url"])
+    if url_host != host and not (url_host or "").endswith("." + host):
+        return LineResult(refusal="line_url_host")
+    if now is not None:
+        observed = parse_utc(inner["observed_at"])
+        if observed is None or observed > now + timedelta(seconds=FUTURE_SKEW_SECONDS):
+            return LineResult(refusal="line_future")
+    return LineResult(refusal_line=RefusalLine(
+        version=version, collector=Collector(**{f: collector.get(f) for f in REFUSAL_COLLECTOR_FIELDS}),
+        host=host, url=inner["url"], observed_at=inner["observed_at"], first_status=inner["first_status"],
+        method=inner.get("method"), client_name=inner.get("client_name"), identity=inner.get("identity")))
+
+
 def _judge_object(obj: Any, now: Optional[datetime]) -> LineResult:
+    if isinstance(obj, dict) and REFUSAL_KEY in obj:
+        return _judge_refusal_line(obj, now)
     refusal = _first_refusal(obj, now)
     if refusal is not None:
         return LineResult(refusal=refusal)
@@ -589,7 +674,7 @@ def _judge_object(obj: Any, now: Optional[datetime]) -> LineResult:
 
 
 def parse_line(raw: Any, line_no: int, now: datetime) -> LineResult:
-    """One line -> a Record or one refusal word of LINE_REFUSALS; never raises."""
+    """One line -> a Record, a RefusalLine or one refusal word of LINE_REFUSALS; never raises."""
     try:
         obj, refusal = _load(raw)
         if refusal is not None:
@@ -647,6 +732,18 @@ def canonical_bytes(record: Record) -> bytes:
 
 def record_digest(record: Record) -> str:
     return hashlib.sha256(canonical_bytes(record)).hexdigest()
+
+
+def canonical_refusal_bytes(line: RefusalLine) -> bytes:
+    """A refusal line's canonical bytes: every field (absent written as null), the collector's three."""
+    body: Dict[str, Any] = {f: getattr(line, f) for f in REFUSAL_FIELDS if f != "collector"}
+    body["collector"] = {f: getattr(line.collector, f) for f in REFUSAL_COLLECTOR_FIELDS}
+    return json.dumps({"version": line.version, REFUSAL_KEY: body}, sort_keys=True, separators=(",", ":"),
+                      ensure_ascii=False, allow_nan=False).encode("utf-8")
+
+
+def refusal_digest(line: RefusalLine) -> str:
+    return hashlib.sha256(canonical_refusal_bytes(line)).hexdigest()
 
 
 def effective_stock(offer: Any) -> str:

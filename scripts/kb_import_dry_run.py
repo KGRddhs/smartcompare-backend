@@ -16,7 +16,16 @@ an address, a brand, an id, a digest or a sample. A failure writes one fixed lin
 kind "internal error (<the error's class name>)", never a trace. The script writes no file
 (-B keeps the interpreter from writing its own cache files). Its memory grows with the file: two
 32-byte digests for every distinct record and the distinct hosts that showed a refusal, about
-1.5 GB at the line cap with long distinct hosts.
+1.5 GB at the line cap with long distinct hosts. The first of its two passes keeps at most
+100,000 refusal keys and times (about 30 MB) and ends the run past them.
+
+RECORDS_FILE is read twice, through the same line reader with the same bound and the same fail
+kinds. The first pass feeds the judge's refusal memory: every record that reports a refusal,
+every refusal line, and every refused line that still says a refusal (it closes its host); past
+the memory's bound the run ends "dry run: records too many refusals". The second pass judges
+every record against our facts and that memory; a refusal line is counted and never judged.
+FACTS_FILE may also hold "import_closings" and "import_throttles", the closings and the throttle
+spans already known; an entry of them that does not read ends the run "dry run: facts shape".
 
 Before any house module is imported, the run refuses to start when an env file stands in a
 folder of the house packages, in the checkout's root or in any folder above it (a house module
@@ -32,7 +41,7 @@ import json
 import os
 import sys
 import zlib
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -53,7 +62,9 @@ DRY_KEYS = (
     + ("skipped_own_reader", "accepted_a", "accepted_b", "accepted_c", "accepted_stale",
        "cat_perfume", "cat_makeup", "cat_skincare", "cat_other", "cat_unknown",
        "conf_high", "conf_medium", "conf_low",
-       "stock_stated", "stock_unstated", "hosts_with_refusal", "refused_stricter")
+       "stock_stated", "stock_unstated", "hosts_with_refusal", "refused_stricter",
+       "refusal_lines", "closings_new", "closings_own_reader", "throttle_marks", "builder_refused",
+       "refusals_from_bad_lines")
 )
 _ACCEPTED_KEYS = {"level_a": "accepted_a", "level_b": "accepted_b", "level_c": "accepted_c"}
 
@@ -122,20 +133,70 @@ def _parse_args(argv: Optional[List[str]]) -> Optional[Tuple[Any, datetime, int]
     return args, now, bound
 
 
-def _read_facts(path: str) -> Tuple[Optional[List[Dict[str, Any]]], Optional[str]]:
+def _read_facts(path: str) -> Tuple[Optional[List[Dict[str, Any]]], Dict[str, Any], Optional[str]]:
     try:
         with open(path, "rb") as handle:
             raw = handle.read()
     except OSError:
-        return None, "facts unreadable"
+        return None, {}, "facts unreadable"
     try:
         data = json.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, ValueError, RecursionError):
-        return None, "facts not json"
+        return None, {}, "facts not json"
     rows = data.get("merchants") if isinstance(data, dict) else None
     if not isinstance(rows, list):
-        return None, "facts shape"
-    return [r for r in rows if isinstance(r, dict)], None
+        return None, {}, "facts shape"
+    return [r for r in rows if isinstance(r, dict)], data, None
+
+
+def _time_or_none(value: Any) -> Tuple[Optional[datetime], bool]:
+    """A time of the facts file: (the time, True); (None, True) for a null; (None, False) when it does not read."""
+    if value is None:
+        return None, True
+    moment = rec.parse_utc(value)
+    return moment, moment is not None
+
+
+def _known_key(judge: Any, entry: Any) -> str:
+    """The host key of one entry of the facts file's two optional keys; "" when it does not read (an
+    empty key, or one that fails the record's host test)."""
+    key = judge.host_key(entry.get("host")) if isinstance(entry, dict) else ""
+    return key if key and rec._host(key) else ""
+
+
+def _read_known(judge: Any, data: Dict[str, Any]) -> Optional[Tuple[Dict[Any, Any], Dict[Any, Any]]]:
+    """The facts file's two optional keys (the closings and spans already known); None: facts shape."""
+    closings: Dict[Any, Any] = {}
+    throttles: Dict[Any, Any] = {}
+    entries, marks = data.get("import_closings", []), data.get("import_throttles", [])
+    if not isinstance(entries, list) or not isinstance(marks, list):
+        return None
+    for entry in entries:
+        key = _known_key(judge, entry)
+        if not key:
+            return None
+        opened, opened_ok = _time_or_none(entry.get("opened_at"))
+        cleared, cleared_ok = _time_or_none(entry.get("cleared_at"))
+        if not (opened_ok and cleared_ok):
+            return None
+        if opened is not None and cleared is not None and cleared < opened:
+            return None
+        closings[key] = closings.get(key, ()) + (judge.Closing(opened, cleared),)
+    for entry in marks:
+        key = _known_key(judge, entry)
+        if not key:
+            return None
+        name, run = entry.get("collector"), entry.get("run_id")
+        if not all(v is None or isinstance(v, str) for v in (name, run)):
+            return None
+        marked = rec.parse_utc(entry.get("marked_at"))
+        last, last_ok = _time_or_none(entry.get("last_marked_at"))
+        if marked is None or not last_ok:
+            return None
+        if last is not None and last < marked:
+            return None
+        throttles[(key, name)] = throttles.get((key, name), ()) + (judge.Throttle(run, marked, last),)
+    return closings, throttles
 
 
 def _reader_lists() -> Tuple[Tuple[str, ...], ...]:
@@ -157,9 +218,13 @@ def hold_keys(judge: Any, registry: Any) -> Tuple[str, ...]:
     """One key held_<word> per hold word a category module declares (the judge's one door): none today."""
     out: List[str] = []
     for module in getattr(registry, "modules", {}).values():
-        for word in judge.hold_words(module):
+        try:
+            words = judge.hold_words(module)
+        except Exception:  # a module whose hold words raise declares nothing (the door holds it)
+            words = ()
+        for word in words:
             key = "held_" + word
-            if key not in DRY_KEYS and key not in out:
+            if key not in out:
                 out.append(key)
     return tuple(out)
 
@@ -177,6 +242,10 @@ class _Counter:
         self.refusal_hosts: set = set()
 
     def line(self, result: Any) -> None:
+        if result.refusal_line is not None:  # counted, never judged as a product
+            self.counts["refusal_lines"] += 1
+            self.refusal_hosts.add(result.refusal_line.host)
+            return
         if result.record is None:
             self.counts[result.refusal] += 1
             return
@@ -201,7 +270,8 @@ class _Counter:
             if verdict.stricter:
                 c["refused_stricter"] += 1
         elif verdict.state == "held":
-            c["held_" + verdict.reason] += 1
+            key = "held_" + verdict.reason
+            c[key if key in c else "held_brand_unclear"] += 1  # a word it does not hold: the door's own word
         elif verdict.state == "skipped":
             c["skipped_own_reader"] += 1
         else:
@@ -209,6 +279,8 @@ class _Counter:
             c["conf_" + verdict.confidence] += 1
             if not verdict.fresh:
                 c["accepted_stale"] += 1
+            if self.builder_refused(record, verdict):
+                c["builder_refused"] += 1
         category = verdict.category
         if category in NAMED_CATEGORIES:
             c["cat_" + category] += 1
@@ -224,6 +296,25 @@ class _Counter:
         if self.judge.has_past_refusal(record):
             self.refusal_hosts.add(record.source.host)
 
+    def builder_refused(self, record: Any, verdict: Any) -> bool:
+        """An accepted record whose module builds no product, no variant or, when fresh, no offer."""
+        try:
+            module = self.registry.get(verdict.category)
+            row = self.judge._common().merchant_for_host(self.facts.by_host, record.source.host)
+            product, variant, offers = module.build_rows(record, verdict, row)
+        except Exception:  # a builder that raises builds nothing: counted
+            return True
+        return product is None or variant is None or (verdict.fresh and not offers)
+
+    def memory_counts(self, memory: Any, known: Any, own: Any, bad_lines: int) -> None:
+        """The refusal memory's counts of pass 1: never a host, a time or a run id."""
+        new = memory.new_closing_keys(known)
+        own_keys = {self.judge.host_key(h) for h in own}
+        self.counts["closings_new"] = len(new)
+        self.counts["closings_own_reader"] = len(new & own_keys)
+        self.counts["throttle_marks"] = len(memory.new_throttle_keys(known))
+        self.counts["refusals_from_bad_lines"] = bad_lines
+
     def result(self) -> Dict[str, int]:
         self.counts["hosts_with_refusal"] = len(self.refusal_hosts)
         return self.counts
@@ -233,8 +324,64 @@ def _blank(raw: bytes) -> bool:
     return not raw.strip(b" \t\r\n")
 
 
+def _parse(raw: bytes, line_no: int, now: datetime, shape: str) -> Any:
+    if shape == "v1":
+        return rec.parse_line(raw, line_no, now)
+    return rec.parse_shape_line(raw, line_no, now, shape, "shape_" + shape.lower(), "dry_run")
+
+
+def _claims_future(obj: Any, now: datetime) -> bool:
+    """True when a time the bad-line rule reads lies past the parser's future bound, whatever word
+    refused the line (the parser tests the time last)."""
+    if not isinstance(obj, dict):
+        return False
+    bound = now + timedelta(seconds=rec.FUTURE_SKEW_SECONDS)
+    for part in (obj.get(rec.REFUSAL_KEY), obj.get("collection")):
+        moment = rec.parse_utc(part.get("observed_at")) if isinstance(part, dict) else None
+        if moment is not None and moment > bound:
+            return True
+    return False
+
+
+def _bad_line(raw: bytes, shape: str, memory: Any, now: datetime) -> bool:
+    """The bad-line rule on a refused line (True when it closed its host). A line that claims a time
+    past the future bound closes its host with no lower end (timed=False)."""
+    try:
+        obj, refusal = rec._load(raw)
+        if refusal is None and shape != "v1":
+            obj = rec.adapt_shape(obj, shape, "shape_" + shape.lower(), "dry_run") if isinstance(obj, dict) else None
+    except Exception:  # a line that cannot be held as an object names no host
+        return False
+    return refusal is None and memory.add_bad_line(obj, timed=not _claims_future(obj, now))
+
+
+def _scan_file(path: str, shape: str, now: datetime, bound: int, memory: Any) -> Tuple[Optional[str], int]:
+    """Pass 1: every refusal the file reports, into the memory; the fail kind and the bad lines that closed."""
+    bad_lines = 0
+    opener = gzip.open if path.endswith(".gz") else open
+    try:
+        with opener(path, "rb") as handle:
+            for line_no, raw in rec.iter_lines(handle, max_plain=bound):
+                if line_no > rec.MAX_LINES:
+                    return "records too many lines", bad_lines
+                if raw is None or _blank(raw):
+                    continue
+                result = _parse(raw, line_no, now, shape)
+                if result.refusal_line is not None:
+                    memory.add_refusal_line(result.refusal_line)
+                elif result.record is not None:
+                    memory.add_record(result.record)
+                elif _bad_line(raw, shape, memory, now):
+                    bad_lines += 1
+    except rec.SourceTooBig:
+        return "records too big", bad_lines
+    except (OSError, EOFError, zlib.error):
+        return "records unreadable", bad_lines
+    return None, bad_lines
+
+
 def _count_file(path: str, shape: str, now: datetime, bound: int, counter: _Counter) -> Optional[str]:
-    """Read the records file through iter_lines; the fail kind, or None when it was read whole."""
+    """Pass 2: read the records file through iter_lines; the fail kind, or None when it was read whole."""
     opener = gzip.open if path.endswith(".gz") else open
     try:
         with opener(path, "rb") as handle:
@@ -246,11 +393,8 @@ def _count_file(path: str, shape: str, now: datetime, bound: int, counter: _Coun
                     counter.counts["line_too_long"] += 1
                 elif _blank(raw):
                     counter.counts["line_blank"] += 1
-                elif shape == "v1":
-                    counter.line(rec.parse_line(raw, line_no, now))
                 else:
-                    counter.line(rec.parse_shape_line(raw, line_no, now, shape, "shape_" + shape.lower(),
-                                                      "dry_run"))
+                    counter.line(_parse(raw, line_no, now, shape))
     except rec.SourceTooBig:
         return "records too big"
     except (OSError, EOFError, zlib.error):
@@ -263,18 +407,30 @@ def _dry_run(argv: Optional[List[str]]) -> int:
     if parsed is None:
         return _fail("bad option")
     args, now, bound = parsed
-    rows, kind = _read_facts(args.facts_file)
+    rows, data, kind = _read_facts(args.facts_file)
     if kind is not None:
         return _fail(kind)
     from scripts import kb_import_categories as cats
     from scripts import kb_import_judge as judge
 
+    known = _read_known(judge, data)
+    if known is None:
+        return _fail("facts shape")
     own = judge.own_reader_hosts(rows, _reader_lists())
-    facts = judge.build_snapshot(rows, now, own)
+    memory = judge.RefusalMemory(judge.build_snapshot(rows, now, own).by_host)
+    try:
+        kind, bad_lines = _scan_file(args.records_file, args.shape, now, bound, memory)
+        if kind is not None:
+            return _fail(kind)
+        closings, throttles = memory.closings(known[0]), memory.throttles(known[1])
+    except judge.TooManyRefusals:
+        return _fail("records too many refusals")
+    facts = judge.build_snapshot(rows, now, own, closings=closings, throttles=throttles)
     counter = _Counter(judge, facts, cats.CategoryRegistry(cats.REGISTRY))
     kind = _count_file(args.records_file, args.shape, now, bound, counter)
     if kind is not None:
         return _fail(kind)
+    counter.memory_counts(memory, known[0], own, bad_lines)
     sys.stdout.write(json.dumps(counter.result()) + "\n")
     return 0
 

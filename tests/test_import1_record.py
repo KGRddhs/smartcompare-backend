@@ -12,6 +12,9 @@ Step 2 RED rows: r17 (the sighting gains the shade text, the option text and the
 shade code), r18 (one text for a zero score; the digit bound SCORE_DIGITS_MAX, read by
 score_text) and r34 (the parser's own bound on the digits of a whole number, WHOLE_DIGITS_MAX).
 
+Step 2, unit U0b: RED rows r90 (the refusal line in record version 1) and r91 (the product path
+refuses it); r17 gains a makeup pair that differs in another attribute and an empty makeup object.
+
 The module is reached through ``_mod()`` (find_spec + an assertion), never imported at module top,
 so every RED row fails at base on an AssertionError inside its body.
 
@@ -844,11 +847,16 @@ def test_import1_r17_sighting_gains_shade_and_option():
          record(attributes={"perfume": {"concentration_text": "Eau de Toilette"}}), "a perfume attribute"),
         (record(attributes={"skincare": {"form_text": "cream"}}),
          record(attributes={"skincare": {"form_text": "gel"}}), "a skincare attribute"),
+        (record(attributes={"makeup": {"shade_code": "S1", "finish_text": "matte"}}),
+         record(attributes={"makeup": {"shade_code": "S1", "finish_text": "gloss"}}),
+         "a makeup attribute other than shade_code"),
     )
     for a, b, what in same:
         assert rec.sighting_key(a) == rec.sighting_key(b), "%s does not change the sighting" % what
     widgets = record(attributes={"widgets": {"shade_code": "S1"}})
     assert rec.sighting_key(widgets) == _sighting_want(rec, widgets, None), "the read is gated by the name"
+    empty = record(attributes={"makeup": {}})
+    assert rec.sighting_key(empty) == _sighting_want(rec, empty, None), "a makeup object without shade_code"
 
 
 # ---------------------------------------------------------------------------
@@ -925,3 +933,114 @@ def test_import1_r34_whole_number_digit_bound(monkeypatch):
     monkeypatch.setattr(rec, "WHOLE_DIGITS_MAX", 5)
     assert _refusal(rec, _whole_line("refusals_before", "123456")) == "line_not_json", (
         "the bound is read from WHOLE_DIGITS_MAX")
+
+
+# ---------------------------------------------------------------------------------------------
+# step 2, unit U0b: the refusal line in record version 1 (RED rows r90 and r91)
+# ---------------------------------------------------------------------------------------------
+
+REFUSAL_FIELDS = ("collector", "host", "url", "observed_at", "first_status", "method", "client_name", "identity")
+# The product line of _obj(): its digest, computed before this unit's change (the product path must not move).
+PRODUCT_DIGEST = "d40c6ee39eafd6040948f7baf1a7542e248a025aa0e15b90c8975429a329ca09"
+
+
+def _refusal_example():
+    return {
+        "version": 1,
+        "refusal": {"collector": {"name": "example-collector", "run_id": "run-1", "tool": "example tool"},
+                    "host": HOST, "url": URL, "observed_at": "2026-11-02T05:00:00Z", "first_status": 403,
+                    "method": "open_page", "client_name": "ExampleReader/1.0", "identity": "named"},
+    }
+
+
+def _canonical_refusal(obj):
+    """The canonical bytes as the design writes them: every field, absent as null, sorted keys."""
+    inner = obj["refusal"]
+    collector = inner.get("collector") or {}
+    body = {f: inner.get(f) for f in REFUSAL_FIELDS if f != "collector"}
+    body["collector"] = {k: collector.get(k) for k in ("name", "run_id", "tool")}
+    return json.dumps({"version": obj["version"], "refusal": body}, sort_keys=True, separators=(",", ":"),
+                      ensure_ascii=False, allow_nan=False).encode("utf-8")
+
+
+def test_import1_r90_refusal_line():
+    rec = _mod()
+    assert _attr(rec, "REFUSAL_KEY") == "refusal", "REFUSAL_KEY"
+    assert tuple(_attr(rec, "REFUSAL_TOP_KEYS")) == ("version", "refusal"), "REFUSAL_TOP_KEYS"
+    assert tuple(_attr(rec, "REFUSAL_FIELDS")) == REFUSAL_FIELDS, "REFUSAL_FIELDS"
+    assert tuple(_attr(rec, "REFUSAL_COLLECTOR_FIELDS")) == ("name", "run_id", "tool"), "REFUSAL_COLLECTOR_FIELDS"
+    required = ("host", "url", "observed_at", "first_status")
+    assert tuple(_attr(rec, "REFUSAL_REQUIRED")) == required, "REFUSAL_REQUIRED"
+    canonical = _attr(rec, "canonical_refusal_bytes")
+    digest = _attr(rec, "refusal_digest")
+    _attr(rec, "RefusalLine")
+    res = _parse(rec, _line(_refusal_example()))
+    assert res.record is None and res.refusal is None, "a refusal line is no record and no refusal word"
+    line = res.refusal_line
+    assert line is not None, "the example parses to a refusal line"
+    assert (line.version, line.host, line.url, line.observed_at, line.first_status) == (
+        1, HOST, URL, "2026-11-02T05:00:00Z", 403), "the refusal line's fields"
+    assert (line.method, line.client_name, line.identity) == ("open_page", "ExampleReader/1.0", "named")
+    assert (line.collector.name, line.collector.run_id, line.collector.tool, line.collector.score) == (
+        "example-collector", "run-1", "example tool", None), "the collector, with no score"
+    assert canonical(line) == _canonical_refusal(_refusal_example()), "the canonical bytes"
+    assert digest(line) == hashlib.sha256(_canonical_refusal(_refusal_example())).hexdigest(), "the digest"
+    # key order and null against absent keep the canonical bytes
+    short = _refusal_example()
+    for field in ("method", "client_name", "identity", "collector"):
+        short["refusal"].pop(field)
+    nulls = {"refusal": dict(reversed(list(_refusal_example()["refusal"].items()))), "version": 1}
+    for field in ("method", "client_name", "identity"):
+        nulls["refusal"][field] = None
+    nulls["refusal"].pop("collector")  # null it is refused (below); absent it has no name
+    a = _parse(rec, _line(short)).refusal_line
+    b = _parse(rec, _line(nulls)).refusal_line
+    assert a is not None and b is not None, "a short refusal line parses"
+    assert canonical(a) == canonical(b) == _canonical_refusal(short), "absent and null are the same line"
+    assert b"\"collector\":{\"name\":null,\"run_id\":null,\"tool\":null}" in canonical(a), "an absent collector"
+    refused = (
+        (_with(("product",), {"title_text": "Slate Meadow"}, _refusal_example()), "line_unknown_key"),
+        (_with(("refusal", "price"), "1.000", _refusal_example()), "line_unknown_key"),
+        (_with(("refusal", "first_status"), _DROP, _refusal_example()), "line_required"),
+        (_with(("refusal", "first_status"), 200, _refusal_example()), "line_field_type"),
+        (_with(("refusal", "first_status"), 404, _refusal_example()), "line_field_type"),
+        (_with(("refusal", "url"), "https://beta.example.test/p/1", _refusal_example()), "line_url_host"),
+        (_with(("refusal", "observed_at"), "2026-11-03T06:00:00Z", _refusal_example()), "line_future"),
+        (_with(("version",), 2, _refusal_example()), "line_version"),
+        (_with(("refusal", "collector"), None, _refusal_example()), "line_section_type"),
+        # the field rules of a product line hold for a refusal line's fields too
+        (_with(("refusal", "collector", "name"), "c" * 65, _refusal_example()), "line_field_type"),
+        (_with(("refusal", "collector", "run_id"), 7, _refusal_example()), "line_field_type"),
+        (_with(("refusal", "method"), "by_hand", _refusal_example()), "line_field_type"),
+        (_with(("refusal", "identity"), "hidden", _refusal_example()), "line_field_type"),
+        (_with(("refusal", "host"), "alpha example.test", _refusal_example()), "line_field_type"),
+        (_with(("refusal", "client_name"), "c" * 257, _refusal_example()), "line_field_type"),
+        (_with(("refusal",), "a refusal", _refusal_example()), "line_section_type"),
+        (_with(("refusal", "collector"), "example-collector", _refusal_example()), "line_section_type"),
+        (_with(("version",), _DROP, _refusal_example()), "line_required"),
+        (_with(("version",), "1", _refusal_example()), "line_field_type"),
+    )
+    for i, (obj, word) in enumerate(refused):
+        got = _parse(rec, _line(obj))
+        assert got.refusal_line is None and got.record is None, "refused refusal line %d" % i
+        assert got.refusal == word, "refused refusal line %d: %s" % (i, got.refusal)
+    below = _with(("refusal", "url"), "https://m.%s/p/1" % HOST, _refusal_example())
+    taken = _parse(rec, _line(below)).refusal_line
+    assert taken is not None and (taken.host, taken.url) == (HOST, below["refusal"]["url"]), (
+        "a url on a subdomain of the refusal's host is taken")
+    shaped = rec.parse_shape_line(_line(_refusal_example()), 1, NOW, "A", "shape_a", "dry_run")
+    assert getattr(shaped, "refusal_line", None) is None, "a shape line never yields a refusal line"
+    product = _parse(rec, _line(_obj())).record
+    assert product is not None and rec.record_digest(product) == PRODUCT_DIGEST, "a product line's digest stays"
+
+
+def test_import1_r91_old_reader_fails_closed():
+    rec = _mod()
+    key = _attr(rec, "REFUSAL_KEY")
+    assert key not in rec.TOP_KEYS, "the refusal key is no top key of a product line"
+    assert rec._first_refusal(_refusal_example(), NOW) == "line_unknown_key", "the product path refuses it"
+    assert _parse(rec, _line(_refusal_example())).refusal_line is not None, "the line path takes it"
+    both = _obj()
+    both[key] = _refusal_example()["refusal"]
+    got = _parse(rec, _line(both))
+    assert (got.record, got.refusal_line, got.refusal) == (None, None, "line_unknown_key"), "a product line with it"
