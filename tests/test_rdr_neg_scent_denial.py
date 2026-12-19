@@ -1,11 +1,11 @@
 """RDR-NEG rows: the nightly reader's perfume test: words that deny a scent do not pass (off by default).
 
-The spec is notes RDR-NEG (the eight families, the tight join, the strong, set and mixed holds, the switch, the one
-line neg_total); the relay's reply to its gate changed Q11 and its later word widened it: the run of a BOUNDED form
-turns only when the title also holds a word of the skincare group of the category lexicon's
-non_fragrance section (read through category_gate.scan over the whole title, as the perfume test reads it);
-otherwise it is held and counted as followed_size when size tokens follow the run, as at_end when the run ends the
-title. RED rows (test_rdr_neg_rNN_*) fail at base on an AssertionError inside their body; CONTROL rows
+The rules in short: the eight families of phrases, the tight join, the strong, set and mixed holds, the switch and
+the one line neg_total. The run of a BOUNDED form turns only when the title also holds a word of the skincare
+group of the category lexicon's non_fragrance section (read through category_gate.scan over the whole title, as
+the perfume test reads it); otherwise it is held and counted as followed_size when size tokens follow the run, as
+at_end when the run ends the title.
+RED rows (test_rdr_neg_rNN_*) fail at base on an AssertionError inside their body; CONTROL rows
 (test_rdr_neg_cNN_*) pass at base and after the build. Every title, brand and product word here is invented
 (brand "Solen", name word "Quillmere"; hosts under the reserved name example.test); the D09 rig answers every
 request and records every client call, so no request leaves the test. Every switch is set inside the row that needs
@@ -41,7 +41,7 @@ MODE_TABLE = ((None, "off"), ("", "off"), ("false", "off"), ("0", "off"), ("no",
               ("dry", "off"), ("garbage", "off"), (" OFF ", "off"), ("true", "dry"), ("1", "dry"), ("yes", "dry"),
               ("on", "dry"), (" TRUE ", "dry"), ("apply", "apply"), (" Apply ", "apply"))
 
-#: the eight families of version 1, in count order; each form with its BOUNDED mark (spec 3.2)
+#: the eight families of version 1, in count order; each form with its BOUNDED mark
 FAMILIES = (
     ("fragrance_free", (("fragrance free", True), ("free of fragrance", False), ("free from fragrance", False))),
     ("no_fragrance", (("no fragrance", False), ("no added fragrance", False), ("without fragrance", False))),
@@ -88,14 +88,14 @@ FORMAT_WORDS = frozenset(re.findall(r"[^\W\d_]{3,}", (TOTAL_FMT + " " + PREFIX).
                                                                                                  "apply"}
 
 PRE_HOST = "neg-pre.example.test"
-F = "Fragrance"  # the shop's own product type of a [T] title (spec 3.4)
+F = "Fragrance"  # the shop's own product type, for a title that needs it to pass the keep test
 
 # ------------------------------------------------------------------------------------------------------------------
 # the titles (all invented). Rows of tables: (title, product type, tags text, the verdict word or None)
 # ------------------------------------------------------------------------------------------------------------------
 
-#: spec 3.4, one entry per FORM: (turned title, its type, kept title, its type). The relay's Q11 and GATE RED 2:
-#: every bounded form's turned title holds a word of the skincare group
+#: one entry per FORM: (turned title, its type, kept title, its type). Every bounded form's turned title holds a
+#: word of the skincare group
 PAIRS = {
     "fragrance free": ("Solen Calm Cream Fragrance Free 50ml", "", "Solen Free Spirit Fragrance 100ml", ""),
     "free of fragrance": ("Solen Baby Wash Free of Fragrance 200ml", "",
@@ -170,8 +170,9 @@ PAIRS = {
         "\u0645\u0644", "Fragrance"),
 }
 
-#: spec 3.5 (each a row of r07), with the relay's Q11 for the no-sign free size, then GATE RED 2's title-end
-#: danger and the three dangers of GATE RED round 2 (a group that does not count, a fragrance form kept whole)
+#: the dangers (each a row of r07): titles that are held or left alone, among them the no-sign free size, the
+#: title-end run, a group that does not count, a fragrance form kept whole, a perfume word right beside the run
+#: and a concentration other than eau de parfum
 DANGERS = (
     ("Solen Not A Perfume Eau de Parfum 100ml", "", "", None),
     ("Solen Unscented Eau de Parfum 100ml", "", "", "strong"),
@@ -221,11 +222,16 @@ DANGERS = (
     ("Solen Noir Hair Perfume Free 10ml", "", "", "followed_size"),
     ("Solen Tarn Hair Fragrance Free 30ml", "", "", "followed_size"),
     ("Solen Brisk Shampoo Fragrance Free 400ml", "", "", "followed_size"),
+    ("Solen Unscented Perfume Oil 12ml", "", "", "mixed"),
+    ("Solen Oud Unscented Body Wash 200ml", "", "", "mixed"),
+    ("Solen Unscented Eau de Toilette 100ml", "", "", "strong"),
+    ("\u0643\u0631\u064a\u0645 \u0633\u0648\u0644\u064a\u0646 \u062a\u0648\u0627\u0644\u064a\u062a "
+     "\u063a\u064a\u0631 \u0645\u0639\u0637\u0631 50 \u0645\u0644", "Fragrance", "", "strong"),
 )
 #: the vendor-only danger: the vendor text holds the denial, the title none (the vendor is never read)
 VENDOR_ONLY = ("Solen Calm Body Mist 50ml", "Solen Fragrance Free")
 
-#: spec r08: (title, type, verdict)
+#: the edges of r08: (title, type, verdict)
 EDGES = (
     ("Solen Calm Cream Fragrance-Free", "", "fragrance_free"),
     ("Solen Calm Cream Fragrance\u00a0Free", "", "fragrance_free"),
@@ -249,13 +255,16 @@ EDGES = (
      "\u0627\u0644\u0639\u0637\u0631", "Fragrance", "ar_free_of"),
     ("Solen Calm Cream Fragrance", "", None),
     ("Solen Noir EDP Perfume Free 10ml", "", "followed_size"),
+    ("\u0643\u0631\u064a\u0645 \u0633\u0648\u0644\u064a\u0646 "
+     "\u0628\u062f\u0648\u0646 \u0631\u0627\u0626\u062d\u0629 \u0642\u0648\u064a\u0629 "
+     "\u062e\u0627\u0644\u064a \u0645\u0646 \u0627\u0644\u0639\u0637\u0631", "Fragrance", "ar_free_of"),
 )
 
-#: Q11 (the relay's change) and GATE RED 2: the parts of the five titles each bounded form gets in r17
-Q11_EN = ("Solen Calm Cream ", "Solen Calm Quillmere ", " 50ml")
-Q11_AR = ("\u0643\u0631\u064a\u0645 \u0633\u0648\u0644\u064a\u0646 ",
+#: the parts of the five titles each bounded form gets in r17
+BOUND_EN = ("Solen Calm Cream ", "Solen Calm Quillmere ", " 50ml")
+BOUND_AR = ("\u0643\u0631\u064a\u0645 \u0633\u0648\u0644\u064a\u0646 ",
           "\u0643\u0648\u064a\u0644\u0645\u064a\u0631 \u0633\u0648\u0644\u064a\u0646 ", " 50 \u0645\u0644")
-Q11_AR_OTHER = "\u0643\u0631\u064a\u0645"
+BOUND_AR_OTHER = "\u0643\u0631\u064a\u0645"
 
 #: the other three readers of the world (each title with its verdict)
 WOO_TITLES = (("Solen Gentle Soap No Fragrance 250g", "no_fragrance"), ("Solen Velvet Perfume 100ml", None),
@@ -268,11 +277,11 @@ ZID_TITLES = (("Solen Night Cream Fragrance Free", "fragrance_free"), ("Solen Ou
 #: the dry night's counts of the world (r04), in NEG_LOG_KEYS order after hosts and turned
 DRY_COUNTS = {"hosts": 5, "turned": 29, "fragrance_free": 4, "no_fragrance": 4, "unscented": 3, "perfume_free": 5,
               "sans_parfum": 2, "ar_without": 3, "ar_free_of": 6, "ar_unscented": 2, "followed": 20,
-              "followed_size": 7, "at_end": 1, "strong": 3, "set": 4, "mixed": 2, "tag_only": 1, "error": 0}
+              "followed_size": 7, "at_end": 1, "strong": 5, "set": 4, "mixed": 4, "tag_only": 1, "error": 0}
 #: the dry line of the world, written out (r04)
 DRY_LINE = ("[FEED_WALKER] neg_total mode=dry version=1 perf=off hosts=5 turned=29 fragrance_free=4 "
             "no_fragrance=4 unscented=3 perfume_free=5 sans_parfum=2 ar_without=3 ar_free_of=6 ar_unscented=2 "
-            "followed=20 followed_size=7 at_end=1 strong=3 set=4 mixed=2 tag_only=1 error=0")
+            "followed=20 followed_size=7 at_end=1 strong=5 set=4 mixed=4 tag_only=1 error=0")
 
 
 # ------------------------------------------------------------------------------------------------------------------
@@ -322,7 +331,7 @@ def _surface(title, ptype, tags):
 
 
 def _pre(fw, title, ptype="", tags=""):
-    """Spec 3.4's precondition: with the switch off a fresh HostWalk's guards pass the title (the keep test, no
+    """The precondition of every title: with the switch off a fresh HostWalk's guards pass it (the keep test, no
     counterfeit, no accessory) and count nothing."""
     walk = fw.HostWalk({"host": PRE_HOST}, {})
     ok = fw._guards(walk, title, _surface(title, ptype, tags), kinds=[ptype])
@@ -333,7 +342,7 @@ def _verdict(fw, rules, title, ptype="", tags=""):
     return fw._neg_verdict(rules, title, _surface(title, ptype, tags), [ptype])
 
 
-def _q11_rows():
+def _bound_rows():
     """r17's rows for every bounded form: (case, title, type, tags, verdict). (i) the run followed by a size with a
     word of the skincare group: turned; (ii) that word replaced by an invented name word: followed_size;
     (iii) the run at the title's end without such a word: at_end; (iv) as (ii) with the list word only in the type
@@ -344,13 +353,13 @@ def _q11_rows():
             if not bounded:
                 continue
             if _arabic(form):
-                head, name, size = Q11_AR
+                head, name, size = BOUND_AR
                 rows += [("i", head + form + size, F, "", family), ("ii", name + form + size, F, "", "followed_size"),
                          ("iii", name + form, F, "", "at_end"),
-                         ("iv", name + form + size, F, Q11_AR_OTHER, "followed_size"),
+                         ("iv", name + form + size, F, BOUND_AR_OTHER, "followed_size"),
                          ("v", head + form, F, "", family)]
             else:
-                head, name, size = Q11_EN
+                head, name, size = BOUND_EN
                 text = form.title()
                 ptype = F if form.startswith("scent") else ""
                 rest = (F, "Hand Cream") if ptype else ("Hand Cream", "Body Lotion")
@@ -481,7 +490,7 @@ def _table_digest(cg, families):
 # ------------------------------------------------------------------------------------------------------------------
 
 def test_rdr_neg_c01_off_unset_is_base(monkeypatch, tmp_path, caplog):
-    """C1: the switch unset. (a) RDR-PERF's own world: every record, the report's pinned fields and every row equal
+    """Off: the switch unset. (a) RDR-PERF's own world: every record, the report's pinned fields and every row equal
     RDR-PERF's literals read off base's code. (b) This unit's world: every title passes the guards (no
     non_fragrance, counterfeit or accessory count on any host line), every product is read, and no record of the
     unit is logged."""
@@ -510,7 +519,7 @@ def test_rdr_neg_c01_off_unset_is_base(monkeypatch, tmp_path, caplog):
 
 
 def test_rdr_neg_c02_off_spellings_equal_unset(monkeypatch, tmp_path, caplog):
-    """C1: blank, false, 0, no, off, the word dry, garbage and a padded OFF are off: each run equals the unset run
+    """Off: blank, false, 0, no, off, the word dry, garbage and a padded OFF are off: each run equals the unset run
     in every record, request, client event, sleep, row and the report."""
     rp = _rp()
     base = _walk(monkeypatch, tmp_path, caplog, _world(_d09()), name="c02_unset.json")
@@ -664,8 +673,8 @@ def test_rdr_neg_r05_apply_turns_and_counts(monkeypatch, tmp_path, caplog):
 
 
 def test_rdr_neg_r06_the_pairs(monkeypatch):
-    """Spec 3.4 with the relay's Q11: one pair per FORM; both titles pass today's guards; the turned title gives
-    its family, the kept title None."""
+    """One pair per FORM: both titles pass today's guards; the turned title gives its family, the kept title
+    None."""
     _rp()._belt(monkeypatch)
     common, fw = _mods()
     for form, (a, at, b, bt) in PAIRS.items():
@@ -683,8 +692,9 @@ def test_rdr_neg_r06_the_pairs(monkeypatch):
 
 
 def test_rdr_neg_r07_the_dangers(monkeypatch):
-    """Spec 3.5, each danger title with its exact verdict word (the no-sign free size is followed_size by Q11; the
-    title-end run without a list word is at_end; a word of another group or a fragrance form does not count)."""
+    """Each danger title with its exact verdict word (the no-sign free size is followed_size; the title-end run
+    without a list word is at_end; a word of another group or a fragrance form does not count; a perfume word right
+    before or right after the run holds as mixed; a concentration other than eau de parfum holds as strong)."""
     _rp()._belt(monkeypatch)
     common, fw = _mods()
     for n, (title, ptype, tags, _want) in enumerate(DANGERS):
@@ -697,11 +707,11 @@ def test_rdr_neg_r07_the_dangers(monkeypatch):
 
 
 def test_rdr_neg_r08_normalisation_edges(monkeypatch):
-    """Spec r08: hyphen, no-break space, zero-width space, upper case, the hyphen U+2010 and the non-breaking hyphen
+    """Edges: hyphen, no-break space, zero-width space, upper case, the hyphen U+2010 and the non-breaking hyphen
     turned; two spaces and an en dash followed; glued and hashed forms not; Arabic harakat, tatweel, ta marbuta,
-    the article and alef maqsura turned; the split title and option None; Q11 stands before the strong step (a
-    concentration beside a no-sign free size is followed_size); an empty or non-text title None; a non-text kind
-    skipped."""
+    the article and alef maqsura turned; the split title and option None; the bounded-run hold stands before the
+    strong step (a concentration beside a no-sign free size is followed_size); a bounded run stopped by a word does
+    not end the search (a later run turns); an empty or non-text title None; a non-text kind skipped."""
     _rp()._belt(monkeypatch)
     common, fw = _mods()
     for n, (title, ptype, _want) in enumerate(EDGES):
@@ -723,7 +733,7 @@ def test_rdr_neg_r09_the_order_of_the_guards(monkeypatch, tmp_path, caplog):
     accessory title with a denial count only their guard; a signal-missing denial with RDR-PERF off counts
     non_fragrance once and neg nothing; with RDR-PERF at apply a title of an unbounded form kept by its rule words
     (a type word among its kinds) is turned (perf words +1, non_fragrance +1, neg unscented +1) and the run's line
-    says perf=apply."""
+    says perf=apply; a second host whose only met title is held adds its held word and nothing to hosts."""
     _rp()._belt(monkeypatch)
     common, fw = _mods()
     _unit_names(fw)
@@ -749,8 +759,10 @@ def test_rdr_neg_r09_the_order_of_the_guards(monkeypatch, tmp_path, caplog):
     assert (walk.perf, walk.counts, walk.neg) == ({"words": 1}, {"non_fragrance": 1}, {"unscented": 1}), (
         "r09: the counts of the perf-kept title differ")
     d09 = _d09()
+    held = SALLA_TITLES[2][0]
     world = lambda: rp._join(rp._shop_host(d09, rp.SHOP_A, [_shop_t(d09, 0, title, kind, ""),  # noqa: E731
-                                                            _shop_t(d09, 1, rp.S0, "", "")], 1))
+                                                            _shop_t(d09, 1, rp.S0, "", "")], 1),
+                             rp._salla_host(d09, [held], 2))
     shops = rp._shops_json(hosts=(), rules_off=(), exclude=())
     alone = _walk(monkeypatch, tmp_path, caplog, world(), perf=APPLY, shops=shops, name="r09_perf.json")
     both = _walk(monkeypatch, tmp_path, caplog, world(), neg=APPLY, perf=APPLY, shops=shops, name="r09_both.json")
@@ -761,7 +773,7 @@ def test_rdr_neg_r09_the_order_of_the_guards(monkeypatch, tmp_path, caplog):
     perf = [m for _n, _l, m in both.records if m.startswith(PREFIX + " perf_total ")]
     assert perf and _fields(perf[0]).get("words") == "1", "r09: perf words is not 1"
     counts = dict.fromkeys(("hosts", "turned") + LOG_KEYS, 0)
-    counts.update(hosts=1, turned=1, unscented=1)
+    counts.update(hosts=1, turned=1, unscented=1, followed_size=1)
     got = [m for _n, _l, m in both.records if m.startswith(PREFIX + " neg_total ")]
     assert got == [_line("apply", "apply", counts)], "r09: the line differs (%d lines)" % len(got)
 
@@ -938,7 +950,7 @@ def test_rdr_neg_r15_rule_shape(monkeypatch):
 
 
 def test_rdr_neg_r16_off_calls_nothing(monkeypatch, tmp_path, caplog):
-    """C1: with the switch unset and with every off spelling, the world's run calls none of _neg_note,
+    """Off: with the switch unset and with every off spelling, the world's run calls none of _neg_note,
     _neg_verdict, _neg_rules and _log_neg, and every HostWalk built ends with neg == {}."""
     common, fw = _mods()
     for name in ("_neg_note", "_neg_verdict", "_neg_rules", "_log_neg"):
@@ -983,14 +995,15 @@ def test_rdr_neg_r16_off_calls_nothing(monkeypatch, tmp_path, caplog):
 
 
 def test_rdr_neg_r17_size_after_a_bounded_form(monkeypatch):
-    """The relay's Q11 and GATE RED 2: for every bounded form, (i) the run followed only by a size, with a word of
+    """For every bounded form, (i) the run followed only by a size, with a word of
     the skincare group in the title: turned; (ii) the same title with that word replaced by an invented
     name word: followed_size; (iii) the run at the title's end without such a word: at_end; (iv) as (ii) with the
     list word only in the type or the tags: followed_size; (v) the run at the title's end with the list word:
-    turned. An empty category lexicon (the gate's fail-safe answer) holds (i) as followed_size, (v) as at_end."""
+    turned. An empty category lexicon (the gate's fail-safe answer) holds (i) as followed_size, (v) as at_end. The
+    scan reads the whole title, normalised once, as the gate itself reads it."""
     _rp()._belt(monkeypatch)
     common, fw = _mods()
-    rows = _q11_rows()
+    rows = _bound_rows()
     assert len(rows) == 75, "r17: %d rows, want 75" % len(rows)
     for n, (_case, title, ptype, tags, _want) in enumerate(rows):
         assert _pre(fw, title, ptype, tags), "r17: row %d fails today's guards" % n
@@ -1014,3 +1027,15 @@ def test_rdr_neg_r17_size_after_a_bounded_form(monkeypatch):
     assert got == "followed_size", "r17: a fragrance form that holds a skincare word gives %s" % got
     got = _verdict(fw, rules, "Solen Calm Cream Fragrance Free 50ml")
     assert got == "fragrance_free", "r17: the skincare word alone gives %s" % got
+    # the scan reads the title as the gate itself normalises it, once: a token normalised a second time can lose a
+    # second leading article and become another word (here a lexicon of one invented skincare term)
+    word = "\u0627\u0644\u0628\u0627\u0644\u0648\u0646"
+    once = cg.normalize(word)
+    twice = cg.normalize(" ".join(once))
+    assert len(once) == len(twice) == 1 and once != twice, "r17: the invented word reads the same twice"
+    terms = (cg._Term(tuple(twice), "non_fragrance", "skincare"),)
+    monkeypatch.setattr(cg, "load_lexicon", lambda: cg._Lexicon(terms))
+    title = (word + " \u0633\u0648\u0644\u064a\u0646 \u0628\u062f\u0648\u0646 "
+             "\u0631\u0627\u0626\u062d\u0629 50 \u0645\u0644")
+    got = _verdict(fw, rules, title, F)
+    assert got == "followed_size", "r17: a token normalised twice reached the scan (%s)" % got

@@ -276,8 +276,8 @@ _PERF_BREAKS = frozenset("\r\n\t\x0b\x0c\x85")
 #: accessory guards: does its TITLE hold a phrase of NEG_FAMILIES that denies a scent (whole-token runs on
 #: category_gate.normalize's tokens), with no hold of _neg_verdict? A truthy word (dry) only counts: every product is
 #: kept or dropped as before and one neg_total line per run follows the totals line. The word apply drops a TURNED
-#: product the way of a product without a fragrance signal (non_fragrance). Log only: the counts live in
-#: HostWalk.neg, never in a host's counts, the totals or the report.
+#: product the way of a product without a fragrance signal: it counts as non_fragrance on its host's line and in
+#: the report, like any such drop. The unit's own counts live in HostWalk.neg and reach the one line only.
 SCENT_DENIAL_FLAG = "ENABLE_FEED_WALKER_SCENT_DENIAL"
 #: RDR-NEG: the version of the phrase list; a changed form, bounded mark or family changes it.
 NEG_RULES_VERSION = 1
@@ -1072,7 +1072,7 @@ def _neg_verdict(rules: NegRules, title: str, surface: str, kinds: Optional[List
     (the search goes on); the first run that counts is the met family. 1b: a met "<noun> free" counts only when the
     title writes every "<noun> free" of it with one joiner (else followed). 1c: a met bounded run counts only
     with a word of the skincare group of the category lexicon's non_fragrance section in the title,
-    read through category_gate.scan over the whole title's tokens now (else followed_size when sizes follow the
+    read through category_gate.scan over the whole title now (else followed_size when sizes follow the
     run, at_end when the run ends the title; an empty lexicon holds too).
     2: nothing met: followed when a run was stopped, tag_only when a form stands in the surface after the title,
     else None. 3: strong (a concentration of NEG_STRONG in the title, its tokens or a text kind, or a token of
@@ -1115,7 +1115,7 @@ def _neg_verdict(rules: NegRules, title: str, surface: str, kinds: Optional[List
             found = len(loose.findall(text))
             if found < 1 or found != len(tight.findall(text)):
                 return "followed"
-    if bounded and not any(group in NEG_OTHER_GROUPS for group, _term in cg.scan(tokens).non_fragrance):
+    if bounded and not any(group in NEG_OTHER_GROUPS for group, _term in cg.scan([title]).non_fragrance):
         return "followed_size" if end < len(tokens) else "at_end"
     texts = [title, " ".join(tokens)]
     for kind in kinds or ():
