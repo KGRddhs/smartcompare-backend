@@ -1,10 +1,16 @@
-"""Rows for robots_linear._match_len_linear: equal answers to robots_eval._match_len and a bounded step count."""
+"""Rows for robots_linear._match_len_linear: equal answers to robots_eval._match_len and a bounded step count.
+
+Step 3: the shared rules loop of jsonld_widen takes a match_len keyword whose default is
+today's function (r10); only the import judge passes it, with the linear function (r11, k03); the
+module's docstrings say its answer and what its step count is for (r09); k01 allows the judge.
+"""
 from __future__ import annotations
 
 import ast
 import fnmatch
 import importlib
 import importlib.util
+import inspect
 import json
 import random
 import re
@@ -18,6 +24,9 @@ LIN_MOD = "app.services.robots_linear"
 LIN_REL = "app/services/robots_linear.py"
 TEST_REL = "tests/test_rbt_lin_linear_match.py"
 NEW_FILES = (LIN_REL, TEST_REL)
+LIN_CALLERS = ("scripts/kb_import_judge.py",)  # the import judge's robots test
+JW_MOD = "app.services.jsonld_widen"
+JUDGE_REL = "scripts/kb_import_judge.py"
 FUNCTIONS = ("_piece_table", "_find_piece", "_match_len_linear_counted", "_match_len_linear")
 MARKS = (b"llow:", b'"disallow"')
 HOUSE_PATH_RE = re.compile(r"(?<![A-Za-z0-9_])(app|scripts)\.[A-Za-z_]")
@@ -38,6 +47,7 @@ BUILT_ROWS = (
     ("star-end-break-inside", "*$", "/a\nb", -1),
     ("star-json-end", "/*.json$", "/products.json", 8),
     ("star-json-query", "/*.json$", "/a.json?x=1", -1),
+    ("star-end-before-final-break", "/*.json$", "/a.json\n", 8),
     ("star-mid", "/p/*/buy", "/p/x/buy", 8),
     ("middle-earliest", "/*a*a", "/aa", 5),
     ("inner-dollar", "/a$b", "/a$b", 4),
@@ -90,6 +100,7 @@ COST_RULES = (
     "/" + "*a" * 1000 + "b",
     "/*" + "ab" * 50 + "c$",
 )
+COST_ANSWERS = (-1, -1, -1, -1)  # the answer of each COST_RULES shape on "/" + "a" * size
 STEP_SIZES = (1000, 10000, 100000)
 TRACE_SIZES = (2000, 20000)
 
@@ -241,7 +252,7 @@ def _differential(lin, current):
 
 
 def _traced_lines(fn, pattern, path):
-    """The ``line`` events of one call of ``fn``, nested calls included; the old tracer is restored."""
+    """(the ``line`` events of one call of ``fn``, nested calls included; its answer); the old tracer is restored."""
     count = [0]
 
     def tracer(frame, event, arg):
@@ -252,10 +263,10 @@ def _traced_lines(fn, pattern, path):
     old = sys.gettrace()
     sys.settrace(tracer)
     try:
-        fn(pattern, path)
+        answer = fn(pattern, path)
     finally:
         sys.settrace(old)
-    return count[0]
+    return count[0], answer
 
 
 def _watch_hits(pattern, target):
@@ -343,17 +354,18 @@ def test_rbt_lin_r05_differential():
 
 
 def test_rbt_lin_r06_cost_steps():
-    """Counted steps stay under a bound in the input lengths and grow at most twelvefold per tenfold address."""
+    """Counted steps stay under a bound in the input lengths and grow at most twelvefold per tenfold address;
+    each answer is the shape's fixed one. The row trusts the module's own step count (r07 counts outside it)."""
     counted = _lin("_match_len_linear_counted")
-    lin = _lin("_match_len_linear")
+    _lin("_match_len_linear")
     over = []
     for shape, rule in enumerate(COST_RULES):
         steps = {}
         for size in STEP_SIZES:
             path = "/" + "a" * size
             answer, steps[size] = counted(rule, path)
-            if answer != lin(rule, path):
-                over.append("shape %d size %d: answers differ" % (shape, size))
+            if answer != COST_ANSWERS[shape]:
+                over.append("shape %d size %d: answer %d" % (shape, size, answer))
             if steps[size] > 4 * len(path) + 8 * len(rule) + 16:
                 over.append("shape %d size %d: %d steps" % (shape, size, steps[size]))
         if steps[100000] > 12 * steps[10000]:
@@ -363,14 +375,18 @@ def test_rbt_lin_r06_cost_steps():
 
 
 def test_rbt_lin_r07_cost_traced():
-    """Line events traced outside the function stay under a bound and grow at most twelvefold per tenfold address."""
+    """Line events traced outside the function stay under a bound and grow at most twelvefold per tenfold address,
+    and each traced call answers the shape's fixed answer. Python line events only: work inside str.find,
+    startswith, slicing and == is not counted."""
     lin = _lin("_match_len_linear")
     over = []
     for shape, rule in enumerate(COST_RULES):
         events = {}
         for size in TRACE_SIZES:
             path = "/" + "a" * size
-            events[size] = _traced_lines(lin, rule, path)
+            events[size], answer = _traced_lines(lin, rule, path)
+            if answer != COST_ANSWERS[shape]:
+                over.append("shape %d size %d: answer %d" % (shape, size, answer))
             if events[size] > 40 * (len(path) + len(rule)):
                 over.append("shape %d size %d: %d events" % (shape, size, events[size]))
         if events[20000] > 12 * events[2000]:
@@ -380,7 +396,7 @@ def test_rbt_lin_r07_cost_traced():
 
 
 def test_rbt_lin_r08_module_shape():
-    """The new module: ASCII, LF, a docstring, imports only typing and __future__, exactly the four functions, no dotted house path."""
+    """The new module: ASCII, a docstring, imports only typing and __future__, exactly the four functions, no dotted house path."""
     _lin("_match_len_linear")
     data = (ROOT / LIN_REL).read_bytes()
     data = data.replace(b"\r\n", b"\n")
@@ -427,13 +443,13 @@ def test_rbt_lin_r08_module_shape():
 
 
 def test_rbt_lin_k01_no_live_caller():
-    """No module under app/ or scripts/ imports or names the new module, as text or by ast."""
+    """No module under app/ or scripts/ but those of LIN_CALLERS imports or names the new module, as text or by ast."""
     named, imported = [], []
     probe = ast.parse("from app.services import robots_linear\n")
     seeing = any(isinstance(n, ast.ImportFrom) and "robots_linear" in [a.name for a in n.names] for n in ast.walk(probe))
     assert seeing, "the import scanner is blind"
     for rel, text in _house_sources():
-        if rel == LIN_REL:
+        if rel == LIN_REL or rel in LIN_CALLERS:
             continue
         if "robots_linear" in text:
             named.append(rel)
@@ -472,3 +488,154 @@ def test_rbt_lin_k02_no_watch_pattern_names_the_new_files():
                     hits.append("%s names %s" % (path.name, target))
     n_hits = len(hits)
     assert n_hits == 0, "watch patterns naming a new file: %s" % "; ".join(hits)
+
+
+# ---------------------------------------------------------------------------
+# Step 3: the docstrings, and the keyword of the shared rules loop
+# ---------------------------------------------------------------------------
+
+# (case, rules, url, expected): the rows the shared rules loop's own test holds, hosts invented.
+LOOP_ROWS = (
+    ("empty", [], "https://shop.example.test/p/x", True),
+    ("disallow-prefix", [["disallow", "/p/"]], "https://shop.example.test/p/x", False),
+    ("longest-allow", [["allow", "/p/x"], ["disallow", "/p/"]], "https://shop.example.test/p/x", True),
+    ("allow-wins-tie", [["disallow", "/p/"], ["allow", "/p/"]], "https://shop.example.test/p/x", True),
+    ("dollar-anchor", [["disallow", "/*.json$"]], "https://shop.example.test/products.json", False),
+    ("dollar-with-query", [["disallow", "/*.json$"]], "https://shop.example.test/products.json?page=2", True),
+    ("star-wildcard", [["disallow", "/p/*/buy"]], "https://shop.example.test/p/x/buy", False),
+    ("query-counts", [["disallow", "/search?q="]], "https://shop.example.test/search?q=x1", False),
+    ("malformed-action", [["allow", "/"], ["maybe", "/p/"]], "https://shop.example.test/p/x", False),
+    ("malformed-arity", [["disallow"]], "https://shop.example.test/p/x", False),
+    ("malformed-type", ["disallow /p/"], "https://shop.example.test/p/x", False),
+)
+
+# (case, rule, path): invented rule texts and paths for the judge's call, both functions.
+JUDGE_CALL_ROWS = (
+    ("plain", "/p/", "/p/x"),
+    ("plain-miss", "/q/", "/p/x"),
+    ("star", "/p/*/buy", "/p/x/buy"),
+    ("end-mark", "/p$", "/p"),
+    ("end-mark-refuses-more", "/p$", "/p/x"),
+    ("star-before-end", "/*.json$", "/a.json"),
+    ("star-before-end-query", "/*.json$", "/a.json?x=1"),
+    ("long-run", "/*a*a*a*b", "/" + "a" * 40),
+    ("long-run-match", "/*a*a*a*a", "/" + "a" * 40),
+    ("long-run-three", "/*a*a*b", "/" + "a" * 120),
+)
+
+
+def _loop_calls(text):
+    """[(line, passes match_len, the keyword's value node)] for every call of rules_allow in a text;
+    a third argument by position or a mapping of keywords counts as passing it."""
+    out = []
+    for node in ast.walk(ast.parse(text)):
+        if not isinstance(node, ast.Call):
+            continue
+        func = node.func
+        name = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", None)
+        if name != "rules_allow":
+            continue
+        value = next((k.value for k in node.keywords if k.arg == "match_len"), None)
+        has = value is not None or len(node.args) > 2 or any(k.arg is None for k in node.keywords)
+        out.append((node.lineno, has, value))
+    return out
+
+
+def _paired(action, rule):
+    """The rule under the action, beside the other action on the root."""
+    other = "disallow" if action == "allow" else "allow"
+    return [[action, rule], [other, "/"]]
+
+
+def test_rbt_lin_r09_docstrings_say_the_answer_and_the_steps():
+    """The function's docstring ends with its answer on a match, else -1; the counted function's
+    docstring says that the step count is for tests."""
+    doc = " ".join((_lin("_match_len_linear").__doc__ or "").split())
+    ends = doc.rstrip(".").endswith("on a match, else -1")
+    assert ends, "the function's docstring does not end with its answer"
+    counted = " ".join((_lin("_match_len_linear_counted").__doc__ or "").split())
+    says = "(the step count is for tests)" in counted and "cost row" not in counted
+    assert says, "the counted function's docstring does not say what its step count is for"
+
+
+def test_rbt_lin_r10_loop_keyword_default_is_todays_function(monkeypatch):
+    """The shared rules loop takes one keyword match_len whose default (None) is today's match-length
+    function, resolved at call time: a recorder put in place of today's function is called by a call
+    without the keyword; on every row of the loop's own table, and on the built table's rules under both
+    actions, the answer without the keyword equals the answer with today's function passed by name."""
+    jw = importlib.import_module(JW_MOD)
+    params = inspect.signature(jw.rules_allow).parameters
+    has_keyword = "match_len" in params
+    assert has_keyword, "the shared rules loop takes no match_len keyword"
+    default_none = params["match_len"].default is None
+    assert default_none, "the keyword's default is not None"
+    ev = importlib.import_module("app.services.robots_eval")
+    original = ev._match_len
+    seen = []
+
+    def recorder(*args):
+        seen.append(args)
+        return original(*args)
+
+    monkeypatch.setattr(ev, "_match_len", recorder)
+    answer = jw.rules_allow([["disallow", "/p/"]], "https://shop.example.test/p/x")
+    monkeypatch.undo()
+    called = len(seen) > 0
+    assert called, "a call without the keyword does not reach today's function at call time"
+    assert answer is False, "the recorded call does not answer as today's"
+    current = _current()
+    bad = []
+    for case, rules, url, want in LOOP_ROWS:
+        if jw.rules_allow(rules, url) is not want or jw.rules_allow(rules, url, match_len=current) is not want:
+            bad.append(case)
+    for case, rule, path, _want in BUILT_ROWS:
+        for action in ("allow", "disallow"):
+            rules, url = _paired(action, rule), "https://shop.example.test" + path
+            if jw.rules_allow(rules, url) is not jw.rules_allow(rules, url, match_len=current):
+                bad.append("%s %s" % (case, action))
+    n_bad = len(bad)
+    assert n_bad == 0, "answers that differ: %s" % ", ".join(bad)
+
+
+def test_rbt_lin_r11_judge_passes_the_linear_function():
+    """Every rules_allow call of the import judge passes match_len naming _match_len_linear; on invented
+    rule texts and paths (plain, a star, an end mark, a star before an end mark, a long run kept short)
+    the loop with the linear function answers as today's call."""
+    text = (ROOT / JUDGE_REL).read_bytes().replace(b"\r\n", b"\n").decode("utf-8")
+    calls = _loop_calls(text)
+    n_calls = len(calls)
+    assert n_calls > 0, "the import judge calls no rules loop"
+    plain = [line for line, _has, value in calls
+             if (getattr(value, "attr", None) or getattr(value, "id", None)) != "_match_len_linear"]
+    assert not plain, "judge calls without the linear function at lines %s" % ", ".join(map(str, plain))
+    jw = importlib.import_module(JW_MOD)
+    lin = _lin("_match_len_linear")
+    bad = []
+    for case, rule, path in JUDGE_CALL_ROWS:
+        for action in ("allow", "disallow"):
+            rules, url = _paired(action, rule), "https://shop.example.test" + path
+            if jw.rules_allow(rules, url, match_len=lin) is not jw.rules_allow(rules, url):
+                bad.append("%s %s" % (case, action))
+    n_bad = len(bad)
+    assert n_bad == 0, "answers that differ: %s" % ", ".join(bad)
+
+
+def test_rbt_lin_k03_only_the_judge_passes_the_keyword():
+    """CONTROL: every call of the shared rules loop under app/ and scripts/ that passes match_len stands
+    in a file of LIN_CALLERS (the import judge); a new caller is added there on purpose."""
+    probe = _loop_calls(
+        "jw.rules_allow(rules, url, match_len=fn)\nrules_allow(rules, url)\n"
+        "rules_allow(r, u, fn)\nrules_allow(r, u, **kw)\n"
+    )
+    seeing = [has for _line, has, _value in probe] == [True, False, True, True]
+    assert seeing, "the call scanner is blind"
+    found = []
+    for rel, text in _house_sources():
+        if "rules_allow" not in text:
+            continue
+        for line, has, _value in _loop_calls(text):
+            if has and rel not in LIN_CALLERS:
+                found.append("%s:%d" % (rel, line))
+    n_found = len(found)
+    why = "calls passing match_len outside LIN_CALLERS: %s (a new caller is added to LIN_CALLERS on purpose)"
+    assert n_found == 0, why % ", ".join(found)

@@ -52,8 +52,9 @@ def _find_piece(piece: str, path: str, pos: int, last_start: int) -> Tuple[int, 
 
 
 def _match_len_linear_counted(pattern: str, path: str) -> Tuple[int, int]:
-    """``_match_len_linear``'s answer and the steps it took (the cost row reads the steps).
-    A pattern or a path that is not text raises TypeError; the empty pattern answers -1."""
+    """``_match_len_linear``'s answer and the steps it took (the step count is for tests).
+    A pattern or a path that is not text raises TypeError; the empty pattern answers -1.
+    """
     if not isinstance(pattern, str) or not isinstance(path, str):
         raise TypeError("pattern and path must be str")
     if not pattern:
@@ -101,5 +102,6 @@ def _match_len_linear(pattern: str, path: str) -> int:
     """``_match_len``'s answer for every str ``pattern`` and ``path``, in a number of steps
     bounded by a constant times ``len(pattern) + len(path)``. A final ``$`` is the end mark
     (it also matches before one final line break), a ``$`` elsewhere is a literal, the star
-    does not cross a line break, and the answer is ``len(pattern)``."""
+    does not cross a line break, and the answer is ``len(pattern)`` on a match, else -1.
+    """
     return _match_len_linear_counted(pattern, path)[0]
