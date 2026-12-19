@@ -173,6 +173,14 @@ def status_kind(status: Any) -> Optional[str]:
     return "throttle" if status in THROTTLE_STATUSES else "closing"
 
 
+def _digits_status(status: Any) -> Any:
+    """The bad-line rule's reading of a first status: a text of exactly three ASCII digits
+    reads as that number; every other value stays what it is."""
+    if type(status) is str and len(status) == 3 and all(c in "0123456789" for c in status):
+        return int(status)
+    return status
+
+
 def refusal_kind(record: Any) -> Optional[str]:
     """The refusal a record reports itself: a closing status or a refusal before it closes."""
     col = record.collection
@@ -353,10 +361,10 @@ class RefusalMemory:
         if carries:  # it always opens, whatever the key holds or its status says
             host = inner.get("host") if inner.get("host") is not None else source.get("host")
             seen = inner.get("observed_at") if inner.get("observed_at") is not None else col.get("observed_at")
-            status = inner.get("first_status", col.get("first_status"))
+            status = _digits_status(inner.get("first_status", col.get("first_status")))
             by_time = status_kind(status) == "closing" or not count  # a count: no lower end
         else:
-            kind = status_kind(col.get("first_status"))
+            kind = status_kind(_digits_status(col.get("first_status")))
             if kind is None and not count:
                 return False
             by_time = kind == "closing" or (kind == "throttle" and not count)  # a count: no lower end
@@ -435,8 +443,10 @@ class _Case:
         if robots.get("state") != "allow" or not isinstance(rules, dict):
             return False
         from app.services import jsonld_widen as jw
+        from app.services.robots_linear import _match_len_linear
 
-        return not jw.rules_allow(rules.get("qarenbot"), self.url) or not jw.rules_allow(rules.get("star"), self.url)
+        return not jw.rules_allow(rules.get("qarenbot"), self.url, match_len=_match_len_linear) or not jw.rules_allow(
+            rules.get("star"), self.url, match_len=_match_len_linear)
 
     def ours_terms_forbid(self) -> bool:
         row = self.row

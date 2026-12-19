@@ -110,7 +110,8 @@ class CategoryModule:
     def product_row(self, record: Any, product_key: Any) -> Optional[Dict[str, Any]]:
         return None
 
-    def build_rows(self, record: Any, verdict: Any, row: Any) -> Tuple[Any, Any, List[Dict[str, Any]]]:
+    def build_rows(self, record: Any, verdict: Any, row: Any, stamp: Any = None
+                   ) -> Tuple[Any, Any, List[Dict[str, Any]]]:
         return None, None, []
 
 
@@ -240,8 +241,11 @@ class PerfumeModule(CategoryModule):
                                     identity_confidence="high" if good_gtin else "medium",
                                     updated_at=rec.observed_at_of(record))
 
-    def build_rows(self, record: Any, verdict: Any, row: Any) -> Tuple[Any, Any, List[Dict[str, Any]]]:
-        """(product, variant, offers) with the reader's arguments; offers only for a fresh record."""
+    def build_rows(self, record: Any, verdict: Any, row: Any, stamp: Any = None
+                   ) -> Tuple[Any, Any, List[Dict[str, Any]]]:
+        """(product, variant, offers) with the reader's arguments; offers only for a fresh record.
+        A stamp (an aware datetime) is every offer's first_seen and last_seen; captured_at stays the
+        record's own time. None keeps today's rows."""
         if getattr(verdict, "state", None) != "accepted" or not isinstance(row, Mapping):
             return None, None, []
         kb = _common().kb_leaf()
@@ -275,7 +279,8 @@ class PerfumeModule(CategoryModule):
             built = kb.build_offer_row(variant_id=vid, merchant_id=row.get("host"), market=row.get("country"),
                                        amount=value, observed_currency=offer.currency,
                                        evidence_rung=IMPORT_RUNG, canonical_url=url, captured_at=observed,
-                                       size_ml=ml, list_vs_sale=kind, in_stock=in_stock)
+                                       size_ml=ml, list_vs_sale=kind, in_stock=in_stock,
+                                       first_seen=stamp, last_seen=stamp)
             if built is not None:
                 offers.append(built)
         return product, variant, offers

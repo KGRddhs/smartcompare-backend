@@ -339,7 +339,7 @@ def stamp_jsonld_facts(result: Any, price_data: Any, page_url: Any,
 # ---------------------------------------------------------------------------
 # the channel-1 host rule (robots, fail-closed)
 # ---------------------------------------------------------------------------
-def rules_allow(rules: Any, url: Any) -> bool:
+def rules_allow(rules: Any, url: Any, match_len: Optional[Callable[[str, str], int]] = None) -> bool:
     """True iff the persisted robots ``rules`` list ([[allow|disallow, pattern],
     ...], one agent's merged rules) allows the path + query of ``url``.
 
@@ -363,7 +363,7 @@ def rules_allow(rules: Any, url: Any) -> bool:
             if action not in _ROBOTS_ACTIONS or not isinstance(pattern, str):
                 return False
             is_allow = action == "allow"
-            length = robots_eval._match_len(pattern, path)
+            length = (robots_eval._match_len if match_len is None else match_len)(pattern, path)
             if length > best_len or (length == best_len and length > 0 and is_allow):
                 best_len, best_allow = length, is_allow
         return best_allow is True
