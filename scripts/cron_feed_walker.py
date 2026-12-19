@@ -252,11 +252,11 @@ PERFUME_SHOPS_FILE = "data/perfume_shops.json"
 #: beside the loaded counts, never acted on.
 PERFUME_SHOPS_HOSTS = 51
 PERFUME_SHOPS_RULES_OFF = 1
-PERFUME_SHOPS_EXCLUDE_WORDS = 141
+PERFUME_SHOPS_EXCLUDE_WORDS = 176
 #: RDR-PERF: the seven integers of the perf and perf_total lines, in line order.
 PERF_LOG_KEYS = ("words", "shop", "no_size", "excluded", "other_category", "ar_size", "error")
 #: RDR-PERF: rule shop needs a size of PERF_SIZE_MIN..PERF_SIZE_MAX ml (both ends in).
-PERF_SIZE_MIN, PERF_SIZE_MAX = 5, 250
+PERF_SIZE_MIN, PERF_SIZE_MAX = 5, 150
 #: RDR-PERF, dry mode: at most this many perf_sample lines per rule and host (other_category never), each title
 #: folded to one line and cut to its first PERF_TITLE_CUT characters.
 PERF_SAMPLE_CAPS = {"shop": 6, "words": 6, "no_size": 2, "excluded": 2}
@@ -270,6 +270,13 @@ _ARABIC_ML = re.compile(r"(?<![0-9\u0660-\u0669\u06f0-\u06f9.,\u060c\u066b\u066c
                         r"(?![\u0600-\u060b\u060d-\u061a\u061c-\u061e\u0620-\u06d3\u06d5-\u06ff])")
 #: RDR-PERF: the characters a sample title turns into a space (line and paragraph separators are found by category).
 _PERF_BREAKS = frozenset("\r\n\t\x0b\x0c\x85")
+#: RDR-PERF2: a title that ends in "(100% off)" is a free-gift line, not a product on sale
+_PERF_FREE_LINE = re.compile(r"\(\s*100\s*%\s*off\s*\)\s*$", re.IGNORECASE)
+#: RDR-PERF2: a multi-pack mark: "x 3 pc", "x3pcs", "3pcs", "4 pieces" (two or more)
+_PERF_PACK = re.compile(
+    r"(?:\bx\s*(?:[2-9]|[1-9]\d{1,2})\s*(?:pcs?|pieces?)\b|\b(?:[2-9]|[1-9]\d{1,2})\s*(?:pcs|pieces)\b)",
+    re.IGNORECASE,
+)
 #: RDR-NEG: the scent denial's switch (common.run_mode), read once per run at the top of _run. Off (unset, blank,
 #: garbage, false, 0, no, off and the word dry): no rule is built, no function of the unit is called and no line of
 #: it is logged. Asked of a product that passed the keep test (or RDR-PERF's apply keep) and the counterfeit and
@@ -956,7 +963,8 @@ def _perf_excluded(tokens: List[str], exclude: Tuple[Tuple[str, ...], ...]) -> b
 def _perf_verdict(walk: HostWalk, title: str, surface: str, product: Any,
                   kinds: Optional[List[Any]]) -> Tuple[Optional[str], bool]:
     """RDR-PERF: (verdict, arabic) of one product whose fragrance signal is missing, in this order: a host of
-    rules_off gives None at once; an exclusion entry in the title or in one kind gives excluded; then two scans
+    rules_off gives None at once; a free-gift line or a multi-pack mark in the title, or an exclusion entry in the
+    title or in one kind, gives excluded; then two scans
     (the title and the kinds, then the title alone): words (a type word, no word of another category in the
     title); shop (a host of the list, no word of another category, the size of _perf_rule_size; no_size without
     one); other_category (a rule's own test met and stopped by a word of another category); else None. The kinds
@@ -970,6 +978,8 @@ def _perf_verdict(walk: HostWalk, title: str, surface: str, product: Any,
     if kinds is None:
         kinds = [surface[len(title):].strip() if surface.startswith(title) else ""]
     texts = [kind for kind in kinds if isinstance(kind, str)]
+    if _PERF_FREE_LINE.search(title) or _PERF_PACK.search(title):
+        return "excluded", False
     for text in [title] + texts:
         if _perf_excluded(cg.normalize(text), shops.exclude):
             return "excluded", False

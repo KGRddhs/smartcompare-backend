@@ -613,7 +613,7 @@ def test_rdr_perf_r01_names_and_values():
     pin = fw.PERFUME_SHOPS_EXCLUDE_WORDS
     assert isinstance(pin, int) and not isinstance(pin, bool) and pin >= 51, "r01: PERFUME_SHOPS_EXCLUDE_WORDS"
     assert fw.PERF_LOG_KEYS == LOG_KEYS, "r01: PERF_LOG_KEYS"
-    assert (fw.PERF_SIZE_MIN, fw.PERF_SIZE_MAX) == (5, 250), "r01: PERF_SIZE_MIN, PERF_SIZE_MAX"
+    assert (fw.PERF_SIZE_MIN, fw.PERF_SIZE_MAX) == (5, 150), "r01: PERF_SIZE_MIN, PERF_SIZE_MAX"
     assert fw.PERF_SAMPLE_CAPS == SAMPLE_CAPS and sum(SAMPLE_CAPS.values()) == 16, "r01: PERF_SAMPLE_CAPS"
     assert fw.PERF_TITLE_CUT == 80, "r01: PERF_TITLE_CUT"
     import dataclasses
@@ -1089,7 +1089,7 @@ def test_rdr_perf_r13_verdict_with_the_real_gate(monkeypatch):
 
 
 def test_rdr_perf_r14_rule_size():
-    """R7: the candidates (the title, then each variant title), the first in 5..250 decides, both ends in, the
+    """R7: the candidates (the title, then each variant title), the first in 5..150 decides, both ends in, the
     Arabic flag only for a size read by the Arabic unit alone."""
     common, fw = _mods()
     f = _need(fw, "_perf_rule_size")
@@ -1099,8 +1099,10 @@ def test_rdr_perf_r14_rule_size():
         (("Quenvara 50 " + ML_SHORT, None), (50, True)),
         (("Quenvara " + AI_100 + "ml", None), (100, False)),
         (("Quenvara 4ml", None), (None, False)), (("Quenvara 5ml", None), (5, False)),
-        (("Quenvara 250ml", None), (250, False)), (("Quenvara 251ml", None), (None, False)),
-        (("Quenvara 4 " + ML_SHORT, None), (None, False)), (("Quenvara 251 " + ML_SHORT, None), (None, False)),
+        (("Quenvara 250ml", None), (None, False)), (("Quenvara 251ml", None), (None, False)),
+        (("Quenvara 150ml", None), (150, False)), (("Quenvara 151ml", None), (None, False)),
+        (("Quenvara 4 " + ML_SHORT, None), (None, False)), (("Quenvara 151 " + ML_SHORT, None), (None, False)),
+        (("Quenvara 150 " + ML_SHORT, None), (150, True)),
         (("Quenvara 300ml", v("50ml")), (50, False)),
         (("Quenvara", v("30ml", "50ml")), (30, False)),
         (("Quenvara", v("Default Title", "30 " + ML_LONG)), (30, True)),
