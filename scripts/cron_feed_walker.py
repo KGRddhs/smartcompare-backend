@@ -270,6 +270,72 @@ _ARABIC_ML = re.compile(r"(?<![0-9\u0660-\u0669\u06f0-\u06f9.,\u060c\u066b\u066c
                         r"(?![\u0600-\u060b\u060d-\u061a\u061c-\u061e\u0620-\u06d3\u06d5-\u06ff])")
 #: RDR-PERF: the characters a sample title turns into a space (line and paragraph separators are found by category).
 _PERF_BREAKS = frozenset("\r\n\t\x0b\x0c\x85")
+#: RDR-NEG: the scent denial's switch (common.run_mode), read once per run at the top of _run. Off (unset, blank,
+#: garbage, false, 0, no, off and the word dry): no rule is built, no function of the unit is called and no line of
+#: it is logged. Asked of a product that passed the keep test (or RDR-PERF's apply keep) and the counterfeit and
+#: accessory guards: does its TITLE hold a phrase of NEG_FAMILIES that denies a scent (whole-token runs on
+#: category_gate.normalize's tokens), with no hold of _neg_verdict? A truthy word (dry) only counts: every product is
+#: kept or dropped as before and one neg_total line per run follows the totals line. The word apply drops a TURNED
+#: product the way of a product without a fragrance signal (non_fragrance). Log only: the counts live in
+#: HostWalk.neg, never in a host's counts, the totals or the report.
+SCENT_DENIAL_FLAG = "ENABLE_FEED_WALKER_SCENT_DENIAL"
+#: RDR-NEG: the version of the phrase list; a changed form, bounded mark or family changes it.
+NEG_RULES_VERSION = 1
+#: RDR-NEG: the eight families of version 1 in count order, each form with its BOUNDED mark (True): a run of a
+#: bounded form counts only when every token after it is a size or number token; the other forms count anywhere.
+NEG_FAMILIES: Tuple[Tuple[str, Tuple[Tuple[str, bool], ...]], ...] = (
+    ("fragrance_free", (("fragrance free", True), ("free of fragrance", False), ("free from fragrance", False))),
+    ("no_fragrance", (("no fragrance", False), ("no added fragrance", False), ("without fragrance", False))),
+    ("unscented", (("unscented", False), ("non scented", False), ("scent free", True))),
+    ("perfume_free", (("perfume free", True), ("parfum free", True), ("without perfume", False))),
+    ("sans_parfum", (("sans parfum", False), ("sans parfums", False))),
+    ("ar_without", (("\u0628\u062f\u0648\u0646 \u0639\u0637\u0631", True),
+                    ("\u0628\u062f\u0648\u0646 \u0639\u0637\u0648\u0631", True),
+                    ("\u0628\u062f\u0648\u0646 \u0631\u0627\u0626\u062d\u0629", True))),
+    ("ar_free_of", (("\u062e\u0627\u0644\u064a \u0645\u0646 \u0627\u0644\u0639\u0637\u0631", True),
+                    ("\u062e\u0627\u0644\u064a \u0645\u0646 \u0627\u0644\u0639\u0637\u0648\u0631", True),
+                    ("\u062e\u0627\u0644 \u0645\u0646 \u0627\u0644\u0639\u0637\u0631", True),
+                    ("\u062e\u0627\u0644 \u0645\u0646 \u0627\u0644\u0639\u0637\u0648\u0631", True),
+                    ("\u062e\u0627\u0644\u064a\u0629 \u0645\u0646 \u0627\u0644\u0639\u0637\u0631", True),
+                    ("\u062e\u0627\u0644\u064a\u0629 \u0645\u0646 \u0627\u0644\u0639\u0637\u0648\u0631", True))),
+    ("ar_unscented", (("\u063a\u064a\u0631 \u0645\u0639\u0637\u0631", True),
+                      ("\u063a\u064a\u0631 \u0645\u0639\u0637\u0631\u0629", True))),
+)
+#: RDR-NEG: the unit tokens that may follow a bounded run (besides any token that holds a digit).
+NEG_UNIT_TOKENS = ("ml", "g", "gm", "gr", "oz", "\u0645\u0644", "\u062c\u0645", "\u063a", "\u063a\u0631\u0627\u0645")
+#: RDR-NEG: a set word in the title holds a met product as set (normalised tokens).
+NEG_SET_WORDS = ("set", "sets", "kit", "coffret", "bundle", "duo", "trio", "gift", "box", "pack", "hamper",
+                 "collection", "\u0637\u0642\u0645", "\u0645\u062c\u0645\u0648\u0639\u0647",
+                 "\u0647\u062f\u064a\u0647", "\u0628\u0643\u062c", "\u0628\u0627\u0642\u0647",
+                 "\u0639\u0644\u0628\u0647")
+#: RDR-NEG: the concentration labels of price_service.extract_concentration that hold a met product as strong (bare
+#: Parfum is not one: it is the denial's own word in "parfum free" and "sans parfum").
+NEG_STRONG = ("Extrait", "Parfum Intense", "EDP", "EDT", "EDC", "Eau Fraiche")
+#: RDR-NEG: the tokens that hold a met product as strong (the lexicon's elixir, the Arabic parfum and toilette).
+NEG_STRONG_TOKENS = ("elixir", "\u0628\u0627\u0631\u0641\u0627\u0646", "\u062a\u0648\u0627\u0644\u064a\u062a")
+#: RDR-NEG: the perfume words, a copy of price_service.FRAGRANCE_PRODUCT_KEYWORDS and the category lexicon's
+#: fragrance forms (the rows pin it to both): one of them in the title outside the met run holds it as mixed.
+NEG_PERFUME_WORDS = ("perfume", "perfumes", "cologne", "fragrance", "fragrances", "eau de parfum", "eau de toilette",
+                     "eau de cologne", "edp", "edt", "edc", "parfum", "extrait", "body spray", "body mist", "attar",
+                     "oud", "colognes", "scent", "scents", "hair mist", "perfume oil", "oud oil", "hair perfume",
+                     "body splash", "\u0639\u0637\u0631", "\u0639\u0637\u0648\u0631",
+                     "\u0643\u0648\u0644\u0648\u0646\u064a\u0627",
+                     "\u062f\u0647\u0646 \u0627\u0644\u0639\u0648\u062f",
+                     "\u0628\u062e\u0627\u062e \u062c\u0633\u0645", "\u0645\u0639\u0637\u0631 \u0634\u0639\u0631")
+#: RDR-NEG: the nouns of the four forms that end in "free": such a run counts only when the title writes every
+#: "<noun> free" of it as ONE phrase (one space, hyphen-minus, U+2010 or zero-width space between the two words).
+NEG_TIGHT_NOUNS = ("fragrance", "scent", "perfume", "parfum")
+#: RDR-NEG: the groups of the category lexicon's non_fragrance section whose word in the title lets a bounded
+#: run turn (group names of the lexicon's section; no term is copied). Version 1 reads the skincare group
+#: only: the haircare group holds the bare word hair, which would turn a hair fragrance.
+NEG_OTHER_GROUPS = ("skincare",)
+#: RDR-NEG: the held words, in line order: followed (a bounded run followed by a word, or a "<noun> free" not written
+#: as one phrase), followed_size and at_end (a bounded run followed only by sizes, or ending the title, without
+#: a word of the skincare group of the category lexicon's non_fragrance section in the title),
+#: strong, set, mixed, tag_only (a form only after the title).
+NEG_HELD = ("followed", "followed_size", "at_end", "strong", "set", "mixed", "tag_only")
+#: RDR-NEG: the integers of the neg_total line after hosts and turned, in line order.
+NEG_LOG_KEYS = tuple(name for name, _forms in NEG_FAMILIES) + NEG_HELD + ("error",)
 
 
 def feed_walker_mode() -> str:
@@ -336,6 +402,12 @@ def perfume_test_mode() -> str:
     """ENABLE_FEED_WALKER_PERFUME_TEST with common.run_mode, read once per run at the top of _run (RDR-PERF: dry
     counts and samples, apply lets the two added rules keep a product)."""
     return common.run_mode(PERFUME_TEST_FLAG)
+
+
+def scent_denial_mode() -> str:
+    """ENABLE_FEED_WALKER_SCENT_DENIAL with common.run_mode, read once per run at the top of _run (RDR-NEG: dry
+    counts, apply drops a product whose title denies a scent)."""
+    return common.run_mode(SCENT_DENIAL_FLAG)
 
 
 def reader_only_hosts() -> Dict[str, str]:
@@ -435,6 +507,58 @@ def perfume_shops() -> PerfumeShops:
         exclude.append(tokens)
     return PerfumeShops(hosts=frozenset(h.strip().lower() for h in hosts),
                         rules_off=frozenset(h.strip().lower() for h in rules_off), exclude=tuple(exclude))
+
+
+@dataclass(frozen=True)
+class NegRules:
+    """RDR-NEG: the built phrase list: each family's forms as category_gate.normalize's token runs with their bounded
+    marks, the unit, set and strong tokens, the perfume words' runs and, per noun of NEG_TIGHT_NOUNS, the two patterns
+    of the tight join (any joiner, one joiner). It holds no term of the category lexicon: _neg_verdict reads that
+    list through category_gate.scan at verdict time."""
+
+    families: Tuple[Tuple[str, Tuple[Tuple[Tuple[str, ...], bool], ...]], ...]
+    units: FrozenSet[str]
+    sets: FrozenSet[str]
+    strong_tokens: FrozenSet[str]
+    perfume: Tuple[Tuple[str, ...], ...]
+    tight: Tuple[Tuple[str, Any, Any], ...]
+
+
+def _neg_rules() -> NegRules:
+    """RDR-NEG: the constants as a NegRules, every text through category_gate.normalize. A form or perfume word of no
+    token or of more than three, or a unit, set or strong word that is not one token, raises ValueError. Called by
+    _run only while the switch is not off."""
+    from app.services import category_gate as cg
+
+    families = []
+    for name, forms in NEG_FAMILIES:
+        runs = []
+        for text, bounded in forms:
+            run = tuple(cg.normalize(text))
+            if not 1 <= len(run) <= 3:
+                raise ValueError("form")
+            runs.append((run, bool(bounded)))
+        families.append((name, tuple(runs)))
+    words = {}
+    for key, texts in (("units", NEG_UNIT_TOKENS), ("sets", NEG_SET_WORDS), ("strong_tokens", NEG_STRONG_TOKENS)):
+        found = set()
+        for text in texts:
+            run = cg.normalize(text)
+            if len(run) != 1:
+                raise ValueError(key)
+            found.add(run[0])
+        words[key] = frozenset(found)
+    perfume = []
+    for text in NEG_PERFUME_WORDS:
+        run = tuple(cg.normalize(text))
+        if not 1 <= len(run) <= 3:
+            raise ValueError("perfume")
+        perfume.append(run)
+    tight = tuple((noun, re.compile(r"(?<![^\W_])" + re.escape(noun) + r"[\W_]+free(?![^\W_])"),
+                   re.compile(r"(?<![^\W_])" + re.escape(noun) + r"[ \-\u2010\u200b]free(?![^\W_])"))
+                  for noun in NEG_TIGHT_NOUNS)
+    return NegRules(families=tuple(families), units=words["units"], sets=words["sets"],
+                    strong_tokens=words["strong_tokens"], perfume=tuple(perfume), tight=tight)
 
 
 def _spelling_text(value: Any) -> Optional[str]:
@@ -743,6 +867,12 @@ class HostWalk:
         self.perf_shops: Optional[PerfumeShops] = None
         self.perf: Dict[str, int] = {}
         self.perf_samples: List[Tuple[str, str]] = []
+        # RDR-NEG, set by _run only while the scent denial's switch is not off and its rules built (else neg_mode
+        # stays off and no hook of the unit runs): the mode, the built rules and the host's counts (only the words
+        # bumped: a family's name, a held word or error).
+        self.neg_mode = common.MODE_OFF
+        self.neg_rules: Optional[NegRules] = None
+        self.neg: Dict[str, int] = {}
 
     def bump(self, key: str) -> None:
         common.bump(self.counts, key)
@@ -780,6 +910,13 @@ def _guards(walk: HostWalk, title: str, surface: str, product: Any = None,
         walk.bump("accessory")
         if walk.cat_on:
             _cat_note(walk, "accessory", title, surface, product, kinds)
+        return False
+    # RDR-NEG, switch not off: a product that passed every guard (either keep) and whose title denies a scent is
+    # counted, and at apply dropped the way of a product without a fragrance signal.
+    if walk.neg_mode != common.MODE_OFF and _neg_note(walk, title, surface, kinds):
+        walk.bump("non_fragrance")
+        if walk.cat_on:
+            _cat_note(walk, "non_fragrance", title, surface, product, kinds)
         return False
     return True
 
@@ -908,6 +1045,102 @@ def _log_perf(totals: Dict[str, int]) -> None:
     values = [totals.get(key, 0) for key in PERF_LOG_KEYS]
     logger.info("%s perf_total words=%d shop=%d no_size=%d excluded=%d other_category=%d ar_size=%d error=%d",
                 PREFIX, *values)
+
+
+def _neg_note(walk: HostWalk, title: str, surface: str, kinds: Optional[List[Any]]) -> bool:
+    """RDR-NEG, switch not off, a product that passed every guard: its verdict into walk.neg. True only in the apply
+    mode when the verdict is a family's name (TURNED). Never raises: a fault counts error and gives False."""
+    try:
+        verdict = _neg_verdict(walk.neg_rules, title, surface, kinds)
+        if verdict is not None:
+            common.bump(walk.neg, verdict)
+        return walk.neg_mode == common.MODE_APPLY and verdict in [name for name, _forms in NEG_FAMILIES]
+    except Exception:  # noqa: BLE001 - a fault in the unit never changes a walk
+        common.bump(walk.neg, "error")
+        return False
+
+
+def _neg_starts(tokens: List[str], run: Tuple[str, ...]) -> List[int]:
+    """RDR-NEG: every start index of ``run`` as a contiguous run of ``tokens`` (as _perf_excluded reads one)."""
+    size = len(run)
+    return [i for i in range(len(tokens) - size + 1) if size and tuple(tokens[i:i + size]) == run]
+
+
+def _neg_verdict(rules: NegRules, title: str, surface: str, kinds: Optional[List[Any]] = None) -> Optional[str]:
+    """RDR-NEG: the verdict of one title, in this order. 1: the families in order, their forms in order, every start
+    on the title's tokens; a run of a bounded form followed by a token that is no size or number token is stopped
+    (the search goes on); the first run that counts is the met family. 1b: a met "<noun> free" counts only when the
+    title writes every "<noun> free" of it with one joiner (else followed). 1c: a met bounded run counts only
+    with a word of the skincare group of the category lexicon's non_fragrance section in the title,
+    read through category_gate.scan over the whole title's tokens now (else followed_size when sizes follow the
+    run, at_end when the run ends the title; an empty lexicon holds too).
+    2: nothing met: followed when a run was stopped, tag_only when a form stands in the surface after the title,
+    else None. 3: strong (a concentration of NEG_STRONG in the title, its tokens or a text kind, or a token of
+    NEG_STRONG_TOKENS). 4: set. 5: mixed (a perfume word outside the run). 6: the family's name (TURNED). Pure: no
+    walk, no log, no I/O but the lexicon's read; an empty or non-text title gives None."""
+    from app.services import category_gate as cg
+    from app.services import price_service as ps
+
+    if not isinstance(title, str) or not title:
+        return None
+    tokens = cg.normalize(title)
+    met = None
+    stopped = False
+    for name, forms in rules.families:
+        for run, bounded in forms:
+            for start in _neg_starts(tokens, run):
+                end = start + len(run)
+                if bounded and not all(token in rules.units or any(ch.isdigit() for ch in token)
+                                       for token in tokens[end:]):
+                    stopped = True
+                    continue
+                met = (name, run, bounded, start, end)
+                break
+            if met is not None:
+                break
+        if met is not None:
+            break
+    if met is None:
+        if stopped:
+            return "followed"
+        rest = surface[len(title):].strip() if isinstance(surface, str) and surface.startswith(title) else ""
+        rest_tokens = cg.normalize(rest)
+        if any(_neg_starts(rest_tokens, run) for _name, forms in rules.families for run, _bounded in forms):
+            return "tag_only"
+        return None
+    name, run, bounded, start, end = met
+    for noun, loose, tight in rules.tight:
+        if run == (noun, "free"):
+            text = unicodedata.normalize("NFKC", title).casefold()
+            found = len(loose.findall(text))
+            if found < 1 or found != len(tight.findall(text)):
+                return "followed"
+    if bounded and not any(group in NEG_OTHER_GROUPS for group, _term in cg.scan(tokens).non_fragrance):
+        return "followed_size" if end < len(tokens) else "at_end"
+    texts = [title, " ".join(tokens)]
+    for kind in kinds or ():
+        if isinstance(kind, str):
+            texts.extend((kind, " ".join(cg.normalize(kind))))
+    if any(ps.extract_concentration(text) in NEG_STRONG for text in texts) or rules.strong_tokens & set(tokens):
+        return "strong"
+    if rules.sets & set(tokens):
+        return "set"
+    for words in rules.perfume:
+        if any(at + len(words) <= start or at >= end for at in _neg_starts(tokens, words)):
+            return "mixed"
+    return name
+
+
+def _log_neg(mode: str, perf: str, hosts: int, totals: Dict[str, int]) -> None:
+    """RDR-NEG, switch not off, once per run right after the totals line: the neg_total line: the two modes, the
+    version, the hosts with a turned product, turned (the eight families' sum), then each field of NEG_LOG_KEYS
+    summed over the run's hosts. Fixed words and integers only."""
+    values = [totals.get(key, 0) for key in NEG_LOG_KEYS]
+    turned = sum(values[:len(NEG_FAMILIES)])
+    logger.info("%s neg_total mode=%s version=%d perf=%s hosts=%d turned=%d fragrance_free=%d no_fragrance=%d "
+                "unscented=%d perfume_free=%d sans_parfum=%d ar_without=%d ar_free_of=%d ar_unscented=%d followed=%d "
+                "followed_size=%d at_end=%d strong=%d set=%d mixed=%d tag_only=%d error=%d", PREFIX, mode,
+                NEG_RULES_VERSION, perf, hosts, turned, *values)
 
 
 def _count_clean(walk: HostWalk, brand: str, title: str) -> None:
@@ -1859,6 +2092,19 @@ async def _run(args: argparse.Namespace, mode: str, client: Any) -> int:
                         "exclude_words=%d exclude_words_pinned=%d", PREFIX, perf_mode, len(perf_shops.hosts),
                         PERFUME_SHOPS_HOSTS, len(perf_shops.rules_off), PERFUME_SHOPS_RULES_OFF,
                         len(perf_shops.exclude), PERFUME_SHOPS_EXCLUDE_WORDS)
+    # RDR-NEG: the scent denial's switch, read once per run; while it is off, or its rules do not build (one WARNING
+    # with the type name, then the run goes on as off), no hook of the unit runs and no other line of it is logged.
+    # The run's totals: each field summed over the hosts, and the hosts with a turned product.
+    neg_mode = scent_denial_mode()
+    neg_rules: Optional[NegRules] = None
+    neg_totals: Dict[str, int] = {}
+    neg_hosts = 0
+    if neg_mode != common.MODE_OFF:
+        try:
+            neg_rules = _neg_rules()
+        except Exception as exc:  # noqa: BLE001 - rules that do not build run the walk as off
+            logger.warning("%s neg_rules_skipped (%s)", PREFIX, type(exc).__name__)
+            neg_mode = common.MODE_OFF
     for row, entry in select_hosts(rows):
         walk = HostWalk(row, entry)
         if cat_on:
@@ -1866,6 +2112,9 @@ async def _run(args: argparse.Namespace, mode: str, client: Any) -> int:
         if perf_mode != common.MODE_OFF:
             walk.perf_mode = perf_mode
             walk.perf_shops = perf_shops
+        if neg_mode != common.MODE_OFF:
+            walk.neg_mode = neg_mode
+            walk.neg_rules = neg_rules
         if stop is not None:
             walk.throttle_on = True
             walk.throttle_stop = stop
@@ -1916,6 +2165,17 @@ async def _run(args: argparse.Namespace, mode: str, client: Any) -> int:
                     common.bump(perf_totals, key, value)
             except Exception as exc:  # noqa: BLE001 - one host's perf lines never end the run
                 logger.warning("%s perf_skipped host=%s (%s)", PREFIX, walk.host, type(exc).__name__)
+        if neg_mode != common.MODE_OFF:
+            # RDR-NEG: the host's counts into the run's totals (no line per host); a fault is one WARNING with its
+            # type name and never ends the run.
+            try:
+                host_turned = sum(walk.neg.get(name, 0) for name, _forms in NEG_FAMILIES)
+                for key, value in list(walk.neg.items()):
+                    common.bump(neg_totals, key, value)
+                if host_turned > 0:
+                    neg_hosts += 1
+            except Exception as exc:  # noqa: BLE001 - one host's neg counts never end the run
+                logger.warning("%s neg_skipped (%s)", PREFIX, type(exc).__name__)
         if stop is not None:
             if walk.throttle_status is not None:
                 logger.info("%s throttle host=%s status=%d retry_after=%s at=%s", PREFIX, walk.host,
@@ -1964,6 +2224,11 @@ async def _run(args: argparse.Namespace, mode: str, client: Any) -> int:
     totals["juices"] = len(ranking)
     totals["multi_merchant"] = sum(1 for n, _ in ranking if n > 1)
     common.log_counts(PREFIX, totals)
+    if neg_mode != common.MODE_OFF:
+        try:
+            _log_neg(neg_mode, perf_mode, neg_hosts, neg_totals)
+        except Exception as exc:  # noqa: BLE001 - the neg line never ends the run
+            logger.warning("%s neg_lines_skipped (%s)", PREFIX, type(exc).__name__)
     if term_dry:
         _log_terms(terms)
     if cat_on:
