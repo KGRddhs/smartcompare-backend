@@ -21,9 +21,9 @@ a time back with an offset) and whose rung is the import's rung.
 
 The model's six counts (p17 to p22): in each row's invented world exactly one size
 crosses one rule, so that count is 1 and every other is 0. The equality rows (p23 to
-p28) run the readers' own code on an invented store before and after the planned
-rows: the stored-price step's whole lookup through the harness of its own offer test
-(copied, its seams replaced by monkeypatch inside the row), and the product card's
+p28) run the readers' own code on invented stores, world by world, before and after
+the planned rows: the stored-price step's whole lookup through the harness of its own
+offer test (copied, its seams replaced by monkeypatch inside the row), and the card's
 classify on a card built in the row by the card's SQL order; the model's count equals
 the number of invented slots whose answer moved. Those six rows and q04 load the
 app's other modules inside their bodies; every other row loads only the plan module
@@ -32,7 +32,7 @@ stored-price module itself.
 
 Every host is invented under example.test; every digest is a run of one hex character.
 No row builds a store client, sends a request or reads the real environment.
-Hygiene: pure ASCII, LF.
+Hygiene: pure ASCII; LF in the repository.
 """
 
 from __future__ import annotations
@@ -301,8 +301,9 @@ def _ticket_model(file_sha, counts):
 def test_import1_plan_p01_module_is_pure():
     """RED: the plan module exists and, by an ast walk, imports only the modules of
     PLAN_IMPORTS, names no environment read, calls no clock, names no store call
-    (table, rpc, storage, from_, execute) and holds no dynamic import; it is ASCII
-    with LF line ends and one final newline."""
+    (table, rpc, storage, from_, execute) and holds no dynamic import; it is ASCII,
+    holds no lone CR (a checkout's CR LF is folded first) and ends with one final
+    newline."""
     _plan()
     tree = _tree(PLAN_REL)
     outside = sorted({m for m in _imported(tree) if m not in PLAN_IMPORTS})
@@ -489,9 +490,9 @@ def test_import1_plan_p11_own_id_and_stamp_with_another_rung_stands():
 
 def test_import1_plan_p12_own_row_of_a_taken_down_staging_row_is_left_out():
     """RED: an own row whose staging row is already withdrawn or replaced (its offer
-    still stands; the apply's re-drive deletes it first) is left out of the pair
-    read: offer. A staging row with no offer written, or one in another state, names
-    no own row: pair_stands."""
+    still stands; the plan takes the later write to remove it first) is left out of
+    the pair read: offer. A staging row with no offer written, or one in another
+    state, names no own row: pair_stands."""
     t = NOW
     s0 = t - DAY
     rows = {PAIR: [_offer("o-0", s0)]}
@@ -903,6 +904,58 @@ def test_import1_plan_p41_a_bound_comes_before_the_shop_states():
     assert got == _only("d4_sizes_shop_bound"), "the shop bound only"
 
 
+def test_import1_plan_p42_an_id_named_by_two_staging_rows():
+    """RED: two staging rows of the pair name one offer id with two stamps (one row
+    replaced, one written): the offer row at either stamp is the import's own, in
+    either order of the staging rows; the pair read and own_row_ids agree."""
+    t = NOW
+    s1, s2 = t - 2 * DAY, t - DAY
+    first = _staged("e", t - 2 * DAY, ("o-0",), s1, state="replaced")
+    second = _staged("f", t - DAY, ("o-0",), s2)
+    row = _offer("o-0", s2)
+    own_row_ids = _name("own_row_ids")
+    for staged in ([first, second], [second, first]):
+        got = _outcomes([_rec(1, "a", t)], rows={PAIR: [row]}, staging={PAIR: staged})
+        assert got == {_sha("a"): "offer"}, "the own row stands in one order"
+        assert list(own_row_ids([row], staged)) == ["o-0"], "own_row_ids differs"
+
+
+def test_import1_plan_p43_inputs_given_as_one_shot_iterables():
+    """RED: the rows and the staging rows of a pair may be given as iterables that can
+    be read once: the plan reads each pair's inputs once, so two records of one pair
+    both see them (the older one is pair_newer, the newer one meets the house row)."""
+    t = NOW
+    older, newer = _rec(1, "a", t - HOUR), _rec(2, "b", t)
+    house = _offer("h-1", t - DAY, rung="platform_api")
+    rows = {PAIR: (row for row in [house])}
+    staging = {PAIR: (row for row in [])}
+    got = _outcomes([older, newer], rows=rows, staging=staging)
+    want = {_sha("a"): "pair_newer", _sha("b"): "pair_stands"}
+    assert got == want, "a pair's rows read once were gone for its second record"
+
+
+def test_import1_plan_p44_after_refuses_a_broken_plan():
+    """RED: AFTER is not built from a broken plan: a planned row that is not a mapping,
+    and an offer record that has no planned rows, each raise ValueError."""
+    _after("offer")
+    err = _raised(_after, "offer", new={_sha("a"): ["not a row"]})
+    assert isinstance(err, ValueError), "a planned row that is no mapping"
+    err = _raised(_after, "offer", new={_sha("b"): []})
+    assert isinstance(err, ValueError), "an offer record without planned rows"
+
+
+def test_import1_plan_p45_times_as_the_store_and_the_reader_write_them():
+    """RED: a time is read as the store reads it back and as the stored-price step
+    reads it: with a Z, with an offset, and a text without a zone as UTC; a text that
+    is no time, or no text, reads as None."""
+    parse_time = _name("parse_time")
+    assert parse_time("2026-12-01T12:00:00Z") == NOW, "a Z"
+    assert parse_time("2026-12-01T15:00:00+03:00") == NOW, "an offset"
+    assert parse_time("2026-12-01T12:00:00") == NOW, "no zone reads as UTC"
+    assert parse_time("not a time") is None, "no time"
+    assert parse_time(None) is None, "no text"
+
+
 # ---------------------------------------------------------------------------------
 # p23 to p28: each model equals the readers' own code
 # ---------------------------------------------------------------------------------
@@ -1266,16 +1319,17 @@ def _sv0_store(specs, shops):
 def _sv0_worlds(mp, caplog, worlds, key, word):
     """Each world (house rows, planned rows, shop facts) run through the stored-price
     step's whole lookup before and after its planned rows, and through the model:
-    (the slots whose answer moved to the word, the model's count of the key)."""
+    (per world: whether its slot's answer moved to the word, and the model's count
+    of the key)."""
     spf = importlib.import_module(SPF)
     dh = importlib.import_module(DH)
-    moved = model = 0
+    moved, model = [], []
     for house, planned, shops in worlds:
         before = _sv0_store(house, shops)
         after = _sv0_store(list(house) + list(planned), shops)
         old = _sv0_run(mp, caplog, spf, before)
         new = _sv0_run(mp, caplog, spf, after)
-        moved += int(old != new and new[0] == word)
+        moved.append(int(old != new and new[0] == word))
         got = _d4(
             before.offers,
             after.offers,
@@ -1284,7 +1338,7 @@ def _sv0_worlds(mp, caplog, worlds, key, word):
             dh=dh,
             source_allowed=dh.kb_source_allowed,
         )
-        model += got[key]
+        model.append(got[key])
     return moved, model
 
 
@@ -1306,8 +1360,8 @@ def test_import1_plan_p23_left_feed_equals_the_reader(monkeypatch, caplog):
     )
     key, word = "d4_sizes_left_feed", "left_feed"
     moved, model = _sv0_worlds(monkeypatch, caplog, worlds, key, word)
-    assert moved == 2, "the invented worlds move two slots"
-    assert model == moved, "the model counts %d, the reader moved %d" % (model, moved)
+    assert sum(moved) == 2, "the invented worlds move two slots"
+    assert model == moved, "the model counts %s, the reader moved %s" % (model, moved)
 
 
 def test_import1_plan_p24_shop_bound_equals_the_reader(monkeypatch, caplog):
@@ -1324,8 +1378,8 @@ def test_import1_plan_p24_shop_bound_equals_the_reader(monkeypatch, caplog):
     worlds = ((five, planned, outside), (three, planned, {}))
     key, word = "d4_sizes_shop_bound", "too_many"
     moved, model = _sv0_worlds(monkeypatch, caplog, worlds, key, word)
-    assert moved == 1, "the invented worlds move one slot"
-    assert model == moved, "the model counts %d, the reader moved %d" % (model, moved)
+    assert sum(moved) == 1, "the invented worlds move one slot"
+    assert model == moved, "the model counts %s, the reader moved %s" % (model, moved)
 
 
 def test_import1_plan_p25_row_bound_equals_the_reader(monkeypatch, caplog):
@@ -1345,8 +1399,8 @@ def test_import1_plan_p25_row_bound_equals_the_reader(monkeypatch, caplog):
     worlds = ((full, planned, {}), (ten, planned, {}))
     key, word = "d4_sizes_row_bound", "too_many"
     moved, model = _sv0_worlds(monkeypatch, caplog, worlds, key, word)
-    assert moved == 1, "the invented worlds move one slot"
-    assert model == moved, "the model counts %d, the reader moved %d" % (model, moved)
+    assert sum(moved) == 1, "the invented worlds move one slot"
+    assert model == moved, "the model counts %s, the reader moved %s" % (model, moved)
 
 
 def test_import1_plan_p26_far_equals_the_reader(monkeypatch, caplog):
@@ -1367,8 +1421,8 @@ def test_import1_plan_p26_far_equals_the_reader(monkeypatch, caplog):
     )
     key, word = "d4_prices_far", "far_price"
     moved, model = _sv0_worlds(monkeypatch, caplog, worlds, key, word)
-    assert moved == 1, "the invented worlds move one slot"
-    assert model == moved, "the model counts %d, the reader moved %d" % (model, moved)
+    assert sum(moved) == 1, "the invented worlds move one slot"
+    assert model == moved, "the model counts %s, the reader moved %s" % (model, moved)
 
 
 def _list_and_sale(host, low, high, **kw):
@@ -1395,8 +1449,8 @@ def test_import1_plan_p27_collide_equals_the_reader(monkeypatch, caplog):
     )
     key, word = "d4_sizes_collide", "collision"
     moved, model = _sv0_worlds(monkeypatch, caplog, worlds, key, word)
-    assert moved == 1, "the invented worlds move one slot"
-    assert model == moved, "the model counts %d, the reader moved %d" % (model, moved)
+    assert sum(moved) == 1, "the invented worlds move one slot"
+    assert model == moved, "the model counts %s, the reader moved %s" % (model, moved)
 
 
 def _card_rank(row):
@@ -1475,13 +1529,13 @@ def test_import1_plan_p28_card_equals_the_reader(monkeypatch):
     )
     skew = timedelta(seconds=serve.FUTURE_SKEW_SECONDS)
     kb = serve.kb_leaf()
-    moved = model = 0
+    moved, model = [], []
     for fresh, group in ((pds.GENUINE_PRICE_DB_TTL, worlds), (2 * DAY, short)):
         monkeypatch.setattr(pds, "GENUINE_PRICE_DB_TTL", fresh)
         for before, planned in group:
             after = before + planned
             was, will = _card_price(serve, before, v), _card_price(serve, after, v)
-            moved += int(was != will)
+            moved.append(int(was != will))
             got = _d4(
                 before,
                 after,
@@ -1490,9 +1544,9 @@ def test_import1_plan_p28_card_equals_the_reader(monkeypatch):
                 card_skew=skew,
                 source_allowed=kb.kb_source_allowed,
             )
-            model += got["d4_card_prices_moved"]
-    assert moved == 2, "the invented worlds move two products"
-    assert model == moved, "the model counts %d, the card moved %d" % (model, moved)
+            model.append(got["d4_card_prices_moved"])
+    assert sum(moved) == 2, "the invented worlds move two products"
+    assert model == moved, "the model counts %s, the card moved %s" % (model, moved)
 
 
 # ---------------------------------------------------------------------------------

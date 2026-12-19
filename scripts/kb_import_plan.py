@@ -57,8 +57,9 @@ TICKET_KEYS = (
     "pair_newer",
     "record_known",
 )
-#: A staging row in one of these states has its record taken down already: its own
-#: offer rows are taken out before the pair is read, whatever its time.
+#: A staging row in one of these states has its record taken down already: the plan
+#: takes the later write to remove its own offer rows before it reads the pair,
+#: whatever its time (the unit that builds the write holds that with a row).
 TAKEN_DOWN = ("withdrawn", "replaced")
 WRITTEN = "written"
 OFFER_IDS = ("offer_id_a", "offer_id_b")
@@ -161,11 +162,12 @@ def newest_per_pair(records: Iterable[Any]) -> Dict[Tuple[str, str], str]:
     return {pair: record.record_sha256 for pair, record in best.items()}
 
 
-def _own_stamps(record: Any, staged: Iterable[Any]) -> Dict[str, datetime]:
-    """The ids of the offer rows the write takes out before it reads the pair, each with
-    its stamp: those a staging row of the pair names that wrote an offer and is either
-    written and older than the record, or withdrawn or replaced already."""
-    own: Dict[str, datetime] = {}
+def _own_stamps(record: Any, staged: Iterable[Any]) -> Dict[str, List[datetime]]:
+    """The ids of the offer rows the write is taken to remove before it reads the
+    pair, each with every stamp a staging row names it with: those a staging row of
+    the pair names that wrote an offer and is either written and older than the
+    record, or withdrawn or replaced already."""
+    own: Dict[str, List[datetime]] = {}
     for row in staged:
         if not isinstance(row, dict):
             continue
@@ -181,18 +183,18 @@ def _own_stamps(record: Any, staged: Iterable[Any]) -> Dict[str, datetime]:
         for key in OFFER_IDS:
             oid = row.get(key)
             if isinstance(oid, str) and oid:
-                own[oid] = stamp
+                own.setdefault(oid, []).append(stamp)
     return own
 
 
-def _is_own(row: Any, own: Mapping[str, datetime]) -> bool:
-    """An offer row is the import's own when own names its id, its last_seen is that
-    id's stamp as a parsed time (never as text) and its rung is the import's."""
+def _is_own(row: Any, own: Mapping[str, List[datetime]]) -> bool:
+    """An offer row is the import's own when own names its id, its last_seen is one of
+    that id's stamps as a parsed time (never as text) and its rung is the import's."""
     oid = row.get("id")
     if not isinstance(oid, str) or oid not in own:
         return False
     seen = parse_time(row.get("last_seen"))
-    return seen == own[oid] and row.get("evidence_rung") == cat.IMPORT_RUNG
+    return seen in own[oid] and row.get("evidence_rung") == cat.IMPORT_RUNG
 
 
 def _stands(record: Any, rows: Iterable[Any], staged: Iterable[Any]) -> bool:
@@ -230,10 +232,13 @@ def plan_outcomes(
     one whose time or digest does not read, or a newer record of its pair in the same
     file), pair_stands (an offer row of its pair stands that the write does not take
     out first), outside_walk (older than its shop's stamp), offer. The reads of a pair
-    are keyed by (variant id, merchant id).
+    are keyed by (variant id, merchant id); each pair's rows are read once, so they
+    may be given as iterables that can be read once.
     """
     records = list(records)
     known = frozenset(known)
+    pair_rows = {pair: list(rows) for pair, rows in pair_rows.items()}
+    staging_rows = {pair: list(rows) for pair, rows in staging_rows.items()}
     stamps = shop_stamps(records)
     newest = newest_per_pair(records)
     out: Dict[str, str] = {}
@@ -336,9 +341,11 @@ def after_rows(
     as the pair read tells them), plus the planned rows of every record whose outcome
     is offer (new_rows by the record's digest: rows the caller forms, each with an id
     no row of BEFORE holds and its last_seen as text). A record that is known or
-    pair_newer takes nothing out and adds nothing. A planned row whose id stands in
-    BEFORE, or is given twice, raises ValueError."""
+    pair_newer takes nothing out and adds nothing. A planned row that is not a
+    mapping, an offer record without planned rows, and a planned row whose id stands
+    in BEFORE or is given twice each raise ValueError."""
     before = list(before)
+    staging_rows = {pair: list(rows) for pair, rows in staging_rows.items()}
     gone = set()
     added: List[Any] = []
     for record in records:
@@ -350,9 +357,13 @@ def after_rows(
                 if _of_pair(row, pair) and _is_own(row, own):
                     gone.add(index)
         if outcome in ADDS:
-            added.extend(new_rows.get(record.record_sha256, ()))
+            if record.record_sha256 not in new_rows:
+                raise ValueError("an offer record has no planned rows")
+            added.extend(new_rows[record.record_sha256])
     taken = {row.get("id") for row in before if isinstance(row, dict)}
     for row in added:
+        if not isinstance(row, dict):
+            raise ValueError("a planned row is not a mapping")
         oid = row.get("id")
         if oid in taken:
             raise ValueError("a planned row's id stands in BEFORE or is given twice")
@@ -644,8 +655,9 @@ def d4_model_counts(
     product whose card showed a house row as-of counts as moved; (v) a shop's newest
     time is never taken lower after than before; (vi) the card's fresh window is given
     by the caller, and the web service's own setting may differ from it; (vii) the
-    three state counts are per house shop of a size, not per answer served: where
-    another shop still serves the size, a counted pair moves no answer; (viii) an
+    left-behind and far counts are per house shop of a size and the collision count
+    is per size at any shop, none per answer served: where another shop still serves
+    the size, a counted pair moves no answer; (viii) an
     exact tie of two shops on time, amount and size is read in plain character order,
     and the store's own text order may differ.
     """

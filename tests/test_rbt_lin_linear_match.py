@@ -597,6 +597,35 @@ def test_rbt_lin_r10_loop_keyword_default_is_todays_function(monkeypatch):
     assert n_bad == 0, "answers that differ: %s" % ", ".join(bad)
 
 
+def test_rbt_lin_r12_loop_calls_the_function_it_is_given(monkeypatch):
+    """The shared rules loop calls the match function it is given, not today's: a function that records its
+    calls and answers no match is called for the rule, today's function is not called at all, and the
+    loop's answer follows the given function (no rule matches, so the address is allowed)."""
+    jw = importlib.import_module(JW_MOD)
+    has_keyword = "match_len" in inspect.signature(jw.rules_allow).parameters
+    assert has_keyword, "the shared rules loop takes no match_len keyword"
+    ev = importlib.import_module("app.services.robots_eval")
+    todays, given = [], []
+
+    def recorder(*args):
+        todays.append(args)
+        return -1
+
+    def no_match(pattern, path):
+        given.append((pattern, path))
+        return -1
+
+    monkeypatch.setattr(ev, "_match_len", recorder)
+    rules, url = [["disallow", "/p/"]], "https://shop.example.test/p/x"
+    answer = jw.rules_allow(rules, url, match_len=no_match)
+    monkeypatch.undo()
+    called = len(given) == 1 and given[0][0] == "/p/"
+    assert called, "the loop did not call the function it was given"
+    assert todays == [], "the loop called today's function beside the given one"
+    assert answer is True, "the loop's answer does not follow the given function"
+    assert jw.rules_allow(rules, url) is False, "without the keyword the rule no longer matches"
+
+
 def test_rbt_lin_r11_judge_passes_the_linear_function():
     """Every rules_allow call of the import judge passes match_len naming _match_len_linear; on invented
     rule texts and paths (plain, a star, an end mark, a star before an end mark, a long run kept short)
