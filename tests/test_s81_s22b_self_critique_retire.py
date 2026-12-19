@@ -107,8 +107,8 @@ OTHER_ROWS_DIGEST = "V1MeN/G3kG2UbX715gtOGWB7W7zWLDLPXRpN3DjMAI0="
 MIG030_LF_SHA256 = "6fdNVEWy/cZtX3cxtSodSNesheQaKrWDaoWbEPepsos="
 MIG030_RB_LF_SHA256 = "mOm6jLF1NuhI+O8iIyUDsmQTAJrjBI0fYcBTPsz7ydk="
 # the sorted file listings of migrations/ and migrations/rollback/ ("\n"-joined):
-MIG_LISTING_DIGEST = "5pX1j4i5HEaneg/0cB5gMr63FjlApcjOLS24t75TlrQ="
-MIG_RB_LISTING_DIGEST = "vUs6rsZ5qZZzC/KMoUUycKuecGVKsTgvEBfQaJuUDjk="
+MIG_LISTING_DIGEST = "DnYlJ1tan7quxNIbkEfM+dp60IkO2I1GkEPt9wsxk9U="
+MIG_RB_LISTING_DIGEST = "aO1LYLzqQthstw+qd/fpDUi1A2qZMWe5LFpxLS2ZhCE="
 
 
 @pytest.fixture(autouse=True)
@@ -447,7 +447,9 @@ def test_p3_the_table_and_its_migration_kept():
     PCT-F2: migrations/057_home_savings_size_basis.sql and its rollback joined both listings by
     design; re-pinned (the CK0a precedent).
     CK2b-P2-3: migrations/058_ck2b_store_key.sql and its rollback joined both listings by
-    design; re-pinned (the CK0a precedent)."""
+    design; re-pinned (the CK0a precedent).
+    IMPORT-1 step 2: migrations/059_import1_staging.sql and its rollback joined both listings
+    by design; re-pinned (the CK0a precedent)."""
     def lf(path):
         return _b64sha(path.read_bytes().replace(b"\r\n", b"\n"))
 
