@@ -608,8 +608,8 @@ def test_rdr_perf_r01_names_and_values():
     _unit_names(fw)
     assert fw.PERFUME_TEST_FLAG == PERF_FLAG, "r01: PERFUME_TEST_FLAG"
     assert fw.PERFUME_SHOPS_FILE == "data/perfume_shops.json", "r01: PERFUME_SHOPS_FILE"
-    assert fw.PERFUME_SHOPS_HOSTS == 51, "r01: PERFUME_SHOPS_HOSTS"
-    assert fw.PERFUME_SHOPS_RULES_OFF == 1, "r01: PERFUME_SHOPS_RULES_OFF"
+    assert fw.PERFUME_SHOPS_HOSTS == 50, "r01: PERFUME_SHOPS_HOSTS"
+    assert fw.PERFUME_SHOPS_RULES_OFF == 2, "r01: PERFUME_SHOPS_RULES_OFF"
     pin = fw.PERFUME_SHOPS_EXCLUDE_WORDS
     assert isinstance(pin, int) and not isinstance(pin, bool) and pin >= 51, "r01: PERFUME_SHOPS_EXCLUDE_WORDS"
     assert fw.PERF_LOG_KEYS == LOG_KEYS, "r01: PERF_LOG_KEYS"
@@ -1264,8 +1264,9 @@ def test_rdr_perf_r18_the_committed_list_through_the_loader(monkeypatch):
     monkeypatch.delenv(LEXICON_KNOB, raising=False)
     shops = fw.perfume_shops()
     assert isinstance(shops, fw.PerfumeShops), "r18: the loader's result type"
-    assert len(shops.hosts) == fw.PERFUME_SHOPS_HOSTS == 51, "r18: %d hosts" % len(shops.hosts)
-    assert len(shops.rules_off) == fw.PERFUME_SHOPS_RULES_OFF == 1, "r18: %d rules_off" % len(shops.rules_off)
+    hosts, rules_off = len(shops.hosts), len(shops.rules_off)
+    assert hosts == fw.PERFUME_SHOPS_HOSTS == 50, "r18: %d hosts" % hosts
+    assert rules_off == fw.PERFUME_SHOPS_RULES_OFF == 2, "r18: %d rules_off" % rules_off
     assert len(shops.exclude) == fw.PERFUME_SHOPS_EXCLUDE_WORDS, "r18: %d exclusion entries, pin %d" % (
         len(shops.exclude), fw.PERFUME_SHOPS_EXCLUDE_WORDS)
     assert not (shops.hosts & shops.rules_off), "r18: a host stands in rules_off"

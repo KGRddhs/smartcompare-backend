@@ -250,8 +250,8 @@ PERFUME_SHOPS_FILE = "data/perfume_shops.json"
 #: RDR-PERF: the entry counts of PERFUME_SHOPS_FILE as committed (the items of its "hosts", "rules_off" and
 #: "exclude_words" lists). A unit that adds or drops an entry changes the number in the same commit. Only logged
 #: beside the loaded counts, never acted on.
-PERFUME_SHOPS_HOSTS = 51
-PERFUME_SHOPS_RULES_OFF = 1
+PERFUME_SHOPS_HOSTS = 50
+PERFUME_SHOPS_RULES_OFF = 2
 PERFUME_SHOPS_EXCLUDE_WORDS = 176
 #: RDR-PERF: the seven integers of the perf and perf_total lines, in line order.
 PERF_LOG_KEYS = ("words", "shop", "no_size", "excluded", "other_category", "ar_size", "error")

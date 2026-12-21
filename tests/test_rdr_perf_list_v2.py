@@ -7,12 +7,15 @@ RED rows (test_rdr_perf_vNN_*) fail at base on an AssertionError inside their bo
 (test_rdr_perf_kNN_*) pass at base and after the build. Every verdict row reads the real path: the gate's real
 normalize and scan with the lexicon as base holds it, the walker's own _perf_verdict, and the exclusion entries the
 walker's own loader returns for the committed list (the file is read only through the loader or through json,
-never by its bytes). Every host, brand and title here is invented (hosts under the reserved name example.test;
-"Quorvelle" was searched in the repository at base: no hit). Failure messages name cases and verdicts only, never a
-host or a title. Arabic text is written with escapes (the file stays ASCII).
+never by its bytes, but in v17, which digests its text with line ends folded). Every host, brand and title written
+here is invented (hosts under the reserved name example.test; "Quorvelle" was searched in the repository at base:
+no hit); the rows of the last section also read hosts of the committed list, known only by a digest and never
+named. Failure messages name cases, verdicts, counts and digests only, never a host or a title. Arabic text is
+written with escapes (the file stays ASCII).
 """
 import app.main  # noqa: F401  (FIRST, as D09's autouse _env: the dotenv-override hazard)
 
+import hashlib
 import importlib
 import json
 import re
@@ -354,12 +357,13 @@ def test_rdr_perf_v11_the_new_entries_follow_version_one():
 
 
 def test_rdr_perf_k02_version_one_stands(monkeypatch):
-    """CONTROL: through the loader, the hosts' and rules_off's counts equal their pins (51 and 1); through json,
+    """CONTROL: through the loader, the hosts' and rules_off's counts equal their pins (50 and 2); through json,
     each of the 53 starting words of version 1 is still an entry of its own."""
     rp = _rp()
     common, fw, shops = _committed(monkeypatch)
-    assert len(shops.hosts) == fw.PERFUME_SHOPS_HOSTS == 51, "k02: %d hosts" % len(shops.hosts)
-    assert len(shops.rules_off) == fw.PERFUME_SHOPS_RULES_OFF == 1, "k02: %d rules_off" % len(shops.rules_off)
+    hosts, rules_off = len(shops.hosts), len(shops.rules_off)
+    assert hosts == fw.PERFUME_SHOPS_HOSTS == 50, "k02: %d hosts" % hosts
+    assert rules_off == fw.PERFUME_SHOPS_RULES_OFF == 2, "k02: %d rules_off" % rules_off
     entries = json.loads((ROOT / fw.PERFUME_SHOPS_FILE).read_text(encoding="utf-8"))["exclude_words"]
     missing = [n for n, word in enumerate(rp.RELAY_WORDS) if word not in entries]
     assert len(rp.RELAY_WORDS) == 53 and missing == [], "k02: %d starting words are not entries" % len(missing)
@@ -503,3 +507,118 @@ def test_rdr_perf_k03_switch_off_is_base(monkeypatch, tmp_path, caplog):
     bad = [field for field, same in rp._same_rig(now, then) if not same]
     assert bad == [], "k03: the runs differ in %s" % bad
     assert now.report == then.report, "k03: the reports differ"
+
+
+# ------------------------------------------------------------------------------------------------------------------
+# one more host under rules_off: a host of the list moves to rules_off. No host of the list is named here: a host
+# is known only by the first 16 hex digits of the sha256 of its text, and every failure message names counts,
+# cases, verdicts or digests only.
+# ------------------------------------------------------------------------------------------------------------------
+
+#: rules_off as committed, in file order, by digest: the entry of version 1, then the host that moves to it
+RULES_OFF_DIGESTS = ("89442ff65aea03d0", "ca51d5f40932cc90")
+MOVED_DIGEST = RULES_OFF_DIGESTS[1]
+#: the two host counts after the move (the walker's pins equal them)
+HOSTS_AFTER, RULES_OFF_AFTER = 50, 2
+#: digests after the move: the hosts joined by newlines in file order (base's hosts without the moved one), the
+#: exclusion entries joined so (base's), the about text (base's), and the whole file with its line ends folded to
+#: LF (base's bytes with the one line moved)
+HOSTS_JOINED_DIGEST = "ecf612c3650cc300"
+EXCLUDE_JOINED_DIGEST = "3265aed77075e0a8"
+ABOUT_DIGEST = "8c78c9d50c92ba91"
+LIST_FILE_DIGEST = "2e48f3d4e732d11b"
+LIST_KEYS = ["about", "hosts", "rules_off", "exclude_words"]
+#: a sized single bottle (shop at a listed host), an elixir (words) and a multi-pack (excluded)
+MOVED_TITLES = ("Quorvelle Velvet 10ml", "Quorvelle Velvet Elixir", "Quorvelle Velvet 3pcs")
+
+
+def _d16(data):
+    """The first 16 hex digits of the sha256 of a text (as UTF-8) or of bytes."""
+    if isinstance(data, str):
+        data = data.encode("utf-8")
+    return hashlib.sha256(data).hexdigest()[:16]
+
+
+def test_rdr_perf_v16_rules_off_takes_the_moved_host(monkeypatch):
+    """Through the walker's loader: rules_off holds two hosts whose digests are the two of RULES_OFF_DIGESTS; the
+    hosts list holds 50 and none of them has the moved host's digest; both pins equal the counts; no host stands
+    in both lists."""
+    common, fw, shops = _committed(monkeypatch)
+    n_off, n_hosts = len(shops.rules_off), len(shops.hosts)
+    pin_off, pin_hosts = fw.PERFUME_SHOPS_RULES_OFF, fw.PERFUME_SHOPS_HOSTS
+    assert n_off == pin_off == RULES_OFF_AFTER, "v16: %d rules_off, pin %d" % (n_off, pin_off)
+    off = sorted(_d16(h) for h in shops.rules_off)
+    assert off == sorted(RULES_OFF_DIGESTS), "v16: the rules_off digests %s" % off
+    still = sum(1 for h in shops.hosts if _d16(h) == MOVED_DIGEST)
+    assert still == 0, "v16: the moved host still stands in the hosts list"
+    assert n_hosts == pin_hosts == HOSTS_AFTER, "v16: %d hosts, pin %d" % (n_hosts, pin_hosts)
+    both = len(shops.hosts & shops.rules_off)
+    assert both == 0, "v16: %d hosts stand in both lists" % both
+
+
+def test_rdr_perf_v17_the_list_file_moves_one_line():
+    """Through json and the file's text (line ends folded to LF): the four keys in their order; rules_off in file
+    order is the entry of version 1, then the moved host; the hosts list is base's without the moved host, in
+    base's order; the exclusion entries and the about text are base's; no host text stands twice over the two
+    lists; the whole file is base's with the one line moved."""
+    common, fw = _rp()._mods()
+    raw = (ROOT / fw.PERFUME_SHOPS_FILE).read_bytes().replace(b"\r\n", b"\n")
+    data = json.loads(raw.decode("utf-8"))
+    keys = list(data)
+    assert keys == LIST_KEYS, "v17: the keys %s" % keys
+    off = [_d16(h) for h in data["rules_off"]]
+    assert off == list(RULES_OFF_DIGESTS), "v17: rules_off in file order %s" % off
+    hosts_d = _d16("\n".join(data["hosts"]))
+    assert hosts_d == HOSTS_JOINED_DIGEST, "v17: the hosts list is not base's without the moved host"
+    exclude_d = _d16("\n".join(data["exclude_words"]))
+    assert exclude_d == EXCLUDE_JOINED_DIGEST, "v17: the exclusion entries changed"
+    about_d = _d16(data["about"])
+    assert about_d == ABOUT_DIGEST, "v17: the about text changed"
+    texts = [h.strip().lower() for h in data["hosts"] + data["rules_off"]]
+    twice = len(texts) - len(set(texts))
+    assert twice == 0, "v17: %d host texts stand twice" % twice
+    file_d = _d16(raw)
+    assert file_d == LIST_FILE_DIGEST, "v17: the file is not base's with the one line moved"
+
+
+def test_rdr_perf_v18_the_moved_host_gets_the_rules_off_verdict(monkeypatch):
+    """The walker's own _perf_verdict and _perf_note on the committed list and the category module's real normalize
+    and scan, at the host of rules_off taken from the list by its digest: a sized single bottle, an elixir and a
+    multi-pack each give (None, False); the dry note keeps nothing, counts nothing and samples nothing (at a host
+    of the hosts list the same titles give shop, words and excluded: k04)."""
+    rp = _rp()
+    common, fw, shops = _committed(monkeypatch)
+    moved = [h for h in shops.rules_off if _d16(h) == MOVED_DIGEST]
+    found = len(moved)
+    assert found == 1, "v18: the moved host stands %d times in rules_off" % found
+    for n, title in enumerate(MOVED_TITLES):
+        walk = rp._hw(fw, moved[0], common.MODE_DRY, shops)
+        got = fw._perf_verdict(walk, title, title, None, [])
+        assert got == (None, False), "v18: case %d gives %s" % (n, got)
+        kept = fw._perf_note(walk, title, title, None, [])
+        counts, samples = dict(walk.perf), list(walk.perf_samples)
+        assert kept is False and counts == {} and samples == [], "v18: case %d was counted or kept" % n
+
+
+def test_rdr_perf_k04_other_hosts_are_judged_as_before(monkeypatch):
+    """CONTROL: on the committed list and the real normalize and scan, a host in neither list gives nothing for a
+    sized single bottle, words for an elixir and excluded for a multi-pack; every host of the hosts list (read from
+    the file, none named) gives shop, words and excluded for the same three titles."""
+    rp = _rp()
+    common, fw, shops = _committed(monkeypatch)
+    want_other = ((None, False), WORDS, EXCLUDED)
+    want_listed = (SHOP, WORDS, EXCLUDED)
+    for n, title in enumerate(MOVED_TITLES):
+        walk = rp._hw(fw, OTHER_HOST, common.MODE_DRY, shops)
+        got = fw._perf_verdict(walk, title, title, None, [])
+        assert got == want_other[n], "k04: case %d at a host in neither list gives %s" % (n, got)
+    listed = sorted(shops.hosts)
+    n_listed = len(listed)
+    judged = 0
+    for k, host in enumerate(listed):
+        for n, title in enumerate(MOVED_TITLES):
+            walk = rp._hw(fw, host, common.MODE_DRY, shops)
+            got = fw._perf_verdict(walk, title, title, None, [])
+            assert got == want_listed[n], "k04: listed host %d, case %d gives %s" % (k, n, got)
+        judged += 1
+    assert judged == n_listed and judged > 0, "k04: %d of %d hosts judged" % (judged, n_listed)
