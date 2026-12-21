@@ -16,7 +16,6 @@
   "nafaies.qa",
   "bh.mubkhar.com",
   "bahrain.naseem.com",
-  "rosegallery.qa",
   "kunoozalteeb.com",
   "bazperfumes.com",
   "fhkuwait.com",
@@ -54,7 +53,8 @@
   "laverne.com"
  ],
  "rules_off": [
-  "goldencollections.net"
+  "goldencollections.net",
+  "rosegallery.qa"
  ],
  "exclude_words": [
   "bakhoor",
