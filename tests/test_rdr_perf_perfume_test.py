@@ -1317,7 +1317,7 @@ def test_rdr_perf_r19_deploy_file_watches_the_list():
     file and before the deploy file's own name; the start command unchanged."""
     data = json.loads((ROOT / "railway.feedwalker.json").read_text(encoding="utf-8"))
     watch = data["build"]["watchPatterns"]
-    want = BASE_WATCH[:9] + ["data/perfume_shops.json"] + BASE_WATCH[9:]
+    want = BASE_WATCH[:9] + ["data/perfume_shops.json", "scripts/copy_marks.py"] + BASE_WATCH[9:]
     assert watch == want, "r19: the watch list (%d entries)" % len(watch)
     assert data["deploy"]["startCommand"] == "python -m scripts.cron_feed_walker", "r19: the start command"
 
