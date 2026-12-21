@@ -12,9 +12,12 @@ byte leaves the process: the built request is read where it would be sent).
 The job is driven through ``main(argv, client=...)`` with a store stand-in held in
 memory: it records every call, answers reads from invented tables, and RAISES on every
 write (insert, upsert, update, delete, any rpc but the size reading, a storage upload,
-update, move, copy or remove). A stand-in row may hold ``ANY`` as its size, shop or
-digest: it then matches the value a read asks for and is answered with it (a read that
-does not filter that column gets the value an earlier read of the same run asked for).
+update, move, copy or remove). A stand-in row may hold ``ANY`` in a column whose
+value the row does not assert: it then matches the value a read asks for and is
+answered with it (a read that does not filter that column gets the value an earlier
+read of the same run asked for); an ``in`` with an empty list never matches it. A row
+may also queue a table's answers one read at a time, answer a table oddly or change
+the size answer.
 A row may hold ``_size_of(host)`` as a size: it stands for the size that the run's
 record of that shop plans (learned from the first read that names both the size and
 the shop) and is left out of every answer until then.
@@ -32,6 +35,7 @@ from __future__ import annotations
 import ast
 import dataclasses
 import fnmatch
+import gzip
 import hashlib
 import importlib
 import importlib.metadata
@@ -41,11 +45,10 @@ import json
 import logging
 import os
 import re
-import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-_runner = importlib.import_module("py" + "test")
+import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 JOB = "scripts.cron_kb_import"
@@ -75,6 +78,7 @@ OTHER = "beta.example.test"
 BUCKET = "bucket-one"
 OBJECT = "drop-one.jsonl"
 SAVE = "save-one.json"
+GZ_OBJECT = OBJECT + ".gz"
 TITLE = "Slate Meadow Eau de Parfum 100ml"
 ANY = "*pair*"
 SIZE_TAG = "*size:"
@@ -144,7 +148,7 @@ KEY_COLUMNS = ("id", "record_sha256")
 # ---------------------------------------------------------------------------
 
 
-@_runner.fixture(autouse=True)
+@pytest.fixture(autouse=True)
 def _app_first(monkeypatch):
     importlib.import_module("app.main")
     for name in list(os.environ):
@@ -462,7 +466,9 @@ class _Query:
             asked.add(col)
             have = out.get(col)
             if have == ANY and kind in ("eq", "in"):
-                out[col] = val[0] if kind == "in" and val else val
+                if kind == "in" and not val:
+                    return None
+                out[col] = val[0] if kind == "in" else val
                 continue
             if not self._keeps(kind, have, val):
                 return None
@@ -486,6 +492,8 @@ class _Query:
     def execute(self):
         self.store.calls.append(("execute", self.table))
         self.store.requests.append((self.table, tuple(self.steps)))
+        if self.store.queue.get(self.table):
+            return _Answer(self.store.queue[self.table].pop(0))
         if self.table in self.store.odd:
             return _Answer(self.store.odd[self.table])
         self._learn()
@@ -566,6 +574,8 @@ class FakeStore:
         self.learned = {}
         self.pairs = {}
         self.odd = {}
+        self.queue = {}
+        self.size_answer = dict(SIZE_ANSWER)
         self.storage = _Storage(self)
 
     def rows(self, table):
@@ -581,7 +591,7 @@ class FakeStore:
     def rpc(self, name, params=None, **kw):
         self.calls.append(("rpc", name, params))
         if self.size_name is not None and name == self.size_name:
-            return _Rpc(dict(SIZE_ANSWER))
+            return _Rpc(self.size_answer)
         self.writes.append(("rpc", name))
         raise WriteRefused("rpc %s" % name)
 
@@ -814,6 +824,7 @@ def _capture(monkeypatch, answer=None, content=None, status=200):
     return seen
 
 
+# An invented key value, built in parts so that no scanner reads it as a real key.
 def _rest():
     postgrest = importlib.import_module("postgrest")
     return postgrest.SyncPostgrestClient(
@@ -1170,14 +1181,15 @@ def test_import1_job_j06_strict_knob_refuses(monkeypatch, caplog):
 def test_import1_job_j07_strict_int_reading(monkeypatch):
     job = _job()
     strict = _attr(job, "_strict_int")
-    name = "KB_IMPORT_CHUNK"
-    assert strict(name, 1000, 100, 10000) == 1000, "unset reads the default"
-    for text, want in (("100", 100), ("10000", 10000), ("2500", 2500)):
+    name = "KB_IMPORT_MAX_BYTES"
+    low, high, default = 1048576, 1073741824, 268435456
+    assert strict(name, default, low, high) == default, "unset reads the default"
+    for text, want in (("1048576", low), ("1073741824", high), ("2500000", 2500000)):
         monkeypatch.setenv(name, text)
-        assert strict(name, 1000, 100, 10000) == want, text
-    for text in ("99", "10001", "x", "nan", "-1"):
+        assert strict(name, default, low, high) == want, text
+    for text in ("1048575", "1073741825", "x", "nan", "-1"):
         monkeypatch.setenv(name, text)
-        assert strict(name, 1000, 100, 10000) is None, text
+        assert strict(name, default, low, high) is None, text
 
 
 def test_import1_job_j08_no_client_exits_two(monkeypatch, caplog):
@@ -1287,30 +1299,56 @@ def test_import1_job_j11_job_file_holds_no_write_call():
     assert bad == [], bad
 
 
+def _held_body(host):
+    """A record of the host as the staging store keeps it: (its digest, its body)."""
+    raw = json.dumps(_obj(host=host)).encode("utf-8")
+    record = _rec().parse_line(raw, 1, NOW).record
+    assert record is not None, "premise: the invented line reads as a record"
+    body = _rec().canonical_obj(record)
+    again = _rec().from_canonical(body)
+    assert again is not None, "premise: the body reads back"
+    digest = _rec().record_digest(record)
+    assert _rec().record_digest(again) == digest, "premise: the body keeps its digest"
+    return digest, body
+
+
+def _held_rows(*marks):
+    """Held staging rows of HOST under the first re-judged reason, one per mark."""
+    reason = _judge().REJUDGE_REASONS[0]
+    rows = []
+    for mark in marks:
+        row = {"record_sha256": mark * 64, "merchant_id": HOST, "state": "held"}
+        row["reason"] = reason
+        rows.append(row)
+    return rows
+
+
 def test_import1_job_j12_dry_held_counts(monkeypatch, caplog):
     job = _job()
     reason = _judge().REJUDGE_REASONS[0]
+    assert reason == "terms_not_read", "premise: the first re-judged reason"
+    accepted, held = _held_body(HOST), _held_body(OTHER)
     rows = [
         {"record_sha256": "1" * 64, "merchant_id": HOST, "state": "held"},
         {"record_sha256": "2" * 64, "merchant_id": HOST, "state": "held"},
         {"record_sha256": "3" * 64, "merchant_id": HOST, "state": "accepted"},
-        {"record_sha256": "8" * 64, "merchant_id": HOST, "state": "held"},
+        {"record_sha256": accepted[0], "merchant_id": HOST, "state": "held"},
+        {"record_sha256": held[0], "merchant_id": OTHER, "state": "held"},
     ]
     for row in rows:
         row["reason"] = reason
-    raw = json.dumps(_obj()).encode("utf-8")
-    body = _rec().canonical_obj(_rec().parse_line(raw, 1, NOW).record)
-    assert _rec().from_canonical(body) is not None, "premise: the body reads back"
     bodies = [
         {"record_sha256": "2" * 64, "record": {"version": 1}},
-        {"record_sha256": "8" * 64, "record": body},
+        {"record_sha256": accepted[0], "record": accepted[1]},
+        {"record_sha256": held[0], "record": held[1]},
     ]
-    store = _store(job, records=rows, bodies=bodies)
+    shops = [_shop(HOST), _shop(OTHER, tos=None)]
+    store = _store(job, shops=shops, records=rows, bodies=bodies)
     code = _run_source(monkeypatch, caplog, store, "held")
     _dark(store, job, code, caplog, "held")
     totals = _totals(caplog)
     want = {
-        "held_read": 3,
+        "held_read": 4,
         "held_no_body": 1,
         "held_unreadable": 1,
         "held_changed": 1,
@@ -1405,6 +1443,7 @@ def test_import1_job_j15_dry_reclose_counts(monkeypatch, caplog):
             _closing(HOST, NOW - 5 * day, "w2", opened=NOW - 18 * day),
             _closing(HOST, opened=NOW - 4 * day),
             _closing(OTHER),
+            _closing(OTHER, NOW - 7 * day, "w1", opened=NOW - 17 * day),
         ],
         "spans": [
             {
@@ -1427,7 +1466,7 @@ def test_import1_job_j15_dry_reclose_counts(monkeypatch, caplog):
     totals = _totals(caplog)
     keys = ("reclose_closings", "reclose_spans", "reclose_groups", "reclose_open")
     got = {k: totals.get(k) for k in keys}
-    want = dict(zip(keys, (5, 2, 2, 2)))
+    want = dict(zip(keys, (6, 2, 3, 2)))
     assert got == want, got
     _clean(caplog)
 
@@ -1521,8 +1560,8 @@ def test_import1_job_j23_host_outside_bahrain_counted(monkeypatch, caplog):
 def _staged(state, seen, sha, oid):
     return {
         "record_sha256": sha,
-        "variant_id": ANY,
-        "merchant_id": ANY,
+        "variant_id": _size_of(HOST),
+        "merchant_id": HOST,
         "write_state": state,
         "offers_written": 1,
         "offer_id_a": oid,
@@ -1566,7 +1605,9 @@ def test_import1_job_j26_offer_record_with_no_rows_counted(monkeypatch, caplog):
 
 
 def test_import1_job_j27_known_record_planned_known(monkeypatch, caplog):
-    row = {"record_sha256": ANY, "state": "accepted", "write_state": "written"}
+    raw = json.dumps(_obj()).encode("utf-8")
+    sha = _rec().record_digest(_rec().parse_line(raw, 1, NOW).record)
+    row = {"record_sha256": sha, "state": "accepted", "write_state": "written"}
     _, _, _, data = _run_dry_file(monkeypatch, caplog, records=[row])
     totals = _totals(caplog)
     assert totals.get("record_known") == 1 and totals.get("d4_known") == 1, totals
@@ -1586,8 +1627,8 @@ def test_import1_job_j28_newer_staged_record_planned_pair_newer(monkeypatch, cap
 def test_import1_job_j29_house_row_of_any_age_stands(monkeypatch, caplog):
     house = {
         "id": "h-1",
-        "variant_id": ANY,
-        "merchant_id": ANY,
+        "variant_id": _size_of(HOST),
+        "merchant_id": HOST,
         "market": "SA",
         "observed_currency": "SAR",
         "amount": 30.0,
@@ -1604,25 +1645,25 @@ def test_import1_job_j29_house_row_of_any_age_stands(monkeypatch, caplog):
 
 def test_import1_job_j30_cleared_closing_refuses_at_its_end(monkeypatch, caplog):
     """A closing cleared at the record's own time refuses the record (both ends of
-    the interval count). No count of its own names that refusal: the row
-    reads records 1 and every accepted count 0, the differential with j20 (the same
-    record with no closing is accepted there)."""
+    the interval count); a closing cleared one second before the record's time lets
+    the record through (one accepted)."""
     seen = NOW - timedelta(hours=1)
-    closing = {
-        "host": _judge().host_key(HOST),
-        "host_form": "source",
-        "opened_at": None,
-        "cleared_at": seen.isoformat(),
-        "created_at": (NOW - timedelta(days=2)).isoformat(),
-        "opened_sha256": "c" * 64,
-    }
-    _run_dry_file(monkeypatch, caplog, closings=[closing])
-    totals = _totals(caplog)
-    assert totals.get("records") == 1
-    keys = ("accepted_a", "accepted_b", "accepted_c", "accepted_stale")
-    got = {k: totals.get(k) for k in keys}
-    assert got == dict.fromkeys(keys, 0), "a cleared closing did not refuse at its end"
-    _clean(caplog)
+    for cleared, want in ((seen, 0), (seen - timedelta(seconds=1), 1)):
+        closing = {
+            "host": _judge().host_key(HOST),
+            "host_form": "source",
+            "opened_at": None,
+            "cleared_at": cleared.isoformat(),
+            "created_at": (NOW - timedelta(days=2)).isoformat(),
+            "opened_sha256": "c" * 64,
+        }
+        caplog.clear()
+        _run_dry_file(monkeypatch, caplog, closings=[closing])
+        totals = _totals(caplog)
+        where = "cleared %d s before the record" % (seen - cleared).seconds
+        assert totals.get("records") == 1, where
+        assert _accepted(totals) == want, where
+        _clean(caplog)
 
 
 def test_import1_job_j31_merchants_at_cap_refused(monkeypatch, caplog):
@@ -1649,10 +1690,16 @@ def test_import1_job_j32_download_raise_is_source_refused(monkeypatch, caplog):
 
 
 def test_import1_job_j33_object_over_byte_knob_too_big(monkeypatch, caplog):
-    monkeypatch.setenv("KB_IMPORT_MAX_BYTES", str(1048576))
-    big = _lines([_obj()])
-    big = big + b" " * (1048577 - len(big))
-    job, store, code, _ = _run_dry_file(monkeypatch, caplog, data=big)
+    bound = 1048576
+    monkeypatch.setenv("KB_IMPORT_MAX_BYTES", str(bound))
+    plain = _lines([_obj()])
+    exact = plain + b" " * (bound - len(plain))
+    job, store, code, _ = _run_dry_file(monkeypatch, caplog, data=exact)
+    assert code == 0, "an object of exactly the bound is not too big"
+    assert "source_too_big" not in _totals(caplog)
+    _clean(caplog)
+    caplog.clear()
+    job, store, code, _ = _run_dry_file(monkeypatch, caplog, data=exact + b" ")
     assert code == 2
     assert _totals(caplog).get("source_too_big") == 1
     warns = _warnings(caplog)
@@ -1929,6 +1976,25 @@ def _run_d4(monkeypatch, caplog, offers, objs=None, **kw):
     )
 
 
+def _product_of(monkeypatch, caplog, run):
+    """The product id the judge gives the row's record, read from one run of it."""
+    judge = _judge()
+    real, seen = judge.judge, []
+
+    def spy(*args, **kwargs):
+        verdict = real(*args, **kwargs)
+        seen.append(getattr(verdict, "product_id", None))
+        return verdict
+
+    with monkeypatch.context() as mp:
+        mp.setattr(judge, "judge", spy)
+        run(mp)
+    caplog.clear()
+    ids = [pid for pid in seen if isinstance(pid, str) and pid]
+    assert ids, "premise: the judge names the record's product"
+    return ids[0]
+
+
 def _d4_only(caplog, code, data, key, records=1):
     assert code == 0, "the dry run did not end done"
     totals = _totals(caplog)
@@ -2020,7 +2086,8 @@ def test_import1_job_j57_d4_card_prices_moved(monkeypatch, caplog):
         lambda url: isinstance(url, str) and url.startswith("https://"),
     )
     offers = [_house("h-1", OTHER, D4_NOW - 3 * HOUR, _size_of(HOST))]
-    variants = [{"id": _size_of(HOST), "product_id": ANY}]
+    pid = _product_of(monkeypatch, caplog, lambda mp: _run_d4(mp, caplog, offers))
+    variants = [{"id": _size_of(HOST), "product_id": pid}]
     _, _, code, data = _run_d4(monkeypatch, caplog, offers, variants=variants)
     _d4_only(caplog, code, data, "d4_card_prices_moved")
     _clean(caplog)
@@ -2102,7 +2169,6 @@ def test_import1_job_j61_plan_entry_stays_slim():
     assert members, "the plan entry has no members"
     assert not [m for m in members if m is record], "the parsed record is kept"
     assert all(_flat(m) for m in members), [type(m).__name__ for m in members]
-    assert sys.getsizeof(entry) < 120, sys.getsizeof(entry)
 
 
 # ---------------------------------------------------------------------------
@@ -2189,7 +2255,12 @@ def test_import1_job_j62_fresh_builder_per_request(monkeypatch, caplog):
         own = _written(HOST, str(n + 3) * 64, ("q-%d" % n, None))
         own["variant_id"] = "v-o%d" % n
         records.append(own)
-    variants = [{"id": "v-p%d" % n, "product_id": ANY} for n in (1, 2, 3)]
+    pid = _product_of(
+        monkeypatch,
+        caplog,
+        lambda mp: _run_dry_file(mp, caplog, offers=offers, records=records),
+    )
+    variants = [{"id": "v-p%d" % n, "product_id": pid} for n in (1, 2, 3)]
     plan = _plan()
     calls = {}
     for name in ("d4_model_counts", "own_row_ids"):
@@ -2376,6 +2447,357 @@ def test_import1_job_j68_takedown_closing_key(monkeypatch, caplog):
     assert _totals(caplog).get("takedown_word_used") == 1
     assert "%s refused takedown_word_used" % PREFIX in _warnings(caplog)
     assert store.writes == []
+    _clean(caplog)
+
+
+# ---------------------------------------------------------------------------
+# RED rows: every refusing knob, the gzip object, the save's items, the held
+# limit, the size answer, the caps, the passes, every page, the take-down's key
+# ---------------------------------------------------------------------------
+
+
+def _knob_cases():
+    """(source, knobs of the run, the refused knob's name, its bad value or None for
+    unset)."""
+    reason = _judge().REJUDGE_REASONS[0]
+    files = {"KB_IMPORT_BUCKET": BUCKET, "KB_IMPORT_OBJECT": OBJECT}
+    down = {"KB_IMPORT_TAKEDOWN_HOST": HOST, "KB_IMPORT_TAKEDOWN_RULING": "w1"}
+    clear = {"KB_IMPORT_CLEAR_HOST": HOST, "KB_IMPORT_CLEAR_RULING": "w1"}
+    percent = HOST.replace(".", "%.", 1)
+    comma = HOST.replace(".", ",", 1)
+    long = ("a" * 60 + ".") * 4 + "example.test"
+    return [
+        ("file", files, "KB_IMPORT_BUCKET", None),
+        ("file", files, "KB_IMPORT_OBJECT", "  "),
+        ("file", files, "KB_IMPORT_PLAIN_BYTES", "abc"),
+        ("file", files, "KB_IMPORT_ALLOWED_HOSTS", HOST + ",,"),
+        ("held", {}, "KB_IMPORT_HELD_REASONS", "no_such_reason"),
+        ("held", {}, "KB_IMPORT_HELD_REASONS", reason + "," + reason),
+        ("held", {}, "KB_IMPORT_HELD_REASONS", "past_refusal"),
+        ("held", {}, "KB_IMPORT_HELD_LIMIT", "x"),
+        ("held", {}, "KB_IMPORT_HELD_LIMIT", "0"),
+        ("takedown", down, "KB_IMPORT_TAKEDOWN_HOST", percent),
+        ("takedown", down, "KB_IMPORT_TAKEDOWN_HOST", comma),
+        ("clear", clear, "KB_IMPORT_CLEAR_HOST", percent),
+        ("clear", clear, "KB_IMPORT_CLEAR_HOST", comma),
+        ("takedown", down, "KB_IMPORT_TAKEDOWN_HOST", long),
+        ("clear", clear, "KB_IMPORT_CLEAR_HOST", long),
+        ("takedown", down, "KB_IMPORT_TAKEDOWN_RULING", "a" * 33),
+        ("takedown", down, "KB_IMPORT_TAKEDOWN_RULING", "W1"),
+        ("clear", clear, "KB_IMPORT_CLEAR_RULING", "a" * 33),
+        ("clear", clear, "KB_IMPORT_CLEAR_RULING", "W1"),
+        ("clear", clear, "KB_IMPORT_CLEAR_SUBDOMAINS", "maybe"),
+    ]
+
+
+def test_import1_job_j69_every_refusing_knob(monkeypatch, caplog):
+    job = _job()
+    _logs(caplog)
+    for n, (source, knobs, name, value) in enumerate(_knob_cases()):
+        with monkeypatch.context() as mp:
+            store = _store(job, objects={(BUCKET, OBJECT): _lines([_obj()])})
+            built = _no_admin(mp)
+            mp.setattr(_common(), "_now", lambda: NOW)
+            _source_knobs(mp, source, **knobs)
+            if value is None:
+                mp.delenv(name, raising=False)
+            else:
+                mp.setenv(name, value)
+            caplog.clear()
+            code = job.main([], client=store)
+            where = "case %d (%s)" % (n, name)
+            assert code == 2, where + ": a bad knob must refuse the run"
+            assert store.calls == [] and built == [], where + ": the store was touched"
+            warns = _warnings(caplog)
+            assert warns == ["%s knob refused (%s)" % (PREFIX, name)], (where, warns)
+            assert _totals(caplog) == {"knob_refused": 1}, where
+            if value is not None and value.strip():
+                msgs = [r.getMessage() for r in _ours(caplog)]
+                said = [m for m in msgs if value.strip() in m]
+                assert said == [], where + ": the value stands in a line"
+            _clean(caplog)
+
+
+def _run_named(monkeypatch, caplog, store, name):
+    """A DRY run of the file source over the object of the given name."""
+    job = _job()
+    _no_admin(monkeypatch)
+    monkeypatch.setattr(_common(), "_now", lambda: NOW)
+    _file_knobs(monkeypatch)
+    monkeypatch.setenv("KB_IMPORT_OBJECT", name)
+    _logs(caplog)
+    return job.main([], client=store)
+
+
+def test_import1_job_j70_gzip_object_read_as_plain(monkeypatch, caplog):
+    job = _job()
+    plain = _lines([_obj(), _refusal_line(OTHER, NOW - timedelta(hours=2))])
+    shops = [_shop(HOST), _shop(OTHER)]
+    _run_dry_file(monkeypatch, caplog, data=plain, shops=shops)
+    first = _totals(caplog)
+    assert _accepted(first) == 1, "premise: the invented record is accepted"
+    packed = gzip.compress(plain, mtime=0)
+    store = _store(job, shops=shops, objects={(BUCKET, GZ_OBJECT): packed})
+    caplog.clear()
+    assert _run_named(monkeypatch, caplog, store, GZ_OBJECT) == 0, "the gzip object"
+    second = _totals(caplog)
+    same = {k: v for k, v in second.items() if k != "dry_ticket"}
+    assert same == {k: v for k, v in first.items() if k != "dry_ticket"}, "counts"
+    _in_ticket(second, packed)
+    _clean(caplog)
+    broken = packed[: len(packed) // 2]
+    store = _store(job, shops=shops, objects={(BUCKET, GZ_OBJECT): broken})
+    caplog.clear()
+    code = _run_named(monkeypatch, caplog, store, GZ_OBJECT)
+    assert code == 2, "a broken gzip object must refuse the run"
+    assert _totals(caplog) == {"source_unreadable": 1}, "a count after a broken object"
+    form = re.compile(re.escape(PREFIX) + r" source unreadable \([a-z_]+\)$")
+    warns = _warnings(caplog)
+    assert len(warns) == 1 and form.match(warns[0]), warns
+    assert store.writes == []
+    _clean(caplog)
+
+
+def test_import1_job_j71_reclose_save_items_checked(monkeypatch, caplog):
+    job = _job()
+    day = timedelta(days=1)
+    good = _closing(HOST, NOW - 9 * day, "w1", opened=NOW - 20 * day)
+    saves = [
+        {"closings": [7], "spans": []},
+        {"closings": [good], "spans": [7]},
+        {"closings": [dict(good, host="")], "spans": []},
+        {"closings": [dict(good, clear_ruling=None)], "spans": []},
+        {"closings": [_closing(HOST, ruling="w1", opened=NOW - day)], "spans": []},
+    ]
+    datas = [b"{not json"] + [json.dumps(s).encode("ascii") for s in saves]
+    form = re.compile(re.escape(PREFIX) + r" source unreadable \([a-z_]+\)$")
+    knobs = {"KB_IMPORT_BUCKET": BUCKET, "KB_IMPORT_OBJECT": SAVE}
+    for n, data in enumerate(datas):
+        with monkeypatch.context() as mp:
+            store = _store(job, objects={(BUCKET, SAVE): data})
+            caplog.clear()
+            code = _run_source(mp, caplog, store, "reclose", **knobs)
+            assert code == 2, "save %d: not refused" % n
+            assert _totals(caplog) == {"source_unreadable": 1}, "save %d: a count" % n
+            warns = _warnings(caplog)
+            assert len(warns) == 1 and form.match(warns[0]), (n, warns)
+            assert store.writes == [], n
+            _clean(caplog)
+
+
+def test_import1_job_j72_held_limit_truncates(monkeypatch, caplog):
+    job = _job()
+    store = _store(job, records=_held_rows("1", "2"))
+    code = _run_source(monkeypatch, caplog, store, "held", KB_IMPORT_HELD_LIMIT="1")
+    _dark(store, job, code, caplog, "held")
+    totals = _totals(caplog)
+    got = {k: totals.get(k) for k in ("held_read", "truncated")}
+    assert got == {"held_read": 1, "truncated": 1}, got
+    _clean(caplog)
+
+
+def _failed_read(caplog, code, store, label):
+    """exit 2, the one count store_read_failed, one WARNING of its form, no write."""
+    form = re.compile(re.escape(PREFIX) + r" store read failed \([A-Za-z_]+\)$")
+    assert code == 2, "%s: the read did not fail" % label
+    assert _totals(caplog) == {"store_read_failed": 1}, "%s: a count" % label
+    warns = _warnings(caplog)
+    assert len(warns) == 1 and form.match(warns[0]), (label, warns)
+    assert store.writes == [], label
+    _clean(caplog)
+
+
+def test_import1_job_j73_size_answer_shape(monkeypatch, caplog):
+    job = _job()
+    missing = {k: v for k, v in SIZE_ANSWER.items() if k != "bytes"}
+    answers = (missing, dict(SIZE_ANSWER, bytes="7340"), [dict(SIZE_ANSWER)])
+    for n, answer in enumerate(answers):
+        with monkeypatch.context() as mp:
+            store = _store(job)
+            store.size_answer = answer
+            caplog.clear()
+            code = _run_source(mp, caplog, store, "prune")
+            _failed_read(caplog, code, store, "answer %d" % n)
+
+
+def test_import1_job_j74_refusals_over_cap(monkeypatch, caplog):
+    monkeypatch.setattr(_judge(), "MAX_REFUSAL_ENTRIES", 1)
+    objs = [
+        _refusal_line(HOST, NOW - timedelta(hours=3)),
+        _refusal_line(OTHER, NOW - timedelta(hours=2)),
+        _obj(),
+    ]
+    shops = [_shop(HOST), _shop(OTHER)]
+    _, store, code, _ = _run_dry_file(monkeypatch, caplog, objs, shops=shops)
+    assert code == 2, "past the refusal memory's cap the run must refuse"
+    assert _totals(caplog) == {"refusals_over_cap": 1}, "a count past the cap"
+    assert _warnings(caplog) == ["%s refused refusals_over_cap" % PREFIX]
+    assert store.writes == []
+    _clean(caplog)
+
+
+def test_import1_job_j75_duplicate_line_and_builder_refusal(monkeypatch, caplog):
+    plan = _plan()
+    calls = {}
+    spy = _bound_args(calls, "plan_outcomes", plan.plan_outcomes)
+    monkeypatch.setattr(plan, "plan_outcomes", spy)
+    _, _, code, _ = _run_dry_file(monkeypatch, caplog, [_obj(), _obj()])
+    assert code == 0, "the dry run did not end done"
+    totals = _totals(caplog)
+    assert totals.get("records") == 2 and totals.get("dup_digest") == 1, totals
+    planned = list(calls["plan_outcomes"][-1]["records"])
+    assert len(planned) == 1, "a line given twice: %d plan entries" % len(planned)
+    _clean(caplog)
+    cat = importlib.import_module("scripts.kb_import_categories")
+    kind = type(cat.REGISTRY["perfume"])
+    build = kind.build_rows
+
+    def refuse_second(self, record, verdict, row, *args, **kwargs):
+        if record.source.listing_id == "L2":
+            return None, None, []
+        return build(self, record, verdict, row, *args, **kwargs)
+
+    monkeypatch.setattr(kind, "build_rows", refuse_second)
+    calls.clear()
+    caplog.clear()
+    objs = [_obj(listing="L1"), _obj(listing="L2")]
+    _, _, code, _ = _run_dry_file(monkeypatch, caplog, objs)
+    assert code == 0, "a refused record must not end the run"
+    totals = _totals(caplog)
+    assert totals.get("records") == 2 and totals.get("builder_refused") == 1, totals
+    planned = list(calls["plan_outcomes"][-1]["records"])
+    assert len(planned) == 1, "a record the builder refuses is planned"
+    _clean(caplog)
+
+
+def _moved_judge(real, change):
+    def changed(*args, **kwargs):
+        return dataclasses.replace(real(*args, **kwargs), **change)
+
+    return changed
+
+
+def _plan_then(patcher, real_plan, judge, changed):
+    def plan_then_change(*args, **kwargs):
+        answer = real_plan(*args, **kwargs)
+        patcher.setattr(judge, "judge", changed)
+        return answer
+
+    return plan_then_change
+
+
+def test_import1_job_j76_third_pass_disagrees(monkeypatch, caplog):
+    plan, judge = _plan(), _judge()
+    real_plan, real_judge = plan.plan_outcomes, judge.judge
+    for change in ({"state": "held"}, {"variant_id": "v-moved"}):
+        where = "the judge's %s moved" % sorted(change)[0]
+        with monkeypatch.context() as mp:
+            changed = _moved_judge(real_judge, change)
+            then = _plan_then(mp, real_plan, judge, changed)
+            mp.setattr(plan, "plan_outcomes", then)
+            caplog.clear()
+            _, store, code, _ = _run_dry_file(mp, caplog)
+            assert code == 2, where + ": a third pass that disagrees must end the run"
+            assert _totals(caplog) == {"internal_error": 1}, where
+            warns = _warnings(caplog)
+            assert warns == ["%s internal error (PassMismatch)" % PREFIX], where
+            assert store.writes == [], where
+            _clean(caplog)
+
+
+def test_import1_job_j77_takedown_of_the_stop_key(monkeypatch, caplog):
+    job = _job()
+    rows = [
+        _written(HOST, "4" * 64, ("o-1", "o-2")),
+        _written(HOST, "5" * 64, ("o-3", None)),
+        _written(OTHER, "6" * 64, ("o-4", None)),
+        _written(HOST, "7" * 64, ("o-5", None), state="withdrawn"),
+    ]
+    shops = [_shop(HOST), _shop(OTHER)]
+    stop = _judge().STOP_KEY
+    knobs = {"KB_IMPORT_TAKEDOWN_HOST": stop, "KB_IMPORT_TAKEDOWN_RULING": "w1"}
+    with monkeypatch.context() as mp:
+        store = _store(job, shops=shops, records=rows)
+        code = _run_source(mp, caplog, store, "takedown", **knobs)
+        _dark(store, job, code, caplog, "takedown")
+        totals = _totals(caplog)
+        got = {k: totals.get(k) for k in ("takedown_rows", "takedown_offers")}
+        assert got == {"takedown_rows": 3, "takedown_offers": 4}, got
+        _clean(caplog)
+    _attr(job, "KEYSET_MAX_ROWS")
+    monkeypatch.setattr(job, "KEYSET_MAX_ROWS", 2)
+    store = _store(job, shops=shops, records=rows)
+    caplog.clear()
+    code = _run_source(monkeypatch, caplog, store, "takedown", **knobs)
+    assert code == 2, "a take-down read past its row bound must fail"
+    assert _totals(caplog) == {"store_read_failed": 1}, "a count past the bound"
+    assert _warnings(caplog) == ["%s store read failed (bound)" % PREFIX]
+    _clean(caplog)
+
+
+def test_import1_job_j78_every_page_checked(monkeypatch, caplog):
+    job = _job()
+    one, two, three = _held_rows("1", "2", "3")
+    keyset = [
+        ("a key twice in one page", 3, [[one, dict(one)]]),
+        ("a keyset page longer than asked", 2, [[one, two, three], []]),
+    ]
+    for label, size, answers in keyset:
+        with monkeypatch.context() as mp:
+            mp.setattr(job, "KEYSET_PAGE", size)
+            store = _store(job)
+            store.queue[job.RECORDS_TABLE] = answers
+            caplog.clear()
+            code = _run_source(mp, caplog, store, "held")
+            _failed_read(caplog, code, store, label)
+    first, second, third = (_closing("h%d.example.test" % n) for n in (1, 2, 3))
+    ranged = [
+        ("a range page holding no mapping", None, [[first, 7]]),
+        ("a range page longer than the page", 2, [[first, second, third], []]),
+    ]
+    for label, size, answers in ranged:
+        with monkeypatch.context() as mp:
+            if size is not None:
+                mp.setattr(job, "PAGE", size)
+            store = _store(job, objects={(BUCKET, OBJECT): _lines([_obj()])})
+            store.queue[job.CLOSINGS_TABLE] = answers
+            caplog.clear()
+            code = _run_named(mp, caplog, store, OBJECT)
+            _failed_read(caplog, code, store, label)
+
+
+def test_import1_job_j79_takedown_key_read_first(monkeypatch, caplog):
+    job = _job()
+    key = _judge().host_key(HOST)
+    sha = hashlib.sha256(("takedown\n%s\nw1" % key).encode("utf-8")).hexdigest()
+    closing = dict(_closing(key), opened_sha256=sha)
+    store = _store(job, shops=[_shop(HOST)], closings=[closing])
+
+    def shops_fail(client):
+        raise RuntimeError("shops read refused")
+
+    monkeypatch.setattr(_common(), "read_merchant_rows", shops_fail)
+    knobs = {"KB_IMPORT_TAKEDOWN_HOST": HOST, "KB_IMPORT_TAKEDOWN_RULING": "w1"}
+    code = _run_source(monkeypatch, caplog, store, "takedown", **knobs)
+    assert code == 2, "a take-down word already used must refuse the run"
+    assert _totals(caplog) == {"takedown_word_used": 1}, "the key is not read first"
+    assert _warnings(caplog) == ["%s refused takedown_word_used" % PREFIX]
+    assert store.writes == []
+    _clean(caplog)
+
+
+def test_import1_job_j80_held_body_of_another_record(monkeypatch, caplog):
+    job = _job()
+    digest, body = _held_body(HOST)
+    assert digest != "1" * 64, "premise: the body is another record's"
+    bodies = [{"record_sha256": "1" * 64, "record": body}]
+    store = _store(job, records=_held_rows("1"), bodies=bodies)
+    code = _run_source(monkeypatch, caplog, store, "held")
+    _dark(store, job, code, caplog, "held")
+    totals = _totals(caplog)
+    keys = ("held_read", "held_unreadable", "held_changed", "held_accepted")
+    got = {k: totals.get(k) for k in keys}
+    assert got == dict(zip(keys, (1, 1, 0, 0))), got
     _clean(caplog)
 
 

@@ -605,7 +605,7 @@ def test_import1_r57_refusal_hosts_and_stock(monkeypatch, tmp_path, capsys):
 
 # ---------------------------------------------------------------------------
 # k01: no deploy file watches a path of the area (green at base); the import
-# job's own deploy file watches the modules the job runs and is skipped by name
+# job's own deploy file watches the job's own script modules and is skipped by name
 # ---------------------------------------------------------------------------
 
 

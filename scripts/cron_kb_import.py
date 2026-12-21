@@ -16,8 +16,9 @@ never a parsed record or a built row. The plan's outcomes, AFTER, the counts of 
 the app's two readers would lose and the dry ticket come from the plan module,
 called through its one name. Every read of the store starts from a fresh request.
 
-Every count is an integer; no line names a host, a title, a digest, a knob value or
-an object name. Exit 0: done; exit 2: every refusal or failure.
+Every count is an integer; no line names a host, a title, a digest, an object name
+or a knob value other than the checked source word. Exit 0: done; exit 2: every
+refusal or failure.
 """
 
 from __future__ import annotations
@@ -94,7 +95,15 @@ LEVEL_KEYS = {"A": "accepted_a", "B": "accepted_b", "C": "accepted_c"}
 OWN_MARKET = "BH"
 PARTNER_METHOD = "partner_export"
 DRY_RUN_OPTION = "--dry-run"
-WORD_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
+#: The staging store's own forms (its migration's checks): a closing's host and a
+#: ruling word, both taken whole; a digest of 64 lower-case hex digits.
+HOST_FORM_RE = re.compile(
+    r"^[a-z0-9]([a-z0-9-]*[a-z0-9])?([.][a-z0-9]([a-z0-9-]*[a-z0-9])?)+$"
+)
+HOST_MAX = 253
+WORD_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,31}")
+HEX_RE = re.compile(r"[a-f0-9]{64}")
+HOST_FORMS = ("source", "row", "stop")
 DIGITS_RE = re.compile(r"[0-9]{1,20}")
 
 OFF_LINE = "%s mode=off ENABLE_KB_IMPORT not set; skipping run"
@@ -159,10 +168,19 @@ def _text(name: str) -> Optional[str]:
     return text
 
 
+def _host_form(key: str) -> bool:
+    """True for the judge's stop key and for a host key the store's closing host
+    form takes whole, at most HOST_MAX characters (so no percent sign, underscore
+    or comma reaches a filter)."""
+    if key == judge.STOP_KEY:
+        return True
+    return len(key) <= HOST_MAX and HOST_FORM_RE.fullmatch(key) is not None
+
+
 def _host_knob(name: str) -> str:
     text = _text(name)
     key = judge.host_key(text) if text is not None else ""
-    return _need(key or None, name)
+    return _need(key if key and _host_form(key) else None, name)
 
 
 def _word_knob(name: str) -> str:
@@ -184,12 +202,22 @@ def _allowed_hosts() -> frozenset:
     return frozenset(keys)
 
 
+def _held_words() -> frozenset:
+    """The judge's reasons a held row can carry: those of its REASONS that its own
+    state rule reads as held (no refusal's, no skip's, no level's)."""
+    words = (w for w in judge.REASONS if not w.startswith("level_"))
+    return frozenset(w for w in words if judge._state(w) == "held")
+
+
 def _held_reasons() -> Tuple[str, ...]:
     raw = os.getenv("KB_IMPORT_HELD_REASONS")
     if raw is None:
         return tuple(judge.REJUDGE_REASONS)
     words = tuple(part.strip() for part in raw.split(","))
-    if any(word not in judge.REASONS for word in words):
+    held = _held_words()
+    if any(word not in held for word in words):
+        raise _Stop("knob_refused", "KB_IMPORT_HELD_REASONS")
+    if len(set(words)) != len(words):
         raise _Stop("knob_refused", "KB_IMPORT_HELD_REASONS")
     return words
 
@@ -263,8 +291,9 @@ def _read(build: Any) -> List[Any]:
 
 def _paged(build: Any, word: str, each: Any = None) -> List[Any]:
     """Pages of PAGE rows by range until a short page; a page past the bound
-    refuses with the read's own word. Each page is handed to each, when given
-    (the snapshot's row bound), as it arrives."""
+    refuses with the read's own word. A page longer than PAGE or an item that is
+    no mapping is a failed read. Each page is handed to each, when given (the
+    snapshot's row bound), as it arrives."""
     rows: List[Any] = []
     page = 0
     while True:
@@ -272,6 +301,11 @@ def _paged(build: Any, word: str, each: Any = None) -> List[Any]:
             raise _Stop(word)
         start = page * PAGE
         batch = _read(lambda: build().range(start, start + PAGE - 1))
+        if len(batch) > PAGE:
+            raise _Stop("store_read_failed", "page_size")
+        for row in batch:
+            if not isinstance(row, dict):
+                raise _Stop("store_read_failed", "row_shape")
         rows.extend(batch if each is None else each(batch))
         if len(batch) < PAGE:
             return rows
@@ -288,22 +322,25 @@ def _keyset(
     build: Any, key: str, page: int, limit: Optional[int] = None
 ) -> Iterator[List[Any]]:
     """Pages of at most page rows ordered by key, each after the last key read,
-    until a short page (at most limit rows in all when a limit is given). An item
-    that is no mapping, a key that is no text or a page that holds a key of the
-    page before is a failed read (the store's own order of text is not assumed)."""
+    until a short page (at most limit rows in all when a limit is given). A page
+    longer than the size asked for, an item that is no mapping, a key that is no
+    text, a key twice in one page or a page that holds a key of the page before
+    is a failed read (the store's own order of text is not assumed)."""
     last: Optional[str] = None
     prev: set = set()
     taken = 0
     while limit is None or taken < limit:
         size = page if limit is None else min(page, limit - taken)
         rows = _read(lambda: _after(build(), key, last).order(key).limit(size))
+        if len(rows) > size:
+            raise _Stop("store_read_failed", "page_size")
         for row in rows:
             if not isinstance(row, dict) or not isinstance(row.get(key), str):
                 raise _Stop("store_read_failed", "row_shape")
         if not rows:
             return
         keys = [row[key] for row in rows]
-        if prev.intersection(keys):
+        if len(set(keys)) < len(keys) or prev.intersection(keys):
             raise _Stop("store_read_failed", "key_order")
         taken += len(rows)
         yield rows
@@ -460,21 +497,19 @@ def _dry_clear(store: Any, knobs: Dict[str, Any], counts: Dict[str, int]) -> Non
 def _takedown_sha(key: str, word: str) -> str:
     """The take-down's own closing key: the sha256 hex of the UTF-8 bytes of
     "takedown", the host key and the ruling word, one per line, no final line
-    break. The write that inserts that closing forms it through this function."""
+    break. A later change's write that inserts that closing must form it through
+    this function."""
     text = "\n".join(("takedown", key, word))
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
-def _dry_takedown(
-    store: Any,
-    knobs: Dict[str, Any],
-    merchants: List[Any],
-    counts: Dict[str, int],
-) -> None:
+def _dry_takedown(store: Any, knobs: Dict[str, Any], counts: Dict[str, int]) -> None:
+    """The take-down's own closing key is read first; then the shops."""
     key = knobs["host"]
     sha = _takedown_sha(key, knobs["ruling"])
     if _read(lambda: _word_query(store, key, sha)):
         raise _Stop("takedown_word_used")
+    merchants = _merchants(store)
     hosts = []
     for row in merchants:
         host = row.get("host") if isinstance(row, dict) else None
@@ -500,6 +535,43 @@ def _dry_takedown(
     counts["takedown_offers"] = offers
 
 
+def _hex(value: Any) -> bool:
+    return isinstance(value, str) and HEX_RE.fullmatch(value) is not None
+
+
+def _save_closing(item: Any) -> None:
+    """One closing of the save held to the store's checks a dry run can test: a
+    mapping; its host's key in the closing host form; a host form of the store's;
+    its key 64 hex digits; the cleared time and the clearing word set together, the
+    time a time and the word in the store's form."""
+    if not isinstance(item, dict):
+        raise _Stop("source_unreadable", "save_shape")
+    key = judge.host_key(item.get("host"))
+    if not key or not _host_form(key) or item.get("host_form") not in HOST_FORMS:
+        raise _Stop("source_unreadable", "save_shape")
+    if not _hex(item.get("opened_sha256")):
+        raise _Stop("source_unreadable", "save_shape")
+    cleared, word = item.get("cleared_at"), item.get("clear_ruling")
+    if (cleared is None) != (word is None):
+        raise _Stop("source_unreadable", "save_shape")
+    if cleared is None:
+        return
+    if _time(cleared) is None or not isinstance(word, str):
+        raise _Stop("source_unreadable", "save_shape")
+    if WORD_RE.fullmatch(word) is None:
+        raise _Stop("source_unreadable", "save_shape")
+
+
+def _save_span(item: Any) -> None:
+    """One span of the save: a mapping; its host's key in the closing host form; its
+    key 64 hex digits."""
+    if not isinstance(item, dict):
+        raise _Stop("source_unreadable", "save_shape")
+    key = judge.host_key(item.get("host"))
+    if not key or not _host_form(key) or not _hex(item.get("marked_sha256")):
+        raise _Stop("source_unreadable", "save_shape")
+
+
 def _dry_reclose(store: Any, knobs: Dict[str, Any], counts: Dict[str, int]) -> None:
     data = _download(store, knobs["bucket"], knobs["object"], knobs["max_bytes"])
     try:
@@ -513,13 +585,14 @@ def _dry_reclose(store: Any, knobs: Dict[str, Any], counts: Dict[str, int]) -> N
     groups = set()
     still_open = 0
     for item in closings:
-        if not isinstance(item, dict):
-            raise _Stop("source_unreadable", "save_shape")
+        _save_closing(item)
         if item.get("cleared_at") is None:
             still_open += 1
             continue
         ruling = str(item.get("clear_ruling"))
         groups.add((judge.host_key(item.get("host")), ruling))
+    for item in spans:
+        _save_span(item)
     counts["reclose_closings"] = len(closings)
     counts["reclose_spans"] = len(spans)
     counts["reclose_groups"] = len(groups)
@@ -568,7 +641,7 @@ def _held_page(
             counts["held_no_body"] += 1
             continue
         record = rec.from_canonical(bodies[sha])
-        if record is None:
+        if record is None or rec.record_digest(record) != sha:
             counts["held_unreadable"] += 1
             continue
         verdict = judge.judge(record, facts, registry)
@@ -1113,10 +1186,10 @@ def _dry(mode: str, client: Any, counts: Dict[str, int]) -> None:
     if source == "reclose":
         _dry_reclose(store, knobs, counts)
         return
-    merchants = _merchants(store)
     if source == "takedown":
-        _dry_takedown(store, knobs, merchants, counts)
+        _dry_takedown(store, knobs, counts)
         return
+    merchants = _merchants(store)
     if source == "file":
         _dry_file(store, knobs, merchants, now, counts)
         return
