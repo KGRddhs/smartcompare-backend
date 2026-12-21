@@ -83,3 +83,5 @@ tests/test_inc_i2c_fix1.py
 app/services/robots_linear.py
 scripts/kb_import_plan.py
 tests/test_import1_plan.py
+scripts/cron_kb_import.py
+tests/test_import1_job.py
