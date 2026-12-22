@@ -1105,7 +1105,7 @@ def test_import1_job_j01_off_one_line_no_client(monkeypatch, caplog):
                 mp.setenv(FLAG, word)
             built = _no_admin(mp)
             read = []
-            mp.setattr(_common(), "read_merchant_rows", lambda c: read.append(1) or [])
+            mp.setattr(job, "_merchants", lambda store: read.append(1) or [])
             caplog.clear()
             code = job.main([])
             ours = _ours(caplog)
@@ -1389,6 +1389,8 @@ def test_import1_job_j12_dry_held_counts(monkeypatch, caplog):
         {"record_sha256": held[0], "record": held[1]},
     ]
     shops = [_shop(HOST), _shop(OTHER, tos=None)]
+    assert hasattr(job, "IN_BYTES"), "the job holds no bound of a list's length"
+    monkeypatch.setattr(job, "IN_BYTES", _cost("0" * 64))
     store = _store(job, shops=shops, records=rows, bodies=bodies)
     code = _run_source(monkeypatch, caplog, store, "held")
     _dark(store, job, code, caplog, "held")
@@ -2159,9 +2161,10 @@ def test_import1_job_j58_read_not_a_list_fails(monkeypatch, caplog):
 def test_import1_job_j59_closings_over(monkeypatch, caplog):
     job = _job()
     assert hasattr(job, "CLOSINGS_MAX_ROWS"), "the range read has no bound of rows"
-    bound = 2
+    bound = job.PAGE + 1
+    assert bound == 1001, "premise: the bound is crossed on the second page"
     monkeypatch.setattr(job, "CLOSINGS_MAX_ROWS", bound)
-    closings = [_closing("h%d.example.test" % n) for n in range(1001)]
+    closings = [_closing("h%d.example.test" % n) for n in range(bound)]
     job, store, code, _ = _run_dry_file(monkeypatch, caplog, closings=closings)
     assert code == 2
     assert _totals(caplog).get("closings_over") == 1
@@ -2765,7 +2768,11 @@ def test_import1_job_j77_takedown_of_the_stop_key(monkeypatch, caplog):
     shops = [_shop(HOST), _shop(OTHER)]
     stop = _judge().STOP_KEY
     knobs = {"KB_IMPORT_TAKEDOWN_HOST": stop, "KB_IMPORT_TAKEDOWN_RULING": "w1"}
+    assert hasattr(job, "IN_BYTES"), "the job holds no bound of a list's length"
+    limit = max(_cost(HOST), _cost(OTHER))
+    assert len(_packed([HOST, OTHER], limit)) == 2, "premise: two lists"
     with monkeypatch.context() as mp:
+        mp.setattr(job, "IN_BYTES", limit)
         store = _store(job, shops=shops, records=rows)
         code = _run_source(mp, caplog, store, "takedown", **knobs)
         _dark(store, job, code, caplog, "takedown")
@@ -3183,6 +3190,55 @@ def _wire_list(request, column):
     return ""
 
 
+# The whole totals line of k19's run of a file, as literals, its ticket included.
+FILE_TOTALS = {
+    "accepted_a": 1,
+    "accepted_b": 0,
+    "accepted_c": 0,
+    "accepted_stale": 0,
+    "builder_refused": 0,
+    "closings_new": 0,
+    "d4_card_prices_moved": 0,
+    "d4_hosts_outside_bh": 0,
+    "d4_known": 0,
+    "d4_outside_walk": 0,
+    "d4_pair_newer": 0,
+    "d4_pair_stands": 0,
+    "d4_partner_records": 0,
+    "d4_prices_far": 0,
+    "d4_sizes_collide": 0,
+    "d4_sizes_left_feed": 0,
+    "d4_sizes_row_bound": 0,
+    "d4_sizes_shop_bound": 0,
+    "dry_ticket": 51842513988075,
+    "dup_digest": 0,
+    "hosts_not_allowed": 1,
+    "hosts_outside_bh": 0,
+    "line_blank": 0,
+    "line_field_type": 0,
+    "line_future": 0,
+    "line_not_json": 0,
+    "line_not_object": 0,
+    "line_not_utf8": 0,
+    "line_required": 0,
+    "line_section_type": 0,
+    "line_too_long": 0,
+    "line_unknown_key": 0,
+    "line_url_host": 0,
+    "line_version": 0,
+    "lines": 1,
+    "offer_records_no_rows": 0,
+    "pair_newer": 0,
+    "pairs_taken_down": 0,
+    "partner_records": 0,
+    "record_known": 0,
+    "records": 1,
+    "refusal_lines": 0,
+    "refusals_from_bad_lines": 0,
+    "throttle_marks_new": 0,
+}
+
+
 def test_import1_job_k19_dry_counts_and_lines_as_before(monkeypatch, caplog):
     job = _job()
     judge = _judge()
@@ -3228,9 +3284,7 @@ def test_import1_job_k19_dry_counts_and_lines_as_before(monkeypatch, caplog):
         own = [r.getMessage() for r in caplog.records if r.name == JOB_LOGGER]
         want = [MODE_LINE % (PREFIX, "dry", "file"), ALLOWED_LINE % PREFIX]
         assert code == 0 and own == want, (code, own)
-        got = {k: totals.get(k) for k in ("records", "hosts_not_allowed")}
-        assert got == {"records": 1, "hosts_not_allowed": 1}, got
-        assert _accepted(totals) == 1 and totals.get("pairs_taken_down") == 0, totals
+        assert totals == FILE_TOTALS, totals
         _in_ticket(totals, data)
         _clean(caplog)
     with monkeypatch.context() as mp:
@@ -3312,13 +3366,15 @@ def test_import1_job_k23_client_list_keeps_odd_values(monkeypatch):
     odd = ["a\\b.c", 'a"b.c', "a\\b", 'a"b', "a,b", "a(b)c", "a+b", "a%b", "a b"]
     odd += ["a.b", "a|b", "a:b", "\u0639\u0637\u0631"]
     where = _versions()
+    rest = _rest()
     for value in odd:
-        values = [value, "z"]
-        _rest().table("t_two").select("id").in_("variant_id", values).execute()
-        sent = _wire_list(seen[-1], "variant_id")
-        assert len(sent) <= _cost(value) + _cost("z"), (ascii(value), where)
-        got = _list_items(urllib.parse.unquote_plus(sent))
-        assert got == values, (ascii(value), ascii(got), where)
+        for values in ([value], [value, "z"]):
+            rest.table("t_two").select("id").in_("variant_id", values).execute()
+            sent = _wire_list(seen[-1], "variant_id")
+            most = sum(_cost(part) for part in values)
+            assert len(sent) <= most, (ascii(value), len(values), where)
+            got = _list_items(urllib.parse.unquote_plus(sent))
+            assert got == values, (ascii(value), ascii(got), where)
 
 
 def test_import1_job_j81_capped_store_changes_nothing(monkeypatch, caplog):
@@ -3425,8 +3481,14 @@ def test_import1_job_j84_lists_and_request_lines_under_the_bound(monkeypatch, ca
             code = _run_wide(mp, caplog, store, source, knobs)
             assert code == 0, "premise: the dry run of %s ends done" % source
             requests.extend(store.requests)
+    with monkeypatch.context() as mp:
+        pid = _product_of(mp, caplog, lambda p: _run_dry_file(p, caplog))
+        variants = [{"id": "\u0639" * 300, "product_id": pid}]
+        _, store, code, _ = _run_dry_file(mp, caplog, variants=variants)
+        assert code == 0, "premise: the dry run of a long size id ends done"
+        requests.extend(store.requests)
     where = _versions()
-    longest = 0
+    longest = widest = 0
     for table, steps, request in _built_again(monkeypatch, requests):
         line = _wire(request)
         listed = [step for step in steps if step[0] == "in"]
@@ -3434,9 +3496,16 @@ def test_import1_job_j84_lists_and_request_lines_under_the_bound(monkeypatch, ca
         text = _wire_list(request, listed[0][1]) if listed else ""
         assert bool(text) == bool(listed), (table, "the list is not found", where)
         assert len(text) <= bound, (table, len(text), where)
-        assert len(line) - len(text) <= rest, (table, len(line) - len(text), where)
+        # The one line that may pass the rest: the last size id read, outside a list.
+        sizes = table == _common().KB_VARIANTS_TABLE
+        last = [s[2] for s in steps if sizes and s[:2] == ("gt", "id")]
+        late = sum(len(urllib.parse.quote(key, safe="")) for key in last)
+        over = len(line) - len(text) - late
+        assert over <= rest, (table, over, where)
         longest = max(longest, len(text))
+        widest = max(widest, over + late)
     assert longest > bound // 2, "premise: no list near the bound: %d" % longest
+    assert widest > rest, "premise: no line with a long last size id: %d" % widest
 
 
 def test_import1_job_j85_batched_pair_reads_match_the_model(monkeypatch, caplog):
@@ -3446,6 +3515,7 @@ def test_import1_job_j85_batched_pair_reads_match_the_model(monkeypatch, caplog)
     calls = {}
     name = "plan_outcomes"
     monkeypatch.setattr(plan, name, _bound_args(calls, name, getattr(plan, name)))
+    store.cap = 1  # each row on a page of its own: the newest is chosen over pages
     code = _run_named(monkeypatch, caplog, store, OBJECT)
     assert code == 0, "premise: the dry run ends done"
     got = calls[name][-1]
@@ -3484,6 +3554,17 @@ def test_import1_job_j86_row_of_no_listed_pair_fails_the_read(monkeypatch, caplo
             code = _run_named(mp, caplog, store, OBJECT)
             assert code == 2, "%s of no listed pair did not fail the read" % label
             _failed_read(caplog, code, store, label)
+    shops = [_shop(HOST), _shop(OTHER)]
+    objs = [_obj(), _obj(host=OTHER, listing="L2")]
+    entries = _planned(monkeypatch, caplog, shops, objs)
+    pairs = [(entry.merchant_id, entry.variant_id) for entry in entries]
+    assert pairs == [(HOST, size), (OTHER, size)], "premise: one size at two shops"
+    store = _store(job, shops=shops, objects={(BUCKET, OBJECT): _lines(objs)})
+    store.queue["kb_offers"] = [[far]]
+    code = _run_named(monkeypatch, caplog, store, OBJECT)
+    label = "an offer row of a planned pair of another list"
+    assert code == 2, "%s did not fail the read" % label
+    _failed_read(caplog, code, store, label)
 
 
 def test_import1_job_j87_staged_time_that_does_not_read_fails(monkeypatch, caplog):
@@ -3527,6 +3608,12 @@ def test_import1_job_j88_pair_reads_cost_two_requests_a_list(monkeypatch, caplog
     card = ["v-p%d-" % n + "x" * (low // 2 - 14) for n in (1, 2, 3)]
     parts = [len(part) for part in _packed(card, low)]
     assert parts == [2, 1], "premise: two of the product's sizes fit: %s" % parts
+    shas = [entry.record_sha256 for entry in entries]
+    assert len(_packed(shas, low)) > 1, "premise: more than one list of digests"
+    known = [
+        dict(record_sha256=sha, state="accepted", write_state="written")
+        for sha in (shas[0], shas[-1])
+    ]
     pid = _product_of(
         monkeypatch,
         caplog,
@@ -3538,10 +3625,13 @@ def test_import1_job_j88_pair_reads_cost_two_requests_a_list(monkeypatch, caplog
         with monkeypatch.context() as mp:
             mp.setattr(job, "IN_BYTES", limit)
             assert _cost("0" * 64) <= limit, "premise: a digest fits a list"
-            store = _store(job, shops=shops, objects=objects, variants=variants)
+            tables = dict(shops=shops, objects=objects, variants=variants)
+            store = _store(job, records=known, **tables)
             caplog.clear()
             code = _run_named(mp, caplog, store, OBJECT)
             assert code == 0, "premise: the dry run ends done (a bound of %d)" % limit
+            found = _totals(caplog).get("record_known")
+            assert found == 2, "the staged digests under %d: %s" % (limit, found)
             parts = [tuple(part) for part in _packed(sizes, limit)]
             want = [(host, part) for host in sorted(hosts) for part in parts]
             assert len(want) == lists, "premise: %d lists under %d" % (len(want), limit)
@@ -3573,9 +3663,12 @@ def test_import1_job_j88_pair_reads_cost_two_requests_a_list(monkeypatch, caplog
                 for step in (s for s in steps if s[0] == "in"):
                     cost = sum(_cost(value) for value in step[2])
                     assert len(step[2]) == 1 or cost <= limit, (table, limit, cost)
-            whole = [s[2] for _, steps in store.requests for s in steps if s[0] == "in"]
-            whole = [part for part in whole if set(part) & set(card)]
-            assert whole == _packed(card, limit), "the card's sizes: %s" % limit
+            offers = [steps for name, steps in store.requests if name == "kb_offers"]
+            shop = ("eq", "merchant_id")
+            bare = [steps for steps in offers if shop not in [s[:2] for s in steps]]
+            whole = [s[2] for steps in bare for s in steps if s[0] == "in"]
+            lists_of = _packed(sizes, limit) + _packed(card, limit)
+            assert whole == lists_of, "the planned and the card's sizes: %s" % limit
 
 
 def test_import1_job_j89_id_over_the_bound_refuses_before_its_read(monkeypatch, caplog):

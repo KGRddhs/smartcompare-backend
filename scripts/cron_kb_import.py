@@ -66,7 +66,8 @@ PAGE = 1000
 KEYSET_PAGE = 500
 KEYSET_MAX_ROWS = 10000000
 #: One request's list of values holds at most IN_BYTES as it is sent; the rest of
-#: the request's line stays under REST_MAX, but for a long size id read last.
+#: its line is expected to stay under REST_MAX, but for a long size id read last (a
+#: test checks it on invented data; the job does not enforce it).
 IN_BYTES = 5000
 REST_MAX = 1000
 
