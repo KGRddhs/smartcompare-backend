@@ -671,6 +671,15 @@ BAD_SOURCES = (
     ("import", "json", "def _a():\n    import json\n"),
     ("function", "key", "def _a(client):\n    sorted([], key=client.table)\n"),
     ("file", "replace", "import os\n\n\ndef _a():\n    os.replace('x', 'y')\n"),
+    ("open", "open", "def _a(x):\n    open(x, 'wb')\n"),
+    ("client", "Assign", "def _a(client):\n    alias = client\n"),
+    ("store", "select", "def _a(made):\n    made.table('t').select('id')\n"),
+    (
+        "house",
+        "common",
+        "def _house():\n    from scripts import kb_seed_common as common\n\n"
+        "    return common.KB_SOMETHING\n",
+    ),
 )
 
 
@@ -945,18 +954,22 @@ def test_match_sample_m07_a_shop_narrows_the_frame_only(run, tmp_path):
     products = [_product(both), _product(other), _product(_pid("nine-moons"))]
     sizes = [_size(both + "|50"), _size(other + "|50")]
     offers = [
-        _offer("offer-1", both + "|50"),
-        _offer("offer-2", both + "|50", BETA),
-        _offer("offer-3", other + "|50", BETA),
+        _offer("offer-1", both + "|50", BETA),
+        _offer("offer-2", both + "|50", market="SA"),
+        _offer("offer-3", both + "|50", observed_currency="USD"),
+        _offer("offer-4", both + "|50"),
+        _offer("offer-5", other + "|50", BETA),
     ]
     out = tmp_path / "one.jsonl"
     store = _Store(products, sizes, offers)
     got = run(*_draw(out, "--shop", " Alpha.Example.Test "), client=store)
     stats = _stats(got)
-    assert (stats["scope"], stats["frame"], stats["offers"]) == ("shop", "1", "2")
+    assert (stats["scope"], stats["frame"], stats["offers"]) == ("shop", "1", "4")
     (product,) = _written(out)
     assert product["id"] == both
-    assert [o["shop"] for o in product["sizes"][0]["offers"]] == [ALPHA, BETA]
+    # By shop, then market, then currency; here the ids alone say the opposite.
+    ids = [offer["id"] for offer in product["sizes"][0]["offers"]]
+    assert ids == ["offer-4", "offer-3", "offer-2", "offer-1"]
     out = tmp_path / "none.jsonl"
     got = run(*_draw(out, "--shop", "gamma.example.test"), client=store)
     assert got == _refusal("frame_empty")
@@ -1160,6 +1173,8 @@ def test_match_sample_m18_the_outputs_name_nothing(run, monkeypatch, tmp_path):
     for detail, change in bent.items():
         store = _small(bend=_bend(PRODUCTS, change))
         cases.append(("store_read_failed (%s)" % detail, _draw(new), store))
+    naive = _bend(LATEST, lambda batch, page: [dict(page[0], last_seen=SEEN[:19])])
+    cases.append(("store_read_failed (row_shape)", _draw(new), _small(bend=naive)))
     for word, argv, store in cases:
         assert quiet(run(*argv, client=store)) == _refusal(word)
         assert not new.exists(), word
@@ -1257,11 +1272,12 @@ def test_match_sample_m21_one_apostrophe_before_a_risky_cell(run, tmp_path):
         "Ember 9": "'Ember 9",
         "Ember \u0669": "'Ember \u0669",
         "True": "'True",
+        "False": "'False",
         "Ember": "Ember",
     }
     products = []
     for number, name in enumerate(risky):
-        products.append(_f_product(_pid("item-" + "abcdefghij"[number]), name=name))
+        products.append(_f_product(_pid("item-" + "abcdefghijk"[number]), name=name))
     rows = _cells(_sheet(run, tmp_path, _private(*products)))[2:]
     assert [row[4] for row in rows] == list(risky.values())
     head = {"material": "other", "seed": None, "frame": None, "asked": None}
@@ -1346,6 +1362,10 @@ def test_match_sample_m23_a_broken_private_file(run, tmp_path):
     head, line, last = whole.splitlines(keepends=True)
     for text in (b"\n", b"not json\n", b"[]\n"):
         broken.append((2, head + text + line + last))
+    # No product at all; other material with one null only; a key given twice.
+    broken.append((1, head.replace(b'"drawn":2', b'"drawn":0')))
+    broken.append((1, _private(first, second, material="other", seed=None)))
+    broken.append((1, head.replace(b'"seed":7', b'"seed":7,"seed":7') + line + last))
     source, target = tmp_path / "one.jsonl", tmp_path / "one.csv"
     for number, data in broken:
         source.write_bytes(data)
@@ -1359,6 +1379,9 @@ def test_match_sample_m23_a_broken_private_file(run, tmp_path):
         assert (code, out) == (2, "")
         assert re.fullmatch(r"match sample: file_shape \(line [1-9]\d*\)\n", err), err
         assert not target.exists()
+    got = run("sheet", "--in", tmp_path / "missing.jsonl", "--out", target)
+    assert got == _refusal("file_unreadable")
+    assert not target.exists()
     source.write_bytes(whole)
     assert run("sheet", "--in", source, "--out", target)[0] == 0
 
@@ -1504,10 +1527,12 @@ def test_match_sample_m34_the_sum_names_nothing(run, tmp_path):
     past = [list(row) for row in rows]
     past[2].append(note)
     header = [rows[0], [note] + rows[1][1:]] + rows[2:]
+    first = [[rows[0][0].replace("seed=7", "seed=x")]] + rows[1:]
     cases = (
         (data, (0, EXAMPLE_OUT, "")),
         (_put(data, [(0, "name", note)]), _refusal("sheet_changed")),
         (_csv(header), _refusal("sheet_header")),
+        (_csv(first), _refusal("sheet_header")),
         (_csv(past), _refusal("sheet_shape (row 3)")),
         (b"\xff\xfe\xfa road note", _refusal("file_unreadable")),
         (
@@ -1521,6 +1546,8 @@ def test_match_sample_m34_the_sum_names_nothing(run, tmp_path):
         text = (got[1] + got[2]).lower()
         words = SECRETS + (note, "p9", str(tmp_path).lower())
         assert [word for word in words if word in text] == []
+    got = run("sum", "--in", tmp_path / "missing.csv")
+    assert got == _refusal("file_unreadable")
 
 
 # ----------------------------------------------------------------------------
@@ -1577,10 +1604,10 @@ def test_match_sample_m37_lost_apostrophes_do_not_matter(run, tmp_path):
     bare = [[cell.removeprefix("'") for cell in row] for row in rows]
     assert bare != rows
     assert _sum(run, tmp_path, _csv(bare)) == (0, EXAMPLE_OUT, "")
-    product = _f_product(_pid("ember-nine"), name="'Ember Nine")
+    product = _f_product(_pid("ember-nine"), name="'9 Ember")
     data = _sheet(run, tmp_path, _private(product), "two")
     rows = _cells(data)
-    assert rows[2][4] == "'Ember Nine"
+    assert rows[2][4] == "''9 Ember"
     bare = [[cell.removeprefix("'") for cell in row] for row in rows]
     assert bare != rows
     kept = _sum(run, tmp_path, data)
@@ -1591,27 +1618,36 @@ def test_match_sample_m37_lost_apostrophes_do_not_matter(run, tmp_path):
 def test_match_sample_m38_the_possible_twins(run, tmp_path):
     _mod()
     drawn = _pid("ember-nine-parfum")
-    roads = ("Slate", "Meadow", "Copper", "Linen", "North", "Cedar")
+    # Every road's rarest shared word is equally rare; the last one shares three words,
+    # the others two.
+    roads = (
+        ("f", "Slate Road Eau de Parfum"),
+        ("e", "Meadow Road de Parfum"),
+        ("d", "Copper Road Eau de"),
+        ("c", "Linen Road Eau Parfum"),
+        ("b", "North Road de Parfum"),
+        ("a", "Cedar Road Eau de"),
+    )
+    wide = "".join(chr(ord(char) + 0xFEE0) for char in TH)
     products = [
-        _product(drawn, "Ember Nine Eau de Parfum"),
+        _product(drawn, "Ember Nine Eau de Parfum", wide),
         _product(_pid("z-ember-nine"), "Ember Nine", "TESTHOUSE"),
         _product(_pid("nine-moons"), "Nine Moons"),
         _product(_pid("ember-nine-spray"), "Ember Nine Spray"),
         _product("fragrances|testoil|ember|EDP", "Ember Nine Eau de Parfum", "Testoil"),
     ]
-    for number, word in enumerate(roads):
-        pid = _pid("road-" + "fedcba"[number])
-        products.append(_product(pid, word + " Road Eau de Parfum"))
+    for letter, name in roads:
+        products.append(_product(_pid("road-" + letter), name))
     out = tmp_path / "one.jsonl"
     store = _Store(products, lost=[_pid("ember-nine-spray")])
     _stats(run(*_draw(out), client=store))
     (twins,) = [p["twins"] for p in _written(out) if p["id"] == drawn]
     assert twins == [
         {"id": _pid("z-ember-nine"), "name": "Ember Nine"},
-        {"id": _pid("road-a"), "name": "Cedar Road Eau de Parfum"},
-        {"id": _pid("road-b"), "name": "North Road Eau de Parfum"},
-        {"id": _pid("road-c"), "name": "Linen Road Eau de Parfum"},
-        {"id": _pid("road-d"), "name": "Copper Road Eau de Parfum"},
+        {"id": _pid("road-f"), "name": "Slate Road Eau de Parfum"},
+        {"id": _pid("road-a"), "name": "Cedar Road Eau de"},
+        {"id": _pid("road-b"), "name": "North Road de Parfum"},
+        {"id": _pid("road-c"), "name": "Linen Road Eau Parfum"},
     ]
 
 
@@ -1856,6 +1892,28 @@ def test_match_sample_m50_a_digit_in_every_text_column(run, tmp_path):
     texts += " shop market currency possible_twins"
     bare = [name for name in texts.split() if not cells[name].startswith("'")]
     assert bare == []
+
+
+def test_match_sample_m51_ids_that_the_sum_would_take_for_one(run, tmp_path):
+    _mod()
+    pid = _pid("ember-nine")
+    source, target = tmp_path / "one.jsonl", tmp_path / "one.csv"
+    broken = (
+        # Two ids that are one id in the sheet.
+        (_f_size("'a"), _f_size("a")),
+        (_f_size("a\tb"), _f_size("a b")),
+        (_f_size("a", _f_offer("'b"), _f_offer("b")),),
+        # An offer id of which nothing is left.
+        (_f_size("a", _f_offer("'")),),
+    )
+    for sizes in broken:
+        source.write_bytes(_private(_f_product(pid, *sizes)))
+        got = run("sheet", "--in", source, "--out", target)
+        assert got == _refusal("file_shape (line 2)"), sizes
+        assert not target.exists()
+    data = _private(_f_product(pid, _f_size("'a"), _f_size("a b", _f_offer("'b"))))
+    rows = _cells(_sheet(run, tmp_path, data, "two"))[2:]
+    assert [(row[7], row[9]) for row in rows] == [("'a", ""), ("a b", "'b")]
 
 
 # ----------------------------------------------------------------------------

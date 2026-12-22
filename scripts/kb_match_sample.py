@@ -10,8 +10,9 @@ Three steps, run by hand from the checkout's root:
 writes one private file. ``sheet`` turns that file into one CSV sheet, which a person
 marks by hand. ``sum`` reads the marked sheet and prints counts and rates. Only
 ``draw`` connects, and it only reads: this file holds no call that writes to the
-store. Both files hold stored names, shops and addresses. They stay private, and a
-path inside a git checkout is refused. The terminal shows numbers and fixed words.
+store. Both files hold stored names, shops and addresses. They stay private. An output
+path inside a git checkout is refused; where you save the marked sheet is not checked.
+The terminal shows numbers, fixed words and, on a failure, an error's type.
 
 Exit 0: done. Exit 2: refused or failed, with one line on standard error. A failure
 during the writing may leave a part of a file behind; it is not removed, and
@@ -31,8 +32,10 @@ mark, one JSON object a line, at most 100 MiB. Every object has exactly these ke
   ("list", "sale" or "unknown"), size_ml, in_stock (true, false or null), last_seen
   (an ISO time with an offset), url (http or https).
 
-No id stands twice among the products, among the sizes or among the offers. A value
-that would fill a cell of the sheet with more than 30000 characters is refused.
+No id stands twice among the products, among the sizes or among the offers. Size and
+offer ids are compared as ``sum`` reads them: a control character counts as a space,
+apostrophes at the start do not count, and something must be left. A value that would
+fill a cell of the sheet with more than 30000 characters is refused.
 
 HOW TO MARK. y = right, n = wrong, ? = cannot tell, empty = not looked at.
 
@@ -388,7 +391,8 @@ def _fits(kind, value):
 
 
 def _house(client):
-    """The client and the four relation names; nothing else of the house leaves."""
+    """The client and the four relation names, the only things taken from the other
+    scripts."""
     from scripts import cron_kb_coverage as coverage
     from scripts import kb_baseline as baseline
     from scripts import kb_seed_common as common
@@ -630,7 +634,7 @@ def _compact(value):
 
 def _draw(args, client):
     path = _out_path(args.out)
-    # The client's road can log a setting's raw value, an id or a shop: silence it.
+    # Keep the terminal to this script's own lines.
     level = logging.root.manager.disable
     logging.disable(logging.CRITICAL)
     try:
@@ -671,6 +675,13 @@ def _need_keys(item, names):
 def _need_new(text, seen):
     _need(text not in seen)
     seen.add(text)
+
+
+def _need_new_id(column, value, seen):
+    """A size or offer id, tested in the form that ``sum`` will read in the sheet."""
+    text = _cell(column, value).lstrip("'")
+    _need(text)
+    _need_new(text, seen)
 
 
 def _no_doubles(pairs):
@@ -715,13 +726,13 @@ def _check_product(product, material, seen):
     for size in product["sizes"]:
         _need_keys(size, SIZE_KEYS)
         _need(_fits("text", size["id"]) and _fits("?size_ml", size["size_ml"]))
-        _need_new(size["id"], seen["sizes"])
+        _need_new_id("size_id", size["id"], seen["sizes"])
         _need(isinstance(size["offers"], list))
         for offer in size["offers"]:
             _need_keys(offer, OFFER_KINDS)
             for name, kind in OFFER_KINDS.items():
                 _need(_fits(kind, offer[name]))
-            _need_new(offer["id"], seen["offers"])
+            _need_new_id("offer_id", offer["id"], seen["offers"])
 
 
 def _read_private(path):
