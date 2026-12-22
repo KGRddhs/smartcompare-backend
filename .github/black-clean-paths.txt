@@ -85,3 +85,5 @@ scripts/kb_import_plan.py
 tests/test_import1_plan.py
 scripts/cron_kb_import.py
 tests/test_import1_job.py
+scripts/kb_match_sample.py
+tests/test_match_sample.py
