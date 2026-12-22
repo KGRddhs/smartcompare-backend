@@ -198,10 +198,11 @@ CLEAN_LOG_KEYS = tuple("clean_%s_%s" % (side, kind) for side in ("title", "brand
     "changed", "entity", "entity_unknown", "entity_invalid", "line_break", "control", "format",
     "space", "nfc", "entity_left", "emptied", "over_bound")) + ("clean_error",)
 #: RDR-WHY: the fourteen drop counts the host line carries after no_brand, in line order (fixed words,
-#: integers only): why a product read was not kept (no_jsonld to refused_product; with no_brand they add up
-#: to products minus kept), why a kept product has no offer (no_variant to refused_row, per variant or offer
-#: attempt), and page_cap (1 when the Shopify or Woo page loop stopped at FEED_WALKER_MAX_PAGES after a full
-#: page). Log only: no count key, no row and no request comes of them.
+#: integers only): why a product read was not kept (no_jsonld to refused_product; with no_brand and copy,
+#: while the copy mark is at apply, they add up to products minus kept), why a kept product has no offer
+#: (no_variant to refused_row, per variant or offer attempt), and page_cap (1 when the Shopify or Woo page
+#: loop stopped at FEED_WALKER_MAX_PAGES after a full page). Log only: no count key, no row and no request
+#: comes of them.
 DROP_LOG_KEYS = ("no_jsonld", "multi_offer", "non_fragrance", "counterfeit", "accessory", "variable_spread",
                  "no_identity", "refused_product", "no_variant", "no_price", "price_disagrees", "off_host",
                  "refused_row", "page_cap")
@@ -345,7 +346,7 @@ NEG_HELD = ("followed", "followed_size", "at_end", "strong", "set", "mixed", "ta
 NEG_LOG_KEYS = tuple(name for name, _forms in NEG_FAMILIES) + NEG_HELD + ("error",)
 #: RDR-COPY: the copy mark's switch (common.run_mode), read once per run at the top of _run. Off (unset, blank,
 #: garbage, false, 0, no, off and the word dry): no rule is built, the own-brand setting is not read, no product
-#: field is read for the unit, no function of it is called and no line of it is logged. A truthy word (dry) only
+#: field is read for the unit, no other function of it is called and no line of it is logged. A truthy word (dry) only
 #: counts and samples: every product is kept or dropped as before. The word apply drops, before any id or row, a
 #: product whose title or address marks it as a copy of another brand's perfume, a "<house> type" product and a
 #: product of a host of the own-brand setting that stands under another brand: it counts as copy on its host's
@@ -354,7 +355,9 @@ NEG_LOG_KEYS = tuple(name for name, _forms in NEG_FAMILIES) + NEG_HELD + ("error
 COPY_MARK_FLAG = "ENABLE_FEED_WALKER_COPY_MARK"
 #: RDR-COPY: the operator's own-brand setting: JSON text of an object, host -> list of brand texts. A host of it is
 #: read for its own-brand products only (an empty list: every product of it counts as listed). Read once per run
-#: and only while the copy mark is not off; no line prints it, a host of it or a brand of it: only its count.
+#: and only while the copy mark is not off; no line prints the setting's text; a host of it is named only as the
+#: walked host it is, a brand of it only as a product's own stored brand in a dry sample; the list line holds its
+#: host count only.
 OWN_BRAND_HOSTS_SETTING = "FEED_WALKER_OWN_BRAND_HOSTS"
 #: RDR-COPY: the integers of the copy and copy_total lines, in line order (copy = title + address + brand_type +
 #: listed; kind counts the noted products).

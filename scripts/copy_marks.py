@@ -19,7 +19,8 @@ from dataclasses import dataclass
 from typing import Any, Dict, FrozenSet, List, Optional, Sequence, Tuple
 from urllib.parse import unquote, urlsplit
 
-#: The version of the list; a changed form, place, family or stop entry changes it and TABLE_SHA256.
+#: The version of the list: a changed form, place, need or family changes it and TABLE_SHA256; a changed stop
+#: entry changes it.
 COPY_MARKS_VERSION = 1
 
 _ALL = ("title", "kind", "address")
@@ -71,16 +72,21 @@ MATCHING_PERFUME_ITEMS = ("oil", "mist", "spray", "edp", "edt", "edc", "parfum",
 #: "version of" is stopped by one of these (or a token of digits only) right before it; "our version" always counts
 VERSION_STOP_BEFORE = ("new", "latest", "updated", "travel", "mini", "limited", "special", "anniversary", "refill",
                        "pocket", "intense", "feminine", "masculine", "men", "women", "original")
-#: the alternative forms are stopped by one of these as the next token
+#: the alternative forms are stopped by one of these as the next token; the bare word (singular or plural) is
+#: stopped by "to" and one of these after it too
 ALT_STOP_NEXT = ("alcohol", "plastic", "aerosol")
 #: the Arabic substitute forms are stopped by the bottle word right before or after them
 AR_SUBSTITUTE_STOP = ("\u0639\u0628\u0648\u0629",)
 #: the Arabic matching forms are stopped by one of these within the next two tokens
 AR_MATCHING_STOP = ("\u0645\u0648\u0627\u0635\u0641\u0627\u062a", "\u0645\u0639\u0627\u064a\u064a\u0631")
-#: "<house> type" is not met after one of these, before one of these, or before a number that no unit follows
+#: "<house> type" is not met after one of these, before one of these, or before a number that no unit follows. A
+#: decimal size after type (3.4 oz) is read only where the title writes it with a full stop or a comma between
+#: its two numbers. The address gets no decimals, so a decimal size after type in the address alone is not met
+#: (a stated limit).
 TYPE_STOP_BEFORE = ("skin", "hair", "bottle", "blood", "body")
 TYPE_STOP_NEXT = ("edp", "edt", "edc", "eau", "skin", "hair", "bottle")
-#: the size units: a number with one of them glued to it or as the next token is a size
+#: the size units: a number with one of them glued to it, or with one of two characters or more as the next
+#: token, is a size (a free-standing letter after a number may be an article or an initial)
 SIZE_UNITS = ("ml", "cl", "l", "ltr", "g", "gm", "gr", "kg", "mg", "oz", "fl", "\u0645\u0644", "\u0645\u0644\u064a",
               "\u062c\u0645", "\u063a", "\u063a\u0631\u0627\u0645", "\u0644\u062a\u0631")
 #: the operator's ordinary words (a material, a colour, a mood): a one-token house run that is one of them is no
@@ -97,13 +103,23 @@ GENUINE_LINES: Tuple[Tuple[str, Tuple[str, ...]], ...] = (("replica", _LINE_PHRA
 OWN_LINE_FORMS = ("homage",)
 
 #: sha256 of the normalised table: json of [[family, [[tokens, places, needs an object], ...]], ...] (ASCII, no
-#: spaces); changes with COPY_MARKS_VERSION.
+#: spaces); changes with the table.
 TABLE_SHA256 = "455c8d2adbbc846af7d30bba48c438d95d28f731fb75161657972a16c24ae50a"
+
+#: The bound of a place: `_tokens` normalises only the first PLACE_CHARS characters of a text (after `prefold`)
+#: and keeps only the first PLACE_TOKENS tokens, so a mark behind either bound is not read. The seen text of a
+#: verdict stays the whole text.
+PLACE_CHARS = 4000
+PLACE_TOKENS = 200
 
 #: format characters are dropped before normalising; Persian yeh and keheh are folded to the Arabic letters
 _PREFOLD = {0x06CC: 0x064A, 0x06A9: 0x0643}
 _WAW = "\u0648"
 _DIGITS = re.compile(r"[0-9]+")
+#: a decimal number as a text writes it: two digit runs with a full stop or a comma between them
+_DECIMAL = re.compile(r"([0-9]+)[.,]([0-9]+)")
+#: Arabic-Indic and extended Arabic-Indic digits read as 0 to 9, as the category module's normalising folds them
+_DIGIT_FOLD = {**{0x0660 + i: 0x30 + i for i in range(10)}, **{0x06F0 + i: 0x30 + i for i in range(10)}}
 _SALLA_KEY = re.compile(r"p[0-9]+")
 
 
@@ -143,7 +159,15 @@ def _tokens(text: Any) -> Tuple[str, ...]:
 
     if not isinstance(text, str) or not text:
         return ()
-    return tuple(cg.normalize(prefold(text)))
+    return tuple(cg.normalize(prefold(text)[:PLACE_CHARS])[:PLACE_TOKENS])
+
+
+def _decimals(text: Any) -> FrozenSet[Tuple[str, str]]:
+    """The decimal numbers a text writes in the part that `_tokens` reads: (whole digits, fraction digits) for
+    every full stop or comma that stands between two digit runs, the digits folded first as normalising folds
+    them. A non-text writes none."""
+    part = unicodedata.normalize("NFKC", prefold(text)[:PLACE_CHARS])
+    return frozenset(_DECIMAL.findall(part.translate(_DIGIT_FOLD)))
 
 
 def address_slug(url: Any) -> str:
@@ -214,18 +238,27 @@ def _has_letter(token: str) -> bool:
 
 
 def _is_size(rules: CopyRules, toks: Sequence[str], j: int) -> bool:
-    """A number with a unit glued to it, or a number whose next token is a unit."""
+    """A number with a unit glued to it, or a number whose next token is a unit of two characters or more (a
+    free-standing letter after a number may be an article or an initial, so it is no unit)."""
     token = toks[j]
     units = rules.stops["units"]
     digits = len(token) - len(token.lstrip("0123456789"))
     if 0 < digits < len(token) and token[digits:] in units:
         return True
-    return digits == len(token) > 0 and j + 1 < len(toks) and toks[j + 1] in units
+    return digits == len(token) > 0 and j + 1 < len(toks) and len(toks[j + 1]) >= 2 and toks[j + 1] in units
 
 
-def _size_after(rules: CopyRules, toks: Sequence[str], j: int) -> bool:
-    """A size at j: a number with its unit, or a decimal number, which normalising splits in two tokens (3.4 oz)."""
-    return _is_size(rules, toks, j) or (j + 1 < len(toks) and toks[j + 1][:1].isdigit() and _is_size(rules, toks, j + 1))
+def _size_after(rules: CopyRules, toks: Sequence[str], j: int, decimals: FrozenSet[Tuple[str, str]]) -> bool:
+    """A size at j: a number with its unit, or a decimal number (3.4 oz), which normalising splits in two tokens.
+    A decimal is read from the text, never guessed from two number tokens: the number and the leading digits of
+    the next token must be one of ``decimals``, the pairs the place's text writes, and that token a size."""
+    if _is_size(rules, toks, j):
+        return True
+    if j + 1 >= len(toks):
+        return False
+    nxt = toks[j + 1]
+    lead = nxt[:len(nxt) - len(nxt.lstrip("0123456789"))]
+    return (toks[j], lead) in decimals and _is_size(rules, toks, j + 1)
 
 
 def _is_house(rules: CopyRules, run: Tuple[str, ...]) -> bool:
@@ -291,6 +324,10 @@ def _held(rules: CopyRules, fam: str, form: Tuple[str, ...], needs: bool, toks: 
         return "stopped"
     if fam == "alternative" and nxt is not None and nxt in stops["alt_next"]:
         return "stopped"
+    # the bare word (singular or plural) before the word to and a stop word is an ordinary use too
+    if (fam == "alternative" and len(form) == 1 and nxt == "to" and end + 1 < len(toks)
+            and toks[end + 1] in stops["alt_next"]):
+        return "stopped"
     if fam == "ar_substitute" and ((i > 0 and toks[i - 1] in stops["ar_substitute"])
                                    or (nxt is not None and nxt in stops["ar_substitute"])):
         return "stopped"
@@ -314,14 +351,12 @@ def _scan(rules: CopyRules, place: str, toks: Sequence[str], brand: Tuple[str, .
     first held word (stopped or genuine, family), else (None, None)."""
     held: Tuple[Optional[str], Optional[str]] = (None, None)
     for fam, forms in rules.families:
-        starts: set = set()  # a start where a longer form of the family was met is not tried for a shorter one
         for form, places, needs in forms:
             if place not in places or not form:
                 continue
             for i in range(len(toks) - len(form) + 1):
-                if i in starts or not _met(toks, i, form):
+                if not _met(toks, i, form):
                     continue
-                starts.add(i)
                 state = _held(rules, fam, form, needs, toks, i, brand, title)
                 if state == "copy":
                     return "copy", fam
@@ -330,9 +365,11 @@ def _scan(rules: CopyRules, place: str, toks: Sequence[str], brand: Tuple[str, .
     return held
 
 
-def _brand_type(rules: CopyRules, toks: Sequence[str], brand: Tuple[str, ...]) -> bool:
+def _brand_type(rules: CopyRules, toks: Sequence[str], brand: Tuple[str, ...],
+                decimals: FrozenSet[Tuple[str, str]]) -> bool:
     """A token type with a house run (the stored brand's tokens or a house that is no ordinary word) anywhere before
-    it, no stop word right before it, no stop word and no number that no unit follows right after it."""
+    it, no stop word right before it, no stop word and no number that no unit follows right after it. ``decimals``
+    are the decimal numbers the place's text writes (none for an address); only such a number is a decimal size."""
     stops = rules.stops
     for i, token in enumerate(toks):
         if token != "type":
@@ -342,7 +379,7 @@ def _brand_type(rules: CopyRules, toks: Sequence[str], brand: Tuple[str, ...]) -
         nxt = toks[i + 1] if i + 1 < len(toks) else None
         if nxt is not None and nxt in stops["type_next"]:
             continue
-        if nxt is not None and _DIGITS.fullmatch(nxt) and not _size_after(rules, toks, i + 1):
+        if nxt is not None and _DIGITS.fullmatch(nxt) and not _size_after(rules, toks, i + 1, decimals):
             continue
         before = toks[:i]
         if brand and _has_run(before, brand):
@@ -376,7 +413,8 @@ def verdict(rules: CopyRules, title: Any, kinds: Optional[List[Any]], address: O
         if outcome is not None and held is None:
             held = CopyVerdict(outcome, fam, place, seen)
     for place, toks, seen in places:
-        if _brand_type(rules, toks, brand_toks):
+        # a decimal size after type is read where the title's own text writes it; the address gets no decimals
+        if _brand_type(rules, toks, brand_toks, _decimals(seen) if place == "title" else frozenset()):
             return CopyVerdict("copy", "brand_type", place, seen)
     for kind in (kinds if isinstance(kinds, (list, tuple)) else ()):
         outcome, fam = _scan(rules, "kind", _tokens(kind), brand_toks, title_toks)

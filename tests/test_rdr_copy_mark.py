@@ -29,14 +29,12 @@ import pytest
 
 PREFIX = "[FEED_WALKER]"
 UNIT = PREFIX + " copy"
-WALKER_LOGGER = "cron_feed_walker"
 COMMON_LOGGER = "kb_seed_common"
 INFO = logging.INFO
 WARNING = logging.WARNING
 
 COPY_FLAG = "ENABLE_FEED_WALKER_COPY_MARK"
 OWN_SETTING = "FEED_WALKER_OWN_BRAND_HOSTS"
-PERF_FLAG = "ENABLE_FEED_WALKER_PERFUME_TEST"
 DRY = "true"
 APPLY = "apply"
 OFF_VALUES = ("", "false", "0", "no", "off", "dry", "garbage", " OFF ")
@@ -96,6 +94,10 @@ TYPE_BEFORE = ("skin", "hair", "bottle", "blood", "body")
 TYPE_NEXT = ("edp", "edt", "edc", "eau", "skin", "hair", "bottle")
 #: the operator's ordinary words (a material, a colour, a mood): a one-token house of these is no other house
 ORDINARY = ("oud", "rose", "musk", "amber", "blue", "black", "love", "mind", "classic")
+#: the size units: a number with one of them glued to it, or with one of two characters or more as its next word, is a
+#: size
+UNITS = ("ml", "cl", "l", "ltr", "g", "gm", "gr", "kg", "mg", "oz", "fl", "\u0645\u0644", "\u0645\u0644\u064a",
+         "\u062c\u0645", "\u063a", "\u063a\u0631\u0627\u0645", "\u0644\u062a\u0631")
 LOG_KEYS = ("copy", "title", "kind", "address", "brand_type", "listed", "noted", "stopped", "genuine", "error")
 SAMPLE_CAPS = {"copy": 12, "noted": 4, "held": 4}
 LIST_FMT = "%s copy_list mode=%s hosts=%d version=%d"
@@ -125,7 +127,11 @@ WALKER_NAMES = ("COPY_MARK_FLAG", "OWN_BRAND_HOSTS_SETTING", "COPY_LOG_KEYS", "C
 MODULE_NAMES = ("COPY_MARKS_VERSION", "MARK_FAMILIES", "MATCHING_STOP_ITEMS", "MATCHING_PERFUME_ITEMS",
                 "VERSION_STOP_BEFORE", "ALT_STOP_NEXT", "AR_SUBSTITUTE_STOP", "AR_MATCHING_STOP", "TYPE_STOP_BEFORE",
                 "TYPE_STOP_NEXT", "GENUINE_LINES", "OWN_LINE_FORMS", "ORDINARY_HOUSE_WORDS", "TABLE_SHA256",
-                "CopyRules", "CopyVerdict", "rules", "prefold", "address_slug", "verdict")
+                "SIZE_UNITS", "PLACE_CHARS",
+                "PLACE_TOKENS", "CopyRules", "CopyVerdict", "rules", "prefold", "address_slug", "verdict")
+#: the bound of a place: its first characters and its first words are read, nothing behind them (the values that two
+#: rows read)
+BOUNDS = (("PLACE_CHARS", 4000), ("PLACE_TOKENS", 200))
 
 
 @pytest.fixture(autouse=True)
@@ -323,7 +329,7 @@ def _dry_unit(mode="dry", samples=True):
 # ---------------------------------------------------------------------------------------------------------------
 
 def test_rdr_copy_c01_switch_off_is_base(monkeypatch, tmp_path, caplog):
-    """W10, off: (a) RDR-PERF's world with this switch unset equals the literals read off base (records, report
+    """Off: (a) RDR-PERF's world with this switch unset equals the literals read off base (records, report
     entries, rows); (b) the copy world unset: no record of the unit, every host line in today's format, and every
     marked title is stored (a Woo product whose tags are texts or missing runs as any other); (c) a Woo product
     whose tags are a number: main returns 0 and its host ends ok."""
@@ -350,7 +356,7 @@ def test_rdr_copy_c01_switch_off_is_base(monkeypatch, tmp_path, caplog):
 
 
 def test_rdr_copy_c02_off_spellings_equal_unset(monkeypatch, tmp_path, caplog):
-    """W10: blank, false, 0, no, off, the word dry, garbage and " OFF " are off, with the own-brand setting set or not:
+    """Blank, false, 0, no, off, the word dry, garbage and " OFF " are off, with the own-brand setting set or not:
     every record, request, client event, sleep, row and the report equal the unset run's."""
     rp = _rp()
     base = _walk(monkeypatch, tmp_path, caplog, _copy_world(_d09()), name="c02_unset.json")
@@ -363,7 +369,7 @@ def test_rdr_copy_c02_off_spellings_equal_unset(monkeypatch, tmp_path, caplog):
         assert run.report == base.report and run.rc == 0, "c02: spelling %d: the report differs" % n
 
 
-#: the operator's control shapes (changes 1 and 7): (title, handle); the form copy only in the handle (ending in
+#: the operator's control shapes: (title, handle); the form copy only in the handle (ending in
 #: -copy, starting with copy-of-) and the bare word in its five genuine shapes (the whole name; behind a possessive
 #: with notes after a dash; behind one material word; behind the house, a hyphen and an adjective; the plural with a
 #: number); every title with the fragrance signal
@@ -379,7 +385,7 @@ CONTROL_ITEMS = (
 
 
 def test_rdr_copy_c03_operator_control_shapes_stored(monkeypatch, tmp_path, caplog):
-    """The operator's changes 1 and 7: one run with the switch at apply over a Shopify host whose products hold the
+    """One run with the switch at apply over a Shopify host whose products hold the
     form copy only in the address or the bare word in its five genuine shapes: main returns 0, every product is
     stored and the report keeps every product."""
     d09 = _d09()
@@ -401,7 +407,8 @@ def test_rdr_copy_c03_operator_control_shapes_stored(monkeypatch, tmp_path, capl
 def test_rdr_copy_r01_names_and_values(monkeypatch):
     """Every new name and its value: the switch and the setting's names, the log keys, the sample caps, the module's
     version, families, stop tables, own-line forms, ordinary words, the two frozen dataclasses; HostWalk's five
-    attributes and their start values; no list file and no list pin (the operator's change 5)."""
+    attributes and their start values; no list file and no list pin; the size units by value; the bound of a place
+    (4,000 characters and 200 words)."""
     common, fw = _walker()
     cm = _cm()
     assert fw.COPY_MARK_FLAG == COPY_FLAG and fw.OWN_BRAND_HOSTS_SETTING == OWN_SETTING, "r01: the two names"
@@ -414,6 +421,7 @@ def test_rdr_copy_r01_names_and_values(monkeypatch):
                        ("TYPE_STOP_BEFORE", TYPE_BEFORE), ("TYPE_STOP_NEXT", TYPE_NEXT),
                        ("ORDINARY_HOUSE_WORDS", ORDINARY)):
         assert tuple(getattr(cm, name)) == want, "r01: %s" % name
+    assert tuple(cm.SIZE_UNITS) == UNITS, "r01: SIZE_UNITS"
     _rp()._belt(monkeypatch)
     sub = tuple(t for w in cm.AR_SUBSTITUTE_STOP for t in _norm(w))
     assert sub == ("\u0639\u0628\u0648\u0647",), "r01: AR_SUBSTITUTE_STOP"
@@ -444,10 +452,12 @@ def test_rdr_copy_r01_names_and_values(monkeypatch):
         assert not hasattr(fw, gone) and not hasattr(cm, gone), "r01: %s stands" % gone
     root = _rp().ROOT
     assert not (root / "data" / "own_brand_only_hosts.json").exists(), "r01: a list file stands"
+    for name, want in BOUNDS:
+        assert _need(cm, name) == want, "r01: %s" % name
 
 
 def test_rdr_copy_r02_off_calls_nothing_and_one_read(monkeypatch, tmp_path, caplog):
-    """W10: copy_mark_mode() is run_mode of the switch; one run reads the switch once; with the switch off (unset or
+    """copy_mark_mode() is run_mode of the switch; one run reads the switch once; with the switch off (unset or
     the word dry) no rule is built, the setting is never read (even when set), and _copy_note, verdict, rules and
     own_brand_hosts are never called; in dry the setting is read once and the rules built once."""
     common, fw = _walker()
@@ -491,11 +501,12 @@ def test_rdr_copy_r02_off_calls_nothing_and_one_read(monkeypatch, tmp_path, capl
     assert calls["rules"] == 1 and calls["hosts"] == 1 and calls["note"] >= 10, "r02: dry calls %s" % calls
 
 
-#: (family, form) -> a title that gives (copy, family, title) under the own brand, with the test-only houses
+#: (family, form) -> a title that gives (copy, family, title) under the own brand, with the test-only houses; the
+#: titles of the two-word inspiration forms hold no house, so that each of the two forms is met on its own
 FORMS_TITLE = {
     ("inspired", "inspired"): "Velvet Night Inspired By Quorvelle",
-    ("inspiration", "inspiration of"): "Velvet Night Inspiration Of Quorvelle",
-    ("inspiration", "inspiration from"): "Velvet Night Inspiration From Quorvelle",
+    ("inspiration", "inspiration of"): "Velvet Night Inspiration Of Lumen Dusk",
+    ("inspiration", "inspiration from"): "Velvet Night Inspiration From Lumen Dusk",
     ("inspiration", "our inspiration"): "Our Inspiration Velvet Night",
     ("inspiration", "inspiration"): "Quorvelle Velvet Inspiration",
     ("impression", "impression of"): "Impression Of Velvet Night",
@@ -548,7 +559,7 @@ SPELLINGS = (("\u0648\u0645\u0633\u062a\u0648\u062d\u0649 Quorvelle", "ar_inspir
 
 
 def test_rdr_copy_r03_every_form_in_the_title(monkeypatch):
-    """Spec 2.2 and 2.1: every form whose places hold the title, in a title alone: (copy, family, title); the table
+    """Every form whose places hold the title, in a title alone: (copy, family, title); the table
     holds every title form; the prefold (Cf dropped, Persian yeh and keheh folded) and the glued waw."""
     cm, rules = _rules(monkeypatch, TEST_HOUSES)
     forms = {(fam, form) for fam, items in FAMILIES for form, places, _o in items if "title" in places}
@@ -562,7 +573,7 @@ def test_rdr_copy_r03_every_form_in_the_title(monkeypatch):
 
 
 def test_rdr_copy_r04_kinds_count_and_do_not_drop(monkeypatch):
-    """The operator's change 3: every form whose places hold kinds, alone in one kind, gives (noted, family, kind);
+    """Every form whose places hold kinds, alone in one kind, gives (noted, family, kind);
     lone marks count; a run never crosses two kinds; the title and the address come first (copy), and noted beats a
     held word."""
     cm, rules = _rules(monkeypatch, TEST_HOUSES)
@@ -612,12 +623,13 @@ SLUGS = (("velvet-night-dupe", "velvet-night-dupe"), ("https://%s/product/velvet
 
 
 def test_rdr_copy_r05_every_form_in_the_address(monkeypatch):
-    """Spec 2.1 and the operator's change 1: every form whose places hold the address, in a percent-encoded last part
+    """Every form whose places hold the address, in a percent-encoded last part
     alone: (copy, family, address); the four readers' address shapes; the form copy never counts in an address
     (a part ending in -copy, a part starting with copy-of-); address_slug."""
     cm, rules = _rules(monkeypatch, TEST_HOUSES)
     plain = "Maison Exemple Lumen 100ml"
-    assert not any(f == "copy" and "address" in p for _fam, items in FAMILIES for f, p, _o in items), "r05: table"
+    assert not any(f == "copy" and "address" in p for _fam, items in cm.MARK_FAMILIES for f, p, _o in items), (
+        "r05: table")
     bad = []
     for fam, items in FAMILIES:
         for form, places, _o in items:
@@ -639,6 +651,7 @@ STOPPED = ("Quorvelle Matching Body Lotion 200ml", "Quorvelle Velvet Matching Pa
            "Velvet Night Body Lotion Matching", "Quorvelle Oud New Version Of The Classic 100ml EDP",
            "Quorvelle Oud Intense Version Of The Classic", "Quorvelle Oud 2024 Version Of The Classic",
            "Quorvelle Alternative To Alcohol Mist", "Alternative To 100 ml", "Alternative To 100ml", "Alternative To",
+           "Alternative To 212 Night", "Velvet Night Matching 3 Piece Set",
            "\u0639\u0628\u0648\u0629 \u0628\u062f\u064a\u0644\u0629",
            "\u0645\u0637\u0627\u0628\u0642 \u0644\u0644\u0645\u0648\u0627\u0635\u0641\u0627\u062a")
 NOT_MET = ("\u0646\u0633\u062e\u0629 \u0645\u062d\u062f\u0648\u062f\u0629", "Skin Type", "Version 2", "Travel Version",
@@ -648,10 +661,25 @@ STOP_COPIES = ("Velvet Night Matching Oil 12ml", "Velvet Night Matching Body Mis
                "Velvet Night Matching Oil Gift Set")
 
 
+#: the alternative before "to": (kinds, address, the verdict's triple). The two-word form is stopped by a stop word
+#: after it, and so is the bare word (singular or plural) before "to" and a stop word; before "to" and anything else
+#: the bare word counts where it is read (a kind, the address), also where the two-word form there is stopped
+ALT_TO = (
+    ([], "quorvelle-alternative-to-alcohol-mist", ("stopped", "alternative", "address")),
+    (["Alternative To Alcohol"], None, ("stopped", "alternative", "kind")),
+    (["Alternatives To Alcohol"], None, ("stopped", "alternative", "kind")),
+    ([], "alternatives-to-plastic-bottles", ("stopped", "alternative", "address")),
+    ([], "alternative-to-100ml", ("copy", "alternative", "address")),
+    ([], "alternative-to-212-night", ("copy", "alternative", "address")),
+)
+
+
 def test_rdr_copy_r06_the_stop_list(monkeypatch):
-    """Spec 2.3 with the closer's N2: each ordinary use is stopped (a met form) or not met at all, never copy; the
+    """Each ordinary use is stopped (a met form) or not met at all, never copy; the
     copies the stop list must not save are copies (oil, mist, spray, travel, collection; a perfume item word between
-    matching and a stop item lifts the stop)."""
+    matching and a stop item lifts the stop). The first family in order names a title of two marks; "our version"
+    counts after any word. A bare alternative before "to" and a stop word is stopped; before "to" and anything else
+    it counts in a kind or an address."""
     cm, rules = _rules(monkeypatch)
     bad = [n for n, t in enumerate(STOPPED) if _v(cm, rules, t)[0] != "stopped"]
     assert bad == [], "r06: stopped titles not stopped: %s" % bad
@@ -664,18 +692,21 @@ def test_rdr_copy_r06_the_stop_list(monkeypatch):
     assert bad == [], "r06: stop words after the form not read: %s" % bad
     got = _v(cm, rules, "Velvet Night Matching Quorvelle Velvet Night Rain Set")
     assert got == ("copy", "matching", "title"), "r06: a stop item beyond four tokens saved a copy"
+    for title, want in (("Quorvelle New Our Version Velvet", ("copy", "version_of", "title")),
+                        ("Velvet Dupe Clone", ("copy", "dupe", "title"))):
+        got = _v(cm, rules, title)
+        assert got == want, "r06: a title of the family %s gives %s/%s" % (want[1], got[0], got[1])
     plain = "Maison Exemple Lumen 100ml"
-    for kinds, address in (([], "quorvelle-alternative-to-alcohol-mist"), ([], "alternative-to-100ml"),
-                           (["Alternative To Alcohol"], None)):
-        got = _v(cm, rules, plain, kinds, address)
-        assert got[0] == "stopped", "r06: a stopped longer form counted again as its bare word (%s)" % got[0]
+    bad = [n for n, (kinds, address, want) in enumerate(ALT_TO) if _v(cm, rules, plain, kinds, address) != want]
+    assert bad == [], "r06: the alternative before to: cases %s" % bad
 
 
 def test_rdr_copy_r07_genuine_lines(monkeypatch):
-    """Spec 2.4 R-d with N3 and the operator's change 6: with an invented entry ("replica", exemple) the word is
+    """With an invented entry ("replica", exemple) the word is
     genuine at the place's start or right after exactly one house phrase (the entry's or the stored brand's
     tokens); anywhere else, another mark, or another brand: copy. homage: at the place's start or after the
-    stored brand's tokens alone. The committed entries by value."""
+    stored brand's tokens alone. The entry's phrase may stand in the title while the brand holds none of it. The
+    committed entries by value."""
     cm, rules = _rules(monkeypatch)
     test = dataclasses.replace(rules, genuine=(("replica", (("exemple",),)),))
     plain = "Maison Exemple Lumen 100ml"
@@ -691,6 +722,7 @@ def test_rdr_copy_r07_genuine_lines(monkeypatch):
             ("Maison Exemple Clone Velvet 50ml", None, None, HOUSE, ("copy", "clone", "title")),
             ("Velvet Night by Maison Exemple Replica", None, None, HOUSE, ("copy", "replica", "title")),
             ("Velvet Night Replica", None, None, OWN, ("copy", "replica", "title")),
+            ("Exemple Replica Velvet 100ml", None, None, "Quorvelle", ("genuine", "replica", "title")),
             ("Replica Velvet 100ml", None, None, "Quorvelle", ("copy", "replica", "title"))):
         got = _v(cm, test, title, kinds, address, brand)
         assert got == want, "r07: case %s/%s gives %s" % (want[0], want[2], got[0])
@@ -705,10 +737,36 @@ def test_rdr_copy_r07_genuine_lines(monkeypatch):
     assert {fam: set(ps) for fam, ps in rules.genuine} == want, "r07: the rules' entries"
 
 
+#: a number after type: (title, address, the verdict's triple). A size is a number with its unit glued to it or as
+#: its next word (a unit of two characters or more); a decimal size is read only where the title itself writes the
+#: two numbers with a full stop or a comma between them, never in an address; the number of a numbered line is no size;
+#: Arabic-Indic digits are read as the digits 0 to 9
+TYPE_SIZES = (
+    ("Maison Exemple Velvet Night Type 3.4 oz", None, ("copy", "brand_type", "title")),
+    ("Maison Exemple Velvet Night Type 3,4 oz", None, ("copy", "brand_type", "title")),
+    ("Maison Exemple Velvet Night Type 2.5ml", None, ("copy", "brand_type", "title")),
+    ("Maison Exemple Velvet Night Type 5g", None, ("copy", "brand_type", "title")),
+    ("Maison Exemple Numbers Type 1 2.5ml", None, (None, None, None)),
+    ("Maison Exemple Numbers Type 1 100ml", None, (None, None, None)),
+    ("Maison Exemple Numbers Type 1 100 ml", None, (None, None, None)),
+    ("Maison Exemple Numbers Type 2 50ml EDP", None, (None, None, None)),
+    ("Maison Exemple Lumen 100ml", "maison-exemple-numbers-type-1-100ml", (None, None, None)),
+    ("Maison Exemple Lumen 100ml", "maison-exemple-velvet-type-3-50ml-edt", (None, None, None)),
+    ("Maison Exemple Lumen 100ml", "maison-exemple-velvet-type-3-4-oz", (None, None, None)),
+    ("Maison Exemple Numbers Type 1 L'Eau EDT 100ml", None, (None, None, None)),
+    ("Maison Exemple Numbers Type 1 G Edition", None, (None, None, None)),
+    ("Maison Exemple Numbers Type 1 100ml 2.5 oz", None, (None, None, None)),
+    ("Maison Exemple Lumen 100ml", "maison-exemple-velvet-type-3.4-oz", (None, None, None)),
+    ("Maison Exemple Lumen 3.4 oz", "maison-exemple-velvet-type-3-4-oz", (None, None, None)),
+    ("Maison Exemple Velvet Night Type \u0663.\u0664 oz", None, ("copy", "brand_type", "title")),
+)
+
+
 def test_rdr_copy_r08_brand_type(monkeypatch):
-    """Spec 2.5 with N4 and the operator's change 2: "<house> type" with a house run anywhere before; a stop word
-    before or after, a concentration word after, or a number that is no size after: not met; an ordinary word as a
-    one-token house is no house (change 7)."""
+    """The family brand_type: "<house> type" with a house run anywhere before; a stop word before or after, a
+    concentration word after, or a number that is no size after: not met; an ordinary word as a one-token house is
+    no house. The sizes after type: a glued unit, a unit of two characters or more as the next word, a decimal size
+    the title itself writes; no decimal size in an address, no size in the number of a numbered line."""
     cm, rules = _rules(monkeypatch, TEST_HOUSES)
     plain = "Maison Exemple Lumen 100ml"
     for title, address, brand, want in (
@@ -728,9 +786,8 @@ def test_rdr_copy_r08_brand_type(monkeypatch):
             ("Velvet Type 50ml", None, OWN, (None, None, None))):
         got = _v(cm, rules, title, None, address, brand)
         assert got == want, "r08: case %s/%s gives %s" % (want[0], want[2], got[0])
-    for title in ("Maison Exemple Velvet Night Type 3.4 oz", "Maison Exemple Velvet Night Type 2.5ml"):
-        got = _v(cm, rules, title)
-        assert got == ("copy", "brand_type", "title"), "r08: a decimal size after type gives %s" % got[0]
+    bad = [n for n, (title, address, want) in enumerate(TYPE_SIZES) if _v(cm, rules, title, None, address) != want]
+    assert bad == [], "r08: a number after type: cases %s" % bad
     assert _v(cm, rules, plain, ["Maison Exemple Type Velvet"]) == (None, None, None), "r08: type read in a kind"
 
 
@@ -741,11 +798,12 @@ def _list_world(d09, vendor=HOUSE):
 
 
 def test_rdr_copy_r09_the_own_brand_setting(monkeypatch, tmp_path, caplog):
-    """The operator's change 5: the setting is JSON text of an object host -> brand texts, read by own_brand_hosts():
+    """The setting is JSON text of an object host -> brand texts, read by own_brand_hosts():
     unset or blank: none; hosts folded by strip and lower; a bad value raises. In verdict a listed host's product
     under another brand is (copy, listed, listed), its own brand (normalised) is not, an empty list lists every
     product. In a run the host matches exactly after strip and lower ("www." is another host), no record holds a
-    brand of the setting or an unwalked host of it, and the list line holds the count only."""
+    brand of the setting or an unwalked host of it, and the list line holds the count only. A run with no copy
+    ends with a total line of zero hosts and zero counts."""
     common, fw = _walker()
     cm, rules = _rules(monkeypatch)
     d09 = _d09()
@@ -781,10 +839,11 @@ def test_rdr_copy_r09_the_own_brand_setting(monkeypatch, tmp_path, caplog):
                 name="r09_b.json")
     (entry,) = run.report["hosts"]
     assert entry["kept"] == 1 and entry["counts"].get("copy", 0) == 0, "r09: a www. entry matched the host"
+    assert (INFO, TOTAL_FMT % ((PREFIX, "apply", 0) + (0,) * len(LOG_KEYS))) in _unit(run), "r09: the total line"
 
 
 def test_rdr_copy_r10_the_three_modes(monkeypatch, tmp_path, caplog):
-    """W10 and spec 3.1: DRY equals OFF but for the unit's records (requests, rows, report, host lines in today's
+    """DRY equals OFF but for the unit's records (requests, rows, report, host lines in today's
     format, totals); the unit's records literally, in their places. APPLY: each copy has no row (a noted product is
     stored), the host line by the second format with kept, offers and copy moved, products == kept + the nine +
     copy, the report's counts and the totals hold copy, no sample. With RDR-PERF at apply: a words product marked in
@@ -849,11 +908,12 @@ def test_rdr_copy_r10_the_three_modes(monkeypatch, tmp_path, caplog):
 
 
 def test_rdr_copy_r11_lines_census_and_samples(monkeypatch):
-    """Spec 3.4 with the operator's change 4: by ast over the walker, exactly one logger call carries each of the
+    """By ast over the walker, exactly one logger call carries each of the
     unit's seven markers with its method and exact format, one call has the apply host-line format (ending in the
     starred drop counts and one count, no operator); every logger call keeps a constant format, %s and %d only.
     The samples: dry only, at most 12 copy, 4 noted, 4 stopped and genuine together per host, each sample
-    (outcome, place, word, brand, title, seen), the title and seen cut as a perf sample's title is (80).
+    (outcome, place, word, brand, title, seen), the title and seen cut as a perf sample's title is (80), the brand
+    folded to one line the same way.
     """
     rp = _rp()
     common, fw = _walker()
@@ -904,6 +964,10 @@ def test_rdr_copy_r11_lines_census_and_samples(monkeypatch):
     assert got == want, "r11: a sample's title or seen not cut"
     assert all(len(s[4]) <= 80 and len(s[5]) <= 80 for s in walk.copy_samples), "r11: a sample over 80 characters"
     walk = fw.HostWalk({"host": SHOP_C}, {})
+    walk.copy_mode, walk.copy_rules = common.MODE_DRY, rules
+    note(walk, "Velvet Matching 7", [], "", "Maison\nExemple\u200b")
+    assert [s[3] for s in walk.copy_samples] == [HOUSE], "r11: a sample's brand not folded to one line"
+    walk = fw.HostWalk({"host": SHOP_C}, {})
     walk.copy_mode, walk.copy_rules = common.MODE_APPLY, rules
     assert note(walk, "Velvet Matching 1", [], "", HOUSE) is True, "r11: apply kept a copy"
     assert note(walk, "Maison Exemple Lumen 1", ["Clone"], "", HOUSE) is False, "r11: apply dropped a noted product"
@@ -945,7 +1009,7 @@ def test_rdr_copy_r12_never_raises(monkeypatch, tmp_path, caplog):
 
 
 def test_rdr_copy_r14_the_module_is_the_one_source(monkeypatch):
-    """Spec 3.4 r14: the walker imports scripts.copy_marks inside functions only, never at module level; no string
+    """The walker imports scripts.copy_marks inside functions only, never at module level; no string
     constant of the walker equals a form or its normalised tokens (the outcome and count words aside)."""
     rp = _rp()
     _walker()
@@ -977,7 +1041,7 @@ def _table():
 
 
 def test_rdr_copy_r15_rule_shape(monkeypatch):
-    """Spec 2.2 r15: every form 1..3 normalised tokens, no normalised form in two families, TABLE_SHA256 the sha256
+    """Every form 1..3 normalised tokens, no normalised form in two families, TABLE_SHA256 the sha256
     of the normalised table (json, ASCII, no spaces) beside COPY_MARKS_VERSION 1."""
     _rp()._belt(monkeypatch)
     cm = _cm()
@@ -992,15 +1056,16 @@ def test_rdr_copy_r15_rule_shape(monkeypatch):
     assert cm.COPY_MARKS_VERSION == 1 and cm.MARK_FAMILIES == FAMILIES, "r15: the version and the table"
 
 
-#: the operator's change 7: genuine shapes of the bare word, each None with ordinary words as one-token houses
+#: genuine shapes of the bare word, each None with ordinary words as one-token houses
 ORDINARY_SHAPES = ("Inspiration", "Maison Exemple's Inspiration - Rose, Musk and Amber", "Oud Inspiration 100ml",
                    "Maison Exemple - Classic Impression", "Maison Exemple Impressions 2 EDP", "Blue Impression 50ml")
 
 
 def test_rdr_copy_r16_an_ordinary_word_is_no_other_house(monkeypatch):
-    """The operator's change 7: for the bare inspiration and impression and for "<house> type", a one-token house
-    run that is an ordinary word is no other house: the five genuine shapes are not met; another house is."""
-    cm, rules = _rules(monkeypatch, TEST_HOUSES)
+    """For the bare inspiration and impression and for "<house> type", a one-token house
+    run that is an ordinary word is no other house: the five genuine shapes are not met; another house is. The own
+    house is a test house here too: under its own brand it is no other house, under another brand it is one."""
+    cm, rules = _rules(monkeypatch, TEST_HOUSES + (("maison", "exemple"),))
     assert tuple(cm.ORDINARY_HOUSE_WORDS) == ORDINARY and rules.ordinary == frozenset(ORDINARY), "r16: the words"
     bad = [n for n, t in enumerate(ORDINARY_SHAPES) if _v(cm, rules, t) != (None, None, None)]
     assert bad == [], "r16: genuine shapes met: %s" % bad
@@ -1008,3 +1073,198 @@ def test_rdr_copy_r16_an_ordinary_word_is_no_other_house(monkeypatch):
     assert _v(cm, rules, "Rose Quorvelle Impression", brand=OWN) == ("copy", "impression", "title"), "r16: house"
     assert _v(cm, rules, "Oud Type Velvet 30ml", brand=OWN) == (None, None, None), "r16: type after an ordinary word"
     assert _v(cm, rules, "Maison Exemple Inspiration", brand=HOUSE) == (None, None, None), "r16: the own brand"
+    assert _v(cm, rules, "Maison Exemple Inspiration", brand=OWN) == ("copy", "inspiration", "title"), (
+        "r16: the house under another brand")
+
+
+def test_rdr_copy_r17_a_place_is_read_up_to_a_bound(monkeypatch):
+    """A place is read up to its first 4,000 characters and its first 200 words: a mark at word 150 or 200 of a title
+    or of a kind is met, a mark behind 200 words is not (in a kind: not noted); a mark behind nine words that fill
+    3,600 characters is met, behind ten that fill 4,000 it is not; a mark whose last letter is character 4,000 is met,
+    one letter further it is not. The seen text of a verdict stays the whole text.
+    A title of 5,000 repeats of the bare word inspiration asks for another house at most 200 times."""
+    cm, rules = _rules(monkeypatch)
+    chars, words = BOUNDS[0][1], BOUNDS[1][1]
+    plain = "Maison Exemple Lumen 100ml"
+
+    def behind(n):
+        return " ".join(["Velvet"] * n + ["Dupe"])
+
+    wide = "v" * (chars // 10 - 1) + " "
+    cases = ((behind(149), None, ("copy", "dupe", "title")),
+             (behind(words - 1), None, ("copy", "dupe", "title")),
+             (wide * 9 + "Dupe", None, ("copy", "dupe", "title")),
+             (plain, [behind(149)], ("noted", "dupe", "kind")),
+             (plain, [behind(words - 1)], ("noted", "dupe", "kind")),
+             (behind(words), None, (None, None, None)),
+             (wide * 10 + "Dupe", None, (None, None, None)),
+             (plain, [behind(words)], (None, None, None)),
+             ("v" * (chars - 5) + " Dupe", None, ("copy", "dupe", "title")),
+             ("v" * (chars - 4) + " Dupe", None, (None, None, None)))
+    bad = [n for n, (title, kinds, want) in enumerate(cases) if _v(cm, rules, title, kinds) != want]
+    assert bad == [], "r17: the bound of a place: cases %s" % bad
+    whole = "Velvet Dupe " + "velvet " * (chars // 6)
+    got = cm.verdict(rules, whole, None, None, HOUSE)
+    assert got.outcome == "copy" and got.seen == whole, "r17: the seen text of a long title is not the whole text"
+    assert (_need(cm, "PLACE_CHARS"), _need(cm, "PLACE_TOKENS")) == (chars, words), "r17: the bound's two values"
+    real = _need(cm, "_other_house")
+    calls = [0]
+
+    def counted(*a, **k):
+        calls[0] += 1
+        assert calls[0] <= words, "r17: another house is asked for more than %d times" % words
+        return real(*a, **k)
+
+    monkeypatch.setattr(cm, "_other_house", counted)
+    got = _v(cm, rules, " ".join(["Inspiration"] * 5000))
+    assert got == (None, None, None) and 0 < calls[0] <= words, "r17: asked %d times, outcome %s" % (calls[0], got[0])
+
+
+def _marked_pages(host, urls, marked, category):
+    """A host of a further reader as RDR-PERF builds it, extended here: the product node of its first page gets
+    ``category`` (the builder gives none) and its second page stands at the address ``marked``, in the sitemap too."""
+    merchants, routes = host
+    out = {}
+    for url, (status, headers, body) in routes.items():
+        if url == urls[0]:
+            body = body.replace('"@type": "Product", ', '"@type": "Product", "category": "%s", ' % category, 1)
+        out[marked if url == urls[1] else url] = (status, headers, body.replace(urls[1], marked))
+    return merchants, out
+
+
+def test_rdr_copy_r18_the_further_readers_pass_category_and_address(monkeypatch, tmp_path, caplog):
+    """One dry run over a Salla host and a Zid host of three pages each, no title with a mark. The page whose category
+    alone holds a mark is noted (kind and noted on that host's copy line); the page whose address alone holds one (the
+    part before p<digits> for Salla, the part after /products/ for Zid) is a copy counted under address; the third
+    page counts nothing. Every product is stored."""
+    rp = _rp()
+    _walker()
+    d09 = _d09()
+    salla = ("Maison Exemple Sahar EDP 100ml", "Maison Exemple Amber EDP 100ml", "Maison Exemple Harbor EDP 100ml")
+    zid = ("Maison Exemple Rimal EDP 100ml", "Maison Exemple Tide EDP 100ml", "Maison Exemple Pier EDP 100ml")
+    world = rp._join(
+        _marked_pages(rp._salla_host(d09, salla, 1), rp.salla_urls(), "https://%s/mv-scent-dupe/p3002" % rp.SALLA_A,
+                      "Matching"),
+        _marked_pages(rp._zid_host(d09, zid, 2), rp.zid_urls(), "https://%s/products/sv-b-scent-dupe" % rp.ZID_A,
+                      "Matching"))
+    run = _walk(monkeypatch, tmp_path, caplog, world, copy=DRY, name="r18.json")
+    assert run.rc == 0, "r18: main returned %s" % run.rc
+    want = [(INFO, LIST_FMT % (PREFIX, "dry", 0, 1))]
+    for host, brand, titles, slug in ((rp.SALLA_A, rp.SALLA_BRAND, salla, "mv-scent-dupe"),
+                                      (rp.ZID_A, rp.ZID_BRAND, zid, "sv-b-scent-dupe")):
+        line = (INFO, _copy_line(host, copy=1, kind=1, address=1, noted=1))
+        assert line in _unit(run), "r18: the category or the address of a page is not read: %s" % host
+        want += [line, (INFO, _sample(host, "noted", "kind", "matching", brand, titles[0], "Matching")),
+                 (INFO, _sample(host, "copy", "address", "dupe", brand, titles[1], slug))]
+    want.append((INFO, TOTAL_FMT % (PREFIX, "dry", 2, 2, 0, 2, 2, 0, 0, 2, 0, 0, 0)))
+    assert _unit(run) == want, "r18: the records of the two hosts (%d)" % len(_unit(run))
+    names = {p["name"] for p in run.rows()[0]}
+    assert names == set(salla + zid), "r18: %d stored names, want %d" % (len(names), len(salla + zid))
+
+
+def test_rdr_copy_r19_shop_kinds_and_number_tags(monkeypatch, tmp_path, caplog):
+    """In a dry run a Shopify product whose product type alone holds a mark, and one whose tags are one text with a
+    mark behind a comma, are each noted under kind: counted, sampled and stored. A WooCommerce product whose tags are
+    a number, in a dry run: main returns 0, its host ends ok and its copy line holds no count."""
+    rp = _rp()
+    _walker()
+    d09 = _d09()
+    titles = ("Maison Exemple Quay EDP 100ml", "Maison Exemple Pier EDP 100ml")
+    typed = _shop_c(d09, 70, titles[0], "quay-edp", "Clone", [])
+    texted = _shop_c(d09, 71, titles[1], "pier-edp", "", [])
+    texted["tags"] = "x, Clone"
+    run = _walk(monkeypatch, tmp_path, caplog, rp._join(rp._shop_host(d09, SHOP_C, [typed, texted], 1)), copy=DRY,
+                name="r19_shop.json")
+    want = [(INFO, LIST_FMT % (PREFIX, "dry", 0, 1)), (INFO, _copy_line(SHOP_C, kind=2, noted=2)),
+            (INFO, _sample(SHOP_C, "noted", "kind", "clone", HOUSE, titles[0], "Clone")),
+            (INFO, _sample(SHOP_C, "noted", "kind", "clone", HOUSE, titles[1], "Clone")),
+            (INFO, TOTAL_FMT % (PREFIX, "dry", 0, 0, 0, 2, 0, 0, 0, 2, 0, 0, 0))]
+    assert run.rc == 0 and _unit(run) == want, "r19: the records of the two kinds (%d)" % len(_unit(run))
+    names = {p["name"] for p in run.rows()[0]}
+    assert names == set(titles), "r19: %d stored names, want %d" % (len(names), len(titles))
+    woo = [_woo_c(d09, 9, "Maison Exemple Sable EDP 75ml", [], 5, "sable-edp")]
+    tags = _walk(monkeypatch, tmp_path, caplog, rp._join(rp._woo_host(d09, WOO_C, woo, 1)), copy=DRY,
+                 name="r19_tags.json")
+    assert tags.rc == 0, "r19: main returned %s on number tags" % tags.rc
+    assert [h["reason"] for h in tags.report["hosts"]] == ["ok"], "r19: the host with number tags"
+    assert (INFO, _copy_line(WOO_C)) in _unit(tags), "r19: the copy line of the host with number tags"
+
+
+class _Raising:
+    """A stand-in for a table of names: every read of it raises."""
+
+    def __iter__(self):
+        raise RuntimeError("invented")
+
+    def __len__(self):
+        raise RuntimeError("invented")
+
+    def __getitem__(self, key):
+        raise RuntimeError("invented")
+
+
+def test_rdr_copy_r20_line_faults_and_the_places_of_the_lines(monkeypatch, tmp_path, caplog):
+    """A fault while a host's copy line is written is one copy_skipped warning for that host, a fault at the total
+    line one copy_lines_skipped warning, each with the type's name only: main returns 0, the report is written and
+    the rest of the run is the off run's. With the perfume test and the scent denial also dry: each copy line stands
+    right after its host line, the copy total line right after the scent denial's total line and before the perfume
+    test's."""
+    rp = _rp()
+    common, fw = _walker()
+    d09 = _d09()
+    off = _walk(monkeypatch, tmp_path, caplog, _copy_world(d09), name="r20_off.json")
+    monkeypatch.setattr(fw, "COPY_LOG_KEYS", _Raising())
+    run = _walk(monkeypatch, tmp_path, caplog, _copy_world(d09), copy=DRY, name="r20_fault.json")
+    hosts = (SHOP_C, WOO_C, rp.SALLA_A, rp.ZID_A)
+    want = ([(INFO, LIST_FMT % (PREFIX, "dry", 0, 1))]
+            + [(WARNING, SKIPPED_FMT % (PREFIX, host, "RuntimeError")) for host in hosts]
+            + [(WARNING, LINES_SKIPPED_FMT % (PREFIX, "RuntimeError"))])
+    assert run.rc == 0 and _unit(run) == want, "r20: the records of the two faults (%d)" % len(_unit(run))
+    assert run.report is not None and run.report == off.report, "r20: the report of the run with the faults"
+    assert _rest(run) == off.records, "r20: the run with the faults differs from off beyond the unit"
+    monkeypatch.undo()
+    scent = _need(fw, "SCENT_DENIAL_FLAG")
+    run = rp._walk(monkeypatch, tmp_path, caplog, _copy_world(d09), perf=DRY, name="r20_places.json",
+                   shops=rp._shops_json(), extra=((COPY_FLAG, DRY), (OWN_SETTING, None), (scent, DRY)))
+    msgs = [m for _n, _l, m in run.records]
+    lines = [m for _n, _l, m in _host_records(run)]
+    assert run.rc == 0 and len(lines) == 4, "r20: main returned %s with %d host lines" % (run.rc, len(lines))
+    assert all(msgs[msgs.index(m) + 1].startswith(UNIT + " host=") for m in lines), (
+        "r20: a copy line not right after its host line")
+    totals = [i for i, m in enumerate(msgs) if m.startswith(PREFIX + " totals ")]
+    assert len(totals) == 1 and len(msgs) > totals[0] + 2, "r20: %d totals lines" % len(totals)
+    after = [m.split(" ")[1] for m in msgs[totals[0] + 1:totals[0] + 3]]
+    assert after == ["neg_total", "copy_total"], "r20: the two lines after the totals line are %s" % after
+    perf = [i for i, m in enumerate(msgs) if m.startswith(PREFIX + " perf_total ")]
+    assert len(perf) == 1 and perf[0] > totals[0] + 2, "r20: the perfume test's total line (%d found)" % len(perf)
+
+
+def test_rdr_copy_r21_no_ordinary_word_is_a_committed_house(monkeypatch):
+    """With the committed lists (the fragrance lexicon's houses and the price service's brand list) no ordinary word
+    is a one-token house of the rules: the ordinary words act only once a list names such a house."""
+    cm, rules = _rules(monkeypatch)
+    hits = sorted(w for w in cm.ORDINARY_HOUSE_WORDS if (w,) in rules.houses)
+    assert hits == [], "r21: %d ordinary words are one-token houses of the committed lists" % len(hits)
+
+
+def test_rdr_copy_r22_other_types_and_a_form_of_four_words(monkeypatch):
+    """The verdict never raises on inputs of other types (a title that is None or a number, kinds that are one text or
+    hold no text, an address that is a number, a brand that is None): nothing is met. rules() builds with a form of
+    three words and raises ValueError with a form of four."""
+    cm, rules = _rules(monkeypatch)
+    nothing = cm.CopyVerdict(None, None, None, None)
+    cases = ((None, "Clone", 7, HOUSE), (7, "Velvet Dupe", 7.5, None), (None, [None, 7], None, HOUSE))
+    try:
+        got = [cm.verdict(rules, *case) for case in cases]
+    except Exception as exc:  # noqa: BLE001
+        got = type(exc).__name__
+    assert got == [nothing] * len(cases), "r22: inputs of other types give %s" % (
+        got if isinstance(got, str) else [g.outcome for g in got])
+    for form, want in (("velvet night dupe", "built"), ("velvet night dupe clone", "ValueError")):
+        monkeypatch.setattr(cm, "MARK_FAMILIES", (("dupe", ((form, ALL, False),)),))
+        try:
+            cm.rules()
+            got = "built"
+        except Exception as exc:  # noqa: BLE001
+            got = type(exc).__name__
+        assert got == want, "r22: rules() with a form of %d words: %s" % (len(form.split()), got)

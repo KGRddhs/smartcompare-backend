@@ -1313,8 +1313,8 @@ def test_rdr_perf_r24_committed_exclusion_entries_are_words():
 
 
 def test_rdr_perf_r19_deploy_file_watches_the_list():
-    """R13, through json: the watch list is base's with data/perfume_shops.json right after the brand spellings
-    file and before the deploy file's own name; the start command unchanged."""
+    """R13, through json: the watch list is base's with data/perfume_shops.json and scripts/copy_marks.py right
+    after the brand spellings file and before the deploy file's own name; the start command unchanged."""
     data = json.loads((ROOT / "railway.feedwalker.json").read_text(encoding="utf-8"))
     watch = data["build"]["watchPatterns"]
     want = BASE_WATCH[:9] + ["data/perfume_shops.json", "scripts/copy_marks.py"] + BASE_WATCH[9:]
