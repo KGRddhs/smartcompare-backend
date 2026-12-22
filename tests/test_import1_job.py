@@ -21,6 +21,11 @@ the size answer.
 A row may hold ``_size_of(host)`` as a size: it stands for the size that the run's
 record of that shop plans (learned from the first read that names both the size and
 the shop) and is left out of every answer until then.
+A read that names the shop by ``eq`` and one size alone by ``in`` names that pair too.
+A read that names the shop by ``eq`` and a list of sizes by ``in`` is refused when it
+does not ask for the columns that tell its rows' pairs apart.
+A row may cap the rows the stand-in answers one request from its own tables (never a
+queued or an odd answer); the stand-in keeps how many rows it answered each request.
 
 One autouse fixture loads the app before any row's own set-up and clears the job's
 switch and every knob it reads; each row sets what it needs through monkeypatch. Every
@@ -35,6 +40,7 @@ from __future__ import annotations
 import ast
 import dataclasses
 import fnmatch
+import functools
 import gzip
 import hashlib
 import importlib
@@ -45,6 +51,7 @@ import json
 import logging
 import os
 import re
+import urllib.parse
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -141,6 +148,17 @@ LOG_METHODS = ("debug", "info", "warning", "error")
 STORE_URL = "http://store.example.test"
 LEARNED = ("variant_id", "merchant_id", "product_id")
 KEY_COLUMNS = ("id", "record_sha256")
+CAP = 7
+RULING = "w1"
+ALONE = ("eq", "variant_id")
+PAIR_OFFER_COLUMNS = ("id", "variant_id", "merchant_id")
+PAIR_STAGED_COLUMNS = (
+    "record_sha256",
+    "observed_at",
+    "write_state",
+    "variant_id",
+    "merchant_id",
+)
 
 
 # ---------------------------------------------------------------------------
@@ -485,6 +503,9 @@ class _Query:
                 self.store.learned.setdefault(step[1], step[2][0])
         eqs = {s[1]: s[2] for s in self.steps if s[0] == "eq"}
         size, shop = eqs.get("variant_id"), eqs.get("merchant_id")
+        lists = [s[2] for s in self.steps if s[0] == "in" and s[1] == "variant_id"]
+        if size is None and len(lists) == 1 and len(lists[0]) == 1:
+            size = lists[0][0]
         if isinstance(size, str) and isinstance(shop, str) and ANY not in (size, shop):
             if not size.startswith(SIZE_TAG):
                 self.store.pairs.setdefault(shop, size)
@@ -492,6 +513,27 @@ class _Query:
     def execute(self):
         self.store.calls.append(("execute", self.table))
         self.store.requests.append((self.table, tuple(self.steps)))
+        answer = self._answer()
+        rows = answer.data
+        self.store.answered.append(len(rows) if isinstance(rows, list) else None)
+        return answer
+
+    def _whole(self):
+        """A read of a shop's sizes by list answers rows of several pairs: one that
+        does not ask for the columns those rows are told apart by is refused."""
+        eqs = [s[1] for s in self.steps if s[0] == "eq"]
+        lists = [s[1] for s in self.steps if s[0] == "in"]
+        if "merchant_id" not in eqs or "variant_id" not in lists:
+            return
+        offers = self.table == "kb_offers"
+        want = PAIR_OFFER_COLUMNS if offers else PAIR_STAGED_COLUMNS
+        have = [s[1].split(",") for s in self.steps if s[0] == "select"]
+        lacks = sorted(set(want) - set(have[0] if have else ()))
+        if lacks:
+            raise LookupError("a pair read without %s" % lacks)
+
+    def _answer(self):
+        self._whole()
         if self.store.queue.get(self.table):
             return _Answer(self.store.queue[self.table].pop(0))
         if self.table in self.store.odd:
@@ -507,6 +549,8 @@ class _Query:
                 rows = rows[step[1] : step[2] + 1]
             elif step[0] == "limit":
                 rows = rows[: step[1]]
+        if self.store.cap is not None:
+            rows = rows[: self.store.cap]
         return _Answer(rows)
 
 
@@ -570,6 +614,8 @@ class FakeStore:
         self.size_name = size_name
         self.calls = []
         self.requests = []
+        self.answered = []
+        self.cap = None
         self.writes = []
         self.learned = {}
         self.pairs = {}
@@ -1668,10 +1714,12 @@ def test_import1_job_j30_cleared_closing_refuses_at_its_end(monkeypatch, caplog)
 
 def test_import1_job_j31_merchants_at_cap_refused(monkeypatch, caplog):
     common = _common()
+    small = 2
+    for name in ("PAGE_SIZE", "MAX_PAGES"):
+        monkeypatch.setattr(common, name, small)
     cap = common.PAGE_SIZE * common.MAX_PAGES
     rows = [{"host": "h%d.example.test" % i} for i in range(cap)]
-    monkeypatch.setattr(common, "read_merchant_rows", lambda client: rows)
-    job, store, code, _ = _run_dry_file(monkeypatch, caplog)
+    job, store, code, _ = _run_dry_file(monkeypatch, caplog, shops=rows)
     assert code == 2
     assert _totals(caplog).get("merchants_over") == 1
     warns = _warnings(caplog)
@@ -2110,8 +2158,9 @@ def test_import1_job_j58_read_not_a_list_fails(monkeypatch, caplog):
 
 def test_import1_job_j59_closings_over(monkeypatch, caplog):
     job = _job()
-    _attr(job, "CLOSINGS_MAX_PAGES")
-    monkeypatch.setattr(job, "CLOSINGS_MAX_PAGES", 1)
+    assert hasattr(job, "CLOSINGS_MAX_ROWS"), "the range read has no bound of rows"
+    bound = 2
+    monkeypatch.setattr(job, "CLOSINGS_MAX_ROWS", bound)
     closings = [_closing("h%d.example.test" % n) for n in range(1001)]
     job, store, code, _ = _run_dry_file(monkeypatch, caplog, closings=closings)
     assert code == 2
@@ -2772,11 +2821,7 @@ def test_import1_job_j79_takedown_key_read_first(monkeypatch, caplog):
     sha = hashlib.sha256(("takedown\n%s\nw1" % key).encode("utf-8")).hexdigest()
     closing = dict(_closing(key), opened_sha256=sha)
     store = _store(job, shops=[_shop(HOST)], closings=[closing])
-
-    def shops_fail(client):
-        raise RuntimeError("shops read refused")
-
-    monkeypatch.setattr(_common(), "read_merchant_rows", shops_fail)
+    store.odd["kb_merchants"] = {"shops": "refused"}
     knobs = {"KB_IMPORT_TAKEDOWN_HOST": HOST, "KB_IMPORT_TAKEDOWN_RULING": "w1"}
     code = _run_source(monkeypatch, caplog, store, "takedown", **knobs)
     assert code == 2, "a take-down word already used must refuse the run"
@@ -2798,6 +2843,924 @@ def test_import1_job_j80_held_body_of_another_record(monkeypatch, caplog):
     keys = ("held_read", "held_unreadable", "held_changed", "held_accepted")
     got = {k: totals.get(k) for k in keys}
     assert got == dict(zip(keys, (1, 1, 0, 0))), got
+    _clean(caplog)
+
+
+# ---------------------------------------------------------------------------
+# the reads in batches: an empty answer ends a read; lists by their sent length
+# ---------------------------------------------------------------------------
+
+
+def _hosts(count):
+    """Invented shops beside HOST, in their own order."""
+    return ["s%02d-%s" % (n, HOST) for n in range(1, count + 1)]
+
+
+def _cost(value):
+    """What a value costs in a list at most: its text with a backslash before each
+    backslash and each quote mark, percent-encoded whole, and nine characters for
+    two quote marks and a comma as they are sent."""
+    escaped = value.replace("\\", "\\\\").replace('"', '\\"')
+    return len(urllib.parse.quote(escaped, safe="")) + 9
+
+
+def _packed(values, bound):
+    """The lists the bound allows: the values in their order, a list closed before a
+    value would lift its cost over the bound, one value at least in a list."""
+    out, used = [], 0
+    for value in values:
+        cost = _cost(value)
+        if out and used + cost <= bound:
+            out[-1].append(value)
+            used += cost
+        else:
+            out.append([value])
+            used = cost
+    return out
+
+
+def _reads(store):
+    """The stand-in's requests as reads: requests that differ only in their paging
+    (the range, the limit, the keyset's own filter). A later page (the keyset's own
+    filter, or a range past the first row) joins the last read of the same table
+    and other steps, also when other requests stand between them (a source that
+    reads a page's bodies before it asks for the next page): (table and other
+    steps, the first request's steps, the count of rows each request was answered)."""
+    out = []
+    for (table, steps), size in zip(store.requests, store.answered):
+        later = [s for s in steps if s[0] == "gt" and s[1] in KEY_COLUMNS]
+        later += [s for s in steps if s[0] == "range" and s[1] > 0]
+        paging = later + [s for s in steps if s[0] in ("range", "limit")]
+        key = (table, [s for s in steps if s not in paging])
+        same = [read for read in out if read[0] == key]
+        if later and same:
+            same[-1][2].append(size)
+        else:
+            out.append((key, steps, [size]))
+    return out
+
+
+def _paged_read(steps):
+    """True for a request of a read in pages: a range, or a limit after an ascending
+    order on a key column (the keyset's form)."""
+    kinds = [step[0] for step in steps]
+    keyed = [s for s in steps if s[0] == "order" and s[1] in KEY_COLUMNS and not s[2]]
+    return "range" in kinds or ("limit" in kinds and bool(keyed))
+
+
+def _ends_well(steps, sizes):
+    """A read's end: an empty last answer, or as many rows as its list of digests
+    holds (the one limit a read of these rows reaches)."""
+    if sizes[-1] == 0:
+        return True
+    lists = [s[2] for s in steps if s[0] == "in" and s[1] == "record_sha256"]
+    return len(lists) == 1 and sum(size or 0 for size in sizes) == len(lists[0])
+
+
+def _run_wide(mp, caplog, store, source, knobs):
+    """One dry run of a source over a prepared stand-in."""
+    if source == "file":
+        return _run_named(mp, caplog, store, OBJECT)
+    return _run_source(mp, caplog, store, source, **knobs)
+
+
+def _wide_file(job, hosts, shops):
+    """The file source's wide store: one record a shop of one size, eight of them
+    staged already; old and recent house rows; staged and own rows; closings, the
+    last one on the last shop."""
+    rec = _rec()
+    objs = [_obj(host=host) for host in hosts]
+    old, recent = NOW - timedelta(days=40), NOW - 2 * HOUR
+    offers, records = [], []
+    for line_no, obj in enumerate(objs[1:9], 2):
+        raw = json.dumps(obj).encode("utf-8")
+        sha = rec.record_digest(rec.parse_line(raw, line_no, NOW).record)
+        known = dict(record_sha256=sha, state="accepted", write_state="written")
+        records.append(known)
+    for n in range(1, 10):
+        offers.append(_house("a-%d" % n, hosts[0], old, _size_of(hosts[0])))
+        fresh = _house("r-%d" % n, hosts[2], recent, "v-r%d" % n)
+        offers.append(dict(fresh, size_ml=float(n)))
+        staged = _staged("withdrawn", NOW - timedelta(days=3), str(n) * 64, "g-%d" % n)
+        staged.update(merchant_id=hosts[1], variant_id=_size_of(hosts[1]))
+        records.append(staged)
+        own = _written(hosts[3], ("a%d" % n) * 32, ("q-%d" % n, None))
+        own["variant_id"] = "v-o%d" % n
+        records.append(own)
+    key = _judge().host_key
+    closings = [_closing(key("c%02d-%s" % (n, HOST))) for n in range(1, 10)]
+    closings.append(_closing(key(hosts[-1])))
+    return _store(
+        job,
+        shops=shops,
+        records=records,
+        offers=offers,
+        closings=closings,
+        objects={(BUCKET, OBJECT): _lines(objs)},
+    )
+
+
+def _wide_store(job, source):
+    """An invented store whose reads of one source's dry run hold more rows than CAP,
+    and the source's knobs: ten shops; nine rows or more wherever the source reads
+    rows (reclose and prune read none)."""
+    hosts = _hosts(10)
+    shops = [_shop(host) for host in hosts]
+    judge = _judge()
+    if source == "file":
+        return _wide_file(job, hosts, shops), {}
+    if source == "held":
+        held = _held_rows("0")[0]
+        rows = [dict(held, record_sha256="%064x" % n) for n in range(1, 81)]
+        return _store(job, shops=shops, records=rows), {}
+    if source == "takedown":
+        rows = []
+        for n in range(1, 10):
+            rows.append(_written(hosts[-1], str(n) * 64, ("t-%d" % n, None)))
+        knobs = {
+            "KB_IMPORT_TAKEDOWN_HOST": judge.STOP_KEY,
+            "KB_IMPORT_TAKEDOWN_RULING": RULING,
+        }
+        return _store(job, shops=shops, records=rows), knobs
+    if source == "clear":
+        key, parent = judge.host_key(hosts[0]), judge.host_chain(hosts[0])[1]
+        rows = []
+        for n in range(9):
+            rows.append(dict(_closing(key), opened_sha256="%064x" % n))
+            rows.append(dict(_closing(parent), opened_sha256="%064x" % (n + 9)))
+        knobs = {"KB_IMPORT_CLEAR_HOST": hosts[0], "KB_IMPORT_CLEAR_RULING": RULING}
+        return _store(job, closings=rows), knobs
+    if source == "reclose":
+        saved = {"closings": [_closing(HOST), _closing(OTHER)], "spans": []}
+        data = json.dumps(saved).encode("ascii")
+        knobs = {"KB_IMPORT_BUCKET": BUCKET, "KB_IMPORT_OBJECT": SAVE}
+        return _store(job, objects={(BUCKET, SAVE): data}), knobs
+    return _store(job), {}
+
+
+def _staged_row(sha, host, size, seen, state="written", written=1):
+    """A staging row of one pair with every staged column."""
+    row = _written(host, sha, ("i-" + sha[:2], None), state=state)
+    row.update(variant_id=size, offers_written=written)
+    row["observed_at"] = row["offer_stamp"] = seen.isoformat()
+    return row
+
+
+def _planned(monkeypatch, caplog, shops, objs):
+    """The plan's entries of the invented lines, read from one run over empty tables."""
+    plan = _plan()
+    calls = {}
+    name = "plan_outcomes"
+    with monkeypatch.context() as mp:
+        mp.setattr(plan, name, _bound_args(calls, name, getattr(plan, name)))
+        _run_dry_file(mp, caplog, objs, shops=shops)
+    caplog.clear()
+    assert calls.get(name), "premise: the plan's outcomes were asked for"
+    return list(calls[name][-1]["records"])
+
+
+def _pairs_case(monkeypatch, caplog, job):
+    """Six planned pairs over three invented shops (one size at all three, one at
+    two) with their staging and offer rows: a pair with two staged rows of one time,
+    one whose newest row holds the smaller digest, one whose newest row is of no
+    staged state, a withdrawn row that wrote no offer, rows of pairs not planned."""
+    first, second, third = hosts = _hosts(3)
+    shops = [_shop(host) for host in hosts]
+    wanted = [(second, "100"), (first, "50"), (first, "30")]
+    wanted += [(third, "100"), (second, "50"), (first, "100")]
+    objs = [
+        _obj(host=host, listing="L%d" % n, size=size)
+        for n, (host, size) in enumerate(wanted, 1)
+    ]
+    entries = _planned(monkeypatch, caplog, shops, objs)
+    assert len(entries) == len(objs), "premise: every invented record is planned"
+    shops_of = [entry.merchant_id for entry in entries]
+    assert shops_of == [host for host, _ in wanted], "premise: the entries' order"
+    ids = {pair: entry.variant_id for pair, entry in zip(wanted, entries)}
+    v30, v50, v100 = ids[(first, "30")], ids[(first, "50")], ids[(first, "100")]
+    assert len({v30, v50, v100}) == 3, "premise: three sizes"
+    assert ids[(second, "50")] == v50, "premise: one size id at two shops"
+    assert ids[(second, "100")] == v100 == ids[(third, "100")], "premise: at three"
+    day = timedelta(days=1)
+    offers = [
+        _house("o-3", first, NOW - 40 * day, v50),
+        _house("o-1", first, NOW - 2 * day, v50),
+        _house("o-2", first, NOW - 9 * day, v50),
+        _house("o-4", second, NOW - 3 * day, v100),
+        _house("o-5", second, NOW - 3 * day, v30),
+    ]
+    records = [
+        _staged_row("2" * 64, first, v100, NOW - 2 * day),
+        _staged_row("7" * 64, first, v100, NOW - 2 * day, state="withdrawn"),
+        _staged_row("c" * 64, first, v100, NOW - 7 * day, state="replaced"),
+        _staged_row("1" * 64, second, v50, NOW - day),
+        _staged_row("f" * 64, second, v50, NOW - 6 * day),
+        _staged_row("5" * 64, third, v100, NOW - 2 * day, state="parked"),
+        _staged_row("4" * 64, third, v100, NOW - 4 * day),
+        _staged_row("9" * 64, first, v30, NOW - day, state="withdrawn", written=0),
+        _staged_row("b" * 64, second, v30, NOW - day),
+    ]
+    for entry in (entries[0], entries[4]):
+        known = {"record_sha256": entry.record_sha256, "state": "accepted"}
+        records.append(dict(known, write_state="written"))
+    objects = {(BUCKET, OBJECT): _lines(objs)}
+    return _store(job, shops=shops, offers=offers, records=records, objects=objects)
+
+
+def _pair_model(job, store, records):
+    """What the plan's reads owe it, pair by pair, from the stand-in's own tables:
+    the staged digests; a pair's newest staged row by time, then by digest; its
+    offer rows by id; its staging rows by digest."""
+    plan = _plan()
+    staged = store.rows(job.RECORDS_TABLE)
+    planned = {entry.record_sha256 for entry in records}
+    known = {row["record_sha256"] for row in staged} & planned
+    newest, pair_rows, staging = {}, {}, {}
+    for entry in records:
+        pair = (entry.variant_id, entry.merchant_id)
+        mine = [
+            row
+            for row in staged
+            if (row.get("variant_id"), row.get("merchant_id")) == pair
+            and (row.get("offers_written") or 0) > 0
+        ]
+        mine.sort(key=lambda row: row["record_sha256"])
+        seen = [plan.parse_time(row["observed_at"]) for row in mine]
+        top = mine[max(zip(seen, range(len(mine))))[1]] if mine else None
+        cut = job.NEWEST_COLUMNS.split(",")
+        newest[pair] = {name: top[name] for name in cut} if top else None
+        cut = job.STAGED_COLUMNS.split(",")
+        staging[pair] = [
+            {name: row[name] for name in cut}
+            for row in mine
+            if row["write_state"] in job.STAGED_STATES
+        ]
+        offers = [
+            dict(row)
+            for row in store.rows("kb_offers")
+            if (row.get("variant_id"), row.get("merchant_id")) == pair
+        ]
+        pair_rows[pair] = sorted(offers, key=lambda row: row["id"])
+    return known, newest, pair_rows, staging
+
+
+def _model_reads(job):
+    """A stand-in for the job's pair reads that asks the store nothing: the model's
+    answer from the stand-in's tables, the offer rows handed to the snapshot."""
+
+    def reads(store, kept, seen, columns):
+        known, newest, pair_rows, staging = _pair_model(job, store, kept.entries)
+        for rows in pair_rows.values():
+            seen.add(rows)
+        return known, newest, pair_rows, staging
+
+    return reads
+
+
+def _pair_requests(job, store):
+    """The requests of the plan's pair reads, in their order: (table, shop, sizes) of
+    every request that names one shop and a list of sizes."""
+    out = []
+    for table, steps in store.requests:
+        shops = [s[2] for s in steps if s[0] == "eq" and s[1] == "merchant_id"]
+        sizes = [s[2] for s in steps if s[0] == "in" and s[1] == "variant_id"]
+        if shops and sizes and table in ("kb_offers", job.RECORDS_TABLE):
+            out.append((table, shops[0], tuple(sizes[0])))
+    return out
+
+
+def _built_again(monkeypatch, requests):
+    """Each distinct request of a stand-in built again by the store client itself,
+    its transport replaced in memory: (table, steps, the request as it is sent)."""
+    seen = _capture(monkeypatch, answer=[])
+    client = _rest()
+    done, out = [], []
+    for table, steps in requests:
+        if (table, steps) in done:
+            continue
+        done.append((table, steps))
+        query = client.table(table)
+        for step in steps:
+            if step[0] == "select":
+                query = query.select(step[1])
+            elif step[0] == "in":
+                query = query.in_(step[1], step[2])
+            elif step[0] == "is":
+                query = query.is_(step[1], step[2])
+            elif step[0] == "order":
+                query = query.order(step[1], desc=step[2])
+            elif step[0] in ("range", "limit"):
+                query = getattr(query, step[0])(*step[1:])
+            else:
+                query = getattr(query, step[0])(step[1], step[2])
+        query.execute()
+        out.append((table, steps, seen[-1]))
+    return out
+
+
+def _wire(request):
+    """A request's line as it is sent, without its origin: the path and the query."""
+    return str(request.url)[len(STORE_URL) :]
+
+
+def _wire_list(request, column):
+    """The list a request carries on one column, as it is sent, without its
+    brackets; an empty text when the request carries none."""
+    for item in str(request.url).partition("?")[2].split("&"):
+        name, _, value = item.partition("=")
+        if name != column or not value.startswith("in."):
+            continue
+        text = value[3:]
+        for head in ("%28", "("):
+            if text.startswith(head):
+                text = text[len(head) :]
+                break
+        for tail in ("%29", ")"):
+            if text.endswith(tail):
+                text = text[: -len(tail)]
+                break
+        return text
+    return ""
+
+
+def test_import1_job_k19_dry_counts_and_lines_as_before(monkeypatch, caplog):
+    job = _job()
+    judge = _judge()
+    shops = [_shop(HOST), _shop(OTHER)]
+    written = [
+        _written(HOST, "4" * 64, ("o-1", "o-2")),
+        _written(OTHER, "6" * 64, ("o-4", None)),
+    ]
+    closings = [_closing(judge.host_key(HOST)), _closing(judge.host_chain(HOST)[1])]
+    saved = {"closings": [_closing(HOST), _closing(OTHER)], "spans": []}
+    save = {(BUCKET, SAVE): json.dumps(saved).encode("ascii")}
+    takedown = {"KB_IMPORT_TAKEDOWN_HOST": HOST, "KB_IMPORT_TAKEDOWN_RULING": RULING}
+    clear = {"KB_IMPORT_CLEAR_HOST": HOST, "KB_IMPORT_CLEAR_RULING": RULING}
+    reclose = {"KB_IMPORT_BUCKET": BUCKET, "KB_IMPORT_OBJECT": SAVE}
+    held = dict.fromkeys(("held_unreadable", "held_changed", "held_accepted"), 0)
+    held.update(held_read=2, held_no_body=2, truncated=0)
+    taken = {"takedown_rows": 1, "takedown_offers": 2}
+    cleared = {"clear_open": 1, "clear_parent_open": 1}
+    closed = dict(reclose_closings=2, reclose_spans=0, reclose_groups=0, reclose_open=2)
+    size = dict(staging_rows=11, staging_held=3, staging_bodies=5, staging_bytes=7340)
+    size["closings_open"] = 2
+    cases = (
+        ("held", {"records": _held_rows("1", "2")}, {}, held),
+        ("takedown", {"shops": shops, "records": written}, takedown, taken),
+        ("clear", {"closings": closings}, clear, cleared),
+        ("reclose", {"objects": save}, reclose, closed),
+        ("prune", {}, {}, size),
+    )
+    for source, tables, knobs, want in cases:
+        with monkeypatch.context() as mp:
+            store = _store(job, **tables)
+            caplog.clear()
+            code = _run_source(mp, caplog, store, source, **knobs)
+            _dark(store, job, code, caplog, source)
+            assert _totals(caplog) == want, (source, _totals(caplog))
+            own = [r.getMessage() for r in caplog.records if r.name == JOB_LOGGER]
+            assert own == [MODE_LINE % (PREFIX, "dry", source)], (source, own)
+            _clean(caplog)
+    with monkeypatch.context() as mp:
+        caplog.clear()
+        _, _, code, data = _run_dry_file(mp, caplog)
+        totals = _totals(caplog)
+        own = [r.getMessage() for r in caplog.records if r.name == JOB_LOGGER]
+        want = [MODE_LINE % (PREFIX, "dry", "file"), ALLOWED_LINE % PREFIX]
+        assert code == 0 and own == want, (code, own)
+        got = {k: totals.get(k) for k in ("records", "hosts_not_allowed")}
+        assert got == {"records": 1, "hosts_not_allowed": 1}, got
+        assert _accepted(totals) == 1 and totals.get("pairs_taken_down") == 0, totals
+        _in_ticket(totals, data)
+        _clean(caplog)
+    with monkeypatch.context() as mp:
+        _logs(caplog)
+        caplog.clear()
+        code = job.main([])
+        msgs = [r.getMessage() for r in _ours(caplog)]
+        assert (code, msgs) == (0, [OFF_LINE % PREFIX]), (code, msgs)
+        store = _store(job)
+        _file_knobs(mp, word=_common().MODE_APPLY)
+        caplog.clear()
+        code = job.main([], client=store)
+        msgs = [r.getMessage() for r in _ours(caplog)]
+        assert (code, msgs) == (2, [APPLY_LINE % PREFIX]), (code, msgs)
+        assert store.calls == [] and store.writes == []
+
+
+def test_import1_job_k20_file_counts_are_the_per_pair_counts(monkeypatch, caplog):
+    job = _job()
+    _attr(job, "_pair_reads")
+    seen = []
+    for model in (False, True):
+        with monkeypatch.context() as mp:
+            store = _pairs_case(mp, caplog, job)
+            if model:
+                mp.setattr(job, "_pair_reads", _model_reads(job))
+            caplog.clear()
+            code = _run_named(mp, caplog, store, OBJECT)
+            assert code == 0, "premise: the dry run ends done (the model: %s)" % model
+            totals = _totals(caplog)
+            _in_ticket(totals, store.objects[(BUCKET, OBJECT)])
+            seen.append(totals)
+    assert seen[0] == seen[1], "the job's counts are not the per-pair model's"
+    got = {k: seen[0].get(k) for k in ("records", "record_known", "pairs_taken_down")}
+    assert got == {"records": 6, "record_known": 2, "pairs_taken_down": 1}, got
+
+
+def test_import1_job_k21_pair_staged_rows_count_to_the_row_bound(monkeypatch, caplog):
+    job = _job()
+    _attr(job, "SNAPSHOT_MAX_ROWS")
+    bound = 2
+    monkeypatch.setattr(job, "SNAPSHOT_MAX_ROWS", bound)
+    old = NOW - timedelta(days=3)
+    rows = [_staged("withdrawn", old, mark * 64, "g-" + mark) for mark in "abc"]
+    job, store, code, _ = _run_dry_file(monkeypatch, caplog, records=rows)
+    assert code == 2, "a pair's staged rows past the row bound must refuse the run"
+    assert _totals(caplog) == {"d4_snapshot_over": 1}, _totals(caplog)
+    assert _warnings(caplog) == ["%s refused d4_snapshot_over" % PREFIX]
+    assert store.writes == []
+    _clean(caplog)
+
+
+def test_import1_job_k22_keyset_key_that_is_no_text_fails(monkeypatch, caplog):
+    job = _job()
+    held = dict(_held_rows("1")[0], record_sha256=None)
+    store = _store(job)
+    store.queue[job.RECORDS_TABLE] = [[held]]
+    code = _run_source(monkeypatch, caplog, store, "held")
+    _failed_read(caplog, code, store, "a key that is no text")
+
+
+def _list_items(text):
+    """A sent list's values as the store reads them: a quoted value with its
+    backslash escapes, else the text up to the next comma."""
+    form = re.compile(r'"((?:[^"\\]|\\.)*)"(?=,|$)|([^",][^,]*)(?=,|$)', re.S)
+    out, at = [], 0
+    while at < len(text):
+        found = form.match(text, at)
+        if found is None:
+            return None
+        whole, bare = found.groups()
+        out.append(bare if whole is None else re.sub(r"\\(.)", r"\1", whole))
+        at = found.end() + 1
+    return out
+
+
+def test_import1_job_k23_client_list_keeps_odd_values(monkeypatch):
+    seen = _capture(monkeypatch, answer=[])
+    odd = ["a\\b.c", 'a"b.c', "a\\b", 'a"b', "a,b", "a(b)c", "a+b", "a%b", "a b"]
+    odd += ["a.b", "a|b", "a:b", "\u0639\u0637\u0631"]
+    where = _versions()
+    for value in odd:
+        values = [value, "z"]
+        _rest().table("t_two").select("id").in_("variant_id", values).execute()
+        sent = _wire_list(seen[-1], "variant_id")
+        assert len(sent) <= _cost(value) + _cost("z"), (ascii(value), where)
+        got = _list_items(urllib.parse.unquote_plus(sent))
+        assert got == values, (ascii(value), ascii(got), where)
+
+
+def test_import1_job_j81_capped_store_changes_nothing(monkeypatch, caplog):
+    job = _job()
+    plan = _plan()
+    calls, plain = {}, {}
+    name = "d4_model_counts"
+    monkeypatch.setattr(plan, name, _bound_args(calls, name, getattr(plan, name)))
+    for source in SOURCES:
+        runs = []
+        for cap in (None, CAP):
+            with monkeypatch.context() as mp:
+                store, knobs = _wide_store(job, source)
+                store.cap = cap
+                caplog.clear()
+                code = _run_wide(mp, caplog, store, source, knobs)
+                assert store.writes == [], (source, cap, store.writes)
+                runs.append((code, _totals(caplog)))
+        assert runs[0][0] == 0, "premise: the dry run of %s ends done" % source
+        assert runs[0] == runs[1], "%s: a capped store moved the run" % source
+        plain[source] = runs[0][1]
+    got = [
+        plain["file"].get("records"),
+        plain["held"].get("held_read"),
+        plain["takedown"].get("takedown_rows"),
+        plain["clear"].get("clear_open"),
+        plain["clear"].get("clear_parent_open"),
+    ]
+    assert got == [10, 80, 9, 9, 9], "premise: reads wider than the cap: %s" % got
+    model = calls.get(name, [])
+    before = [sorted(row["id"] for row in call["before"]) for call in model]
+    assert len(before) == 2, "premise: the model ran in both runs of a file"
+    assert before[0] == before[1], "a capped store moved the snapshot"
+    assert len(before[0]) > CAP, "premise: the snapshot is wider than the cap"
+
+
+def test_import1_job_j82_every_read_ends_on_an_empty_answer(monkeypatch, caplog):
+    job = _job()
+    for source in SOURCES:
+        with monkeypatch.context() as mp:
+            store, knobs = _wide_store(job, source)
+            caplog.clear()
+            code = _run_wide(mp, caplog, store, source, knobs)
+            assert code == 0, "premise: the dry run of %s ends done" % source
+            reads = [read for read in _reads(store) if _paged_read(read[1])]
+            if source not in ("reclose", "prune"):
+                rows = [sum(size or 0 for size in sizes) for _, _, sizes in reads]
+                assert rows and max(rows) > CAP, "premise: %s reads rows" % source
+            for (table, _), steps, sizes in reads:
+                if "range" in [step[0] for step in steps]:
+                    second = {job.CLOSINGS_TABLE: "opened_sha256"}
+                    second[job.THROTTLES_TABLE] = "marked_sha256"
+                    want = ["host", second[table]] if table in second else ["host"]
+                    orders = [s[1] for s in steps if s[0] == "order"]
+                    assert orders == want, (source, table, orders)
+                last = (source, table, sizes[-1])
+                assert _ends_well(steps, sizes), "a read ends on rows: %s %s %s" % last
+
+
+def test_import1_job_j83_lists_packed_by_what_is_sent(monkeypatch):
+    job = _job()
+    assert hasattr(job, "_batches"), "the job packs no list by its sent length"
+    batches = _attr(job, "_batches")
+    bound = _attr(job, "IN_BYTES")
+    assert (bound, _attr(job, "REST_MAX")) == (5000, 1000), bound
+    old = [name for name in ("IN_BATCH", "SIZE_BATCH") if hasattr(job, name)]
+    assert old == [], "a bound by count stands: %s" % old
+    assert [list(part) for part in batches([])] == [], "an empty input makes a list"
+    arabic = "\u0639\u0637\u0631"
+    cases = (
+        ("0" * 64, 200, [68, 68, 64]),
+        ("v" * 54, 200, [79, 79, 42]),
+        (arabic, 400, [185, 185, 30]),
+        ("a,b", 400, [357, 43]),
+        ('q"t', 400, [294, 106]),
+        ("b\\s", 400, [294, 106]),
+        ("s p", 400, [357, 43]),
+    )
+    for value, count, want in cases:
+        sizes = [len(part) for part in batches([value] * count)]
+        assert sizes == want, (ascii(value), sizes)
+    mixed = [value for value, _, _ in cases] * 60
+    got = [list(part) for part in batches(mixed)]
+    assert got == _packed(mixed, bound), "the lists are not the bound's, in order"
+    fits = "b" * (bound - 9)
+    assert [list(part) for part in batches([fits, "c"])] == [[fits], ["c"]]
+    word = None
+    try:
+        list(batches(["c", "b" * (bound - 8)]))
+    except Exception as stop:  # noqa: BLE001 - the row reads what was raised
+        word = getattr(stop, "word", type(stop).__name__)
+    assert word == "id_over_bound", word
+
+
+def test_import1_job_j84_lists_and_request_lines_under_the_bound(monkeypatch, caplog):
+    job = _job()
+    assert hasattr(job, "IN_BYTES"), "the job holds no bound of a list's length"
+    bound, rest = _attr(job, "IN_BYTES"), _attr(job, "REST_MAX")
+    requests = []
+    for source in ("file", "held", "takedown", "clear"):
+        with monkeypatch.context() as mp:
+            store, knobs = _wide_store(job, source)
+            caplog.clear()
+            code = _run_wide(mp, caplog, store, source, knobs)
+            assert code == 0, "premise: the dry run of %s ends done" % source
+            requests.extend(store.requests)
+    where = _versions()
+    longest = 0
+    for table, steps, request in _built_again(monkeypatch, requests):
+        line = _wire(request)
+        listed = [step for step in steps if step[0] == "in"]
+        assert len(listed) <= 1, "%s: two lists in one request" % table
+        text = _wire_list(request, listed[0][1]) if listed else ""
+        assert bool(text) == bool(listed), (table, "the list is not found", where)
+        assert len(text) <= bound, (table, len(text), where)
+        assert len(line) - len(text) <= rest, (table, len(line) - len(text), where)
+        longest = max(longest, len(text))
+    assert longest > bound // 2, "premise: no list near the bound: %d" % longest
+
+
+def test_import1_job_j85_batched_pair_reads_match_the_model(monkeypatch, caplog):
+    job = _job()
+    store = _pairs_case(monkeypatch, caplog, job)
+    plan = _plan()
+    calls = {}
+    name = "plan_outcomes"
+    monkeypatch.setattr(plan, name, _bound_args(calls, name, getattr(plan, name)))
+    code = _run_named(monkeypatch, caplog, store, OBJECT)
+    assert code == 0, "premise: the dry run ends done"
+    got = calls[name][-1]
+    known, newest, pair_rows, staging = _pair_model(job, store, got["records"])
+    tops = sorted(row["record_sha256"][0] for row in newest.values() if row)
+    assert tops == ["1", "5", "7"], "premise: the model's newest rows: %s" % tops
+    counts = sorted(len(rows) for rows in staging.values())
+    assert counts == [0, 0, 0, 1, 2, 3], "premise: the staging rows: %s" % counts
+    counts = sorted(len(rows) for rows in pair_rows.values())
+    assert counts == [0, 0, 0, 0, 1, 3], "premise: the offer rows: %s" % counts
+    assert len(known) == 2, "premise: two staged digests"
+    assert set(got["known"]) == known, "the staged digests are not the model's"
+    assert dict(got["pair_rows"]) == pair_rows, "the offer rows are not the model's"
+    assert dict(got["staging_rows"]) == staging, "the staging rows are not the model's"
+    assert dict(got["staged_newest"]) == newest, "the newest rows are not the model's"
+
+
+def test_import1_job_j86_row_of_no_listed_pair_fails_the_read(monkeypatch, caplog):
+    job = _job()
+    size = _planned(monkeypatch, caplog, [_shop(HOST)], [_obj()])[0].variant_id
+    offer = _house("x-1", HOST, NOW - HOUR, "v-stray")
+    staged = _staged_row("8" * 64, HOST, "v-stray", NOW - 2 * HOUR)
+    far = _house("x-2", OTHER, NOW - HOUR, size)
+    apart = _staged_row("9" * 64, OTHER, size, NOW - 2 * HOUR)
+    cases = (
+        ("an offer row", "kb_offers", [[offer]]),
+        ("a staged row", job.RECORDS_TABLE, [[staged], [staged]]),
+        ("an offer row of another shop", "kb_offers", [[far]]),
+        ("a staged row of another shop", job.RECORDS_TABLE, [[apart], [apart]]),
+    )
+    for label, table, answers in cases:
+        with monkeypatch.context() as mp:
+            store = _store(job, objects={(BUCKET, OBJECT): _lines([_obj()])})
+            store.queue[table] = answers
+            caplog.clear()
+            code = _run_named(mp, caplog, store, OBJECT)
+            assert code == 2, "%s of no listed pair did not fail the read" % label
+            _failed_read(caplog, code, store, label)
+
+
+def test_import1_job_j87_staged_time_that_does_not_read_fails(monkeypatch, caplog):
+    job = _job()
+    cases = (("a text that is no time", "no time"), ("no time at all", None))
+    for label, value in cases:
+        with monkeypatch.context() as mp:
+            row = _staged("written", NOW - timedelta(days=2), "9" * 64, "o-7")
+            row["observed_at"] = value
+            objects = {(BUCKET, OBJECT): _lines([_obj()])}
+            store = _store(job, records=[row], objects=objects)
+            caplog.clear()
+            code = _run_named(mp, caplog, store, OBJECT)
+            assert code == 2, "%s was read as a staged time" % label
+            _failed_read(caplog, code, store, label)
+
+
+def test_import1_job_j88_pair_reads_cost_two_requests_a_list(monkeypatch, caplog):
+    job = _job()
+    assert hasattr(job, "IN_BYTES"), "the job holds no bound of a list's length"
+    bound = _attr(job, "IN_BYTES")
+    gone = ("_newest_query", "_pair_query", "_staged_query")
+    old = [name for name in gone if hasattr(job, name)]
+    assert old == [], "a per-pair query stands: %s" % old
+    hosts = _hosts(3)
+    shops = [_shop(host) for host in hosts]
+    wanted = [(host, size) for host in hosts for size in ("30", "50", "100")]
+    objs = [
+        _obj(host=host, listing="L%d" % n, size=size)
+        for n, (host, size) in enumerate(wanted, 1)
+    ]
+    entries = _planned(monkeypatch, caplog, shops, objs)
+    ids = {}
+    for entry in entries:
+        ids.setdefault(entry.merchant_id, set()).add(entry.variant_id)
+    sizes = sorted(ids.get(hosts[0], ()))
+    assert len(sizes) == 3, "premise: three sizes at a shop"
+    pairs = [sorted(ids.get(host, ())) for host in hosts]
+    assert pairs == [sizes] * 3, "premise: the three sizes at each shop"
+    low = _cost(sizes[0]) + _cost(sizes[1])
+    card = ["v-p%d-" % n + "x" * (low // 2 - 14) for n in (1, 2, 3)]
+    parts = [len(part) for part in _packed(card, low)]
+    assert parts == [2, 1], "premise: two of the product's sizes fit: %s" % parts
+    pid = _product_of(
+        monkeypatch,
+        caplog,
+        lambda mp: _run_dry_file(mp, caplog, objs, shops=shops),
+    )
+    variants = [{"id": vid, "product_id": pid} for vid in card]
+    objects = {(BUCKET, OBJECT): _lines(objs)}
+    for limit, lists in ((bound, 3), (low, 6)):
+        with monkeypatch.context() as mp:
+            mp.setattr(job, "IN_BYTES", limit)
+            assert _cost("0" * 64) <= limit, "premise: a digest fits a list"
+            store = _store(job, shops=shops, objects=objects, variants=variants)
+            caplog.clear()
+            code = _run_named(mp, caplog, store, OBJECT)
+            assert code == 0, "premise: the dry run ends done (a bound of %d)" % limit
+            parts = [tuple(part) for part in _packed(sizes, limit)]
+            want = [(host, part) for host in sorted(hosts) for part in parts]
+            assert len(want) == lists, "premise: %d lists under %d" % (len(want), limit)
+            got = _pair_requests(job, store)
+            for table in ("kb_offers", job.RECORDS_TABLE):
+                asked = [(shop, part) for name, shop, part in got if name == table]
+                assert asked == want, (table, limit, asked)
+            staged = set(job.STAGED_COLUMNS.split(",")) | {"variant_id", "merchant_id"}
+            house = set(_spf().SV0_OFFER_COLUMNS.split(","))
+            forms = {
+                "kb_offers": (house, "id", job.PAGE, 5),
+                job.RECORDS_TABLE: (staged, "record_sha256", job.KEYSET_PAGE, 6),
+            }
+            for table, steps in store.requests:
+                if not [s for s in steps if s[:2] == ("in", "variant_id")]:
+                    continue
+                if not [s for s in steps if s[:2] == ("eq", "merchant_id")]:
+                    continue
+                columns, key, page, count = forms[table]
+                assert set(steps[0][1].split(",")) == columns, (table, steps[0])
+                assert ("order", key, False) in steps, (table, key)
+                assert ("limit", page) in steps, (table, page)
+                assert len(steps) == count, (table, len(steps))
+                wrote = ("gt", "offers_written", 0) in steps
+                assert wrote == (table == job.RECORDS_TABLE), table
+            alone = [s for _, steps in store.requests for s in steps if s[:2] == ALONE]
+            assert alone == [], "a request asks for one pair alone"
+            for table, steps in store.requests:
+                for step in (s for s in steps if s[0] == "in"):
+                    cost = sum(_cost(value) for value in step[2])
+                    assert len(step[2]) == 1 or cost <= limit, (table, limit, cost)
+            whole = [s[2] for _, steps in store.requests for s in steps if s[0] == "in"]
+            whole = [part for part in whole if set(part) & set(card)]
+            assert whole == _packed(card, limit), "the card's sizes: %s" % limit
+
+
+def test_import1_job_j89_id_over_the_bound_refuses_before_its_read(monkeypatch, caplog):
+    job = _job()
+    assert hasattr(job, "IN_BYTES"), "the job holds no bound of a list's length"
+    bound = _attr(job, "IN_BYTES")
+    hosts = sorted(_hosts(200))
+    assert len(_packed(hosts, bound)) > 1, "premise: more than one list of short ids"
+    shops = [_shop(host) for host in hosts + ["z" * bound + "." + HOST]]
+    source = "takedown"
+    stop = _judge().STOP_KEY
+    knobs = {"KB_IMPORT_TAKEDOWN_HOST": stop, "KB_IMPORT_TAKEDOWN_RULING": RULING}
+    store = _store(job, shops=shops)
+    code = _run_source(monkeypatch, caplog, store, source, **knobs)
+    assert code == 2, "an id over the bound did not refuse the run"
+    assert _totals(caplog) == {"id_over_bound": 1}, _totals(caplog)
+    assert _warnings(caplog) == ["%s refused id_over_bound" % PREFIX]
+    sent = [steps for table, steps in store.requests if table == job.RECORDS_TABLE]
+    assert sent == [], "a request of the read left before the refusal"
+    assert store.writes == []
+    _clean(caplog)
+
+
+def test_import1_job_j90_digest_lists_read_to_their_end(monkeypatch, caplog):
+    job = _job()
+    rec = _rec()
+    held = _held_rows("1", "2", "3")
+    shas = [row["record_sha256"] for row in held]
+    bodies = [{"record_sha256": sha, "record": {"version": 1}} for sha in shas]
+    source = "held"
+    with monkeypatch.context() as mp:
+        store = _store(job, records=held)
+        store.queue[job.BODIES_TABLE] = [bodies[:2], bodies[2:], []]
+        code = _run_source(mp, caplog, store, source)
+        _dark(store, job, code, caplog, source)
+        totals = _totals(caplog)
+        keys = ("held_read", "held_no_body", "held_unreadable")
+        got = {k: totals.get(k) for k in keys}
+        assert got == dict(zip(keys, (3, 0, 3))), got
+        asked = [steps for table, steps in store.requests if table == job.BODIES_TABLE]
+        limits = [s[1] for steps in asked for s in steps if s[0] == "limit"]
+        assert limits == [3, 1], "bodies not asked for by their count: %s" % limits
+        orders = [s[1:] for steps in asked for s in steps if s[0] == "order"]
+        assert orders == [("record_sha256", False)] * 2, orders
+    sizes = ("30", "50", "100")
+    objs = [_obj(listing="L%d" % n, size=size) for n, size in enumerate(sizes, 1)]
+    known = []
+    for n, obj in enumerate(objs, 1):
+        raw = json.dumps(obj).encode("utf-8")
+        sha = rec.record_digest(rec.parse_line(raw, n, NOW).record)
+        known.append(dict(record_sha256=sha, state="accepted", write_state="written"))
+    known.sort(key=lambda row: row["record_sha256"])
+    with monkeypatch.context() as mp:
+        store = _store(job, objects={(BUCKET, OBJECT): _lines(objs)})
+        store.queue[job.RECORDS_TABLE] = [known[:2], known[2:]]
+        caplog.clear()
+        code = _run_named(mp, caplog, store, OBJECT)
+        totals = _totals(caplog)
+        got = (code, totals.get("record_known"), totals.get("d4_known"))
+        assert got == (0, 3, 3), "the staged digests are not all read: %s" % (got,)
+        asked = [steps for table, steps in store.requests if table == job.RECORDS_TABLE]
+        limits = [s[1] for steps in asked[:2] for s in steps if s[0] == "limit"]
+        assert limits == [3, 1], "digests not asked for by their count: %s" % limits
+
+
+def test_import1_job_j91_shop_list_read_by_the_job_in_pages(monkeypatch, caplog):
+    job = _job()
+    common = _common()
+    real, used = common.read_merchant_rows, []
+    spy = lambda client: used.append(1) or real(client)  # noqa: E731 - a one-line spy
+    monkeypatch.setattr(common, "read_merchant_rows", spy)
+    _, store, code, _ = _run_dry_file(monkeypatch, caplog)
+    assert code == 0, "premise: the dry run ends done"
+    assert used == [], "the shop list is read through the shared helper"
+    asked = [steps for table, steps in store.requests if table == "kb_merchants"]
+    want = (("select", common.READ_COLUMNS), ("order", "host", False))
+    rest = [tuple(s for s in steps if s[0] != "range") for steps in asked]
+    assert rest == [want, want], "the shop list is not asked for as the helper asks"
+    spans = [s[1:] for steps in asked for s in steps if s[0] == "range"]
+    assert spans == [(0, job.PAGE - 1), (1, job.PAGE)], spans
+    _clean(caplog)
+
+
+def test_import1_job_j92_range_read_bound_counts_rows(monkeypatch, caplog):
+    job = _job()
+    assert hasattr(job, "CLOSINGS_MAX_ROWS"), "the range read has no bound of rows"
+    assert _attr(job, "CLOSINGS_MAX_ROWS") == 1000000, job.CLOSINGS_MAX_ROWS
+    assert not hasattr(job, "CLOSINGS_MAX_PAGES"), "a bound of pages stands"
+    key = _judge().host_key(HOST)
+    closings = [dict(_closing(key), opened_sha256="%064x" % n) for n in range(5)]
+    knobs = {"KB_IMPORT_CLEAR_HOST": HOST, "KB_IMPORT_CLEAR_RULING": RULING}
+    source = "clear"
+    for bound, want in ((5, (2, {"closings_over": 1})), (6, (0, {"clear_open": 5}))):
+        with monkeypatch.context() as mp:
+            mp.setattr(job, "CLOSINGS_MAX_ROWS", bound)
+            store = _store(job, closings=closings)
+            caplog.clear()
+            code = _run_source(mp, caplog, store, source, **knobs)
+            totals = _totals(caplog)
+            got = (code, {k: totals.get(k) for k in want[1]})
+            assert got == want, "a bound of %d rows over five: %s" % (bound, got)
+            assert (code == 2) == (len(totals) == 1), totals
+            _clean(caplog)
+
+
+def test_import1_job_j93_clear_parent_hosts_go_in_bounded_lists(monkeypatch, caplog):
+    job = _job()
+    assert hasattr(job, "IN_BYTES"), "the job holds no bound of a list's length"
+    host = "a.b.c." + HOST
+    parents = list(_judge().host_chain(host)[1:])
+    assert len(parents) == 4, "premise: four parents"
+    closings = []
+    for n, parent in enumerate(parents):
+        closings.append(dict(_closing(parent), opened_sha256="%064x" % n))
+    closings.append(dict(_closing(parents[-1]), opened_sha256="f" * 64))
+    limit = max(_cost(parent) for parent in parents)
+    monkeypatch.setattr(job, "IN_BYTES", limit)
+    store = _store(job, closings=closings)
+    knobs = {"KB_IMPORT_CLEAR_HOST": host, "KB_IMPORT_CLEAR_RULING": RULING}
+    source = "clear"
+    code = _run_source(monkeypatch, caplog, store, source, **knobs)
+    _dark(store, job, code, caplog, source)
+    totals = _totals(caplog)
+    assert totals.get("clear_parent_open") == 5, totals.get("clear_parent_open")
+    lists = [s[2] for _, steps in store.requests for s in steps if s[0] == "in"]
+    asked = [part for n, part in enumerate(lists) if n == 0 or part != lists[n - 1]]
+    assert asked == _packed(parents, limit), "the parents are not sent in bounded lists"
+    assert len(asked) == 4, "premise: a list a parent under this bound"
+    _clean(caplog)
+
+
+def test_import1_job_j94_shop_list_over_the_range_bound(monkeypatch, caplog):
+    job = _job()
+    assert hasattr(job, "CLOSINGS_MAX_ROWS"), "the range read has no bound of rows"
+    bound = 1
+    monkeypatch.setattr(job, "CLOSINGS_MAX_ROWS", bound)
+    job, store, code, _ = _run_dry_file(monkeypatch, caplog)
+    assert code == 2, "a shop list at the range read's bound must refuse the run"
+    assert _totals(caplog) == {"merchants_over": 1}, _totals(caplog)
+    assert _warnings(caplog) == ["%s refused merchants_over" % PREFIX]
+    assert store.writes == []
+    _clean(caplog)
+
+
+def test_import1_job_j95_newest_staged_row_by_its_instant(monkeypatch, caplog):
+    job = _job()
+    size = _planned(monkeypatch, caplog, [_shop(HOST)], [_obj()])[0].variant_id
+    early = _staged_row("1" * 64, HOST, size, NOW - 2 * HOUR)
+    late = _staged_row("2" * 64, HOST, size, NOW - HOUR // 2)
+    zone = timezone(timedelta(hours=-2))
+    late["observed_at"] = (NOW - HOUR // 2).astimezone(zone).isoformat()
+    assert late["observed_at"] < early["observed_at"], "premise: the texts' order"
+    store = _store(job, objects={(BUCKET, OBJECT): _lines([_obj()])})
+    store.queue[job.RECORDS_TABLE] = [[], [early, late]]
+    code = _run_named(monkeypatch, caplog, store, OBJECT)
+    totals = _totals(caplog)
+    got = (code, totals.get("pair_newer"))
+    assert got == (0, 1), "the newest staged row is not the newest instant: %s" % (got,)
+
+
+def test_import1_job_j96_product_ids_go_in_bounded_lists(monkeypatch, caplog):
+    job = _job()
+    assert hasattr(job, "IN_BYTES"), "the job holds no bound of a list's length"
+    objs, pids = [], set()
+    for n, word in enumerate(("Meadow", "Orchard", "Thicket"), 1):
+        obj = _obj(listing="L%d" % n)
+        obj["product"]["title_text"] = TITLE.replace("Meadow", word)
+        objs.append(obj)
+    for obj in objs:
+        run = functools.partial(_run_dry_file, caplog=caplog, objs=[obj])
+        pids.add(_product_of(monkeypatch, caplog, run))
+    pids = sorted(pids)
+    assert len(pids) == 3, "premise: three invented products: %d" % len(pids)
+    limit = _cost(pids[0]) + _cost(pids[1])
+    parts = _packed(pids, limit)
+    assert [len(part) for part in parts] == [2, 1], "premise: two products fit"
+    assert _cost("0" * 64) <= limit, "premise: a digest fits a list"
+    monkeypatch.setattr(job, "IN_BYTES", limit)
+    store = _store(job, objects={(BUCKET, OBJECT): _lines(objs)})
+    code = _run_named(monkeypatch, caplog, store, OBJECT)
+    assert code == 0, "premise: the dry run ends done"
+    table = _common().KB_VARIANTS_TABLE
+    sent = [steps for name, steps in store.requests if name == table]
+    asked = [s[2] for steps in sent for s in steps if s[0] == "in"]
+    assert asked == parts, "the product ids are not sent in bounded lists"
     _clean(caplog)
 
 

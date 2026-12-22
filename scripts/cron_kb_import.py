@@ -31,6 +31,7 @@ import logging
 import os
 import re
 import sys
+import urllib.parse
 import zlib
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Iterator, List, Optional, Tuple
@@ -59,13 +60,15 @@ CARD_FRESH = timedelta(days=7)
 CARD_SKEW = timedelta(seconds=kb_serve.FUTURE_SKEW_SECONDS)
 
 #: Read bounds, read at call time.
-CLOSINGS_MAX_PAGES = 1000
+CLOSINGS_MAX_ROWS = 1000000
 SNAPSHOT_MAX_ROWS = 1000000
 PAGE = 1000
 KEYSET_PAGE = 500
 KEYSET_MAX_ROWS = 10000000
-IN_BATCH = 100
-SIZE_BATCH = 200
+#: One request's list of values holds at most IN_BYTES as it is sent; the rest of
+#: the request's line stays under REST_MAX, but for a long size id read last.
+IN_BYTES = 5000
+REST_MAX = 1000
 
 MIB = 1048576
 MAX_BYTES_DEFAULT = 256 * MIB
@@ -81,6 +84,7 @@ STAGED_COLUMNS = (
     "record_sha256,offer_id_a,offer_id_b,offer_stamp,observed_at,write_state,"
     "offers_written"
 )
+PAIR_COLUMNS = STAGED_COLUMNS + ",variant_id,merchant_id"
 OWN_COLUMNS = (
     "record_sha256,variant_id,offer_id_a,offer_id_b,offer_stamp,observed_at,"
     "offers_written,write_state"
@@ -289,27 +293,25 @@ def _read(build: Any) -> List[Any]:
     return data
 
 
-def _paged(build: Any, word: str, each: Any = None) -> List[Any]:
-    """Pages of PAGE rows by range until a short page; a page past the bound
-    refuses with the read's own word. A page longer than PAGE or an item that is
-    no mapping is a failed read. Each page is handed to each, when given (the
-    snapshot's row bound), as it arrives."""
+def _paged(build: Any, word: str) -> List[Any]:
+    """Pages of at most PAGE rows by range, each from the count of rows received,
+    until an empty answer; rows that reach the bound refuse with the read's own
+    word. A page longer than PAGE or an item that is no mapping is a failed read."""
     rows: List[Any] = []
-    page = 0
+    start = 0
     while True:
-        if page >= CLOSINGS_MAX_PAGES:
-            raise _Stop(word)
-        start = page * PAGE
         batch = _read(lambda: build().range(start, start + PAGE - 1))
         if len(batch) > PAGE:
             raise _Stop("store_read_failed", "page_size")
         for row in batch:
             if not isinstance(row, dict):
                 raise _Stop("store_read_failed", "row_shape")
-        rows.extend(batch if each is None else each(batch))
-        if len(batch) < PAGE:
+        if not batch:
             return rows
-        page += 1
+        rows.extend(batch)
+        if len(rows) >= CLOSINGS_MAX_ROWS:
+            raise _Stop(word)
+        start += len(batch)
 
 
 def _after(query: Any, key: str, last: Optional[str]) -> Any:
@@ -322,7 +324,7 @@ def _keyset(
     build: Any, key: str, page: int, limit: Optional[int] = None
 ) -> Iterator[List[Any]]:
     """Pages of at most page rows ordered by key, each after the last key read,
-    until a short page (at most limit rows in all when a limit is given). A page
+    until an empty answer (or limit rows in all when a limit is given). A page
     longer than the size asked for, an item that is no mapping, a key that is no
     text, a key twice in one page or a page that holds a key of the page before
     is a failed read (the store's own order of text is not assumed)."""
@@ -344,8 +346,6 @@ def _keyset(
             raise _Stop("store_read_failed", "key_order")
         taken += len(rows)
         yield rows
-        if len(rows) < size:
-            return
         prev, last = set(keys), keys[-1]
 
 
@@ -355,6 +355,33 @@ def _rows_by_id(build: Any, each: Any) -> List[Any]:
     out: List[Any] = []
     for rows in _keyset(build, "id", PAGE):
         out.extend(each(rows))
+    return out
+
+
+def _listed(build: Any, batch: List[str]) -> List[Any]:
+    """Every row of a read by a list of digests, by keyset on the digest (the
+    table's primary key): at most as many rows as the list holds."""
+    pages = _keyset(build, "record_sha256", KEYSET_PAGE, len(batch))
+    return [row for page in pages for row in page]
+
+
+def _batches(values: List[str]) -> List[List[str]]:
+    """The values in their order in lists of at most IN_BYTES as they are sent: a
+    value costs its quoted text, percent-encoded whole, and nine characters for
+    two quote marks and a comma. Every list is formed before the first is used, so
+    a value that alone costs more refuses the run before any request of its read."""
+    out: List[List[str]] = []
+    used = 0
+    for value in values:
+        escaped = value.replace("\\", "\\\\").replace('"', '\\"')
+        cost = len(urllib.parse.quote(escaped, safe="")) + 9
+        if cost > IN_BYTES:
+            raise _Stop("id_over_bound")
+        if not out or used + cost > IN_BYTES:
+            out.append([])
+            used = 0
+        out[-1].append(value)
+        used += cost
     return out
 
 
@@ -399,11 +426,16 @@ def _bodies_query(store: Any, batch: List[str]) -> Any:
     return query.in_("record_sha256", batch)
 
 
+def _merchants_query(store: Any) -> Any:
+    from app.services import merchant_registry as mr
+
+    query = store.table(mr.KB_MERCHANTS_TABLE).select(common.READ_COLUMNS)
+    return query.order("host")
+
+
 def _merchants(store: Any) -> List[Dict[str, Any]]:
-    try:
-        rows = common.read_merchant_rows(store)
-    except Exception as exc:  # noqa: BLE001 - a failed read is exit 2
-        raise _Stop("store_read_failed", type(exc).__name__) from None
+    """Every shop, in the shared helper's columns and order."""
+    rows = _paged(lambda: _merchants_query(store), "merchants_over")
     if len(rows) >= common.PAGE_SIZE * common.MAX_PAGES:
         raise _Stop("merchants_over")
     return rows
@@ -488,8 +520,8 @@ def _dry_clear(store: Any, knobs: Dict[str, Any], counts: Dict[str, int]) -> Non
         count += len(_paged(lambda: _open_query(store, "like", "%." + key), over))
     parents = list(judge.host_chain(key)[1:])
     above = 0
-    if parents:
-        above = len(_paged(lambda: _open_query(store, "in", parents), over))
+    for batch in _batches(parents):
+        above += len(_paged(lambda: _open_query(store, "in", batch), over))
     counts["clear_open"] = count
     counts["clear_parent_open"] = above
 
@@ -519,8 +551,7 @@ def _dry_takedown(store: Any, knobs: Dict[str, Any], counts: Dict[str, int]) -> 
             hosts.append(host)
     hosts.sort()
     rows = offers = 0
-    for start in range(0, len(hosts), IN_BATCH):
-        batch = hosts[start : start + IN_BATCH]
+    for batch in _batches(hosts):
         left = KEYSET_MAX_ROWS - rows
         pages = _keyset(
             lambda: _takedown_query(store, batch), "record_sha256", KEYSET_PAGE, left
@@ -631,11 +662,9 @@ def _held_page(
 ) -> None:
     shas = [str(row.get("record_sha256")) for row in page]
     bodies: Dict[str, Any] = {}
-    for start in range(0, len(shas), IN_BATCH):
-        batch = shas[start : start + IN_BATCH]
-        for row in _read(lambda: _bodies_query(store, batch)):
-            if isinstance(row, dict):
-                bodies[str(row.get("record_sha256"))] = row.get("record")
+    for batch in _batches(shas):
+        for row in _listed(lambda: _bodies_query(store, batch), batch):
+            bodies[row["record_sha256"]] = row.get("record")
     for sha in shas:
         if sha not in bodies:
             counts["held_no_body"] += 1
@@ -929,23 +958,14 @@ def _known_query(store: Any, batch: List[str]) -> Any:
     return query.in_("record_sha256", batch)
 
 
-def _newest_query(store: Any, pair: Tuple[str, str]) -> Any:
-    query = store.table(RECORDS_TABLE).select(NEWEST_COLUMNS)
-    query = query.eq("variant_id", pair[0]).eq("merchant_id", pair[1])
-    query = query.gt("offers_written", 0).order("observed_at", desc=True)
-    return query.order("record_sha256", desc=True).limit(1)
+def _pair_offers_query(store: Any, columns: str, shop: str, batch: List[str]) -> Any:
+    query = _offers(store, columns).eq("merchant_id", shop)
+    return query.in_("variant_id", batch)
 
 
-def _pair_query(store: Any, columns: str, pair: Tuple[str, str]) -> Any:
-    query = _offers(store, columns).eq("variant_id", pair[0])
-    return query.eq("merchant_id", pair[1])
-
-
-def _staged_query(store: Any, pair: Tuple[str, str]) -> Any:
-    query = store.table(RECORDS_TABLE).select(STAGED_COLUMNS)
-    query = query.eq("variant_id", pair[0]).eq("merchant_id", pair[1])
-    query = query.gt("offers_written", 0).in_("write_state", list(STAGED_STATES))
-    return query.order("record_sha256")
+def _pair_records_query(store: Any, shop: str, batch: List[str]) -> Any:
+    query = store.table(RECORDS_TABLE).select(PAIR_COLUMNS).eq("merchant_id", shop)
+    return query.in_("variant_id", batch).gt("offers_written", 0)
 
 
 def _shop_query(store: Any, columns: str, shop: str, since: str) -> Any:
@@ -971,31 +991,63 @@ def _variants_query(store: Any, batch: List[str]) -> Any:
     return query.in_("product_id", batch)
 
 
+def _with_pair(rows: List[Any], shop: str, batch: List[str]) -> Iterator[Any]:
+    """Each row with its pair; a row of no pair of the list is a failed read."""
+    for row in rows:
+        pair = (row.get("variant_id"), row.get("merchant_id"))
+        if pair[1] != shop or pair[0] not in batch:
+            raise _Stop("store_read_failed", "row_pair")
+        yield pair, row
+
+
+def _cut(row: Dict[str, Any], columns: str) -> Dict[str, Any]:
+    return {name: row.get(name) for name in columns.split(",")}
+
+
 def _pair_reads(store: Any, kept: _Plan, seen: _Rows, columns: str) -> Any:
-    """The records already staged, the pair's newest staged record, the pair's
-    offer rows of any age and the pair's staging rows: read only."""
+    """The records already staged, each planned pair's newest staged record (by
+    its time, then by its digest), its offer rows of any age and its staging
+    rows: read only, two reads for each list of a shop's planned sizes. A staged
+    time that does not read is a failed read."""
     shas = [entry.record_sha256 for entry in kept.entries]
     known = set()
-    for start in range(0, len(shas), IN_BATCH):
-        batch = shas[start : start + IN_BATCH]
-        for row in _read(lambda: _known_query(store, batch)):
-            if isinstance(row, dict):
-                known.add(row.get("record_sha256"))
+    for batch in _batches(shas):
+        for row in _listed(lambda: _known_query(store, batch), batch):
+            known.add(row["record_sha256"])
     staged_newest: Dict[Any, Any] = {}
     pair_rows: Dict[Any, Any] = {}
     staging: Dict[Any, Any] = {}
+    sizes: Dict[str, set] = {}
     for entry in kept.entries:
         pair = (entry.variant_id, entry.merchant_id)
-        if pair in staged_newest:
-            continue
-        newest = _read(lambda: _newest_query(store, pair))
-        staged_newest[pair] = newest[0] if newest else None
-        pair_rows[pair] = _rows_by_id(
-            lambda: _pair_query(store, columns, pair), seen.add
+        staged_newest[pair], pair_rows[pair], staging[pair] = None, [], []
+        sizes.setdefault(entry.merchant_id, set()).add(entry.variant_id)
+    lists: List[Tuple[str, List[str]]] = []
+    for shop in sorted(sizes):
+        lists.extend((shop, batch) for batch in _batches(sorted(sizes[shop])))
+    ranks: Dict[Any, Any] = {}
+    for shop, batch in lists:
+        offers = _rows_by_id(
+            lambda: _pair_offers_query(store, columns, shop, batch), seen.add
         )
-        staging[pair] = _paged(
-            lambda: _staged_query(store, pair), "d4_snapshot_over", seen.count
+        for pair, row in _with_pair(offers, shop, batch):
+            pair_rows[pair].append(row)
+        pages = _keyset(
+            lambda: _pair_records_query(store, shop, batch),
+            "record_sha256",
+            KEYSET_PAGE,
         )
+        for page in pages:
+            for pair, row in _with_pair(seen.count(page), shop, batch):
+                moment = _time(row.get("observed_at"))
+                if moment is None:
+                    raise _Stop("store_read_failed", "row_time")
+                rank = (moment, row["record_sha256"])
+                if pair not in ranks or rank > ranks[pair]:
+                    ranks[pair] = rank
+                    staged_newest[pair] = _cut(row, NEWEST_COLUMNS)
+                if row.get("write_state") in STAGED_STATES:
+                    staging[pair].append(_cut(row, STAGED_COLUMNS))
     return known, staged_newest, pair_rows, staging
 
 
@@ -1024,13 +1076,11 @@ def _snapshot(
         for page in own:
             own_rows.extend(seen.count(page))
     sizes = sorted({entry.variant_id for entry in kept.entries})
-    for start in range(0, len(sizes), SIZE_BATCH):
-        batch = sizes[start : start + SIZE_BATCH]
+    for batch in _batches(sizes):
         _rows_by_id(lambda: _sizes_query(store, columns, batch, since), seen.add)
     products: Dict[str, List[str]] = {}
     pids = sorted(kept.products)
-    for start in range(0, len(pids), SIZE_BATCH):
-        batch = pids[start : start + SIZE_BATCH]
+    for batch in _batches(pids):
         for row in _rows_by_id(lambda: _variants_query(store, batch), seen.count):
             if not isinstance(row, dict) or not isinstance(row.get("id"), str):
                 continue
@@ -1038,8 +1088,7 @@ def _snapshot(
                 products.setdefault(row["product_id"], []).append(row["id"])
     vids = sorted({vid for ids in products.values() for vid in ids})
     fresh = fmt_z(now - CARD_FRESH)
-    for start in range(0, len(vids), SIZE_BATCH):
-        batch = vids[start : start + SIZE_BATCH]
+    for batch in _batches(vids):
         _rows_by_id(lambda: _sizes_query(store, columns, batch, fresh), seen.add)
     return shop_newest, products, own_rows
 
