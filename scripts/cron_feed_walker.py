@@ -857,6 +857,8 @@ class HostWalk:
         self.throttle_at = ""
         self.throttle_stop: Any = None
         self.throttle_decision = ""
+        # RDR-RETRY, set by _run for the throttle stop only: the shop's one second ask was made and not answered.
+        self.retry_refused = False
         self.product_rows: Dict[str, Dict[str, Any]] = {}
         self.variant_rows: Dict[str, Dict[str, Any]] = {}
         self.offer_rows: List[Dict[str, Any]] = []
@@ -1826,9 +1828,10 @@ class ThrottleStop:
     """RDR-THROTTLE: one run's throttle stop over the run's one host order, the relay's sampled stop. It is asked only
     at a Shopify host's first request (ask), so a host of another reader and a Shopify host that a gate of its own
     ends before any request are never seen: never numbered, never counted, never a reset. After each host's host
-    and throttle lines, after() counts the row of THROTTLE_STOP_AFTER refusals at pages=0, trips the stop, or lifts
-    it on a sample that answered. Dry (a truthy switch) decides exactly as apply and walks every host; a host apply
-    would skip then changes nothing by its own outcome."""
+    and throttle lines, after() counts the row of THROTTLE_STOP_AFTER refusals at pages=0 (RDR-RETRY: a second ask
+    that was not answered is one, whatever its reason), trips the stop, or lifts it on a sample that answered. Dry (a
+    truthy switch) decides exactly as apply and walks every host; a host apply would skip then changes nothing by its
+    own outcome."""
 
     def __init__(self, mode: str) -> None:
         self.mode = mode
@@ -1866,7 +1869,7 @@ class ThrottleStop:
         decision = walk.throttle_decision
         if decision not in ("ask", "sample") or not asked:
             return
-        refused = walk.reason == "throttled" and walk.pages == 0
+        refused = (walk.reason == "throttled" or walk.retry_refused) and walk.pages == 0
         if decision == "sample":
             if not refused:
                 self.stopped = False
@@ -1911,18 +1914,20 @@ def _throttle_after(stop: ThrottleStop, walk: HostWalk, asked: bool) -> None:
 
 
 class RetryOnce:
-    """RDR-RETRY: the run's one fetcher, with one polite second ask per host. _run builds it only while the unit's
-    switch is not off, and every reader of the run then asks through it. When a host answers 429 and names 1 to
-    RETRY_WAIT_MAX seconds, that time is waited, the same request (address, gates, headers, usual pause) is made
-    once more, and its answer is the one the reader gets. Every other answer is handed on untouched: a 429 that
-    names no such time, that is a challenge or that came after a redirect, any other status, a gate's or the
-    validator's word, a second refusal of a host in the run, and a wait that would take the run's waits past
-    RETRY_RUN_MAX. Dry (a truthy switch) waits for nothing and asks nothing more."""
+    """RDR-RETRY: the run's one fetcher, with one polite second ask per shop. _run builds it only while the unit's
+    switch is not off, and every reader of the run then asks through it (only a currency probe keeps the plain one).
+    When a shop answers 429 and names 1 to RETRY_WAIT_MAX seconds, that time is waited, the same request (address,
+    gates, headers, usual pause, hops) is made once more, and its answer is the one the reader gets; a reader's own
+    request budget does not count it. Every other answer is handed on untouched: a 429 that names no such time, that
+    is a challenge or that came after a redirect, any other status, a gate's or the validator's word, a second
+    refusal of a shop in the run, and a wait that would take the run's waits past RETRY_RUN_MAX. Dry (a truthy
+    switch) waits for nothing and asks nothing more."""
 
     def __init__(self, inner: Any, mode: str) -> None:
         self.inner = inner
         self.mode = mode
-        self.hosts: set = set()  # the hosts whose one second ask is used (dry: would be)
+        self.shops: set = set()  # the address roots whose one second ask is used (dry: would be)
+        self.refused: set = set()  # the row hosts whose second ask was not answered, for the throttle stop
         self.waits = self.seconds = self.answered = self.run_full = 0
 
     @property
@@ -1937,7 +1942,8 @@ class RetryOnce:
         """The seconds to wait before the one second ask, counted as used; 0: the answer stands as it is."""
         from app.services import robots_registry as rr
 
-        if res.status != 429 or res.refused is not None or res.url != url or host is None or host in self.hosts:
+        shop = rr._origin_of(url)
+        if res.status != 429 or res.refused is not None or res.url != url or host is None or shop in self.shops:
             return 0
         word = _retry_after_word(res.headers)
         seconds = int(word) if word.isdigit() else 0
@@ -1946,7 +1952,7 @@ class RetryOnce:
         if self.seconds + seconds > RETRY_RUN_MAX:
             self.run_full += 1
             return 0
-        self.hosts.add(host)
+        self.shops.add(shop)
         self.waits += 1
         self.seconds += seconds
         return seconds
@@ -1965,12 +1971,17 @@ class RetryOnce:
         if self.mode != common.MODE_APPLY:
             logger.info("%s retry would_wait host=%s seconds=%d", PREFIX, host, seconds)
             return res
+        # refused until it answers: a wait or a request that fails leaves the shop counted as its first answer was
+        self.refused.add(host)
         # the fetcher's own injected sleep (asyncio.sleep in production), as seed_kb_brands_wikidata._pause waits
         await rr._maybe_await(self.inner._polite._sleep(seconds))
         res = await self.inner.get(url, row, now, **kwargs)
         outcome = _end_reason(res) or "answered"
-        self.answered += outcome == "answered"
-        logger.info("%s retry host=%s seconds=%d outcome=%s", PREFIX, host, seconds, outcome)
+        if outcome == "answered":
+            self.answered += 1
+            self.refused.discard(host)
+        logger.info("%s retry host=%s seconds=%d outcome=%s status=%d", PREFIX, host, seconds, outcome,
+                    res.status if isinstance(res.status, int) else 0)
         return res
 
 
@@ -1982,7 +1993,8 @@ async def _check_meta(walk: HostWalk, fetcher: Any, origin: str, row_cur: str, n
     never a stop) when its country is another than the row's. Else the reason
     that ends the host: the walker's own reason for a refused or failed read,
     ``meta_unreadable`` for an answer that names no ISO currency or no ISO-2
-    country, ``currency_disagrees``. Never a second request."""
+    country, ``currency_disagrees``. Never a second request of its own (RDR-RETRY's one
+    second ask is the fetcher's)."""
     from app.services import price_service as ps
 
     res = await fetcher.get(origin + "/meta.json", walk.row, now, timeout=FEED_TIMEOUT, delay=delay)
@@ -2089,7 +2101,10 @@ async def walk_host(walk: HostWalk, fetcher: Any, now: Any) -> None:
         if not probed:
             probed = True
             handles = [p.get("handle") for p in items if isinstance(p, dict) and isinstance(p.get("handle"), str)]
-            if not await _probe_currency(walk, fetcher, origin, handles, row_cur, now):
+            # RDR-RETRY: a probe keeps the plain fetcher, so a refused one is passed over as before and leaves the
+            # shop's one second ask to a page
+            plain = fetcher.inner if isinstance(fetcher, RetryOnce) else fetcher
+            if not await _probe_currency(walk, plain, origin, handles, row_cur, now):
                 walk.reason = "currency_disagrees"
                 walk.drop_rows()
                 return
@@ -2275,6 +2290,7 @@ async def _run(args: argparse.Namespace, mode: str, client: Any) -> int:
             if walk.throttle_status is not None:
                 logger.info("%s throttle host=%s status=%d retry_after=%s at=%s", PREFIX, walk.host,
                             walk.throttle_status, walk.throttle_retry, walk.throttle_at)
+            walk.retry_refused = retry is not None and walk.host in retry.refused
             _throttle_after(stop, walk, fetcher.requests > asked)
         if walk.strict:
             logger.info("%s strict host=%s meta=%s size_collision=%d size_collision_variants=%d", PREFIX,
@@ -2319,9 +2335,6 @@ async def _run(args: argparse.Namespace, mode: str, client: Any) -> int:
     totals["juices"] = len(ranking)
     totals["multi_merchant"] = sum(1 for n, _ in ranking if n > 1)
     common.log_counts(PREFIX, totals)
-    if retry is not None:
-        logger.info("%s retry totals waits=%d seconds=%d answered=%d run_full=%d", PREFIX, retry.waits,
-                    retry.seconds, retry.answered, retry.run_full)
     if neg_mode != common.MODE_OFF:
         try:
             _log_neg(neg_mode, perf_mode, neg_hosts, neg_totals)
@@ -2339,6 +2352,9 @@ async def _run(args: argparse.Namespace, mode: str, client: Any) -> int:
             _log_perf(perf_totals)
         except Exception as exc:  # noqa: BLE001 - the perf lines never end the run
             logger.warning("%s perf_lines_skipped (%s)", PREFIX, type(exc).__name__)
+    if retry is not None:
+        logger.info("%s retry_total waits=%d seconds=%d answered=%d run_full=%d", PREFIX, retry.waits, retry.seconds,
+                    retry.answered, retry.run_full)
     common.write_report(args.report, report)
     return 0
 
