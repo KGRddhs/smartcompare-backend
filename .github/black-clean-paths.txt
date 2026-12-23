@@ -85,3 +85,10 @@ scripts/kb_import_plan.py
 tests/test_import1_plan.py
 scripts/cron_kb_import.py
 tests/test_import1_job.py
+app/services/category_rules/__init__.py
+app/services/category_rules/lists.py
+app/services/category_rules/readers.py
+app/services/category_rules/keys.py
+app/services/category_rules/pairs.py
+tests/test_category_rules.py
+tests/test_category_rules_cases.py

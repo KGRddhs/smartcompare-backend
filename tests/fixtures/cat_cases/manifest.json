@@ -1,0 +1,34 @@
+{
+  "version": 1,
+  "note": "136 invented cases. The 34 marked rules are read by the category rules: for 33 of them at least one answer is checked through the walks, for 23 of these only on a title written for the walk, and 14 of the 34 also hold answers that nothing checks. The 102 marked later are only carried: nothing asserts their answers yet. A null in an expected answer asserts nothing, an empty list asserts none. The sums are taken over each file as JSON with sorted keys, no spaces and UTF-8.",
+  "counts": {
+    "makeup": 23,
+    "skincare": 113,
+    "rules": 34,
+    "later": 102,
+    "given_with_null": 13
+  },
+  "shapes": {
+    "CHOICE": 10,
+    "BUDGET": 17,
+    "UNIT": 7,
+    "TERMS": 6,
+    "SAME": 15,
+    "RESOLVE": 8,
+    "OFFER": 12,
+    "SHADE": 4,
+    "PROMISE": 9,
+    "CLAIM": 20,
+    "STOP": 1,
+    "NOTICE": 3,
+    "AFTER": 14,
+    "SCREEN": 4,
+    "JOURNEY": 6
+  },
+  "sha256": {
+    "makeup_v1": "e77318b54aae432c28ce685e06260e9cba66c5515729f48e9950879969075a37",
+    "skincare_v1": "538fc331986cc917ac54459f49015000505d92e528f253d972fd886564271dcf",
+    "rules_titles": "7422953321640e7685679fefc16d7e51fd4ee1bf1a359badb11f0ee44b54bd85",
+    "rules_walks": "bdf3f7b7a5e7cf3b04dd056153a30745e4c34364847804b27e7425a94ce80dee"
+  }
+}
