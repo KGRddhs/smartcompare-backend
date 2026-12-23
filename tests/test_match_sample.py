@@ -50,6 +50,7 @@ DROP = object()
 MARKS = (
     "brand_right",
     "line_right",
+    "wrong_kind",
     "size_right",
     "price_right",
     "stored_twice",
@@ -64,6 +65,7 @@ COLUMNS = (
     "name",
     "concentration",
     "audience",
+    "identity_confidence",
     "size_id",
     "size_ml",
     "offer_id",
@@ -72,6 +74,7 @@ COLUMNS = (
     "price",
     "currency",
     "price_kind",
+    "evidence_rung",
     "offer_size_ml",
     "in_stock",
     "last_seen",
@@ -226,6 +229,8 @@ class _Ask:
         self._step("execute")
         store = self.store
         store.asks.append(self)
+        if store.noisy:
+            logging.getLogger("invented").warning("asked for %s", self.table)
         self.size = None
         if len(store.asks) > store.most:
             raise RuntimeError("too many requests")
@@ -272,6 +277,7 @@ class _Store:
         self.gone = more.get("gone", ())
         self.fail = more.get("fail", {})
         self.bend = more.get("bend")
+        self.noisy = more.get("noisy", False)
         self.asks = []
         self.steps = set()
         self.writes = []
@@ -295,7 +301,7 @@ def _pid(slug, strength="EDP"):
 
 def _product(pid, name="Ember Nine", brand=TH, **more):
     row = {"id": pid, "brand": brand, "line": None, "name": name}
-    row.update(concentration=None, audience=None)
+    row.update(concentration=None, audience=None, identity_confidence="high")
     row.update(more)
     return row
 
@@ -314,6 +320,7 @@ def _offer(oid, vid, shop=ALPHA, **more):
         "observed_currency": "BHD",
         "size_ml": None,
         "list_vs_sale": "list",
+        "evidence_rung": "operator",
         "in_stock": True,
         "last_seen": SEEN,
         "canonical_url": "https://%s/p/ember" % shop,
@@ -370,6 +377,7 @@ def _f_offer(oid, **more):
         "currency": "BHD",
         "amount": "25.5",
         "price_kind": "list",
+        "evidence_rung": "operator",
         "size_ml": None,
         "in_stock": True,
         "last_seen": "2026-11-02T06:00:00Z",
@@ -385,7 +393,7 @@ def _f_size(sid, *offers, size_ml=50):
 
 def _f_product(pid, *sizes, name="Ember Nine", twins=(), **more):
     row = {"id": pid, "brand": TH, "line": None, "name": name}
-    row.update(concentration="EDP", audience=None)
+    row.update(concentration="EDP", audience=None, identity_confidence="high")
     row.update(twins=None if twins is None else list(twins), sizes=list(sizes))
     row.update(more)
     return row
@@ -393,7 +401,7 @@ def _f_product(pid, *sizes, name="Ember Nine", twins=(), **more):
 
 def _f_head(drawn, **more):
     row = {"match_sample": 1, "material": "store", "seed": 7, "frame": drawn}
-    row.update(asked=200, drawn=drawn, scope="all")
+    row.update(asked=200, drawn=drawn, scope="all", redirects_note=None)
     row.update(more)
     return row
 
@@ -435,7 +443,7 @@ def _put(data, changes):
 
 
 def _mark(data, table):
-    """The sheet with marks, one text of six words a row; a point is no mark."""
+    """The sheet with marks, one text of seven words a row; a point is no mark."""
     changes = []
     for row, words in enumerate(table):
         for column, word in zip(MARKS, words.split()):
@@ -451,8 +459,8 @@ def _sum(run, folder, data, name="marked"):
 
 
 def _line(name, numbers, unit="products"):
-    keys = "yes no cannot empty none rate low high if_open_no if_open_yes".split()
-    pairs = ["%s=%s" % pair for pair in zip(keys, numbers.split(), strict=True)]
+    keys = "yes no cannot empty none rate low high range if_open_no if_open_yes"
+    pairs = ["%s=%s" % pair for pair in zip(keys.split(), numbers.split(), strict=True)]
     return "[MATCH_SAMPLE] %s unit=%s %s" % (name, unit, " ".join(pairs))
 
 
@@ -461,7 +469,7 @@ def _summed(got):
     code, out, err = got
     assert (code, err) == (0, ""), got
     lines = out.splitlines()
-    assert len(lines) == 8, out
+    assert len(lines) == 18, out
     return {re.split("[ =]", line)[1]: line for line in lines}
 
 
@@ -469,7 +477,7 @@ def _digest(head, rows):
     """The digest of a sheet's drawn cells, by the rule the sheet states."""
     lines = []
     for row in rows:
-        cells = [cell.lstrip("'") for cell in row[:20]]
+        cells = [cell.lstrip("'") for cell in row[:22]]
         lines.append(json.dumps(cells, separators=(",", ":")))
     text = "\n".join([head] + sorted(lines))
     return hashlib.sha256(text.encode("ascii")).hexdigest()
@@ -477,30 +485,34 @@ def _digest(head, rows):
 
 THREE_LINES = (
     r'{"match_sample":1,"material":"store","seed":7,"frame":3,"asked":200,'
-    r'"drawn":3,"scope":"all"}'
+    r'"drawn":3,"scope":"all","redirects_note":null}'
     "\n"
     r'{"id":"fragrances|testhouse|road-moons|-","brand":"Testhouse","line":null,'
-    r'"name":"Road Moons","concentration":null,"audience":null,"twins":[],'
-    r'"sizes":[]}'
+    r'"name":"Road Moons","concentration":null,"audience":null,'
+    r'"identity_confidence":"high","twins":[],"sizes":[]}'
     "\n"
     r'{"id":"fragrances|testhouse|ember-nine-spray|EDT","brand":"Testhouse",'
     r'"line":null,"name":"Ember Nine Spray","concentration":"EDT",'
-    r'"audience":null,"twins":[{"id":"fragrances|testhouse|ember-nine|EDP",'
+    r'"audience":null,"identity_confidence":"medium",'
+    r'"twins":[{"id":"fragrances|testhouse|ember-nine|EDP",'
     r'"name":"Ember Nine"}],"sizes":['
     r'{"id":"fragrances|testhouse|ember-nine-spray|EDT|100","size_ml":100,'
     r'"offers":[]}]}'
     "\n"
     r'{"id":"fragrances|testhouse|ember-nine|EDP","brand":"Testhouse",'
     r'"line":null,"name":"Ember Nine","concentration":"EDP","audience":"men",'
+    r'"identity_confidence":"high",'
     r'"twins":[{"id":"fragrances|testhouse|ember-nine-spray|EDT",'
     r'"name":"Ember Nine Spray"}],"sizes":['
     r'{"id":"fragrances|testhouse|ember-nine|EDP|50","size_ml":50,"offers":['
     r'{"id":"offer-1","shop":"alpha.example.test","market":"BH",'
-    r'"currency":"BHD","amount":"25.5","price_kind":"list","size_ml":null,'
+    r'"currency":"BHD","amount":"25.5","price_kind":"list",'
+    r'"evidence_rung":"operator","size_ml":null,'
     r'"in_stock":true,"last_seen":"2026-11-02T06:00:00Z",'
     r'"url":"https://alpha.example.test/p/ember"},'
     r'{"id":"offer-2","shop":"beta.example.test","market":"SA",'
-    r'"currency":"SAR","amount":"240","price_kind":"sale","size_ml":50,'
+    r'"currency":"SAR","amount":"240","price_kind":"sale",'
+    r'"evidence_rung":"page_evidence","size_ml":50,'
     r'"in_stock":false,"last_seen":"2026-11-01T21:30:00Z",'
     r'"url":"https://beta.example.test/p/ember"}]}]}'
     "\n"
@@ -520,20 +532,27 @@ def _three():
         _product(_pid("road-moons", "-"), "Road Moons"),
         _product(spray, "Ember Nine Spray", concentration="EDT"),
     ]
-    second = _offer(
-        "offer-2",
-        ember + "|50",
-        BETA,
-        market="SA",
-        amount=240,
-        observed_currency="SAR",
-        size_ml=50,
-        list_vs_sale="sale",
-        in_stock=False,
-        last_seen="2026-11-02T00:30:00+03:00",
-    )
+    products[2]["identity_confidence"] = "medium"
+    offers = [
+        _offer("offer-1", ember + "|50"),
+    ]
+    offers += [
+        _offer(
+            "offer-2",
+            ember + "|50",
+            BETA,
+            market="SA",
+            amount=240,
+            observed_currency="SAR",
+            size_ml=50,
+            list_vs_sale="sale",
+            evidence_rung="page_evidence",
+            in_stock=False,
+            last_seen="2026-11-02T00:30:00+03:00",
+        )
+    ]
     sizes = [_size(spray + "|100", 100), _size(ember + "|50")]
-    return _Store(products, sizes, [second, _offer("offer-1", ember + "|50")])
+    return _Store(products, sizes, offers[::-1])
 
 
 def _example():
@@ -553,29 +572,45 @@ def _example():
             five,
             _f_size(five + "|50", _f_offer("offer-5")),
             _f_size(five + "|100", _f_offer("offer-6"), size_ml=100),
+            identity_confidence="medium",
         ),
     )
 
 
 EXAMPLE_MARKS = (
-    "y y y y n .",
-    ". . . n . .",
-    ". . y y . .",
-    "y n y ? y P9",
-    "y y ? . n .",
-    "y . . . n .",
-    "n ? y y ? .",
-    ". . . y . .",
+    "y y . y y n .",
+    "y y . y n . .",
+    "y y . y y . .",
+    "y n strength . . y P9",
+    ". . . . . n .",
+    ". . . . . n .",
+    "n ? . y n ? .",
+    ". . . . y . .",
 )
 EXAMPLE_SUM = (
     "[MATCH_SAMPLE] sum seed=7 frame=5 asked=200 drawn=5 rows=8 scope=all"
-    " material=store",
-    _line("brand", "4 1 0 0 0 80.0 37.6 96.4 80.0 80.0"),
-    _line("line", "2 1 1 1 0 66.7 20.8 93.9 40.0 80.0"),
-    _line("size", "2 0 1 1 1 100.0 34.2 100.0 50.0 100.0"),
-    _line("price", "1 1 1 0 2 50.0 9.5 90.5 33.3 66.7"),
-    _line("price_offers", "4 1 1 0 0 80.0 37.6 96.4 66.7 83.3", "offers"),
-    _line("twice", "1 3 1 0 0 25.0 4.6 69.9 20.0 40.0"),
+    " material=store redirects=read",
+    _line("brand", "2 1 0 0 2 66.7 20.8 93.9 wilson 66.7 66.7"),
+    _line("line", "1 1 1 0 2 - 33.3 66.7 open 33.3 66.7"),
+    _line("size", "1 0 1 0 3 - 50.0 100.0 open 50.0 100.0"),
+    _line("price", "0 1 1 0 3 - 0.0 50.0 open 0.0 50.0"),
+    _line("brand_offers", "4 1 0 1 0 80.0 24.3 98.0 wilson 66.7 83.3", "offers"),
+    _line("line_offers", "3 1 1 1 0 75.0 16.9 97.8 wilson 50.0 83.3", "offers"),
+    _line("size_offers", "3 0 1 1 1 100.0 20.7 100.0 wilson 60.0 100.0", "offers"),
+    _line("price_offers", "2 1 1 1 1 66.7 9.4 97.5 wilson 40.0 80.0", "offers"),
+    _line(
+        "brand_offers_high", "4 0 0 0 0 100.0 29.4 100.0 wilson 100.0 100.0", "offers"
+    ),
+    _line("line_offers_high", "3 1 0 0 0 75.0 16.9 97.8 wilson 75.0 75.0", "offers"),
+    _line(
+        "size_offers_high", "3 0 0 0 1 100.0 20.7 100.0 wilson 100.0 100.0", "offers"
+    ),
+    _line("price_offers_high", "2 1 0 0 1 66.7 9.4 97.5 wilson 66.7 66.7", "offers"),
+    _line("twice", "1 3 1 0 0 - 20.0 40.0 open 20.0 40.0"),
+    "[MATCH_SAMPLE] kinds strength=1 audience=0 pack=0 set=0 tester=0 copy=0 other=0"
+    " not_given=0",
+    "[MATCH_SAMPLE] size_without_ml=0",
+    "[MATCH_SAMPLE] size_without_link=1",
     "[MATCH_SAMPLE] twice_without_id=0",
 )
 EXAMPLE_OUT = "\n".join(EXAMPLE_SUM) + "\n"
@@ -680,6 +715,10 @@ BAD_SOURCES = (
         "def _house():\n    from scripts import kb_seed_common as common\n\n"
         "    return common.KB_SOMETHING\n",
     ),
+    ("assigned", "path", "import os\n\n\ndef _a():\n    os.path = 1\n"),
+    ("decorator", "_a", "@_rows\ndef _a():\n    pass\n"),
+    ("type", "type", "def _a():\n    type('A', (), {})\n"),
+    ("word", "upsert", "NAME = 'upsert'\n"),
 )
 
 
@@ -948,26 +987,37 @@ def test_match_sample_m06_the_size_of_the_draw(run, tmp_path):
     assert len(_written(out)) == 230
 
 
-def test_match_sample_m07_a_shop_narrows_the_frame_only(run, tmp_path):
+def test_match_sample_m07_a_shop_narrows_the_frame_and_the_offers(run, tmp_path):
     _mod()
-    both, other = _pid("ember-nine"), _pid("road-moons")
+    both, other, lost = _pid("ember-nine"), _pid("road-moons"), _pid("lost-road")
     products = [_product(both), _product(other), _product(_pid("nine-moons"))]
-    sizes = [_size(both + "|50"), _size(other + "|50")]
+    products.append(_product(lost))
+    sizes = [_size(pid + "|50") for pid in (both, other, lost)]
     offers = [
         _offer("offer-1", both + "|50", BETA),
         _offer("offer-2", both + "|50", market="SA"),
         _offer("offer-3", both + "|50", observed_currency="USD"),
         _offer("offer-4", both + "|50"),
         _offer("offer-5", other + "|50", BETA),
+        _offer("offer-6", lost + "|50"),
     ]
     out = tmp_path / "one.jsonl"
-    store = _Store(products, sizes, offers)
+    store = _Store(products, sizes, offers, [lost])
     got = run(*_draw(out, "--shop", " Alpha.Example.Test "), client=store)
     stats = _stats(got)
-    assert (stats["scope"], stats["frame"], stats["offers"]) == ("shop", "1", "4")
+    assert (stats["scope"], stats["frame"], stats["offers"]) == ("shop", "1", "3")
     (product,) = _written(out)
     assert product["id"] == both
-    # By shop, then market, then currency; here the ids alone say the opposite.
+    # By market, then currency; here the ids alone say the opposite.
+    ids = [offer["id"] for offer in product["sizes"][0]["offers"]]
+    assert ids == ["offer-4", "offer-3", "offer-2"]
+    # The twins come from the whole list, without the merged-away one.
+    twins = [twin["id"] for twin in product["twins"]]
+    assert twins == [_pid("nine-moons"), other]
+    # Without the option every shop's offers are there, by shop first.
+    out = tmp_path / "all.jsonl"
+    _stats(run(*_draw(out), client=store))
+    (product,) = [one for one in _written(out) if one["id"] == both]
     ids = [offer["id"] for offer in product["sizes"][0]["offers"]]
     assert ids == ["offer-4", "offer-3", "offer-2", "offer-1"]
     out = tmp_path / "none.jsonl"
@@ -1025,7 +1075,7 @@ def test_match_sample_m09_id_lists_are_bounded_by_their_length(run, tmp_path):
             column, batch = ask.one("in_")
             costs = [_cost(text) for text in batch]
             assert 1 <= len(batch) <= 100
-            assert len(batch) == 1 or sum(costs) + max(costs) + 15 <= 7000
+            assert len(batch) == 1 or sum(costs) + max(costs) + 15 <= 5000
             asked.setdefault((ask.table, column), []).extend(batch)
     assert set(asked) == {
         (PRODUCTS, "id"),
@@ -1071,6 +1121,9 @@ def test_match_sample_m13_the_script_holds_no_call_that_writes():
         found = _problems(GOOD_SOURCE + "\n\n" + extra)
         assert (kind, name) in found, "the walker does not refuse: " + extra
     assert _problems(source) == []
+    # Run as a module, the script ends with the exit code of main.
+    entry = "if __name__ == '__main__':\n    raise SystemExit(main(sys.argv[1:]))"
+    assert ast.unparse(ast.parse(source).body[-1]) == entry
 
 
 def test_match_sample_m14_draw_only_reads(run, tmp_path):
@@ -1085,6 +1138,7 @@ def test_match_sample_m14_draw_only_reads(run, tmp_path):
 
 def test_match_sample_m15_no_output_in_the_checkout(run, maker, monkeypatch, tmp_path):
     mod = _mod()
+    assert mod.ROOT == ROOT
     base = tmp_path.resolve()
     (base / "house").mkdir()
     (base / "other").mkdir()
@@ -1235,25 +1289,25 @@ def test_match_sample_m20_the_whole_sheet(run, tmp_path):
     assert got == (0, "[MATCH_SAMPLE] sheet products=3 rows=4\n", "")
     ember = "fragrances|testhouse|ember-nine|EDP"
     spray = "fragrances|testhouse|ember-nine-spray|EDT"
-    start = "3,%s,Testhouse,,Ember Nine,EDP,men,'%s|50,50," % (ember, ember)
-    end = ",%s = Ember Nine Spray" % spray + "," * 7
+    start = "3,%s,Testhouse,,Ember Nine,EDP,men,high,'%s|50,50," % (ember, ember)
+    end = ",%s = Ember Nine Spray" % spray + "," * 8
     rows = [
-        "1,fragrances|testhouse|road-moons|-,Testhouse,,Road Moons" + "," * 22,
-        "2,%s,Testhouse,,Ember Nine Spray,EDT,,'%s|100,100" % (spray, spray)
-        + "," * 11
+        "1,fragrances|testhouse|road-moons|-,Testhouse,,Road Moons,,,high" + "," * 22,
+        "2,%s,Testhouse,,Ember Nine Spray,EDT,,medium,'%s|100,100" % (spray, spray)
+        + "," * 12
         + "%s = Ember Nine" % ember
-        + "," * 7,
+        + "," * 8,
         start
-        + "'offer-1,alpha.example.test,BH,25.5,BHD,list,,yes,utc 2026-11-02 06:00,"
-        + "https://alpha.example.test/p/ember"
+        + "'offer-1,alpha.example.test,BH,25.5,BHD,list,operator,,yes,"
+        + "utc 2026-11-02 06:00,https://alpha.example.test/p/ember"
         + end,
         start
-        + "'offer-2,beta.example.test,SA,240,SAR,sale,50,no,utc 2026-11-01 21:30,"
-        + "https://beta.example.test/p/ember"
+        + "'offer-2,beta.example.test,SA,240,SAR,sale,page_evidence,50,no,"
+        + "utc 2026-11-01 21:30,https://beta.example.test/p/ember"
         + end,
     ]
     head = "match-sample-sheet-1 seed=7 frame=3 asked=200 drawn=3 rows=4"
-    head += " scope=all material=store"
+    head += " scope=all material=store redirects=read"
     digest = _digest(head, [row.split(",") for row in rows])
     lines = ["#%s digest=%s" % (head, digest), ",".join(COLUMNS)] + rows
     want = b"\xef\xbb\xbf" + "".join(line + "\n" for line in lines).encode("ascii")
@@ -1394,8 +1448,9 @@ def test_match_sample_m24_other_material(run, tmp_path):
     )
     rows = _cells(data)
     want = "seed=- frame=- asked=- drawn=1 rows=1 scope=all material=other"
+    want += " redirects=-"
     assert rows[0][0].startswith("#match-sample-sheet-1 %s digest=" % want)
-    assert rows[2][19] == "not computed"
+    assert rows[2][21] == "not computed"
     lines = _summed(_sum(run, tmp_path, data))
     assert lines["sum"] == "[MATCH_SAMPLE] sum " + want
 
@@ -1409,7 +1464,7 @@ def test_match_sample_m25_the_frozen_digest(run, tmp_path):
     product = _f_product(pid, size, name="9 Ember Nine", twins=[twin])
     rows = _cells(_sheet(run, tmp_path, _private(product)))
     assert rows[2][4] == "'9 Ember Nine"
-    digest = "b67b25d0a8448f55bc12b246c18cc8963fded290ca51df2f9440bc5833ed5c8a"
+    digest = "6457b5e292b49b36ea9b6adbea01be7fc5d68dd7a35063004ce4a462245c4fd5"
     assert rows[0][0].partition(" digest=")[2] == digest
 
 
@@ -1454,7 +1509,7 @@ def test_match_sample_m29_the_marks_that_are_read(run, tmp_path):
     sheet = _sheet(run, tmp_path, _example())
     marks = [(0, "brand_right", " Y "), (3, "brand_right", "N")]
     lines = _summed(_sum(run, tmp_path, _put(sheet, marks)))
-    assert " yes=1 no=1 cannot=0 empty=3 " in lines["brand"]
+    assert " yes=1 no=1 cannot=0 empty=4 " in lines["brand_offers"]
     for word in ("yes", "1", "x"):
         got = _sum(run, tmp_path, _put(sheet, [(1, "line_right", word)]))
         assert got == _refusal("mark_unknown (cells 1 first row 4)")
@@ -1475,29 +1530,25 @@ def test_match_sample_m30_a_mark_with_nothing_to_judge(run, tmp_path):
 def test_match_sample_m31_a_sheet_nobody_marked(run, tmp_path):
     _mod()
     lines = _summed(_sum(run, tmp_path, _sheet(run, tmp_path, _example())))
-    for name, empty, none in (
-        ("brand", 5, 0),
-        ("line", 5, 0),
-        ("size", 4, 1),
-        ("price", 3, 2),
-        ("twice", 5, 0),
-    ):
-        want = _line(name, "0 0 0 %d %d - - - 0.0 100.0" % (empty, none))
+    for name in ("brand", "line", "size", "price"):
+        want = _line(name, "0 0 0 3 2 - 0.0 100.0 open 0.0 100.0")
         assert lines[name] == want
-    want = _line("price_offers", "0 0 0 6 0 - - - 0.0 100.0", "offers")
-    assert lines["price_offers"] == want
+        want = _line(name + "_offers", "0 0 0 6 0 - - - - 0.0 100.0", "offers")
+        assert lines[name + "_offers"] == want
+    assert lines["twice"] == _line("twice", "0 0 0 5 0 - 0.0 100.0 open 0.0 100.0")
     data = _private(_f_product(_pid("ember-nine")), _f_product(_pid("road-moons")))
     lines = _summed(_sum(run, tmp_path, _sheet(run, tmp_path, data, "bare")))
-    assert lines["size"] == _line("size", "0 0 0 0 2 - - - - -")
-    assert lines["price"] == _line("price", "0 0 0 0 2 - - - - -")
-    want = _line("price_offers", "0 0 0 0 0 - - - - -", "offers")
-    assert lines["price_offers"] == want
+    for name in ("brand", "line", "size", "price"):
+        assert lines[name] == _line(name, "0 0 0 0 2 - - - - - -")
+        for ending in ("_offers", "_offers_high"):
+            want = _line(name + ending, "0 0 0 0 0 - - - - - -", "offers")
+            assert lines[name + ending] == want
 
 
 def test_match_sample_m32_a_twin_found_once_is_found(run, tmp_path):
     _mod()
     data = _sheet(run, tmp_path, _example())
-    table = (". . . . n .", ". . . . y .", ". . . . n P9", ". . . . y P9")
+    table = (". . . . . n .", ". . . . . y .", ". . . . . n P9", ". . . . . y P9")
     lines = _summed(_sum(run, tmp_path, _mark(data, table)))
     assert " yes=2 no=0 cannot=0 empty=3 " in lines["twice"]
     assert lines["twice_without_id"] == "[MATCH_SAMPLE] twice_without_id=1"
@@ -1506,17 +1557,21 @@ def test_match_sample_m32_a_twin_found_once_is_found(run, tmp_path):
 def test_match_sample_m33_the_interval(run, tmp_path):
     _mod()
     slugs = ["p-" + chr(97 + n // 26) + chr(97 + n % 26) for n in range(200)]
-    products = [_f_product(_pid(slug)) for slug in slugs]
+    products = []
+    for slug in slugs:
+        size = _f_size(_pid(slug) + "|50", _f_offer("offer-" + slug))
+        products.append(_f_product(_pid(slug), size))
     data = _sheet(run, tmp_path, _private(*products))
-    table = [("y" if n < 180 else "n") + " y . . . ." for n in range(200)]
+    table = [("y" if n < 180 else "n") + " . . . . . ." for n in range(200)]
     lines = _summed(_sum(run, tmp_path, _mark(data, table)))
     assert " rate=90.0 low=85.1 high=93.4 " in lines["brand"]
+    lines = _summed(_sum(run, tmp_path, _mark(data, ["y y . . . . ."] * 200)))
     assert " rate=100.0 low=98.1 high=100.0 " in lines["line"]
     data = _sheet(run, tmp_path, _private(*products[:100]), "two")
-    table = ["y " + ("n" if n < 5 else ".") + " . . . ." for n in range(100)]
+    table = ["y " + ("n" if n < 5 else ".") + " . . . . ." for n in range(100)]
     lines = _summed(_sum(run, tmp_path, _mark(data, table)))
     assert " rate=100.0 low=96.3 high=100.0 " in lines["brand"]
-    assert " rate=0.0 low=0.0 high=43.4 " in lines["line"]
+    assert " rate=0.0 low=0.0 high=43.4 " in lines["line_offers"]
 
 
 def test_match_sample_m34_the_sum_names_nothing(run, tmp_path):
@@ -1580,6 +1635,8 @@ def test_match_sample_m35_bad_arguments(run, maker, tmp_path):
         _draw(out, "--seed", "8"),
         _draw(out, "--seed=8"),
         _draw(out, "Testhouse"),
+        _draw(out, "--shop", ""),
+        _draw(out, "--shop", " "),
     ]
     cases += [_draw(out, seed=seed) for seed in seeds]
     for argv in cases:
@@ -1628,9 +1685,10 @@ def test_match_sample_m38_the_possible_twins(run, tmp_path):
         ("b", "North Road de Parfum"),
         ("a", "Cedar Road Eau de"),
     )
-    wide = "".join(chr(ord(char) + 0xFEE0) for char in TH)
+    name = "Ember Nine Eau de Parfum"
+    wide = "".join(" " if c == " " else chr(ord(c) + 0xFEE0) for c in name)
     products = [
-        _product(drawn, "Ember Nine Eau de Parfum", wide),
+        _product(drawn, wide),
         _product(_pid("z-ember-nine"), "Ember Nine", "TESTHOUSE"),
         _product(_pid("nine-moons"), "Nine Moons"),
         _product(_pid("ember-nine-spray"), "Ember Nine Spray"),
@@ -1695,7 +1753,7 @@ def test_match_sample_m40_the_client_is_made_in_silence(run, maker, tmp_path):
             got = run(*_draw(tmp_path / "one.jsonl"))
             assert root.manager.disable == logging.DEBUG
             assert got == _refusal("no_client")
-            maker.store = _small()
+            maker.store = _small(noisy=True)
             _stats(run(*_draw(tmp_path / "two.jsonl")))
             assert root.manager.disable == logging.DEBUG
         assert maker.calls == 2
@@ -1771,17 +1829,19 @@ def test_match_sample_m42_the_frozen_line(run, tmp_path):
     want = (
         r'{"id":"fragrances|testhouse|ember|EDP","brand":"Testhouse","line":null,'
         r'"name":"Ember \"\u0639\u0637\u0631\" \ud83d\udd25/",'
-        r'"concentration":"EDP","audience":null,"twins":[],"sizes":['
+        r'"concentration":"EDP","audience":null,"identity_confidence":"high",'
+        r'"twins":[],"sizes":['
         r'{"id":"fragrances|testhouse|ember|EDP|50","size_ml":50,"offers":['
         r'{"id":"offer-1","shop":"alpha.example.test","market":"BH",'
-        r'"currency":"BHD","amount":"25.5","price_kind":"list","size_ml":null,'
+        r'"currency":"BHD","amount":"25.5","price_kind":"list",'
+        r'"evidence_rung":"operator","size_ml":null,'
         r'"in_stock":true,"last_seen":"2026-11-02T06:00:00Z",'
         r'"url":"https://alpha.example.test/p/ember"}]}]}'
         "\n"
     )
     line = _fold(out.read_bytes()).partition(b"\n")[2]
     assert line == want.encode("ascii")
-    digest = "c74d84b18997c65b617c497ebba784af70a1a888621b716ded289cfe2ac53b63"
+    digest = "c5fa783b1a837459a5ee6ba966b04659660a5b310fe678014e9e9658aa275fd7"
     assert hashlib.sha256(line).hexdigest() == digest
 
 
@@ -1799,23 +1859,23 @@ def test_match_sample_m43_a_read_over_the_bound(run, monkeypatch, tmp_path):
 def test_match_sample_m44_which_mark_wins(run, tmp_path):
     _mod()
     table = (
-        "y ? y y n",
-        "n y n ? ?",
-        "? n . n y",
-        "y . y . n",
-        "? . y . ?",
-        "y y . . .",
-        "y ? ? ? ?",
-        "? y . . n",
+        "y y . y ? n .",
+        "n ? . ? n ? .",
+        "? y . y y y .",
+        "y ? . . . n .",
+        ". . . . . ? .",
+        ". . . . . . .",
+        "? y . y y ? .",
+        "y y . . y n .",
     )
     data = _mark(_sheet(run, tmp_path, _example()), table)
     lines = _summed(_sum(run, tmp_path, data))
     for name, want in (
-        ("brand", "yes=2 no=1 cannot=2 empty=0 none=0"),
-        ("line", "yes=1 no=1 cannot=1 empty=2 none=0"),
-        ("size", "yes=2 no=1 cannot=1 empty=0 none=1"),
-        ("price", "yes=0 no=1 cannot=1 empty=1 none=2"),
-        ("price_offers", "yes=1 no=1 cannot=2 empty=2 none=0"),
+        ("brand", "yes=1 no=1 cannot=1 empty=0 none=2"),
+        ("line", "yes=0 no=0 cannot=3 empty=0 none=2"),
+        ("size", "yes=0 no=0 cannot=2 empty=1 none=2"),
+        ("price", "yes=0 no=0 cannot=2 empty=1 none=2"),
+        ("price_offers", "yes=0 no=0 cannot=4 empty=2 none=0"),
         ("twice", "yes=1 no=1 cannot=2 empty=1 none=0"),
     ):
         assert " %s " % want in lines[name]
@@ -1827,6 +1887,10 @@ def test_match_sample_m45_one_row_alone_lost_its_apostrophe(run, tmp_path):
     place = COLUMNS.index("size_id")
     assert rows[2][place] == rows[3][place] == "'" + _pid("p-one") + "|50"
     rows[2][place] = rows[2][place].removeprefix("'")
+    assert _sum(run, tmp_path, _csv(rows)) == (0, EXAMPLE_OUT, "")
+    # The other way about, in the cells that tell the products and the high ones.
+    rows[2][COLUMNS.index("identity_confidence")] = "'high"
+    rows[3][COLUMNS.index("no")] = "'1"
     assert _sum(run, tmp_path, _csv(rows)) == (0, EXAMPLE_OUT, "")
 
 
@@ -1883,13 +1947,14 @@ def test_match_sample_m49_a_private_file_with_cr_lf(run, tmp_path):
 def test_match_sample_m50_a_digit_in_every_text_column(run, tmp_path):
     _mod()
     offer = _f_offer("o-9", shop="9.example.test", market="B1", currency="B2D")
+    offer["evidence_rung"] = "r9"
     twin = {"id": "t-9", "name": "Road"}
     more = {"brand": "Testhouse 9", "line": "7", "concentration": "E9"}
     more.update(audience="9", twins=[twin], name="Road 9")
     data = _private(_f_product("p-9", _f_size("s-9", offer), **more))
     cells = dict(zip(COLUMNS, _cells(_sheet(run, tmp_path, data))[2]))
     texts = "product_id brand line name concentration audience size_id offer_id"
-    texts += " shop market currency possible_twins"
+    texts += " shop market currency evidence_rung possible_twins"
     bare = [name for name in texts.split() if not cells[name].startswith("'")]
     assert bare == []
 
@@ -1913,7 +1978,530 @@ def test_match_sample_m51_ids_that_the_sum_would_take_for_one(run, tmp_path):
         assert not target.exists()
     data = _private(_f_product(pid, _f_size("'a"), _f_size("a b", _f_offer("'b"))))
     rows = _cells(_sheet(run, tmp_path, data, "two"))[2:]
-    assert [(row[7], row[9]) for row in rows] == [("'a", ""), ("a b", "'b")]
+    assert [(row[8], row[10]) for row in rows] == [("'a", ""), ("a b", "'b")]
+
+
+# ----------------------------------------------------------------------------
+# RED: the links, the open marks, the hint, the edges
+# ----------------------------------------------------------------------------
+
+FOUR = ("brand_right", "line_right", "size_right", "price_right")
+FACTS = ("brand", "line", "size", "price")
+
+
+def _pair(slug="ember-nine", **more):
+    """A product of one size with two offers: two links."""
+    pid, offers = _pid(slug), []
+    for shop in (ALPHA, BETA):
+        offers.append(_f_offer("offer-%s-%s" % (slug, shop[0]), shop=shop))
+    return _f_product(pid, _f_size(pid + "|50", *offers), **more)
+
+
+def _all(rows, mark="y", columns=FOUR):
+    return [(row, column, mark) for row in rows for column in columns]
+
+
+def _counts(line):
+    """The five counts of a printed line, as text."""
+    return " ".join(pair.partition("=")[2] for pair in line.split(" ")[3:8])
+
+
+def test_match_sample_m52_every_link_is_judged(run, tmp_path):
+    _mod()
+    data = _sheet(run, tmp_path, _private(_pair()))
+    lines = _summed(_sum(run, tmp_path, _put(data, _all((0, 1)))))
+    assert [_counts(lines[name]) for name in FACTS] == ["1 0 0 0 0"] * 4
+    # The other link is not marked, cannot be judged, or shows another perfume.
+    for mark, want in (("", "0 0 0 1 0"), ("?", "0 0 1 0 0"), ("n", "0 1 0 0 0")):
+        for place in (0, 1):
+            marks = _all((1 - place,)) + [(place, "brand_right", "y")]
+            marks.append((place, "line_right", mark))
+            lines = _summed(_sum(run, tmp_path, _put(data, marks)))
+            assert _counts(lines["line"]) == want, (mark, place)
+            assert " yes=0 " in lines["size"] and " yes=0 " in lines["price"]
+
+
+def test_match_sample_m53_no_plain_rate_beside_an_open_mark(run, tmp_path):
+    _mod()
+    data = _private(_pair("p-one"), _pair("p-two"))
+    data = _sheet(run, tmp_path, data)
+    marks = _all(range(4))
+    lines = _summed(_sum(run, tmp_path, _put(data, marks)))
+    for name in FACTS:
+        assert " rate=100.0 low=34.2 high=100.0 " in lines[name]
+    for mark in ("?", ""):
+        for name in FACTS[2:]:
+            some = marks + [(3, name + "_right", mark)]
+            lines = _summed(_sum(run, tmp_path, _put(data, some)))
+            assert " rate=- low=50.0 high=100.0 " in lines[name], (mark, name)
+            assert " rate=100.0 " in lines["brand"]
+            some += _all((0,), "n", ("price_right", name + "_right"))
+            lines = _summed(_sum(run, tmp_path, _put(data, some)))
+            assert " rate=- low=0.0 high=50.0 " in lines[name], (mark, name)
+    lines = _summed(_sum(run, tmp_path, _put(data, [(0, "stored_twice", "y")])))
+    assert " rate=- low=50.0 high=100.0 " in lines["twice"]
+
+
+def test_match_sample_m54_a_row_with_no_link_takes_no_mark(run, tmp_path):
+    _mod()
+    one, two = _pid("ember-nine"), _pid("road-moons")
+    data = _private(_f_product(one, _f_size(one + "|50")), _f_product(two))
+    data = _sheet(run, tmp_path, data)
+    for row in (0, 1):
+        for column in FOUR:
+            for mark in ("y", "n", "?"):
+                got = _sum(run, tmp_path, _put(data, [(row, column, mark)]))
+                want = "mark_without_subject (cells 1 first row %d)" % (row + 3)
+                assert got == _refusal(want), (row, column, mark)
+    marks = [(0, "stored_twice", "n"), (1, "stored_twice", "n")]
+    lines = _summed(_sum(run, tmp_path, _put(data, marks)))
+    assert [_counts(lines[name]) for name in FACTS] == ["0 0 0 0 2"] * 4
+    assert _counts(lines["twice"]) == "0 2 0 0 0"
+
+
+def test_match_sample_m55_another_perfume_has_no_size_and_no_price(run, tmp_path):
+    _mod()
+    data = _sheet(run, tmp_path, _private(_pair()))
+    marks = _all((0,)) + [(1, "brand_right", "y"), (1, "line_right", "n")]
+    for column in FOUR[2:]:
+        for mark in ("y", "n", "?"):
+            got = _sum(run, tmp_path, _put(data, marks + [(1, column, mark)]))
+            assert got == _refusal("mark_without_subject (cells 1 first row 4)")
+    lines = _summed(_sum(run, tmp_path, _put(data, marks)))
+    for name in FACTS[2:]:
+        assert _counts(lines[name]) == "0 0 0 0 1"
+        assert _counts(lines[name + "_offers"]) == "1 0 0 0 1"
+    for mark, want in (("n", "0 1 0 0 0"), ("?", "0 0 1 0 0"), ("", "0 0 0 1 0")):
+        some = marks + [(0, "price_right", mark)]
+        lines = _summed(_sum(run, tmp_path, _put(data, some)))
+        assert _counts(lines["price"]) == want
+
+
+def test_match_sample_m56_a_size_with_no_number_is_not_asked(run, tmp_path):
+    _mod()
+    pid = _pid("ember-nine")
+    sizes = (
+        _f_size(pid + "|50", _f_offer("offer-1")),
+        _f_size(pid + "|x", _f_offer("offer-2"), size_ml=None),
+        _f_size(pid + "|y", size_ml=None),
+    )
+    data = _sheet(run, tmp_path, _private(_f_product(pid, *sizes)))
+    marks = _all((0,)) + _all(
+        (1,), columns=("brand_right", "line_right", "price_right")
+    )
+    for mark in ("y", "n", "?"):
+        got = _sum(run, tmp_path, _put(data, marks + [(1, "size_right", mark)]))
+        assert got == _refusal("mark_without_subject (cells 1 first row 4)")
+    lines = _summed(_sum(run, tmp_path, _put(data, marks)))
+    # The product is not counted as right on the lines size and price.
+    assert _counts(lines["size"]) == "0 0 0 0 1"
+    assert _counts(lines["size_offers"]) == "1 0 0 0 1"
+    assert _counts(lines["price"]) == "0 0 0 0 1"
+    assert _counts(lines["price_offers"]) == "1 0 0 0 1"
+    assert lines["size_without_ml"] == "[MATCH_SAMPLE] size_without_ml=1"
+    # A wrong amount there is still wrong, an open one still open.
+    for mark, want in (("n", "0 1 0 0 0"), ("?", "0 0 1 0 0"), ("", "0 0 0 1 0")):
+        some = marks + [(1, "price_right", mark)]
+        lines = _summed(_sum(run, tmp_path, _put(data, some)))
+        assert _counts(lines["price"]) == want
+
+
+def test_match_sample_m57_no_answer_behind_an_open_link(run, tmp_path):
+    _mod()
+    data = _sheet(run, tmp_path, _private(_pair()))
+    for line, want in (("?", "1 0 1 0 0"), ("", "1 0 0 1 0")):
+        marks = _all((0, 1)) + [(1, "line_right", line)]
+        lines = _summed(_sum(run, tmp_path, _put(data, marks)))
+        for name in FACTS[2:]:
+            assert _counts(lines[name + "_offers"]) == want
+        # A wrong size and a wrong price are no settled no there.
+        marks += _all((1,), "n", FOUR[2:])
+        lines = _summed(_sum(run, tmp_path, _put(data, marks)))
+        for name in FACTS[2:]:
+            assert _counts(lines[name + "_offers"]) == want
+            assert _counts(lines[name]) == "0" + want[1:]
+
+
+def test_match_sample_m58_the_high_ones_alone(run, tmp_path):
+    _mod()
+    products = [_pair("p-one"), _pair("p-two", identity_confidence="low")]
+    products.append(_pair("p-three", identity_confidence="medium"))
+    data = _sheet(run, tmp_path, _private(*products))
+    marks = _all((0, 1)) + _all((2, 3, 4, 5), "n", FOUR[:2])
+    lines = _summed(_sum(run, tmp_path, _put(data, marks)))
+    for name in FACTS[:2]:
+        assert _counts(lines[name + "_offers"]) == "2 4 0 0 0"
+    for name in FACTS:
+        assert _counts(lines[name + "_offers_high"]) == "2 0 0 0 0"
+        assert " unit=offers " in lines[name + "_offers_high"]
+
+
+def test_match_sample_m59_the_kinds_of_wrong_links(run, tmp_path):
+    _mod()
+    pid = _pid("ember-nine")
+    offers = [_f_offer("offer-%d" % n) for n in range(9)]
+    bare = _f_size(pid + "|x", _f_offer("offer-9"), size_ml=None)
+    product = _f_product(pid, _f_size(pid, *offers), bare)
+    data = _sheet(run, tmp_path, _private(product))
+    marks = _all(range(10), "n", ("line_right",)) + [(9, "wrong_kind", "copy")]
+    words = ("strength", "audience", "pack", "set", " Tester ", "COPY", "other", "set")
+    for row, word in enumerate(words):
+        marks.append((row, "wrong_kind", word))
+    lines = _summed(_sum(run, tmp_path, _put(data, marks)))
+    want = "strength=1 audience=1 pack=1 set=2 tester=1 copy=2 other=1 not_given=1"
+    assert lines["kinds"] == "[MATCH_SAMPLE] kinds " + want
+    got = _sum(run, tmp_path, _put(data, marks + [(8, "wrong_kind", "body")]))
+    assert got == _refusal("mark_unknown (cells 1 first row 11)")
+    for mark in ("y", "?", ""):
+        got = _sum(run, tmp_path, _put(data, marks + [(0, "line_right", mark)]))
+        assert got == _refusal("mark_without_subject (cells 1 first row 3)")
+
+
+def test_match_sample_m60_the_interval_takes_products_as_drawn(run, tmp_path):
+    _mod()
+    products = []
+    for slug, count in (("p-one", 4), ("p-two", 1), ("p-three", 1)):
+        offers = [_f_offer("offer-%s-%d" % (slug, n)) for n in range(count)]
+        products.append(_f_product(_pid(slug), _f_size(_pid(slug) + "|50", *offers)))
+    data = _sheet(run, tmp_path, _private(*products))
+    # Six offers, four of them of one product: worth 36 / 18 = 2 drawn units.
+    lines = _summed(_sum(run, tmp_path, _put(data, _all(range(6)))))
+    assert " rate=100.0 low=34.2 high=100.0 " in lines["price_offers"]
+    marks = _all(range(6)) + [(row, "price_right", "n") for row in (0, 1, 4)]
+    lines = _summed(_sum(run, tmp_path, _put(data, marks)))
+    assert " rate=50.0 low=9.5 high=90.5 " in lines["price_offers"]
+
+
+def test_match_sample_m61_an_unread_redirect_table_is_said(run, tmp_path):
+    _mod()
+    note = "The table of merged-away products was not read: a product that is already"
+    note += " merged away can be in this sample, and a pair that is already joined can"
+    note += " count as stored twice."
+    cases = (({}, None, "read"), ({REDIRECTS: _ApiError("42P01")}, note, "missing"))
+    for fail, want, word in cases:
+        out = tmp_path / (word + ".jsonl")
+        _stats(run(*_draw(out), client=_small(fail=fail)))
+        data = out.read_bytes()
+        head = json.loads(data.splitlines()[0])
+        assert head.get("redirects_note", "nothing") == want
+        sheet = _sheet(run, tmp_path, data, word + "-sheet")
+        assert " redirects=%s digest=" % word in _cells(sheet)[0][0]
+        lines = _summed(_sum(run, tmp_path, sheet))
+        assert lines["sum"].endswith(" redirects=" + word)
+    source = tmp_path / "other.jsonl"
+    source.write_bytes(_private(_pair(), redirects_note="Nothing to see."))
+    got = run("sheet", "--in", source, "--out", tmp_path / "other.csv")
+    assert got == _refusal("file_shape (line 1)")
+
+
+def _twins_of(run, folder, products):
+    """The hinted ids of every product, when all of them are drawn."""
+    out = folder / ("%d.jsonl" % len(list(folder.iterdir())))
+    _stats(run(*_draw(out), client=_Store(products)))
+    return {p["id"]: [twin["id"] for twin in p["twins"]] for p in _written(out)}
+
+
+def test_match_sample_m62_one_word_is_enough_for_a_name_of_one(run, tmp_path):
+    _mod()
+    names = (
+        ("a", "Ember"),
+        ("b", "EMBER"),
+        ("c", "Ember Nine Road"),
+        ("d", "Road Moons"),
+        ("e", "***"),
+        ("f", "***"),
+    )
+    products = [_product(_pid(slug), name) for slug, name in names]
+    twins = _twins_of(run, tmp_path, products)
+    want = {"a": "bc", "b": "ac", "c": "ab", "d": "", "e": "", "f": ""}
+    assert twins == {_pid(s): [_pid(one) for one in want[s]] for s in want}
+
+
+def test_match_sample_m63_the_house_comes_from_the_id(run, tmp_path):
+    _mod()
+    name, start = "Ember Nine", "fragrances|"
+    products = [
+        _product(start + "testhouse|a|EDP", name, "Testhouse"),
+        _product(start + "testhouse|b|EDP", name, "House of Test"),
+        _product(start + "testoil|c|EDP", name, "Testhouse"),
+        # No house in the id: the brand's words, or the brand as it stands.
+        _product(start + "|d|EDP", name, "Test-House"),
+        _product(start + "|e|EDP", name, "TEST HOUSE"),
+        _product(start + "|f|EDP", name, "***"),
+        _product(start + "|g|EDP", name, "***"),
+        _product(start + "|h|EDP", name, "+++"),
+    ]
+    twins = _twins_of(run, tmp_path, products)
+    short = {pid[-5]: "".join(one[-5] for one in ids) for pid, ids in twins.items()}
+    want = {"a": "b", "b": "a", "c": "", "d": "e", "e": "d", "f": "g", "g": "f"}
+    assert short == dict(want, h="")
+
+
+def test_match_sample_m64_two_offers_in_one_place(run, tmp_path):
+    _mod()
+    pid, out = _pid("ember-nine"), tmp_path / "one.jsonl"
+    first = _offer("offer-1", pid + "|50")
+    for number, more in enumerate(({"market": "SA"}, {"observed_currency": "USD"})):
+        store = _Store(
+            [_product(pid)],
+            [_size(pid + "|50")],
+            [first, _offer("offer-2", pid + "|50", **more)],
+        )
+        got = run(*_draw(tmp_path / ("%d.jsonl" % number)), client=store)
+        assert _stats(got)["offers"] == "2"
+    second = _offer(
+        "offer-2", pid + "|50", amount=27, canonical_url="https://x.example.test/"
+    )
+    store = _Store([_product(pid)], [_size(pid + "|50")], [first, second])
+    assert run(*_draw(out), client=store) == _refusal("store_moved")
+    assert not out.exists()
+
+
+def test_match_sample_m65_other_spellings_of_an_output_path(run, maker, tmp_path):
+    _mod()
+    kept, source = tmp_path / "kept.jsonl", tmp_path / "in.jsonl"
+    kept.write_bytes(b"kept")
+    source.write_bytes(_example())
+    maker.store = _small()
+    new = str(tmp_path / "new.jsonl")
+    before = sorted(tmp_path.iterdir())
+    forms = ["\\\\?\\" + new, "\\\\.\\" + new, "//?/" + new, "//./" + new]
+    # The two prefixes without a colon.
+    forms += ["\\\\.\\pipe\\x", "//./x", "//?/x"]
+    forms += ["\\??\\" + new, str(kept) + ":more", new + ":more", new + "::$DATA"]
+    for out in forms:
+        assert run(*_draw(out)) == _refusal("bad_argument"), out
+        got = run("sheet", "--in", source, "--out", out)
+        assert got == _refusal("bad_argument"), out
+    assert maker.calls == 0
+    assert kept.read_bytes() == b"kept" and sorted(tmp_path.iterdir()) == before
+    _stats(run(*_draw(new)))
+
+
+def test_match_sample_m66_a_hundred_ids_and_the_page_key(run, tmp_path):
+    _mod()
+
+    def longest(ids, *more):
+        products, sizes = [], []
+        for pid in ids:
+            products.append(_product(pid, "Road"))
+            sizes.append(_size(pid + "|5"))
+        offers = [_offer("offer-" + size["id"], size["id"]) for size in sizes]
+        store = _Store(products, sizes, offers)
+        out = tmp_path / ("%d.jsonl" % len(ids))
+        _stats(run(*_draw(out, "--n", 2000, *more), client=store))
+        most = {}
+        for ask in store.asks:
+            rest = ["select=", ask.one("select")[0].replace(",", "%2C"), "&limit=500"]
+            rest += [
+                "&order=",
+                ask.one("order")[0],
+                ".asc&",
+                ask.one("order")[0],
+                "=gt.",
+            ]
+            if ask.one("eq"):
+                rest += ["&", ask.one("eq")[0], "=eq.", ask.one("eq")[1]]
+            if ask.one("in_"):
+                column, batch = ask.one("in_")
+                rest += ["&", column, "=in.%28%29"]
+                assert len(batch) == 1 or sum(_cost(one) for one in batch) <= 5000
+                place = (ask.table, column)
+                most[place] = max(len(batch), most.get(place, 0))
+            assert len("".join(rest)) < 500
+        return most
+
+    most = longest(["fragrances|h|i-%03d" % n for n in range(150)], "--shop", ALPHA)
+    assert set(most.values()) == {100} and len(most) == 4
+    # 49 ids of 100 characters and the longest once more are 5,000: no room is left
+    # for what a page key adds, so one id goes on to the next list.
+    ids = ["fragrances|h|i-%02d" % n + "a" * 70 for n in range(49)]
+    assert {_cost(pid) for pid in ids} == {100}
+    assert longest(ids)[(PRODUCTS, "id")] == 48
+
+
+def test_match_sample_m67_every_twin_stands_in_the_sheet(run, tmp_path):
+    _mod()
+    twins = [{"id": _pid("t-" + c), "name": "Road " + c.upper()} for c in "abcde"]
+    for count in (2, 5):
+        product = _f_product(_pid("ember-nine"), twins=twins[:count])
+        data = _sheet(run, tmp_path, _private(product), "twins-%d" % count)
+        row = dict(zip(COLUMNS, _cells(data)[2]))
+        want = ["%s = %s" % (twin["id"], twin["name"]) for twin in twins[:count]]
+        assert row["possible_twins"] == " ; ".join(want)
+
+
+def test_match_sample_m68_another_spelling_of_the_private_file(run, tmp_path):
+    _mod()
+    name = '%s, "Ember"' % ARABIC
+    objects = [_f_head(1, material="other"), _pair(name=name)]
+    lines = []
+    for item in objects:
+        item = dict(reversed(list(item.items())))
+        lines.append(json.dumps(item, ensure_ascii=False))
+    data = _sheet(run, tmp_path, "\n".join(lines).encode("utf-8"))
+    assert _cells(data)[2][4] == name
+    lines = _summed(_sum(run, tmp_path, _put(data, _all((0, 1)))))
+    assert _counts(lines["price"]) == "1 0 0 0 0"
+
+
+def test_match_sample_m69_values_and_files_that_are_refused(run, monkeypatch, tmp_path):
+    mod = _mod()
+    out, pid = tmp_path / "new.jsonl", _pid("ember-nine")
+    want = _refusal("store_read_failed (row_shape)")
+    for amount in (0, -1, "NaN", "Infinity", "x", True, None, 0.0004, 10**11):
+        offer = _offer("offer-1", pid + "|50", amount=amount)
+        store = _Store([_product(pid)], [_size(pid + "|50")], [offer])
+        got = run(*_draw(out), client=store)
+        assert got == want, (amount, got)
+    bent = _small(bend=_bend(PRODUCTS, lambda batch, page: [5] + page))
+    assert run(*_draw(out), client=bent) == want
+    broken = _Store([_product(pid, "Ember \ud800")])
+    assert run(*_draw(out), client=broken) == want
+    assert not out.exists()
+    source, target = tmp_path / "in.jsonl", tmp_path / "out.csv"
+    data = _example()
+    source.write_bytes(data.replace(b"Ember", b"Emb\xff\xfe"))
+    refused = _refusal("file_unreadable")
+    assert run("sheet", "--in", source, "--out", target) == refused
+    source.write_bytes(data)
+    with monkeypatch.context() as patch:
+        patch.setattr(mod, "FILE_BYTES", len(data) - 1)
+        assert run("sheet", "--in", source, "--out", target) == refused
+        assert not target.exists()
+        patch.setattr(mod, "FILE_BYTES", len(data))
+        assert run("sheet", "--in", source, "--out", target)[0] == 0
+    rows = _cells(target.read_bytes())
+    assert _sum(run, tmp_path, _csv(rows[:1])) == _refusal("sheet_header")
+    assert _sum(run, tmp_path, b"") == _refusal("sheet_header")
+    # A field past the bound of the standard reader: this is no sheet of ours.
+    assert _sum(run, tmp_path, b"a" * 200000) == refused
+
+
+def test_match_sample_m70_the_confidence_and_the_rung(run, tmp_path):
+    _mod()
+    source, target = tmp_path / "one.jsonl", tmp_path / "one.csv"
+    other = {"material": "other", "seed": None, "frame": None, "asked": None}
+
+    def made(confidence, rung, **head):
+        pid = _pid("ember-nine")
+        size = _f_size(pid + "|50", _f_offer("offer-1", evidence_rung=rung))
+        product = _f_product(pid, size, identity_confidence=confidence)
+        source.write_bytes(_private(product, **head))
+        return run("sheet", "--in", source, "--out", target)
+
+    refused = _refusal("file_shape (line 2)")
+    for confidence, rung in ((None, "operator"), ("high", None), ("High", "operator")):
+        assert made(confidence, rung) == refused
+    assert made("sure", "operator", **other) == refused
+    assert made("high", "", **other) == refused
+    assert not target.exists()
+    assert made(None, None, **other)[0] == 0
+    row = dict(zip(COLUMNS, _cells(target.read_bytes())[2]))
+    assert (row["identity_confidence"], row["evidence_rung"]) == ("", "")
+    store = _Store([_product(_pid("ember-nine"), identity_confidence="sure")])
+    got = run(*_draw(tmp_path / "new.jsonl"), client=store)
+    assert got == _refusal("store_read_failed (row_shape)")
+
+
+def test_match_sample_m71_the_rarest_word_of_this_house(run, tmp_path):
+    _mod()
+    names = [("x", "Ember Nine")]
+    names += [("y-" + c, "Slate Road " + c.upper()) for c in "abcde"]
+    products = [_product(_pid("drawn"), "Ember Nine Slate Road")]
+    products += [_product(_pid(slug), name) for slug, name in names]
+    # Another house, first in the list, uses the two words often: not counted.
+    for number in range(12):
+        pid = "fragrances|a|o-%02d|EDP" % number
+        products.append(_product(pid, "Ember Nine", "A"))
+    twins = _twins_of(run, tmp_path, products)[_pid("drawn")]
+    assert twins == [_pid(slug) for slug in ("x", "y-a", "y-b", "y-c", "y-d")]
+
+
+def test_match_sample_m72_marks_that_contradict_each_other(run, tmp_path):
+    _mod()
+    data = _sheet(run, tmp_path, _private(_pair()))
+    cases = (
+        ("n y . . .", "brand_right n line_right y"),
+        ("n . . . y", "brand_right n price_right y"),
+        ("n ? . y y", "brand_right n price_right y"),
+        ("n n strength . .", "brand_right n wrong_kind strength"),
+        ("n n audience . .", "brand_right n wrong_kind audience"),
+        ("y y . n y", "size_right n price_right y"),
+        ("? . . n y", "size_right n price_right y"),
+    )
+    for words, want in cases:
+        got = _sum(run, tmp_path, _mark(data, (". . . . .", words)))
+        assert got == _refusal(
+            "marks_contradict (pairs 1 first row 4 %s)" % want
+        ), words
+    got = _sum(run, tmp_path, _mark(data, ("y y . n y", "n y . y y")))
+    want = "marks_contradict (pairs 3 first row 3 size_right n price_right y)"
+    assert got == _refusal(want)
+    # These can stand together.
+    fine = [
+        "n n %s . ." % kind for kind in (".", "pack", "set", "tester", "copy", "other")
+    ]
+    fine += ["y n strength . .", "? n audience . .", "n ? . y n", "n . . n ."]
+    fine += ["y y . y n", "y y . n n", "y y . n ?", "y y . ? y"]
+    for words in fine:
+        _summed(_sum(run, tmp_path, _mark(data, (". . . . .", words))))
+
+
+def test_match_sample_m73_a_right_mark_behind_an_open_one(run, tmp_path):
+    _mod()
+    data = _sheet(run, tmp_path, _private(_pair()))
+    for mark, want in (("?", "0 0 1 0 0"), ("", "0 0 0 1 0")):
+        # The brand holds back the line, the size and the price of its link.
+        marks = _all((0, 1)) + [(1, "brand_right", mark)]
+        lines = _summed(_sum(run, tmp_path, _put(data, marks)))
+        for name in FACTS:
+            assert _counts(lines[name]) == want, (mark, name)
+            assert _counts(lines[name + "_offers"]) == "1" + want[1:], (mark, name)
+        # A size and a price marked n are held back with them.
+        marks += _all((1,), "n", FOUR[2:])
+        lines = _summed(_sum(run, tmp_path, _put(data, marks)))
+        assert [_counts(lines[name]) for name in FACTS] == [want] * 4
+        # The size holds back a right price, not a wrong one.
+        marks = _all((0, 1)) + [(1, "size_right", mark)]
+        lines = _summed(_sum(run, tmp_path, _put(data, marks)))
+        assert [_counts(lines[name]) for name in FACTS[:2]] == ["1 0 0 0 0"] * 2
+        assert [_counts(lines[name]) for name in FACTS[2:]] == [want] * 2
+        marks.append((1, "price_right", "n"))
+        lines = _summed(_sum(run, tmp_path, _put(data, marks)))
+        assert _counts(lines["price"]) == "0 1 0 0 0"
+        # Another perfume is another perfume, whatever its brand.
+        marks = _all((0,)) + [(1, "brand_right", mark), (1, "line_right", "n")]
+        lines = _summed(_sum(run, tmp_path, _put(data, marks)))
+        assert _counts(lines["line"]) == "0 1 0 0 0"
+
+
+def test_match_sample_m74_a_wrong_price_behind_an_open_link(run, tmp_path):
+    _mod()
+    products = []
+    for slug in ("p-one", "p-two"):
+        size = _f_size(_pid(slug) + "|50", _f_offer("offer-" + slug))
+        products.append(_f_product(_pid(slug), size))
+    data = _sheet(run, tmp_path, _private(*products))
+    lines = _summed(_sum(run, tmp_path, _mark(data, ("y y . y y", "y ? . n n"))))
+    for name in FACTS[2:]:
+        want = "1 0 1 0 0 - 50.0 100.0 open 50.0 100.0"
+        assert lines[name] == _line(name, want)
+        want = "1 0 1 0 0 100.0 20.7 100.0 wilson 50.0 100.0"
+        assert lines[name + "_offers"] == _line(name + "_offers", want, "offers")
+
+
+def test_match_sample_m75_a_size_with_no_link_is_counted(run, tmp_path):
+    _mod()
+    pid = _pid("ember-nine")
+    sizes = [_f_size(pid + "|50", _f_offer("offer-1"), _f_offer("offer-2"))]
+    sizes += [_f_size(pid + "|100", size_ml=100), _f_size(pid + "|x", size_ml=None)]
+    data = _private(_f_product(pid, *sizes), _f_product(_pid("road-moons")))
+    data = _sheet(run, tmp_path, data)
+    lines = _summed(_sum(run, tmp_path, _put(data, _all((0, 1)))))
+    assert lines.get("size_without_link") == "[MATCH_SAMPLE] size_without_link=2"
+    assert lines["size_without_ml"] == "[MATCH_SAMPLE] size_without_ml=0"
+    assert _counts(lines["size"]) == _counts(lines["price"]) == "1 0 0 0 1"
 
 
 # ----------------------------------------------------------------------------
@@ -1976,9 +2564,10 @@ def test_match_sample_k04_the_columns_stand_in_the_migrations():
     table = "CREATE TABLE IF NOT EXISTS public.%s ("
     view = "CREATE OR REPLACE VIEW public.%s\n"
     offer = "id variant_id merchant_id market amount observed_currency size_ml"
-    offer += " list_vs_sale in_stock last_seen canonical_url"
+    offer += " evidence_rung list_vs_sale in_stock last_seen canonical_url"
+    product = "id brand line name concentration audience identity_confidence"
     wanted = (
-        (core, table % PRODUCTS, "id brand line name concentration audience", " "),
+        (core, table % PRODUCTS, product, " "),
         (core, table % VARIANTS, "id product_id size_ml", " "),
         (core, view % LATEST, offer, ","),
         (ground, table % REDIRECTS, "from_product_id", " "),

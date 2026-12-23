@@ -8,29 +8,62 @@ Three steps, run by hand from the checkout's root:
 
 ``draw`` reads the store, draws N products by a seed (200 when --n is not given) and
 writes one private file. ``sheet`` turns that file into one CSV sheet, which a person
-marks by hand. ``sum`` reads the marked sheet and prints counts and rates. Only
-``draw`` connects, and it only reads: this file holds no call that writes to the
-store. Both files hold stored names, shops and addresses. They stay private. An output
-path inside a git checkout is refused; where you save the marked sheet is not checked.
-The terminal shows numbers, fixed words and, on a failure, an error's type.
+marks by hand. ``sum`` reads the marked sheet and prints counts and rates. Only ``draw``
+connects, and it only reads: this file holds no call that writes to the store. The
+terminal shows numbers, fixed words and, on a failure, an error's type.
+
+Both files hold stored names, shops and addresses. They stay private: keep them, the
+marked sheet too, out of every git checkout and out of every folder that a cloud service
+copies. An output path inside a git checkout is refused, and so is one with a device
+prefix, a question mark or a colon after a name. A folder that a cloud service copies is
+not noticed, and where you save the marked sheet is not checked.
 
 Exit 0: done. Exit 2: refused or failed, with one line on standard error. A failure
-during the writing may leave a part of a file behind; it is not removed, and
-``sheet`` and ``sum`` refuse it.
+during the writing may leave a part of a file behind; it is not removed. ``sheet`` and
+``sum`` refuse a part that lacks any drawn value. Keep the private file until the sum is
+done: a refused sheet names no row and can only be made again from that file.
 
-THE PRIVATE FILE (other material may take the same form). UTF-8 with no byte order
-mark, one JSON object a line, at most 100 MiB. Every object has exactly these keys:
+THE DRAW.
+
+- Run it while nothing writes to the store. Its reads are many requests, not one moment:
+  an offer that changes between two of them can be missing. Two offers of one size,
+  shop, market and currency are refused as store_moved.
+- Every stored product that is not merged away can be drawn, also one with no offer. The
+  precision comes from the JUDGED products, not from the drawn ones, and a product with
+  no offer is judged for stored_twice only. So read products_no_offer before the first
+  mark. When too few products have an offer, draw again with the same --seed and a
+  larger --n (up to 2000) into a new file, until enough have one: while the store stands
+  still, the products drawn before come first again. Marks cannot move to a second
+  sheet.
+- For a second measurement take another seed: the same seed draws nearly the same
+  products again.
+- With --shop only products with an offer at that shop can be drawn, and the file holds
+  that shop's offers only. The possible twins still come from the whole product list.
+  The rates then speak for that shop, never for the store. A sample of the whole store
+  says little about one small shop.
+- redirects_missing=1 says that the table of merged-away products was not there. The
+  file's first line then holds a fixed sentence on it, and the sheet and the sum say
+  redirects=missing: a product that is already merged away can be in the sample, and a
+  pair that is already joined can count as stored twice.
+
+THE PRIVATE FILE (other material may take the same form). UTF-8 with no byte order mark,
+one JSON object a line, at most 100 MiB. Every object has exactly these keys:
 
 - line 1: match_sample (1), material ("store" or "other"), seed, frame, asked (whole
   numbers, or all three null for other material that was not drawn), drawn (the number
-  of lines that follow), scope ("all" or "shop");
+  of lines that follow), scope ("all" or "shop"), redirects_note (null, or the fixed
+  sentence that ``draw`` writes when the table of merged-away products was not there);
 - each later line, one product: id, brand, name (text, 1 to 600 characters), line,
-  concentration, audience (the same, or null), twins (0 to 5 objects of id and name;
-  null when no hint was computed, for other material only), sizes;
+  concentration, audience (the same, or null), identity_confidence ("high", "medium" or
+  "low"), twins (0 to 5 objects of id and name; null when no hint was computed, for
+  other material only), sizes;
 - a size: id, size_ml (1 to 9999 or null), offers;
 - an offer: id, shop, market, currency, amount (a decimal number as text), price_kind
-  ("list", "sale" or "unknown"), size_ml, in_stock (true, false or null), last_seen
-  (an ISO time with an offset), url (http or https).
+  ("list", "sale" or "unknown"), evidence_rung (text, 1 to 600 characters), size_ml,
+  in_stock (true, false or null), last_seen (an ISO time with an offset), url (http or
+  https).
+
+In other material identity_confidence and evidence_rung may be null.
 
 No id stands twice among the products, among the sizes or among the offers. Size and
 offer ids are compared as ``sum`` reads them: a control character counts as a space,
@@ -41,25 +74,83 @@ HOW TO MARK. y = right, n = wrong, ? = cannot tell, empty = not looked at.
 
 - Sort the WHOLE sheet or nothing. Sorting some columns only moves the marks to other
   rows, and ``sum`` cannot see it.
-- brand_right and line_right are facts of the product: one mark on any of its rows is
-  enough. line_right asks whether brand and name name ONE real perfume and the link
-  shows that perfume.
-- size_right is a fact of the size: one mark on any row of that size. It judges
-  size_ml, the stored size. offer_size_ml is what one offer said; it only helps. A
-  size with an empty size_ml is marked ?.
-- price_right is a fact of the offer: mark every row. y when the shop's page shows
-  this amount for this size now; n when it shows another; ? when the page is gone or
-  shows no price.
-- stored_twice is a fact of the product. Look at possible_twins. y when one of them is
-  the same product: put its id in twice_other_id. y also for a twin you know from
-  elsewhere. n when none of them is the same product, or the cell is empty. ? when you
+- brand_right, line_right, size_right and price_right are facts of the LINK: mark them
+  on EVERY row that has a link, against the page that this link opens. A row with no
+  link takes none of the four. When a page is gone, mark ?.
+- brand_right: y when the page shows a product of this brand.
+- line_right: y when the page shows this very perfume: this brand, this name, this
+  strength and this audience. Another strength, another audience, a pack, a set, a
+  tester, a body product or a copy is n.
+- wrong_kind: only where line_right is n, one word for what the page shows instead:
+  strength, audience, pack, set, tester, copy or other (a body product and any other
+  perfume are other). strength and audience mean this very name in another strength or
+  for another audience, so the brand is right there.
+- Where line_right is n, leave size_right and price_right empty: they are not asked.
+- size_right: y when the page sells the stored size, size_ml, under this link; n when it
+  sells other sizes only. offer_size_ml is what the offer said; it only helps. A row
+  with a link and an empty size_ml takes no size mark; ``sum`` counts those rows itself.
+- price_right: y when the page shows this amount for this perfume in this size now; n
+  when it shows another amount. A price that moved since last_seen is n too. ? when the
+  page shows no price.
+- Two marks of one row that cannot both be true are refused as marks_contradict, and
+  the refusal names the first such row and the two marks: brand_right n beside
+  line_right y, beside price_right y or beside the kind strength or audience, and
+  size_right n beside price_right y. Two rows are never compared, not even when they
+  have the same link.
+- stored_twice is a fact of the product: one mark on any of its rows, also on a row with
+  no link. Look at possible_twins. y when one of them is the same product: put its id in
+  twice_other_id. y also for a twin you know from elsewhere. n when none of them is the
+  same product, or the cell is empty: empty means that none was hinted. ? when you
   cannot tell, or the cell says "not computed". Two different strengths (EDP and EDT)
   are two products.
+- In note write the title, the size and the amount that you saw on the page: the marks
+  leave no other trail. Before a rate is used, have 20 random rows marked a second time
+  by someone who does not see the first marks.
 - Finish a product before you go to the next one, from the top.
 
-THE STORED-TWICE RATE IS A FLOOR. A twin outside the hint is not seen: one whose brand
-is written another way, whose name shares fewer than two words (another alphabet,
-another spelling), or which is the sixth or later.
+HOW TO READ THE SUM.
+
+- The line to read for prices is price_offers: the share of judged offers whose price is
+  right. It leaves out every link that is marked as another perfume's (none), so it does
+  not say how often the match is right: read line_offers beside it, the share of judged
+  links that show the very perfume. price_offers covers offers of every age, market and
+  stock state, and it measures the size and the age of the price together.
+- The line price asks something else. Its yes is a product ALL of whose links show the
+  very perfume, in a stored size that has a size_ml, at the right price; its no is a
+  product with a wrong price on any link. size_offers and size are read in the same
+  way, for the size alone.
+- A line with unit=offers counts offers. The same four lines ending in _high count only
+  the offers of products whose identity_confidence is high. Their interval
+  (range=wilson) is Wilson's at 95 percent with the product as the drawn unit: it
+  reckons as if all offers of one product were right or wrong together. The rate leaves
+  the open marks, ? and empty, out; if_open_no and if_open_yes show what they could make
+  of it.
+- A line with unit=products counts products. One no makes a product no (on twice one y
+  makes it yes); without one, one open answer makes it open. It prints a rate only when
+  no product is open. Otherwise rate is - and low and high are the worst and the best
+  case of the open ones (range=open).
+- An open mark holds back others on its row. A line marked y counts as open while
+  brand_right is ? or empty; a size or price marked y or n while the line is open; a
+  price marked y while size_right is ? or empty and size_ml is there.
+- A product with a link that shows another perfume, or with a link under a size that has
+  no size_ml, is never yes on the lines size and price: it is no, open or none. Under
+  such a size a price marked y is none and one marked n is a no, so price_offers can be
+  too low by those rows, never too high.
+- none is outside every share.
+- size_without_ml counts the rows with a link and an empty size_ml. size_without_link
+  counts the stored sizes with no link: nobody judges them, and their product can still
+  be yes on every line.
+
+WHAT IS NOT SEEN.
+
+- The sheet shows one offer for each size, shop, market and currency, the newest. A
+  second page of the same shop under the same size is not shown and not counted.
+- The offers of merged-away products are in no sample.
+- A twin outside the hint is not seen: one whose house is written another way in the
+  product id, one whose name shares fewer than two words (one is enough when one of the
+  two names has a single word), as in another alphabet or another spelling, or the sixth
+  or later. So the share of products stored twice can be higher than the line twice
+  says. While marks are open its low is the low end.
 """
 
 from __future__ import annotations
@@ -91,7 +182,7 @@ SAMPLE_MAX = 2000
 PAGE = 500
 FRAME_MAX = 1000000
 BATCH_IDS = 100
-BATCH_COST = 7000
+BATCH_COST = 5000
 MISSING_TABLE = ("42P01", "PGRST205")
 ID_BOUNDS = {"product": 512, "size": 517}
 POOL_COLUMNS = {"id": "product", "brand": "text", "name": "text"}
@@ -102,6 +193,7 @@ PRODUCT_COLUMNS = {
     "name": "text",
     "concentration": "?text",
     "audience": "?text",
+    "identity_confidence": "confidence",
 }
 SIZE_COLUMNS = {"id": "size", "product_id": "product", "size_ml": "?size_ml"}
 OFFER_COLUMNS = {
@@ -113,10 +205,13 @@ OFFER_COLUMNS = {
     "observed_currency": "word",
     "size_ml": "?size_ml",
     "list_vs_sale": "price_kind",
+    "evidence_rung": "text",
     "in_stock": "?stock",
     "last_seen": "time",
     "canonical_url": "url",
 }
+# What one offer of the view stands for: no two of them share all four.
+OFFER_PLACE = ("variant_id", "merchant_id", "market", "observed_currency")
 
 # The hint.
 TWINS_MAX = 5
@@ -127,7 +222,14 @@ FILE_BYTES = 100 * 1024 * 1024
 TEXT_MAX = 600
 AMOUNT_MAX = 20
 HEAD_NUMBERS = ("seed", "frame", "asked")
-HEAD_KEYS = ("match_sample", "material") + HEAD_NUMBERS + ("drawn", "scope")
+HEAD_KEYS = ("match_sample", "material") + HEAD_NUMBERS
+HEAD_KEYS += ("drawn", "scope", "redirects_note")
+REDIRECTS_NOTE = (
+    "The table of merged-away products was not read: a product that is already "
+    "merged away can be in this sample, and a pair that is already joined can "
+    "count as stored twice."
+)
+MAY_BE_UNKNOWN = ("identity_confidence", "evidence_rung")  # in other material only
 PRODUCT_KEYS = tuple(PRODUCT_COLUMNS) + ("twins", "sizes")
 SIZE_KEYS = ("id", "size_ml", "offers")
 OFFER_KINDS = {
@@ -137,6 +239,7 @@ OFFER_KINDS = {
     "currency": "word",
     "amount": "amount",
     "price_kind": "price_kind",
+    "evidence_rung": "text",
     "size_ml": "?size_ml",
     "in_stock": "?stock",
     "last_seen": "time",
@@ -153,6 +256,7 @@ SHEET_WORDS = {
     "rows": (),
     "scope": ("all", "shop"),
     "material": ("store", "other"),
+    "redirects": ("read", "missing", "-"),
 }
 CELL_MAX = 30000
 SHEET_NUMBERS = ("seed", "frame", "asked", "drawn", "rows")
@@ -164,6 +268,7 @@ DRAWN_COLUMNS = (
     "name",
     "concentration",
     "audience",
+    "identity_confidence",
     "size_id",
     "size_ml",
     "offer_id",
@@ -172,6 +277,7 @@ DRAWN_COLUMNS = (
     "price",
     "currency",
     "price_kind",
+    "evidence_rung",
     "offer_size_ml",
     "in_stock",
     "last_seen",
@@ -181,6 +287,7 @@ DRAWN_COLUMNS = (
 MARK_COLUMNS = (
     "brand_right",
     "line_right",
+    "wrong_kind",
     "size_right",
     "price_right",
     "stored_twice",
@@ -202,15 +309,25 @@ TEXT_COLUMNS = (
     "shop",
     "market",
     "currency",
+    "evidence_rung",
     "possible_twins",
 )
-SIZE_ID = 7
-OFFER_ID = 9
-BRAND, LINE, SIZE, PRICE, TWICE, OTHER_ID = range(DRAWN, DRAWN + 6)
+CONFIDENCE, SIZE_ID, SIZE_ML, OFFER_ID = 7, 8, 9, 10
+BRAND, LINE, KIND, SIZE, PRICE, TWICE, OTHER_ID = range(DRAWN, DRAWN + 7)
 STOCK_WORDS = {True: "yes", False: "no", None: "unknown"}
 
 # The sum.
-MARKS = ("", "y", "n", "?")
+MARKS = {"y": "yes", "n": "no", "?": "cannot", "": "empty"}
+KINDS = ("strength", "audience", "pack", "set", "tester", "copy", "other")
+FACTS = ("brand", "line", "size", "price")
+# Two marks of one row that cannot both be true.
+CONTRADICTIONS = (
+    (BRAND, "n", LINE, "y"),
+    (BRAND, "n", PRICE, "y"),
+    (BRAND, "n", KIND, "strength"),
+    (BRAND, "n", KIND, "audience"),
+    (SIZE, "n", PRICE, "y"),
+)
 ANSWERS = ("yes", "no", "cannot", "empty", "none")
 Z = 1.959963984540054
 
@@ -274,6 +391,10 @@ def _arguments(argv):
 
 def _out_path(text):
     """The resolved output path: outside every checkout, in a folder, and new."""
+    # A device prefix, or a colon after a name, would slip past the tests below.
+    device = "/".join(text.split("\\")).startswith("//./")
+    if device or "?" in text or ":" in text[2:]:
+        raise _Stop("bad_argument")
     path = Path(text).resolve()
     if path == ROOT or ROOT in path.parents:
         raise _Stop("out_in_checkout")
@@ -378,6 +499,8 @@ def _fits(kind, value):
         return _is_amount(value)
     if kind == "price_kind":
         return value in ("list", "sale", "unknown")
+    if kind == "confidence":
+        return value in ("high", "medium", "low")
     if kind == "time":
         return _utc(value) is not None
     if kind == "url":
@@ -404,7 +527,8 @@ def _house(client):
 
 
 def _batches(ids):
-    """The ids in lists that one request line can hold, by their encoded length."""
+    """The ids in lists of at most 100. A list and the page key beside it stay within
+    the bound, by their encoded length; one very long id can pass it alone."""
     batch, total, largest = [], 0, 0
     for one in ids:
         cost = len(urllib.parse.quote(one, safe="")) + 9
@@ -520,10 +644,15 @@ def _read_store(args, client):
     for row in _rows(client, sizes, SIZE_COLUMNS, "id", ids=("product_id", drawn)):
         sizes_of.setdefault(row["product_id"], []).append(row)
         size_ids.append(row["id"])
-    offers_of, offers = {}, 0
-    for row in _rows(client, latest, OFFER_COLUMNS, "id", ids=("variant_id", size_ids)):
+    offers_of, places = {}, set()
+    narrow = None if args.shop is None else ("merchant_id", args.shop)
+    asked = ("variant_id", size_ids)
+    for row in _rows(client, latest, OFFER_COLUMNS, "id", narrow, asked):
+        place = tuple(row[name] for name in OFFER_PLACE)
+        if place in places:
+            raise _Stop("store_moved")
+        places.add(place)
         offers_of.setdefault(row["variant_id"], []).append(_offer(row))
-        offers += 1
 
     twins = _hints(pool, drawn)
     sample = []
@@ -542,7 +671,7 @@ def _read_store(args, client):
         "scope": "all" if args.shop is None else "shop",
         "drawn": len(sample),
         "sizes": len(size_ids),
-        "offers": offers,
+        "offers": len(places),
         "products_no_size": len([p for p in sample if not p["sizes"]]),
         "products_no_offer": len(sample) - len(with_offer),
         "products_with_hint": len([p for p in sample if p["twins"]]),
@@ -562,21 +691,26 @@ def _words(text):
     return "".join(kept).split()
 
 
-def _brand_key(brand):
-    return " ".join(_words(brand)) or brand
+def _house_key(row):
+    """The house: the second part of the product id, or the brand's words when the id
+    has none."""
+    part = row["id"].partition("|")[2].partition("|")[0].strip()
+    if part:
+        return "id", part
+    return "brand", " ".join(_words(row["brand"])) or row["brand"]
 
 
 def _hints(pool, drawn):
     """Up to five possible twins for each drawn product, from the whole pool."""
     wanted = set(drawn)
-    keys = {brand: _brand_key(brand) for brand in {row["brand"] for row in pool}}
-    brands = {keys[row["brand"]]: [] for row in pool if row["id"] in wanted}
+    houses = {_house_key(row): [] for row in pool if row["id"] in wanted}
     for row in pool:
-        if keys[row["brand"]] in brands:
+        key = _house_key(row)
+        if key in houses:
             member = (row["id"], row["name"], set(_words(row["name"])))
-            brands[keys[row["brand"]]].append(member)
+            houses[key].append(member)
     twins = {}
-    for members in brands.values():
+    for members in houses.values():
         names = {}
         for _, _, words in members:
             for word in words:
@@ -587,7 +721,8 @@ def _hints(pool, drawn):
             found = []
             for other, name, theirs in members:
                 shared = words & theirs
-                if other != pid and len(shared) >= SHARED_MIN:
+                need = 1 if 1 in (len(words), len(theirs)) else SHARED_MIN
+                if other != pid and len(shared) >= need:
                     rarest = min(names[word] for word in shared)
                     found.append((rarest, -len(shared), other, name))
             best = sorted(found)[:TWINS_MAX]
@@ -604,6 +739,7 @@ def _offer(row):
         "currency": row["observed_currency"],
         "amount": _stored_amount(row["amount"]),
         "price_kind": row["list_vs_sale"],
+        "evidence_rung": row["evidence_rung"],
         "size_ml": row["size_ml"],
         "in_stock": row["in_stock"],
         "last_seen": _utc(row["last_seen"]).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -651,6 +787,7 @@ def _draw(args, client):
         "asked": numbers["asked"],
         "drawn": numbers["drawn"],
         "scope": numbers["scope"],
+        "redirects_note": REDIRECTS_NOTE if numbers["redirects_missing"] else None,
     }
     lines = [_compact(item) + "\n" for item in [head] + sample]
     _write_file(path, "".join(lines).encode("ascii"))
@@ -696,6 +833,7 @@ def _check_head(head):
     _need(type(head["match_sample"]) is int and head["match_sample"] == 1)
     _need(head["material"] in ("store", "other"))
     _need(head["scope"] in ("all", "shop"))
+    _need(head["redirects_note"] in (None, REDIRECTS_NOTE))
     _need(type(head["drawn"]) is int and head["drawn"] >= 1)
     numbers = [head[name] for name in HEAD_NUMBERS]
     if head["material"] == "store" or any(one is not None for one in numbers):
@@ -714,11 +852,16 @@ def _check_twins(twins, pid):
         _need_new(twin["id"], seen)
 
 
+def _check_values(item, kinds, material):
+    for name, kind in kinds.items():
+        unknown = item[name] is None and name in MAY_BE_UNKNOWN
+        _need((unknown and material == "other") or _fits(kind, item[name]))
+
+
 def _check_product(product, material, seen):
     """One product line; ``seen`` holds the ids of the lines before it."""
     _need_keys(product, PRODUCT_KEYS)
-    for name, kind in PRODUCT_COLUMNS.items():
-        _need(_fits("text" if name == "id" else kind, product[name]))
+    _check_values(product, dict(PRODUCT_COLUMNS, id="text"), material)
     _need_new(product["id"], seen["products"])
     if product["twins"] is not None or material == "store":
         _check_twins(product["twins"], product["id"])
@@ -730,8 +873,7 @@ def _check_product(product, material, seen):
         _need(isinstance(size["offers"], list))
         for offer in size["offers"]:
             _need_keys(offer, OFFER_KINDS)
-            for name, kind in OFFER_KINDS.items():
-                _need(_fits(kind, offer[name]))
+            _check_values(offer, OFFER_KINDS, material)
             _need_new_id("offer_id", offer["id"], seen["offers"])
 
 
@@ -786,7 +928,7 @@ def _cell(column, value):
 
 def _offer_cells(offer):
     if offer is None:
-        return [None] * 10
+        return [None] * 11
     return [
         offer["id"],
         offer["shop"],
@@ -794,6 +936,7 @@ def _offer_cells(offer):
         _plain(offer["amount"]),
         offer["currency"],
         offer["price_kind"],
+        offer["evidence_rung"],
         offer["size_ml"],
         STOCK_WORDS[offer["in_stock"]],
         _utc(offer["last_seen"]).strftime("utc %Y-%m-%d %H:%M"),
@@ -841,7 +984,9 @@ def _sheet(args):
     head, products = _read_private(args.source)
     rows = _sheet_rows(products)
     _check_cells(rows)
-    values = dict(head, rows=len(rows))
+    read = "read" if head["material"] == "store" else None
+    read = "missing" if head["redirects_note"] else read
+    values = dict(head, rows=len(rows), redirects=read)
     words = [SHEET_FORM]
     for name in SHEET_WORDS:
         words.append("%s=%s" % (name, "-" if values[name] is None else values[name]))
@@ -911,18 +1056,34 @@ def _refuse_cells(word, numbers):
 
 
 def _read_marks(rows):
-    """The marks in small letters, put back in the rows; a wrong one is refused."""
-    unknown, no_subject = [], []
+    """The marks in small letters, put back in the rows. A wrong one is refused, and one
+    that its row does not take: only a link is judged, and size and price only while the
+    link is not marked as another perfume's. So are two that cannot both be true."""
+    unknown, no_subject, clashes = [], [], []
     for number, cells in rows:
-        for place in (BRAND, LINE, SIZE, PRICE, TWICE):
+        for place in (BRAND, LINE, KIND, SIZE, PRICE, TWICE):
             cells[place] = cells[place].strip().lower()
-            if cells[place] not in MARKS:
+            known = cells[place] in MARKS
+            if place == KIND:
+                known = cells[place] in ("",) + KINDS
+            if not known:
                 unknown.append(number)
-        for place, subject in ((SIZE, SIZE_ID), (PRICE, OFFER_ID)):
-            if cells[place] and not cells[subject]:
+        linked, wrong = cells[OFFER_ID] != "", cells[LINE] == "n"
+        priced = linked and not wrong
+        sized = priced and cells[SIZE_ML] != ""
+        taken = ((BRAND, linked), (LINE, linked), (KIND, wrong))
+        for place, fits in taken + ((SIZE, sized), (PRICE, priced)):
+            if cells[place] and not fits:
                 no_subject.append(number)
+        for one, mark, other, word in CONTRADICTIONS:
+            if cells[one] == mark and cells[other] == word:
+                names = (COLUMNS[one], mark, COLUMNS[other], word)
+                clashes.append((number, " ".join(names)))
     _refuse_cells("mark_unknown", unknown)
     _refuse_cells("mark_without_subject", no_subject)
+    if clashes:
+        detail = "pairs %d first row %d %s" % ((len(clashes),) + clashes[0])
+        raise _Stop("marks_contradict", detail)
 
 
 # ----------------------------------------------------------------------------
@@ -930,19 +1091,31 @@ def _read_marks(rows):
 # ----------------------------------------------------------------------------
 
 
-def _fact(marks):
-    """One answer for one fact: a single n is enough for a no."""
-    for mark, answer in (("n", "no"), ("?", "cannot"), ("y", "yes")):
-        if mark in marks:
-            return answer
-    return "empty"
+def _asked(mark, line, has_subject):
+    """The size or the price of one link: none when it is not asked, and neither yes nor
+    no while the link itself is open."""
+    if line == "no" or not has_subject:
+        return "none"
+    answer = MARKS[mark]
+    return line if answer in ("yes", "no") and line != "yes" else answer
+
+
+def _judged(cells):
+    """The four answers of one row with a link. A right line needs a right brand, and a
+    right price a right size: none when the size has no size_ml."""
+    brand, line = MARKS[cells[BRAND]], MARKS[cells[LINE]]
+    line = brand if line == "yes" else line
+    size = _asked(cells[SIZE], line, cells[SIZE_ML] != "")
+    price = _asked(cells[PRICE], line, True)
+    price = size if price == "yes" else price
+    return {"brand": brand, "line": line, "size": size, "price": price}
 
 
 def _over(answers):
-    """One answer for a product, over its sizes or its offers."""
+    """One answer for a product, over its links: a yes only when every one is a yes."""
     if not answers:
         return "none"
-    for answer in ("no", "cannot", "empty"):
+    for answer in ("no", "cannot", "empty", "none"):
         if answer in answers:
             return answer
     return "yes"
@@ -960,30 +1133,44 @@ def _share(part, whole):
     return "%.1f" % (100 * part / whole) if whole else "-"
 
 
-def _interval(yes, judged):
-    """Wilson's interval at 95 percent."""
-    if not judged:
-        return "-", "-"
-    share, square = yes / judged, Z * Z
-    scale = 1 + square / judged
-    middle = (share + square / (2 * judged)) / scale
-    spread = share * (1 - share) / judged + square / (4 * judged * judged)
+def _interval(share, size):
+    """Wilson's interval at 95 percent, for a share seen on this many drawn units."""
+    square = Z * Z
+    scale = 1 + square / size
+    middle = (share + square / (2 * size)) / scale
+    spread = share * (1 - share) / size + square / (4 * size * size)
     half = Z / scale * math.sqrt(spread)
     low, high = max(0, middle - half), min(1, middle + half)
     return "%.1f" % (100 * low), "%.1f" % (100 * high)
 
 
-def _line(name, unit, answers):
+def _units(groups):
+    """How many drawn units the judged answers are worth when all answers of one group
+    are right or wrong together."""
+    sizes = [len([one for one in group if one in ("yes", "no")]) for group in groups]
+    return sum(sizes) ** 2 / sum(size * size for size in sizes)
+
+
+def _line(name, unit, groups):
+    """One printed line; a group holds the answers of one drawn product."""
     counts = {answer: 0 for answer in ANSWERS}
-    for answer in answers:
-        counts[answer] += 1
+    for group in groups:
+        for answer in group:
+            counts[answer] += 1
     yes, judged = counts["yes"], counts["yes"] + counts["no"]
     still_open = counts["cannot"] + counts["empty"]
-    low, high = _interval(yes, judged)
+    worst = _share(yes, judged + still_open)
+    best = _share(yes + still_open, judged + still_open)
+    rate, low, high, bounds = "-", "-", "-", "-"
+    if unit == "products" and still_open:
+        # An open mark takes right products away and leaves wrong ones: no plain rate.
+        low, high, bounds = worst, best, "open"
+    elif judged:
+        rate, bounds = _share(yes, judged), "wilson"
+        low, high = _interval(yes / judged, _units(groups))
     pairs = ["%s=%d" % pair for pair in counts.items()]
-    pairs += ["rate=" + _share(yes, judged), "low=" + low, "high=" + high]
-    pairs.append("if_open_no=" + _share(yes, judged + still_open))
-    pairs.append("if_open_yes=" + _share(yes + still_open, judged + still_open))
+    pairs += ["rate=" + rate, "low=" + low, "high=" + high, "range=" + bounds]
+    pairs += ["if_open_no=" + worst, "if_open_yes=" + best]
     return "%s %s unit=%s %s" % (TAG, name, unit, " ".join(pairs))
 
 
@@ -993,29 +1180,37 @@ def _sum(args):
     products = {}
     for _, cells in rows:
         products.setdefault(cells[0], []).append(cells)
-    answers = {"brand": [], "line": [], "size": [], "price": [], "twice": []}
-    prices, without_id = [], 0
+    links, sure, twice = [], [], []
+    without_id, without_ml, without_link = 0, 0, 0
+    kinds = {kind: 0 for kind in KINDS + ("not_given",)}
     for mine in products.values():
-        answers["brand"].append(_fact([cells[BRAND] for cells in mine]))
-        answers["line"].append(_fact([cells[LINE] for cells in mine]))
-        by_size = {}
+        judged = [_judged(cells) for cells in mine if cells[OFFER_ID]]
+        links.append(judged)
+        if mine[0][CONFIDENCE] == "high":
+            sure.append(judged)
+        without_ml += len([c for c in mine if c[OFFER_ID] and not c[SIZE_ML]])
+        without_link += len([c for c in mine if c[SIZE_ID] and not c[OFFER_ID]])
         for cells in mine:
-            if cells[SIZE_ID]:
-                by_size.setdefault(cells[SIZE_ID], []).append(cells[SIZE])
-        answers["size"].append(_over([_fact(marks) for marks in by_size.values()]))
-        offers = [_fact([cells[PRICE]]) for cells in mine if cells[OFFER_ID]]
-        answers["price"].append(_over(offers))
-        prices += offers
-        twice = _twice([cells[TWICE] for cells in mine])
-        answers["twice"].append(twice)
+            if cells[LINE] == "n":
+                kinds[cells[KIND] or "not_given"] += 1
+        answer = _twice([cells[TWICE] for cells in mine])
+        twice.append([answer])
         named = [cells[OTHER_ID].strip() for cells in mine if cells[TWICE] == "y"]
-        if twice == "yes" and not any(named):
+        if answer == "yes" and not any(named):
             without_id += 1
     lines = ["%s sum %s" % (TAG, head.partition(" ")[2])]
-    for name in ("brand", "line", "size", "price"):
-        lines.append(_line(name, "products", answers[name]))
-    lines.append(_line("price_offers", "offers", prices))
-    lines.append(_line("twice", "products", answers["twice"]))
+    for name in FACTS:
+        groups = [[_over([one[name] for one in judged])] for judged in links]
+        lines.append(_line(name, "products", groups))
+    for ending, some in (("_offers", links), ("_offers_high", sure)):
+        for name in FACTS:
+            groups = [[one[name] for one in judged] for judged in some]
+            lines.append(_line(name + ending, "offers", groups))
+    lines.append(_line("twice", "products", twice))
+    pairs = ["%s=%d" % pair for pair in kinds.items()]
+    lines.append("%s kinds %s" % (TAG, " ".join(pairs)))
+    lines.append("%s size_without_ml=%d" % (TAG, without_ml))
+    lines.append("%s size_without_link=%d" % (TAG, without_link))
     lines.append("%s twice_without_id=%d" % (TAG, without_id))
     return "\n".join(lines)
 
