@@ -7,8 +7,8 @@ Each RED row names the walker mutant that turns it red again after the build.
   R01  apply, a refusal at the run's first request: the named wait, then the same request once more; the shop's
        report entry and its writes are those of a night without the refusal; one line per wait (M1, M2).
   R02  refused a second time: two requests, one wait, the reason as before; the next shop is walked (M3).
-  R03  dry: every request, wait, write and report entry of the unset run; one would_wait line per shop and the
-       totals (M4, M5).
+  R03  dry: every request, wait, write and report entry of the unset run, whatever the stop's switch; one would_wait
+       line per shop and the totals (M4, M5).
   R04  the stop after three refusals: a shop that answers its second ask does not count; three shops refused twice
        still trip it (M6).
   R05  the named times that are waited for, both ends (1 and 120 seconds) (M7).
@@ -17,7 +17,20 @@ Each RED row names the walker mutant that turns it red again after the build.
   R08  one second ask per shop and run (M10).
   R09  the Woo, Salla and Zid readers ask through the same fetcher (M2).
   R10  strict on, a refused /meta.json: the second ask waits the strict pause on top of the named time (M11).
-  R11  the start line and the totals line in dry and apply (M12).
+  R11  the start line and the totals line (the run's last one) in dry and apply (M12, M29).
+  R12  a currency probe refused with a named time is as before: no wait, no second ask, and the shop's one second ask
+       is left for a page (M19).
+  R13  a second ask that is not answered counts toward the stop as the first refusal did, whatever its reason; an
+       answer that cannot be read does not (M20, M21).
+  R14  after a trip the sampled shop lifts the stop when it answers its second ask, and only then (M20).
+  R15  an ordinary body of a 429 (a page, JSON, text) is no challenge: the second ask is made (M22).
+  R16  the second ask has every argument of the first: the timeout, the pause, the reader's own test (M11, M23).
+  R17  two rows of one address share the one second ask, whatever became of it (M24, M25).
+  R18  a wait or a second request that fails ends that shop only, and counts as refused (M27).
+  R19  a second answer that redirects is followed or refused as a first one is.
+  R20  the Salla and Zid readers: refused twice ends the shop, a dead page is passed over as before, and the second
+       ask is one request on top of the reader's own budget.
+  R21  the switch is read once per run (M28).
   C01  the switch at every OFF spelling and "dry" = the variable deleted; no new line.
   C02  apply, answers that get no second ask: requests, waits, writes and report of the unset run, and nothing in
        the totals (M7b, M13, M14, M15, M16, M17).
@@ -101,19 +114,23 @@ def _no(value, status=429, **headers):
 
 
 def _then(first, after):
-    """A route that gives the answers of ``first`` one by one, then ``after`` (an answer, or a function of the
+    """A route that gives the answers of ``first`` one by one, then ``after`` (each an answer, or a function of the
     address)."""
     queue = list(first)
 
     def answer(url):
-        if queue:
-            return queue.pop(0)
-        return after(url) if callable(after) else after
+        given = queue.pop(0) if queue else after
+        return given(url) if callable(given) else given
     return answer
 
 
 def _always(answer):
     return lambda url: answer
+
+
+def _fail(url):
+    """A request that fails: no answer at all."""
+    raise OSError("invented")
 
 
 def _world(spec):
@@ -159,8 +176,11 @@ class _Run:
 
     def new_lines(self):
         """The messages of the unit, without the prefix."""
-        head = self.prefix + " retry "
-        return [m[len(self.prefix) + 1:] for m in self.msgs if m.startswith(head)]
+        return [m[len(self.prefix) + 1:] for m in self.msgs if m.startswith(self.prefix + " retry")]
+
+    def other_lines(self):
+        """The messages that are not the unit's."""
+        return [m for m in self.msgs if not m.startswith(self.prefix + " retry")]
 
     def host_line(self, label, row):
         head = "%s host=%s reason=" % (self.prefix, _h(label))
@@ -206,8 +226,8 @@ def _named(run):
     return [s for s in run.rig.sleeps if s != PAUSE]
 
 
-def _waited(label, seconds, outcome="answered"):
-    return "retry host=%s seconds=%d outcome=%s" % (_h(label), seconds, outcome)
+def _waited(label, seconds, outcome="answered", status=200):
+    return "retry host=%s seconds=%d outcome=%s status=%d" % (_h(label), seconds, outcome, status)
 
 
 def _would(label, seconds):
@@ -219,7 +239,7 @@ def _start(word):
 
 
 def _totals(waits, seconds, answered, run_full):
-    return "retry totals waits=%d seconds=%d answered=%d run_full=%d" % (waits, seconds, answered, run_full)
+    return "retry_total waits=%d seconds=%d answered=%d run_full=%d" % (waits, seconds, answered, run_full)
 
 
 # ------------------------------------------------------------------------------------------------------------------
@@ -253,7 +273,7 @@ def test_rdr_retry_r02_refused_again(monkeypatch, tmp_path, caplog):
     assert n == 2, "r02: S1 got %d requests, want 2" % n
     assert _named(run) == [60], "r02: the named waits are not one of 60 seconds"
     assert run.reason("S1", "r02") == "throttled", "r02: S1 did not end as before"
-    assert len(run.index(_waited("S1", 60, "throttled"))) == 1, "r02: no line for the refused second ask"
+    assert len(run.index(_waited("S1", 60, "throttled", 429))) == 1, "r02: no line for the refused second ask"
     assert run.reason("S2", "r02") == "ok", "r02: the next shop was not walked"
 
 
@@ -264,9 +284,15 @@ def test_rdr_retry_r03_dry_only_logs(monkeypatch, tmp_path, caplog):
     assert _snap(run, records=False) == _snap(unset, records=False), "r03: dry did more than log"
     want = [_start("dry"), _would("S1", 60), _would("W1", 30), _totals(2, 90, 0, 0)]
     assert run.new_lines() == want, "r03: the unit's lines are not the four expected (%d)" % len(run.new_lines())
-    head = run.prefix + " retry "
-    rest = [m for m in run.msgs if not m.startswith(head)]
-    assert rest == unset.msgs, "r03: dry changed another line"
+    assert run.other_lines() == unset.msgs, "r03: dry changed another line"
+    # three refusals in a row trip the stop; the eighth shop is its sample
+    world = [("S%d" % i, [_no(60)] if i in (1, 2, 3, 8) else []) for i in range(1, 11)]
+    for stop in (DRY, APPLY):
+        unset = _go(monkeypatch, tmp_path, caplog, world, None, stop=stop, main=APPLY)
+        run = _go(monkeypatch, tmp_path, caplog, world, DRY, stop=stop, main=APPLY)
+        assert _snap(run, records=False) == _snap(unset, records=False), "r03 stop %s: dry did more than log" % stop
+        assert run.other_lines() == unset.msgs, "r03 stop %s: dry changed another line" % stop
+        assert run.new_lines()[-1] == _totals(4, 240, 0, 0), "r03 stop %s: not four counted waits" % stop
 
 
 def test_rdr_retry_r04_the_stop_after_three(monkeypatch, tmp_path, caplog):
@@ -349,26 +375,36 @@ def test_rdr_retry_r08_one_second_ask_a_shop(monkeypatch, tmp_path, caplog):
     assert run.new_lines()[1:] == [_waited("S1", 60), _totals(1, 60, 1, 0)], "r08: the lines are not one wait's"
 
 
+#: (reader, its switch, its test module's row)
+READERS = (("salla", "ENABLE_FEED_WALKER_SALLA", "salla_row"), ("zid", "ENABLE_FEED_WALKER_ZID", "zid_row"))
+
+
+def _reader_mod(name):
+    """The other reader's own rows' module (its invented shop, its routes, the addresses of its walk)."""
+    return importlib.import_module("tests.test_rdr_%s_reader" % name)
+
+
+def _reader_world(mod, row, first):
+    """The other reader's own one-shop world; ``first``: address -> the answers given there before its own."""
+    def build():
+        routes = mod.routes()
+        for url, answers in first.items():
+            routes[url] = _then(answers, routes[url])
+        return [getattr(mod, row)()], routes
+    return build
+
+
 def test_rdr_retry_r09_the_other_readers(monkeypatch, tmp_path, caplog):
     run = _go(monkeypatch, tmp_path, caplog, [("W1", [_no(30)])], APPLY)
     assert run.urls_of("W1") == [_woo_page("W1")] * 2, "r09 woo: page 1 was not asked twice"
     assert _named(run) == [30] and run.reason("W1", "r09") == "ok", "r09 woo: not one wait and an answering shop"
-    for name, flag, row in (("salla", "ENABLE_FEED_WALKER_SALLA", "salla_row"),
-                            ("zid", "ENABLE_FEED_WALKER_ZID", "zid_row")):
-        mod = importlib.import_module("tests.test_rdr_%s_reader" % name)
-        robots = mod.ORIGIN + "/robots.txt"
-        product = mod.EXPECTED_URLS[-1]
-
-        def world(refused=()):
-            routes = mod.routes()
-            for url in refused:
-                routes[url] = _then([_no(75)], routes[url])
-            return [getattr(mod, row)()], routes
-
-        clean = _go(monkeypatch, tmp_path, caplog, world, None, extra=((flag, DRY),))
+    for name, flag, row in READERS:
+        mod = _reader_mod(name)
+        clean = _go(monkeypatch, tmp_path, caplog, _reader_world(mod, row, {}), None, extra=((flag, DRY),))
         assert clean.rig.urls() == mod.EXPECTED_URLS, "r09 %s: the clean walk is not the reader's own" % name
-        for where, url in (("robots", robots), ("product", product)):
-            run = _go(monkeypatch, tmp_path, caplog, lambda: world((url,)), APPLY, extra=((flag, DRY),))
+        for where, url in (("robots", mod.EXPECTED_URLS[0]), ("product", mod.EXPECTED_URLS[-1])):
+            world = _reader_world(mod, row, {url: [_no(75)]})
+            run = _go(monkeypatch, tmp_path, caplog, world, APPLY, extra=((flag, DRY),))
             i = mod.EXPECTED_URLS.index(url)
             want = mod.EXPECTED_URLS[:i] + [url] + mod.EXPECTED_URLS[i:]
             assert run.rig.urls() == want, "r09 %s %s: not one second ask at that address" % (name, where)
@@ -376,15 +412,17 @@ def test_rdr_retry_r09_the_other_readers(monkeypatch, tmp_path, caplog):
             assert run.report["hosts"] == clean.report["hosts"], "r09 %s %s: the report differs" % (name, where)
 
 
-def _meta_world():
-    """One Shopify shop whose /meta.json refuses once and then names its currency and country (strict on)."""
-    d09, hra = _d09(), _hra()
-    merchants, routes = _world([("S1", [])])
-    return merchants, dict(routes, **{_origin("S1") + "/meta.json": _then([_no(60)], hra._meta())})
+def _strict_world(spec):
+    """Shopify shops for a run with strict on, [(label, answers of /meta.json before its own, those of page 1)]."""
+    def build():
+        merchants, routes = _world([(label, page) for label, _, page in spec])
+        metas = {_origin(label) + "/meta.json": _then(meta, _hra()._meta()) for label, meta, _ in spec}
+        return merchants, dict(routes, **metas)
+    return build
 
 
 def test_rdr_retry_r10_strict_meta(monkeypatch, tmp_path, caplog):
-    run = _go(monkeypatch, tmp_path, caplog, _meta_world, APPLY, strict=DRY)
+    run = _go(monkeypatch, tmp_path, caplog, _strict_world([("S1", [_no(60)], [])]), APPLY, strict=DRY)
     meta = _origin("S1") + "/meta.json"
     assert run.rig.urls() == [meta, meta, _page("S1")], "r10: /meta.json was not asked twice, then page 1"
     assert run.rig.sleeps == [60, 10.0, 10.0], "r10: not the named wait and the strict pause before each request"
@@ -395,12 +433,211 @@ def test_rdr_retry_r11_start_and_totals(monkeypatch, tmp_path, caplog):
     for switch, word in ((DRY, "dry"), (" APPLY ", "apply")):
         run = _go(monkeypatch, tmp_path, caplog, [("S1", [])], switch)
         assert run.new_lines() == [_start(word), _totals(0, 0, 0, 0)], "r11 %s: not a start and a totals line" % word
-    for kind, answer in (("challenge", (403, {"cf-mitigated": "challenge"}, "")), ("bad_feed", (404, {}, "")),
-                         ("throttled", (503, {}, ""))):
+        assert run.msgs[-1] == run.prefix + " " + _totals(0, 0, 0, 0), "r11 %s: the totals line is not the last" % word
+    for kind, answer, status in (("challenge", (403, {"cf-mitigated": "challenge"}, ""), 403),
+                                 ("bad_feed", (403, {}, ""), 403), ("bad_feed", (404, {}, ""), 404),
+                                 ("bad_feed", _fail, 0), ("throttled", (503, {}, ""), 503)):
         run = _go(monkeypatch, tmp_path, caplog, [("S1", [_no(5), answer])], APPLY)
-        assert len(run.index(_waited("S1", 5, kind))) == 1, "r11: no line with the outcome %s" % kind
+        assert len(run.index(_waited("S1", 5, kind, status))) == 1, "r11: no line %s with %d" % (kind, status)
         assert run.reason("S1", "r11") == kind, "r11: the shop did not end %s" % kind
         assert run.new_lines()[-1] == _totals(1, 5, 0, 0), "r11: an ended second ask counts as answered (%s)" % kind
+
+
+def test_rdr_retry_r12_a_refused_probe_is_as_before(monkeypatch, tmp_path, caplog):
+    def world():
+        merchants, routes = _two_pages([], [_no(30)])()
+        return merchants, dict(routes, **{_probe("S1"): _always(_no(60))})
+
+    unset = _go(monkeypatch, tmp_path, caplog, world, None, main=APPLY)
+    run = _go(monkeypatch, tmp_path, caplog, world, APPLY, main=APPLY)
+    want = [_page("S1")] + [_probe("S1")] * 3 + [_page("S1", 2)] * 2
+    assert run.rig.urls() == want, "r12: not the three probes once each and page 2 twice (%d)" % len(run.rig.urls())
+    assert unset.rig.urls() == want[:-1], "r12: the unset run is not the same walk without the second ask"
+    assert _named(run) == [30], "r12: a refused probe was waited for"
+    entry = run.entry("S1", "r12")
+    assert entry["reason"] == "ok" and entry["pages"] == 2, "r12: the walk did not go on from page 2"
+    assert entry["notes"] == ["currency_unprobed"], "r12: the refused probes are not noted as before"
+
+
+#: (case, the answer to the second ask): the reader can use none of them
+NOT_ANSWERED = (("403", (403, {}, "")), ("a challenge", (403, {"cf-mitigated": "challenge"}, "")),
+                ("430", (430, {}, "")), ("500", (500, {}, "")), ("503", (503, {}, "")), ("a failed request", _fail))
+
+
+def test_rdr_retry_r13_every_second_refusal_counts(monkeypatch, tmp_path, caplog):
+    labels = ["S1", "S2", "S3", "S4", "S5"]
+    clean = [(label, []) for label in labels[3:]]
+    for case, second in NOT_ANSWERED:
+        world = [(label, [_no(60), second]) for label in labels[:3]] + clean
+        run = _go(monkeypatch, tmp_path, caplog, world, APPLY, stop=APPLY)
+        asked = [len(run.urls_of(label)) for label in labels]
+        assert asked == [2, 2, 2, 0, 0], "r13 %s: three shops refused twice did not trip the stop" % case
+        reasons = [run.reason(label, "r13") for label in labels[3:]]
+        assert reasons == ["throttle_stop"] * 2, "r13 %s: a shop after the trip did not end as skipped" % case
+    # strict: /meta.json is the first request, and a shop refused again before its first page counts too
+    for case, meta, page, n in (("meta 403", [_no(60), (403, {}, "")], [], 2), ("page 1", [_no(60)], [_no(60)], 3)):
+        spec = [(label, meta, page) for label in labels[:3]] + [(label, [], []) for label in labels[3:]]
+        run = _go(monkeypatch, tmp_path, caplog, _strict_world(spec), APPLY, stop=APPLY, strict=DRY)
+        asked = [len(run.urls_of(label)) for label in labels]
+        assert asked == [n] * 3 + [0, 0], "r13 strict, %s: three refusing shops did not trip the stop" % case
+    # an answer that cannot be read is still an answer
+    world = [(label, [_no(60), (200, {}, "no feed")]) for label in labels[:3]] + clean
+    run = _go(monkeypatch, tmp_path, caplog, world, APPLY, stop=APPLY)
+    reasons = [run.reason(label, "r13") for label in labels]
+    assert reasons == ["bad_feed"] * 3 + ["ok"] * 2, "r13: three shops that answered their second ask tripped the stop"
+
+
+def test_rdr_retry_r14_the_sampled_shop(monkeypatch, tmp_path, caplog):
+    for case, second, lifts in (("answers", [], True), ("429", [_no(60)], False), ("403", [(403, {}, "")], False)):
+        world = [("S%d" % i, [_no(None)]) for i in (1, 2, 3)] + [("S%d" % i, []) for i in (4, 5, 6, 7)]
+        world += [("S8", [_no(60)] + second), ("S9", [])]
+        run = _go(monkeypatch, tmp_path, caplog, world, APPLY, stop=APPLY)
+        n = len(run.urls_of("S8"))
+        assert n == (3 if lifts else 2), "r14 %s: the sampled shop got %d requests" % (case, n)
+        lifted = bool([m for m in run.msgs if "throttle_stop lifted" in m])
+        assert lifted is lifts, "r14 %s: the stop was lifted wrongly, or not at all" % case
+        want = "ok" if lifts else "throttle_stop"
+        assert run.reason("S9", "r14") == want, "r14 %s: the shop after the sample did not end %s" % (case, want)
+
+
+#: (case, content type, body): ordinary refusals, none of them a challenge
+ORDINARY = (("a page", "text/html; charset=utf-8", "<!doctype html><html><head><title>Too many requests</title></head>"
+             "<body><h1>429</h1><p>Too many requests. Please try again in a minute.</p></body></html>"),
+            ("JSON", "application/json", "{\"errors\": \"Too many requests\"}"),
+            ("text", "text/plain", "Too many requests"))
+
+
+def test_rdr_retry_r15_ordinary_bodies(monkeypatch, tmp_path, caplog):
+    for case, kind, body in ORDINARY:
+        world = [("S1", [(429, {"Retry-After": "60", "Content-Type": kind}, body)])]
+        run = _go(monkeypatch, tmp_path, caplog, world, APPLY)
+        assert _named(run) == [60], "r15 %s: the named time was not waited for" % case
+        assert run.reason("S1", "r15") == "ok", "r15 %s: the shop did not end ok" % case
+
+
+def test_rdr_retry_r16_the_same_arguments(monkeypatch, tmp_path, caplog):
+    fetcher = _d09()._mods()[0].PoliteFetcher
+    seen, plain = [], fetcher.get
+
+    async def spy(self, url, row=None, now=None, **kwargs):
+        seen.append((url, row, now, kwargs))
+        return await plain(self, url, row, now, **kwargs)
+
+    monkeypatch.setattr(fetcher, "get", spy)
+    cases = [("strict", _strict_world([("S1", [_no(60)], [])]), {"strict": DRY}, {"timeout", "delay"})]
+    for name, flag, row in READERS:
+        mod = _reader_mod(name)
+        world = _reader_world(mod, row, {mod.EXPECTED_URLS[-1]: [_no(60)]})
+        cases.append((name, world, {"extra": ((flag, DRY),)}, {"timeout", "delay", "also"}))
+    for case, world, how, names in cases:
+        del seen[:]
+        _go(monkeypatch, tmp_path, caplog, world, APPLY, **how)
+        twice = [i for i in range(1, len(seen)) if seen[i][0] == seen[i - 1][0]]
+        assert len(twice) == 1, "r16 %s: %d second asks, want 1" % (case, len(twice))
+        first, second = seen[twice[0] - 1], seen[twice[0]]
+        assert first == second, "r16 %s: the second ask has other arguments than the first" % case
+        assert names <= set(second[3]), "r16 %s: the case does not name the arguments it is about" % case
+
+
+def test_rdr_retry_r17_two_rows_of_one_address(monkeypatch, tmp_path, caplog):
+    for case, reason in (("answered", "ok"), ("refused", "throttled")):
+        def world():
+            d09 = _d09()
+            page = d09._shop_page([d09._shop_product(1, handle="rdt-s1")])
+            second = page if case == "answered" else _no(60)
+            merchants = [d09._merchant(_h("S1"), rank=1), d09._merchant(_h("S2"), rank=2, origin=_origin("S1"))]
+            return merchants, {_origin("S1") + "/products.json": _then([_no(60), second, _no(60), _no(60)], page)}
+
+        run = _go(monkeypatch, tmp_path, caplog, world, APPLY)
+        n = run.rig.urls().count(_page("S1"))
+        assert n == 3, "r17 %s: page 1 of one address was asked %d times by two rows, want 3" % (case, n)
+        assert _named(run) == [60], "r17 %s: more than one named wait for one address" % case
+        reasons = [run.reason(label, "r17") for label in ("S1", "S2")]
+        assert reasons == [reason, "throttled"], "r17 %s: a row did not end as expected" % case
+
+
+def test_rdr_retry_r18_a_failure_ends_that_shop_only(monkeypatch, tmp_path, caplog):
+    d09 = _d09()
+    fetcher = d09._mods()[0].PoliteFetcher
+    plain_sleep, plain_get, asked = d09.Rig.sleep, fetcher.get, []
+
+    async def no_wait(self, seconds):
+        if seconds == 60:
+            raise RuntimeError("invented")
+        await plain_sleep(self, seconds)
+
+    async def no_second(self, url, *args, **kwargs):
+        asked.append(url)
+        if asked.count(url) == 2:
+            raise RuntimeError("invented")
+        return await plain_get(self, url, *args, **kwargs)
+
+    labels = ["S1", "S2", "S3", "S4", "S5"]
+    world = [(label, [_no(60)] * 2) for label in labels[:3]] + [("S4", []), ("S5", [])]
+    for case, owner, name, fault in (("wait", d09.Rig, "sleep", no_wait), ("request", fetcher, "get", no_second)):
+        for stop, last in ((None, "ok"), (APPLY, "throttle_stop")):
+            del asked[:]
+            with monkeypatch.context() as patch:
+                patch.setattr(owner, name, fault)
+                run = _go(monkeypatch, tmp_path, caplog, world, APPLY, stop=stop)
+            reasons = [run.reason(label, "r18") for label in labels]
+            want = ["error_RuntimeError"] * 3 + [last] * 2
+            assert reasons == want, "r18 %s, stop %s: not three failed shops, then two %s" % (case, stop, last)
+
+
+def test_rdr_retry_r19_a_second_answer_that_redirects(monkeypatch, tmp_path, caplog):
+    own, other = _origin("S1") + "/feed/list", _origin("X1") + "/products.json"
+    shut = "User-agent: *\nDisallow: /feed\n"
+    for case, target, rules, followed in (("the shop's own address", own, None, True),
+                                          ("another shop", other, None, False), ("a shut path", own, shut, False)):
+        def world(first):
+            def build():
+                d09 = _d09()
+                merchants, routes = _world([("S1", [])])
+                if rules is not None:
+                    merchants = [d09._merchant(_h("S1"), rank=1, robots=d09._robots(_origin("S1"), body=rules))]
+                feed = _origin("S1") + "/products.json"
+                return merchants, {feed: _then(first, (302, {"Location": target}, "")), target: routes[feed]}
+            return build
+
+        once = _go(monkeypatch, tmp_path, caplog, world([]), None)
+        run = _go(monkeypatch, tmp_path, caplog, world([_no(60)]), APPLY)
+        assert run.rig.urls() == [_page("S1")] + once.rig.urls(), "r19 %s: not a first ask's own requests" % case
+        assert (target in run.rig.urls()) is followed, "r19 %s: the redirect was followed wrongly, or not" % case
+        assert run.report["hosts"] == once.report["hosts"], "r19 %s: the shop did not end as after a first ask" % case
+
+
+def test_rdr_retry_r20_the_other_readers_ends(monkeypatch, tmp_path, caplog):
+    gone = (404, {}, "")
+    for name, flag, row in READERS:
+        mod = _reader_mod(name)
+        robots, product, n = mod.EXPECTED_URLS[0], mod.EXPECTED_URLS[-1], len(mod.EXPECTED_URLS)
+
+        def go(first, switch, *extra):
+            world = _reader_world(mod, row, first)
+            return _go(monkeypatch, tmp_path, caplog, world, switch, extra=((flag, DRY),) + extra)
+
+        run = go({robots: [_no(75)] * 2}, APPLY)
+        assert run.rig.urls() == [robots] * 2, "r20 %s: a shop refused twice was not asked twice, or asked on" % name
+        assert [e["reason"] for e in run.report["hosts"]] == ["throttled"], "r20 %s: it did not end as before" % name
+        once, run = go({product: [gone]}, None), go({product: [_no(75), gone]}, APPLY)
+        assert run.rig.urls() == once.rig.urls() + [product], "r20 %s: a dead page was not asked twice" % name
+        assert run.report["hosts"] == once.report["hosts"], "r20 %s: a dead page is not passed over as before" % name
+        run = go({robots: [_no(75)]}, APPLY, (mod.BUDGET_KNOB, str(n)))
+        assert len(run.rig.urls()) == n + 1, "r20 %s: not one request on top of the reader's own budget" % name
+
+
+def test_rdr_retry_r21_read_once(monkeypatch, tmp_path, caplog):
+    def turned(value):
+        def answer(url):
+            monkeypatch.setenv(SWITCH, value)
+            return _no(60)
+        return answer
+
+    run = _go(monkeypatch, tmp_path, caplog, [("S1", [turned("off")])], APPLY)
+    assert _named(run) == [60] and run.reason("S1", "r21") == "ok", "r21: the switch was read again after the start"
+    run = _go(monkeypatch, tmp_path, caplog, [("S1", [turned(APPLY)])], None)
+    assert not _named(run) and not run.new_lines(), "r21: a run that began with the switch off used it"
 
 
 # ------------------------------------------------------------------------------------------------------------------
@@ -438,10 +675,8 @@ def _gated_world():
 
 def _broken_world():
     """One Shopify shop whose feed request fails (no answer at all)."""
-    def broken(url):
-        raise OSError("invented")
     merchants, routes = _world([("S1", []), ("S2", [])])
-    return merchants, dict(routes, **{_origin("S1") + "/products.json": broken})
+    return merchants, dict(routes, **{_origin("S1") + "/products.json": _fail})
 
 
 WALL = ("<!doctype html><html><head><title>Just a moment...</title></head><body><div id=\"challenge-form\">"
