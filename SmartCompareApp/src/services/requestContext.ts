@@ -52,9 +52,9 @@ export const VISION_MIN_NATIVE_VERSION = '1.0.1';
 /**
  * CAM-2: true only when the NATIVE version (expo-application, read per call,
  * never the bundle) parses and is at or above VISION_MIN_NATIVE_VERSION. An
- * unparseable or absent version or a failing read is false: web or a missing
- * native module sends no token; Expo Go reports its own host version and is
- * not a supported runtime for this check.
+ * unparseable or absent version or a failing read is false. Web reports no
+ * version and sends no token; Expo Go reports its own host version and is not
+ * a supported runtime for this check.
  */
 export function nativeVisionCapable(): boolean {
   try {

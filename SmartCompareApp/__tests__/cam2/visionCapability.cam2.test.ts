@@ -467,9 +467,10 @@ describe('CAM-2 C - the vision capability token (client half, spec 2.3)', () => 
     }).toEqual({ expoApplication: true, versionCompare: true });
   });
 
-  it('C12 (PIN) the source names no OTA-carried version reader and not the fail-open helper', () => {
+  it('C12 (PIN) the source names no OTA-carried version reader, not the fail-open helper and no second way to the token', () => {
     const src = readSource();
-    const banned = ['expo-constants', 'expoConfig', 'manifest', 'expo-updates', 'isBelowMinVersion'];
+    const banned = ['expo-constants', 'expoConfig', 'manifest', 'expo-updates', 'isBelowMinVersion',
+      'nativeBuildVersion', 'Platform', '__DEV__'];
     expect(banned.filter((name) => src.includes(name))).toEqual([]);
   });
 
