@@ -39,14 +39,21 @@ CLEARED = (
     READER_V2,
     "DEVICE_KEY_PEPPER",
     "ENABLE_ANON_USAGE_GATE",
+    "ENABLE_ANTHROPIC_CRITIC",
+    "ENABLE_ANTHROPIC_MODERATION",
+    "ENABLE_ANTHROPIC_TEXT",
+    "ENABLE_ANTHROPIC_VERDICT",
+    "ENABLE_ANTHROPIC_VISION",
     "ENABLE_CAMERA_FAILURE_ENVELOPE",
     "ENABLE_COMPARE_AUTH_REQUIRED",
     "ENABLE_DEVICE_DAILY_QUOTA",
     "ENABLE_FRAGRANCE_ONLY_GATE",
     "ENABLE_LLM_LEDGER_V2",
+    "ENABLE_OPENAI_PRE_V3",
     "ENABLE_REQUEST_CONTEXT_HEADERS",
     "ENABLE_RESULT_STATUS_METADATA",
     "ENABLE_SEARCH_LOG_TRUTH",
+    "ENABLE_SONNET_ESCALATION",
 )
 USER = {
     "id": "photo2-user",
@@ -80,6 +87,7 @@ READ_2 = _item("Solune", "Rosewood Veil", "50ml")
 NO_HOUSE = _item(MADE_UP_HOUSE, "Alder Noir", "100ml")
 NO_HOUSE_2 = _item(MADE_UP_HOUSE, "Rosewood Veil", "50ml")
 NO_NAME = _item("Veskora", MADE_UP_NAME)
+NO_NAME_BUT_A_SIZE = _item("Veskora", MADE_UP_NAME, "100ml")
 NOTHING_READ = _item(MADE_UP_HOUSE, MADE_UP_NAME)
 
 
@@ -240,9 +248,13 @@ def test_on_every_spelling(monkeypatch, value):
     assert run.body["action"] == "comparison" and run.refunds() == []
 
 
-@pytest.mark.parametrize("item", [NO_NAME, NOTHING_READ], ids=["house_only", "nothing"])
+@pytest.mark.parametrize(
+    "item",
+    [NO_NAME, NO_NAME_BUT_A_SIZE, NOTHING_READ],
+    ids=["house_only", "house_and_size", "nothing"],
+)
 def test_on_one_item_without_a_name_is_no_product(monkeypatch, item):
-    """RED."""
+    """RED: a size alone is no name."""
     run = _Run(monkeypatch, [item], "true")
     assert (run.status, run.body, run.compared) == (200, NO_PRODUCT, [])
     assert run.refunds() == ["usage_refund.image.zero_products"]
@@ -277,9 +289,11 @@ def test_on_a_pair_without_names_is_no_product(monkeypatch, gate):
     assert run.refunds() == ["usage_refund.image.zero_products"]
 
 
-def test_on_a_later_read_item_takes_the_place(monkeypatch):
-    """RED: three items, the first without a name: the other two are compared."""
-    run = _Run(monkeypatch, [NO_NAME, READ, READ_2], "true")
+@pytest.mark.parametrize("gate", [(), (GATE,)], ids=["gate_off", "gate_on"])
+def test_on_a_later_read_item_takes_the_place(monkeypatch, gate):
+    """RED: three items, the first without a name: the other two are compared, and they are
+    the two that the result gate looks at."""
+    run = _Run(monkeypatch, [NO_NAME, READ, READ_2], "true", *gate)
     assert [query for query, _items in run.compared] == [
         "Veskora Alder Noir 100ml vs Solune Rosewood Veil 50ml"
     ]
@@ -306,6 +320,17 @@ def test_on_a_size_that_is_no_text_counts_as_not_read(monkeypatch, size):
     none = _Run(monkeypatch, [_item("Veskora", "Alder Noir"), READ_2], "true")
     assert (odd.status, odd.body, odd.compared) == (200, none.body, none.compared)
     assert odd.compared[0][0] == "Veskora Alder Noir vs Solune Rosewood Veil 50ml"
+
+
+def test_on_outer_blanks_go_from_the_texts_only(monkeypatch):
+    """RED: the message and the query are stripped; the products keep what was read."""
+    odd = _item(" Veskora", "Alder Noir ")
+    one = _Run(monkeypatch, [odd], "true")
+    assert one.body["message"] == "Identified: Veskora Alder Noir. " + TAKE_ANOTHER
+    pair = _Run(monkeypatch, [odd, READ_2], "true")
+    ((query, items),) = pair.compared
+    assert query == "Veskora Alder Noir vs Solune Rosewood Veil 50ml"
+    assert (items[0]["brand"], items[0]["name"]) == (" Veskora", "Alder Noir ")
 
 
 def test_on_the_text_check_reads_what_the_reader_gave(monkeypatch):
