@@ -21,15 +21,16 @@ Each RED row names the walker mutant that turns it red again after the build.
   R12  a currency probe refused with a named time is as before: no wait, no second ask, and the shop's one second ask
        is left for a page (M19).
   R13  a second ask that is not answered counts toward the stop as the first refusal did, whatever its reason; an
-       answer that cannot be read does not (M20, M21).
+       answer that cannot be read does not, nor a shop refused after its first page; the mark is one shop's (M20,
+       M21, M31, M32, M33).
   R14  after a trip the sampled shop lifts the stop when it answers its second ask, and only then (M20).
   R15  an ordinary body of a 429 (a page, JSON, text) is no challenge: the second ask is made (M22).
   R16  the second ask has every argument of the first: the timeout, the pause, the reader's own test (M11, M23).
   R17  two rows of one address share the one second ask, whatever became of it (M24, M25).
   R18  a wait or a second request that fails ends that shop only, and counts as refused (M27).
-  R19  a second answer that redirects is followed or refused as a first one is.
+  R19  a second answer that redirects is followed or refused as a first one is (M2).
   R20  the Salla and Zid readers: refused twice ends the shop, a dead page is passed over as before, and the second
-       ask is one request on top of the reader's own budget.
+       ask is one request on top of the reader's own budget (M2).
   R21  the switch is read once per run (M28).
   C01  the switch at every OFF spelling and "dry" = the variable deleted; no new line.
   C02  apply, answers that get no second ask: requests, waits, writes and report of the unset run, and nothing in
@@ -340,16 +341,22 @@ def test_rdr_retry_r06_the_bound_of_a_run(monkeypatch, tmp_path, caplog):
     assert reasons == ["ok"] * 7 + ["throttled", "ok", "throttled", "ok"], "r06: a shop did not end as expected"
 
 
-def _two_pages(first, between):
-    """One Shopify shop with a full page 1 and one more product on page 2; ``first`` are the answers given before
-    page 1, ``between`` those given before page 2."""
+def _two_pages(first, between, labels=("S1",)):
+    """Shopify shops with a full page 1 and one more product on page 2; ``first`` are the answers each gives before
+    page 1, ``between`` those before page 2."""
+    def route(one, two):
+        return lambda url: one(url) if url.endswith("page=1") else two(url)
+
     def build():
         d09 = _d09()
-        full = d09._shop_page([d09._shop_product(i, handle="rdt-s1") for i in range(250)])
-        last = d09._shop_page([d09._shop_product(250, handle="rdt-s1")])
-        one, two = _then(first, full), _then(between, last)
-        routes = {_origin("S1") + "/products.json": lambda url: one(url) if url.endswith("page=1") else two(url)}
-        return [d09._merchant(_h("S1"), rank=1)], routes
+        merchants, routes = [], {}
+        for rank, label in enumerate(labels, 1):
+            handle = "rdt-" + label.lower()
+            full = d09._shop_page([d09._shop_product(i, handle=handle) for i in range(250)])
+            last = d09._shop_page([d09._shop_product(250, handle=handle)])
+            merchants.append(d09._merchant(_h(label), rank=rank))
+            routes[_origin(label) + "/products.json"] = route(_then(first, full), _then(between, last))
+        return merchants, routes
     return build
 
 
@@ -461,7 +468,8 @@ def test_rdr_retry_r12_a_refused_probe_is_as_before(monkeypatch, tmp_path, caplo
 
 #: (case, the answer to the second ask): the reader can use none of them
 NOT_ANSWERED = (("403", (403, {}, "")), ("a challenge", (403, {"cf-mitigated": "challenge"}, "")),
-                ("430", (430, {}, "")), ("500", (500, {}, "")), ("503", (503, {}, "")), ("a failed request", _fail))
+                ("404", (404, {}, "")), ("430", (430, {}, "")), ("500", (500, {}, "")), ("503", (503, {}, "")),
+                ("a failed request", _fail))
 
 
 def test_rdr_retry_r13_every_second_refusal_counts(monkeypatch, tmp_path, caplog):
@@ -485,6 +493,17 @@ def test_rdr_retry_r13_every_second_refusal_counts(monkeypatch, tmp_path, caplog
     run = _go(monkeypatch, tmp_path, caplog, world, APPLY, stop=APPLY)
     reasons = [run.reason(label, "r13") for label in labels]
     assert reasons == ["bad_feed"] * 3 + ["ok"] * 2, "r13: three shops that answered their second ask tripped the stop"
+    # the mark is one shop's: after one refused second ask, two shops that end otherwise are no refusals
+    world = [("S1", [_no(60), (403, {}, "")]), ("S2", [(403, {}, "")]), ("S3", [(403, {}, "")])] + clean
+    run = _go(monkeypatch, tmp_path, caplog, world, APPLY, stop=APPLY)
+    reasons = [run.reason(label, "r13") for label in labels]
+    assert reasons == ["bad_feed"] * 3 + ["ok"] * 2, "r13: one shop's refused second ask counted for the next ones"
+    # after its first page a shop is no refusal, as before
+    four = labels[:4]
+    world = _two_pages([], [_no(60), (403, {}, "")], four)
+    run = _go(monkeypatch, tmp_path, caplog, world, APPLY, stop=APPLY, extra=ONE_PROBE)
+    pages = [run.entry(label, "r13")["pages"] for label in four]
+    assert pages == [1] * 4, "r13: shops refused twice at page 2 tripped the stop"
 
 
 def test_rdr_retry_r14_the_sampled_shop(monkeypatch, tmp_path, caplog):
