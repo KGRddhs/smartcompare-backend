@@ -366,16 +366,29 @@ def _listed(build: Any, batch: List[str]) -> List[Any]:
     return [row for page in pages for row in page]
 
 
+def _list_text(values: List[str]) -> str:
+    """The values as a list of a request holds them: each between quote marks, a
+    backslash before each backslash and each quote mark, so that each reads back as
+    it stands. The bound counts this same text."""
+    escaped = (v.replace("\\", "\\\\").replace('"', '\\"') for v in values)
+    return ",".join('"' + text + '"' for text in escaped)
+
+
+def _in_list(query: Any, column: str, batch: List[str]) -> Any:
+    """The query for the rows whose column holds a value of the list: the one place
+    that sends a list, its text written here and not by the store client."""
+    return query.filter(column, "in", "(" + _list_text(batch) + ")")
+
+
 def _batches(values: List[str]) -> List[List[str]]:
     """The values in their order in lists of at most IN_BYTES as they are sent: a
-    value costs its quoted text, percent-encoded whole, and nine characters for
-    two quote marks and a comma. Every list is formed before the first is used, so
-    a value that alone costs more refuses the run before any request of its read."""
+    value costs its text in a list, percent-encoded whole, and three characters for
+    a comma. Every list is formed before the first is used, so a value that alone
+    costs more refuses the run before any request of its read."""
     out: List[List[str]] = []
     used = 0
     for value in values:
-        escaped = value.replace("\\", "\\\\").replace('"', '\\"')
-        cost = len(urllib.parse.quote(escaped, safe="")) + 9
+        cost = len(urllib.parse.quote(_list_text([value]), safe="")) + 3
         if cost > IN_BYTES:
             raise _Stop("id_over_bound")
         if not out or used + cost > IN_BYTES:
@@ -401,7 +414,7 @@ def _open_query(store: Any, form: str, value: Any) -> Any:
     if form == "like":
         query = query.like("host", value)
     elif form == "in":
-        query = query.in_("host", value)
+        query = _in_list(query, "host", value)
     else:
         query = query.eq("host", value)
     return query.order("host").order("opened_sha256")
@@ -414,7 +427,7 @@ def _word_query(store: Any, key: str, sha: str) -> Any:
 
 def _takedown_query(store: Any, batch: List[str]) -> Any:
     query = store.table(RECORDS_TABLE).select(TAKEDOWN_COLUMNS)
-    return query.in_("merchant_id", batch).eq("write_state", "written")
+    return _in_list(query, "merchant_id", batch).eq("write_state", "written")
 
 
 def _held_query(store: Any, reason: str) -> Any:
@@ -424,7 +437,7 @@ def _held_query(store: Any, reason: str) -> Any:
 
 def _bodies_query(store: Any, batch: List[str]) -> Any:
     query = store.table(BODIES_TABLE).select(BODY_COLUMNS)
-    return query.in_("record_sha256", batch)
+    return _in_list(query, "record_sha256", batch)
 
 
 def _merchants_query(store: Any) -> Any:
@@ -956,17 +969,17 @@ def _offers(store: Any, columns: str) -> Any:
 
 def _known_query(store: Any, batch: List[str]) -> Any:
     query = store.table(RECORDS_TABLE).select("record_sha256")
-    return query.in_("record_sha256", batch)
+    return _in_list(query, "record_sha256", batch)
 
 
 def _pair_offers_query(store: Any, columns: str, shop: str, batch: List[str]) -> Any:
     query = _offers(store, columns).eq("merchant_id", shop)
-    return query.in_("variant_id", batch)
+    return _in_list(query, "variant_id", batch)
 
 
 def _pair_records_query(store: Any, shop: str, batch: List[str]) -> Any:
     query = store.table(RECORDS_TABLE).select(PAIR_COLUMNS).eq("merchant_id", shop)
-    return query.in_("variant_id", batch).gt("offers_written", 0)
+    return _in_list(query, "variant_id", batch).gt("offers_written", 0)
 
 
 def _shop_query(store: Any, columns: str, shop: str, since: str) -> Any:
@@ -984,12 +997,13 @@ def _own_query(store: Any, shop: str) -> Any:
 
 
 def _sizes_query(store: Any, columns: str, batch: List[str], since: str) -> Any:
-    return _offers(store, columns).in_("variant_id", batch).gte("last_seen", since)
+    query = _offers(store, columns)
+    return _in_list(query, "variant_id", batch).gte("last_seen", since)
 
 
 def _variants_query(store: Any, batch: List[str]) -> Any:
     query = store.table(common.KB_VARIANTS_TABLE).select("id,product_id")
-    return query.in_("product_id", batch)
+    return _in_list(query, "product_id", batch)
 
 
 def _with_pair(rows: List[Any], shop: str, batch: List[str]) -> Iterator[Any]:
@@ -1064,15 +1078,17 @@ def _snapshot(
     newest of any age and its own written staging rows; every shop's rows of the
     planned sizes; the planned products' sizes and their rows of the card's fresh
     window. Returns each shop's newest, the products' sizes and the shops' own
-    staging rows; the offer rows go into seen, page by page."""
+    staging rows; the offer rows go into seen, page by page. A shop's newest that
+    is no mapping or lacks its time's field is a failed read."""
     since = fmt_z((now - timedelta(days=days)).replace(microsecond=0))
     shop_newest: Dict[str, Any] = {}
     own_rows: List[Any] = []
     for shop in sorted({entry.merchant_id for entry in kept.entries}):
         _rows_by_id(lambda: _shop_query(store, columns, shop, since), seen.add)
         rows = seen.count(_read(lambda: _shop_top_query(store, shop)))
-        first = rows[0] if rows and isinstance(rows[0], dict) else {}
-        shop_newest[shop] = first.get("last_seen")
+        if rows and (not isinstance(rows[0], dict) or "last_seen" not in rows[0]):
+            raise _Stop("store_read_failed", "row_shape")
+        shop_newest[shop] = rows[0]["last_seen"] if rows else None
         own = _keyset(lambda: _own_query(store, shop), "record_sha256", KEYSET_PAGE)
         for page in own:
             own_rows.extend(seen.count(page))

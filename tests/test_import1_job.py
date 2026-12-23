@@ -8,6 +8,9 @@ base and after the change: the plan module's names, the client version pins, the
 deploy files' watch lists, the dry-run file's deploy row, and the store client's own
 request builder run with its transport replaced in memory (no socket is opened and no
 byte leaves the process: the built request is read where it would be sent).
+k23 and k47 to k52 are named like them and are no control rows: they fail without the
+change (the lists the job writes itself, the shape of a shop's newest offer, two reads
+past their first page).
 
 The job is driven through ``main(argv, client=...)`` with a store stand-in held in
 memory: it records every call, answers reads from invented tables, and RAISES on every
@@ -26,6 +29,8 @@ A read that names the shop by ``eq`` and a list of sizes by ``in`` is refused wh
 does not ask for the columns that tell its rows' pairs apart.
 A row may cap the rows the stand-in answers one request from its own tables (never a
 queued or an odd answer); the stand-in keeps how many rows it answered each request.
+A list filter is read back from its text as it is sent, by the store's own grammar of
+a list; a list whose text does not read is refused.
 
 One autouse fixture loads the app before any row's own set-up and clears the job's
 switch and every knob it reads; each row sets what it needs through monkeypatch. Every
@@ -379,6 +384,42 @@ class _Answer:
         self.count = count
 
 
+def _list_items(text):
+    """A sent list's values as the store reads them: a quoted value with its
+    backslash escapes, else the text up to the next comma; None when it does not
+    read."""
+    form = re.compile(r'"((?:[^"\\]|\\.)*)"(?=,|\Z)|([^,)]*)(?=,|\Z)', re.S)
+    out, at = [], 0
+    while at < len(text):
+        found = form.match(text, at)
+        if found is None:
+            return None
+        whole, bare = found.groups()
+        plain = whole and re.sub(r"\\(.)", r"\1", whole, flags=re.S)
+        out.append(bare if whole is None else plain)
+        at = found.end() + 1
+    return out
+
+
+def _client_text(values):
+    """The list the store client writes when it is handed the values themselves."""
+    marked = ('"%s"' % v if re.search("[,:()]", v) else v for v in values)
+    return "(%s)" % ",".join(marked)
+
+
+class _Listed(list):
+    """The values of a list filter, read back from the text that was sent; the text;
+    and whether the job wrote it itself. A text that does not read is refused."""
+
+    def __init__(self, text, own):
+        whole = text[:1] == "(" and text[-1:] == ")"
+        values = _list_items(text[1:-1]) if whole else None
+        if values is None:
+            raise LookupError("a list that does not read")
+        super().__init__(values)
+        self.text, self.own = text, own
+
+
 class _Query:
     def __init__(self, store, table):
         self.store = store
@@ -412,7 +453,12 @@ class _Query:
         return self._step("lte", col, val)
 
     def in_(self, col, vals):
-        return self._step("in", col, list(vals))
+        return self._step("in", col, _Listed(_client_text(vals), False))
+
+    def filter(self, col, operator, criteria):
+        if operator != "in":
+            raise LookupError("a filter the stand-in does not know")
+        return self._step("in", col, _Listed(criteria, True))
 
     def is_(self, col, val):
         return self._step("is", col, val)
@@ -3138,7 +3184,8 @@ def _pair_requests(job, store):
 
 def _built_again(monkeypatch, requests):
     """Each distinct request of a stand-in built again by the store client itself,
-    its transport replaced in memory: (table, steps, the request as it is sent)."""
+    its transport replaced in memory, a list by the text the stand-in was handed:
+    (table, steps, the request as it is sent)."""
     seen = _capture(monkeypatch, answer=[])
     client = _rest()
     done, out = [], []
@@ -3151,7 +3198,7 @@ def _built_again(monkeypatch, requests):
             if step[0] == "select":
                 query = query.select(step[1])
             elif step[0] == "in":
-                query = query.in_(step[1], step[2])
+                query = query.filter(step[1], "in", step[2].text)
             elif step[0] == "is":
                 query = query.is_(step[1], step[2])
             elif step[0] == "order":
@@ -3346,35 +3393,225 @@ def test_import1_job_k22_keyset_key_that_is_no_text_fails(monkeypatch, caplog):
     _failed_read(caplog, code, store, "a key that is no text")
 
 
-def _list_items(text):
-    """A sent list's values as the store reads them: a quoted value with its
-    backslash escapes, else the text up to the next comma."""
-    form = re.compile(r'"((?:[^"\\]|\\.)*)"(?=,|$)|([^",][^,]*)(?=,|$)', re.S)
-    out, at = [], 0
-    while at < len(text):
-        found = form.match(text, at)
-        if found is None:
-            return None
-        whole, bare = found.groups()
-        out.append(bare if whole is None else re.sub(r"\\(.)", r"\1", whole))
-        at = found.end() + 1
-    return out
+# Invented ids that hold a quote mark or a backslash beside a comma, a colon or a
+# bracket.
+ODD_IDS = (
+    'a"b,c',
+    "a\\b,c",
+    'a"b:c',
+    "a\\b:c",
+    'a"b(c)',
+    "a\\(b)",
+    '","',
+    "\\,",
+    ',"',
+    "a:\\",
+    '\\",\\\\"',
+    '\u0639"\u0637,\\\u0631',
+)
+
+
+def _list_queries(job, store, values):
+    """A query of every place where the job sends a list, each built by the job's own
+    function: (the place, the list's column, the query)."""
+    since = _iso(NOW)
+    house = _spf().SV0_OFFER_COLUMNS
+    return [
+        ("the closings", "host", job._open_query(store, "in", values)),
+        ("the take-down", "merchant_id", job._takedown_query(store, values)),
+        ("the bodies", "record_sha256", job._bodies_query(store, values)),
+        ("the digests", "record_sha256", job._known_query(store, values)),
+        (
+            "the pairs' offer rows",
+            "variant_id",
+            _attr(job, "_pair_offers_query")(store, house, HOST, values),
+        ),
+        (
+            "the pairs' staging rows",
+            "variant_id",
+            _attr(job, "_pair_records_query")(store, HOST, values),
+        ),
+        ("the sizes", "variant_id", job._sizes_query(store, house, values, since)),
+        ("the products", "product_id", job._variants_query(store, values)),
+    ]
 
 
 def test_import1_job_k23_client_list_keeps_odd_values(monkeypatch):
+    job = _job()
     seen = _capture(monkeypatch, answer=[])
     odd = ["a\\b.c", 'a"b.c', "a\\b", 'a"b', "a,b", "a(b)c", "a+b", "a%b", "a b"]
-    odd += ["a.b", "a|b", "a:b", "\u0639\u0637\u0631"]
+    odd += ["a.b", "a|b", "a:b", "\u0639\u0637\u0631", *ODD_IDS]
     where = _versions()
     rest = _rest()
     for value in odd:
         for values in ([value], [value, "z"]):
-            rest.table("t_two").select("id").in_("variant_id", values).execute()
-            sent = _wire_list(seen[-1], "variant_id")
+            job._variants_query(rest, values).execute()
+            sent = _wire_list(seen[-1], "product_id")
             most = sum(_cost(part) for part in values)
             assert len(sent) <= most, (ascii(value), len(values), where)
             got = _list_items(urllib.parse.unquote_plus(sent))
             assert got == values, (ascii(value), ascii(got), where)
+
+
+def test_import1_job_k47_job_writes_every_list_itself():
+    job = _job()
+    nodes = ast.walk(ast.parse(_job_source()))
+    calls = [node.func for node in nodes if isinstance(node, ast.Call)]
+    names = [f.attr for f in calls if isinstance(f, ast.Attribute)]
+    got = (names.count("in_"), names.count("filter"))
+    assert got == (0, 1), "not one place that sends a list: %s" % (got,)
+    values = ['a"b,c', "a\\b:c", "plain", '"(\\")']
+    text = '("a\\"b,c","a\\\\b:c","plain","\\"(\\\\\\")")'
+    for place, column, query in _list_queries(job, _store(job), values):
+        lists = [step for step in query.steps if step[0] == "in"]
+        assert [step[1] for step in lists] == [column], (place, len(lists))
+        sent = lists[0][2]
+        assert sent.own, "%s: the list is left to the store client" % place
+        assert sent.text == text, (place, sent.text)
+        assert sent == values, (place, list(sent))
+
+
+def test_import1_job_k48_client_sends_the_jobs_list_whole(monkeypatch):
+    job = _job()
+    seen = _capture(monkeypatch, answer=[])
+    where = _versions()
+    rest = _rest()
+    lists = [[value] for value in ODD_IDS] + [list(ODD_IDS), ["z", *ODD_IDS, "z z"]]
+    for values in lists:
+        for place, column, query in _list_queries(job, rest, values):
+            query.execute()
+            sent = _wire_list(seen[-1], column)
+            got = _list_items(urllib.parse.unquote_plus(sent))
+            assert got == values, (place, ascii(values), ascii(got), where)
+
+
+def _marked_run(monkeypatch, caplog, job, mark, case):
+    """A file's dry run whose record's size and product ids hold the mark, over a
+    store with rows of that size at both shops, of a further size of the product and
+    of the case: (the totals, what the plan and the model were handed, the store)."""
+    plan, judge = _plan(), _judge()
+    day = timedelta(days=1)
+    pid = _product_of(monkeypatch, caplog, lambda p: _run_dry_file(p, caplog))
+    parts = pid.split("|")
+    parts[2] += mark
+    pid = "|".join(parts)
+    size, more = pid + "|100", pid + "|50"
+    offers = [_house("x-1", OTHER, NOW - 2 * HOUR, size)]
+    offers.append(_house("x-2", OTHER, NOW - 2 * HOUR, more))
+    records = []
+    if case == "stands":
+        offers.append(_house("h-1", HOST, NOW - 40 * day, size))
+    if case == "newer":
+        records.append(_staged_row("1" * 64, HOST, size, NOW))
+    if case == "taken":
+        records.append(_staged_row("2" * 64, HOST, size, NOW - 3 * day, "withdrawn"))
+    calls = {}
+    change = {"variant_id": size, "product_id": pid}
+    with monkeypatch.context() as mp:
+        mp.setattr(judge, "judge", _moved_judge(judge.judge, change))
+        for name in ("plan_outcomes", "d4_model_counts"):
+            mp.setattr(plan, name, _bound_args(calls, name, getattr(plan, name)))
+        caplog.clear()
+        _, store, code, _ = _run_dry_file(
+            mp,
+            caplog,
+            shops=[_shop(HOST), _shop(OTHER)],
+            offers=offers,
+            records=records,
+            variants=[{"id": size, "product_id": pid}, {"id": more, "product_id": pid}],
+        )
+    assert code == 0, "%s: the dry run did not end done" % case
+    return _totals(caplog), calls, store
+
+
+def test_import1_job_k49_odd_ids_are_found_as_plain_ones(monkeypatch, caplog):
+    job = _job()
+    keys = ("d4_pair_newer", "d4_pair_stands", "pairs_taken_down")
+    cases = (("newer", (1, 0, 0)), ("stands", (0, 1, 0)), ("taken", (0, 0, 1)))
+    for case, want in cases:
+        plain, first, _ = _marked_run(monkeypatch, caplog, job, "plain", case)
+        got = tuple(plain[key] for key in keys)
+        assert got == want, "premise: a plain id, %s: %s" % (case, got)
+        rows = sorted(row["id"] for row in first["d4_model_counts"][-1]["before"])
+        assert {"x-1", "x-2"} <= set(rows), "premise: the sizes' rows: %s" % rows
+        for mark in ODD_IDS:
+            label = "%s, %s" % (case, ascii(mark))
+            totals, calls, store = _marked_run(monkeypatch, caplog, job, mark, case)
+            given = calls["plan_outcomes"][-1]
+            model = _pair_model(job, store, given["records"])
+            names = ("known", "staged_newest", "pair_rows", "staging_rows")
+            for name, owed in zip(names, model):
+                assert given[name] == owed, "%s: %s is not the model's" % (label, name)
+            have = calls["d4_model_counts"][-1]["before"]
+            assert sorted(row["id"] for row in have) == rows, label
+            assert totals == plain, "%s: the counts are not a plain id's" % label
+
+
+def test_import1_job_k50_newest_offer_of_no_shape_fails(monkeypatch, caplog):
+    job = _job()
+    cases = (
+        ("a newest offer that is no mapping", [7], 2),
+        ("a newest offer that is nothing", [None], 2),
+        ("a newest offer without its time's field", [{}], 2),
+        ("a shop without an offer", [], 0),
+        ("a newest offer", [{"last_seen": _iso(NOW - HOUR)}], 0),
+    )
+    for label, answer, want in cases:
+        with monkeypatch.context() as mp:
+            store = _store(job, objects={(BUCKET, OBJECT): _lines([_obj()])})
+            store.queue["kb_offers"] = [[], [], answer]
+            caplog.clear()
+            code = _run_named(mp, caplog, store, OBJECT)
+            asked = [steps for name, steps in store.requests if name == "kb_offers"]
+            assert ("order", "last_seen", True) in asked[2], "premise: the third read"
+            assert code == want, "%s: exit %s" % (label, code)
+            if want:
+                _failed_read(caplog, code, store, label)
+
+
+def _spans_of(store, table, step=None):
+    """The ranges asked of one table, in order; of the requests that hold the step."""
+    asked = [steps for name, steps in store.requests if name == table]
+    asked = [steps for steps in asked if step is None or step in steps]
+    return [s[1:] for steps in asked for s in steps if s[0] == "range"]
+
+
+def test_import1_job_k51_spans_read_past_their_first_page(monkeypatch, caplog):
+    job = _job()
+    monkeypatch.setattr(job, "PAGE", 2)
+    spans = []
+    for n, host in enumerate(("aa1.example.test", "aa2.example.test", HOST), 1):
+        span = {"host": host, "collector_name": "col_two", "run_id": "run-%d" % n}
+        span.update(marked_at="no time", last_marked_at=None)
+        spans.append(dict(span, marked_sha256=str(n) * 64))
+    for count, accepted in ((2, 1), (3, 0)):
+        with monkeypatch.context() as mp:
+            store = _store(job, objects={(BUCKET, OBJECT): _lines([_obj()])})
+            store.tables[job.THROTTLES_TABLE] = spans[:count]
+            caplog.clear()
+            code = _run_named(mp, caplog, store, OBJECT)
+            assert code == 0, "premise: the dry run ends done"
+            got = _accepted(_totals(caplog))
+            assert got == accepted, "%d spans: %d accepted" % (count, got)
+    asked = _spans_of(store, job.THROTTLES_TABLE)
+    assert asked == [(0, 1), (2, 3), (3, 4)], asked
+
+
+def test_import1_job_k52_closings_below_read_past_their_first_page(monkeypatch, caplog):
+    job = _job()
+    monkeypatch.setattr(job, "PAGE", 2)
+    key = _judge().host_key(HOST)
+    closings = [_closing("s%d.%s" % (n, key)) for n in (1, 2, 3)]
+    store = _store(job, closings=closings)
+    knobs = {"KB_IMPORT_CLEAR_HOST": HOST, "KB_IMPORT_CLEAR_RULING": RULING}
+    knobs["KB_IMPORT_CLEAR_SUBDOMAINS"] = "yes"
+    source = "clear"
+    code = _run_source(monkeypatch, caplog, store, source, **knobs)
+    _dark(store, job, code, caplog, source)
+    assert _totals(caplog).get("clear_open") == 3, _totals(caplog)
+    asked = _spans_of(store, job.CLOSINGS_TABLE, ("like", "host", "%." + key))
+    assert asked == [(0, 1), (2, 3), (3, 4)], asked
+    _clean(caplog)
 
 
 def test_import1_job_j81_capped_store_changes_nothing(monkeypatch, caplog):
