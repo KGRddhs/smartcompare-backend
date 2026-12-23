@@ -17,7 +17,8 @@
 --   w3      true only for an accepted record that is written and is the newest of its size
 --           and shop in its file.
 -- THE ANSWER is an object of eleven counts and "outcomes": one word for each element, in
--- the order given: known, pair_newer, pair_stands, pair_raced, offer, no_offer, refused.
+-- the order given: known, pair_newer, pair_stands, pair_raced, offer, no_offer, refused,
+-- refused_stamp, refused_capture, refused_offers.
 -- offers_inserted counts the offer rows this call inserted and did not take back in the
 -- same element.
 --
@@ -30,23 +31,33 @@
 -- starts or when it ends, the call does not run at READ COMMITTED, p_rows has another
 -- shape, or the server refuses a statement (a value that does not read, a CHECK, a missing
 -- size or shop, a right, a deadlock, a timeout).
--- WHAT REFUSES ONE ELEMENT (it writes nothing; the others stand): a key too many or too few
+-- WHAT REFUSES ONE ELEMENT (it writes nothing; the others stand). The word refused: a key
+-- too many or too few
 -- in the record or in an offer, offers that are not the record's own, a w3 that does not fit
 -- the record, an amount that is NaN or that the column would not keep as it was sent (three
 -- decimals), an observed_at or offer_stamp that is not finite, an observed_at more than a
--- day ahead, an offer_stamp more than an hour ahead.
--- A NULL IN AN OFFER: in variant_id, merchant_id, evidence_rung or amount it refuses the
--- element; in market, observed_currency, list_vs_sale, captured_at or canonical_url it stops
--- the call when the offer is written.
--- A NULL IN A RECORD: a null size, shop, id or stamp that its offers need, and a null state
--- or write_state with w3 true, refuse the element; any other null in a column that 059 keeps
--- NOT NULL stops the call when the row is written.
+-- day ahead, an offer_stamp more than an hour ahead. When nothing of that is wrong, the
+-- first of these three words that fits:
+--   refused_stamp    an offer_stamp later than the record's observed_at;
+--   refused_capture  an offer whose captured_at is not the record's observed_at;
+--   refused_offers   two offers that are not one sale price below one list price in one
+--                    market and one currency.
+-- A NULL IN AN OFFER: in variant_id, merchant_id, evidence_rung, amount or captured_at it
+-- refuses the element, and so does one in market, observed_currency or list_vs_sale when the
+-- record brings two offers. In the only offer of a record a null in one of these three, and
+-- in any offer a null canonical_url, stops the call when the offer is written.
+-- A NULL IN A RECORD: a null size, shop, id, stamp or observed_at that its offers need, and
+-- a null state or write_state with w3 true, refuse the element; any other null in a column
+-- that 059 keeps NOT NULL stops the call when the row is written.
 --
 -- ONE CALL AT A TIME: a call that holds the lease takes a lock of its own and keeps it until
 -- its commit. A second call waits there and then sees the first one's rows.
 --
 -- LIMITS: after a newer record that wrote no offer, an older record of the same size and
--- shop that is sent later can still get its offer. And while an offer of the import stands,
+-- shop that is sent later can still get its offer. The prune of 059 widens this: it deletes
+-- a staged row that names no standing offer once the row was stored the number of days ago
+-- that the import job gives it (two, as planned), and then nothing remembers the newer
+-- record. So files are applied oldest first. And while an offer of the import stands,
 -- one of our own readers that fetched the same offer before its time stamp and writes after
 -- it gets the server's error kb_offers_seen_order on that one update. Keeping the import
 -- away from shops that our own readers read is the import judge's task; the function does
@@ -123,12 +134,14 @@ DECLARE
   v_item jsonb;
   v_rec public.kb_import_records;
   v_offer public.kb_offers;
+  v_first public.kb_offers;
   v_old record;
   v_sent integer;
   v_w3 boolean;
   v_id uuid;
   v_kept uuid[];
   v_word text;
+  v_why text;
   v_words text[] := '{}';
   -- one element's counts, set to 0 for each element
   v_replaced integer;
@@ -181,6 +194,7 @@ BEGIN
   FOR v_i IN 0 .. v_count - 1 LOOP
     v_item := p_rows -> v_i;
     v_word := NULL;
+    v_why := NULL;
     v_kept := '{}';
     v_replaced := 0;
     v_deleted := 0;
@@ -204,6 +218,9 @@ BEGIN
           AND (NOT v_w3 OR coalesce(v_rec.state = 'accepted' AND v_rec.write_state = 'written', false))
           AND coalesce(isfinite(v_rec.observed_at) AND v_rec.observed_at <= now() + interval '1 day', true)
           AND coalesce(isfinite(v_rec.offer_stamp) AND v_rec.offer_stamp <= now() + interval '1 hour', true);
+        IF v_rec.offer_stamp > v_rec.observed_at THEN
+          v_why := 'refused_stamp';
+        END IF;
       END IF;
       FOR v_j IN 0 .. v_sent - 1 LOOP
         EXIT WHEN NOT v_ok;
@@ -218,9 +235,24 @@ BEGIN
             v_offer.variant_id = v_rec.variant_id AND v_offer.merchant_id = v_rec.merchant_id
             AND v_offer.evidence_rung = 'expected_missing' AND v_offer.amount <> 'NaN'::numeric
             AND (v_item -> 'offers' -> v_j ->> 'amount')::numeric = v_offer.amount, false);
+          IF (v_offer.captured_at = v_rec.observed_at) IS NOT TRUE THEN
+            v_why := coalesce(v_why, 'refused_capture');
+          END IF;
+          IF v_j = 0 THEN
+            v_first := v_offer;
+          END IF;
         END IF;
       END LOOP;
       IF NOT v_ok THEN
+        v_why := 'refused';
+      ELSIF v_why IS NULL AND v_sent = 2 AND (
+        v_first.market = v_offer.market AND v_first.observed_currency = v_offer.observed_currency
+        AND ((v_first.list_vs_sale = 'sale' AND v_offer.list_vs_sale = 'list' AND v_first.amount < v_offer.amount)
+          OR (v_first.list_vs_sale = 'list' AND v_offer.list_vs_sale = 'sale' AND v_offer.amount < v_first.amount))
+      ) IS NOT TRUE THEN
+        v_why := 'refused_offers';
+      END IF;
+      IF v_why IS NOT NULL THEN
         RAISE EXCEPTION 'import1_write_records: an element is refused' USING ERRCODE = 'KB601';
       END IF;
 
@@ -325,12 +357,12 @@ BEGIN
     EXCEPTION
       -- The server has undone every write of this element, and of no other. Any other error stops the call.
       WHEN SQLSTATE 'KB601' THEN
-        v_word := 'refused';
+        v_word := v_why;
       WHEN SQLSTATE 'KB602' THEN
         v_word := 'known';
     END;
     v_words := v_words || v_word;
-    IF v_word NOT IN ('known', 'refused') THEN
+    IF v_word NOT IN ('known', 'refused', 'refused_stamp', 'refused_capture', 'refused_offers') THEN
       v_all_replaced := v_all_replaced + v_replaced;
       v_all_deleted := v_all_deleted + v_deleted;
       v_all_left := v_all_left + v_left;
@@ -351,7 +383,10 @@ BEGIN
   -- THE ANSWER: eleven counts, and one word for each element in the order given.
   RETURN jsonb_build_object(
     'records', v_count - cardinality(array_positions(v_words, 'known'))
-      - cardinality(array_positions(v_words, 'refused')),
+      - cardinality(array_positions(v_words, 'refused'))
+      - cardinality(array_positions(v_words, 'refused_stamp'))
+      - cardinality(array_positions(v_words, 'refused_capture'))
+      - cardinality(array_positions(v_words, 'refused_offers')),
     'known', cardinality(array_positions(v_words, 'known')),
     'pair_newer', cardinality(array_positions(v_words, 'pair_newer')),
     'pair_stands', cardinality(array_positions(v_words, 'pair_stands')),

@@ -28,9 +28,10 @@ connections open side by side.
   through SET ROLE written in the step itself.
 - A GOOD ELEMENT: all 28 keys, accepted, level_a, A, high, stricter false, written, w3 true, one
   offer (market BH, amount "12.500", BHD, expected_missing, unknown, an address under the shop's
-  host in example.test), its id by gen_random_uuid(), its stamp two hours ago. With two offers the
+  host in example.test), its id by gen_random_uuid(). With two offers the
   first is a sale and the second a list price of "15.000". It was observed one day ago; "newer"
-  means twelve hours ago.
+  means twelve hours ago. Its stamp is one hour before its observed time.
+  The capture time of each offer is the observed time.
 - A pair is one size at one shop. Each step has a pair of its own, unless it names another step's.
 - An answer is written as [the words in order], then every count that is not 0. A count that is
   not named is 0. Every answer must hold the eleven counts and the outcomes and no other key.
@@ -60,7 +61,7 @@ connections open side by side.
 - K01 (sitting) the check APPLY_060_CHECK.sql: EXPECTED the BEFORE answers of its header, row for row (C03 count 0, no grantee)
 - U01 (sitting) the 060 up file whole: EXPECTED COMMIT
 - K02 (sitting) the check: EXPECTED the AFTER answers of its header, row for row (C03 count 1, one grantee)
-- K02a (sitting) the server's own value of body_sha256: the sha256 of the function's body as the server keeps it, carriage returns dropped, in base64: EXPECTED 4XE/k8uyPSSnlazJWIjA+t6c5xPb+v4L55QAt6O3aKw= (the value that the check's header and the sitting page name)
+- K02a (sitting) the server's own value of body_sha256: the sha256 of the function's body as the server keeps it, carriage returns dropped, in base64: EXPECTED /QqwkmJpZaCs8bZWwdQpxlVudN63zPf1r4lPrptRbWM= (the value that the check's header and the sitting page name)
 - K03 (sitting) 059's own check APPLY_059_CHECK.sql: EXPECTED it runs whole with no error (the AFTER answers of its header)
 - K03a (sitting) one SELECT of 059's facts, as its own page has it: tables with row security, policies, functions, definer functions, constraints, indexes, foreign keys into kb_* tables, and the rights of others on tables, columns and functions: EXPECTED 5, 0, 6, 5, 71, 12, 14, 5, 67, 6 (unmoved by 060)
 - G04 (sitting) the 060 up file again: EXPECTED "060 guard: already present: import1_write_records (060 is applied once; read the check file)", P0001
@@ -106,14 +107,14 @@ and counts the offer rows of the pair.
 - W17 (service_role) whether to_jsonb of a stored offer_stamp is a text that ends in an offset or a Z: EXPECTED t
 - W18 (service_role) a record of W12's pair observed 18 hours ago: older than W12's second record, which wrote no offer: EXPECTED [offer] records 1, offers_inserted 1; one offer row (a newer record that wrote no offer does not keep an older one, sent later, from getting one)
 - W19 (service_role) two records of one pair in one call, both with w3 true, the older first; then on another pair the newer first: EXPECTED [offer, offer] records 2, replaced 1, offers_inserted 2, offers_deleted 1; one offer row; then [offer, pair_newer] records 2, pair_newer 1, offers_inserted 1; one offer row (offers_inserted counts what went in, not what stands)
-- W20 (service_role) a good element whose two offers are the same observation under two ids: EXPECTED [offer] records 1, offers_inserted 1, offers_not_inserted 1; written, 1, one id, a stamp; one offer row
+- W20 (service_role) a good element whose two offers are the same observation under two ids: EXPECTED [refused_offers] (every count 0); no row; no offer row (two offers must be one sale price below one list price; R01 shows offers_not_inserted)
 - W21 (service_role) a record whose observed time is "infinity"; then a good element of the same pair: EXPECTED [refused] (every count 0); then [offer] records 1, offers_inserted 1; no row of the first; one offer row
 - W22 (service_role) an offer whose amount is "NaN"; then, on another pair, one whose amount is "12.3456"; then the two amounts as stored: EXPECTED [refused] (every count 0), twice; both empty: neither amount is stored
-- W23 (service_role) a good element; then its offer row's last_seen set back to three hours ago, before its first_seen, as a late house writer would: EXPECTED an error that names kb_offers_seen_order, 23514
+- W23 (service_role) a good element; then its offer row's last_seen set back to two days ago, before its first_seen, as a late house writer would: EXPECTED an error that names kb_offers_seen_order, 23514
 
 ## Refused elements
 
-Each step sends the bad element, then a good one of the same pair.
+Each step sends the bad element, or several, then a good one of the same pair.
 
 - F01 (service_role) three offers: EXPECTED [refused, offer] records 1, offers_inserted 1; no row of the bad one; one offer row
 - F02 (service_role) an offer of another size: EXPECTED [refused, offer] records 1, offers_inserted 1; no row of the bad one; one offer row
@@ -131,7 +132,10 @@ Each step sends the bad element, then a good one of the same pair.
 - F14 (service_role) an offer without in_stock: EXPECTED [refused, offer] records 1, offers_inserted 1; no row of the bad one; one offer row
 - F15 (service_role) an offer whose amount is null: EXPECTED [refused, offer] records 1, offers_inserted 1; no row of the bad one; one offer row
 - F16 (service_role) a record observed two days ahead: EXPECTED [refused, offer] records 1, offers_inserted 1; no row of the bad one; one offer row
-- F17 (service_role) an offer stamp two hours ahead: EXPECTED [refused, offer] records 1, offers_inserted 1; no row of the bad one; one offer row
+- F17 (service_role) an offer stamp two hours ahead, its record observed three hours ahead: EXPECTED [refused, offer] records 1, offers_inserted 1; no row of the bad one; one offer row
+- F18 (service_role) an offer stamp one microsecond after the record's observed time; the good element's stamp is that time itself: EXPECTED [refused_stamp, offer] records 1, offers_inserted 1; no row of the bad one; one offer row
+- F19 (service_role) an offer whose capture time is one second after the record's observed time, a day before it, "infinity", and null, each in an element of its own; then a good element, whose capture time is the observed time: EXPECTED [refused_capture, refused_capture, refused_capture, refused_capture, offer] records 1, offers_inserted 1; no row of a bad one; one offer row
+- F20 (service_role) two offers that are two list prices, two sale prices, a sale price equal to its list price, a sale price above its list price, two markets, and two currencies, each in an element of its own; then one sale price below one list price, and on another pair the same with the list price first: EXPECTED [refused_offers, refused_offers, refused_offers, refused_offers, refused_offers, refused_offers, offer, offer] records 2, offers_inserted 4; no row of a bad one; two offer rows on each pair
 
 ## Calls that stop whole
 
@@ -243,9 +247,13 @@ again on a new pair, gives another answer.
 ## Results
 
 Run on 23 Dec 2026, on a throwaway local cluster: invented rows, the loopback address only, removed
-after the run. Every step came out as this page expects: 139 of 139. PASS for a step that came out
+after the run. Every step came out as this page expects: 142 of 142. PASS for a step that came out
 as the page expects, and the SQLSTATE seen for a step whose error ended the client's call. A PASS
 on a step that must be refused means the refusal was seen.
+
+What this run does not show: it ran on PostgreSQL 18.1 in a cluster without a locale, while the
+database this text is written for runs 17.6 with the ICU provider and an English UTF-8 collation.
+Not called on 17 before the first import write; replacing an older offer is first met on 17 later.
 
 Server version: PostgreSQL 18.1 (production runs PostgreSQL 17)
 
@@ -321,6 +329,9 @@ Server version: PostgreSQL 18.1 (production runs PostgreSQL 17)
 | F15 | PASS |  |
 | F16 | PASS |  |
 | F17 | PASS |  |
+| F18 | PASS |  |
+| F19 | PASS |  |
+| F20 | PASS |  |
 | E01 | PASS |  |
 | E02 | PASS |  |
 | E03 | PASS |  |
