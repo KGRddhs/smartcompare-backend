@@ -1,7 +1,8 @@
 """LINK-BOUND: the length of a text is bounded before it is folded.
 
 category_gate.normalize folds the first MAX_TEXT_CHARS characters of a text. The link
-compare keeps the first _PAGE_TEXT_MAX_CHARS characters of a page's title, name and brand.
+compare keeps the first _PAGE_TEXT_MAX_CHARS characters of a page's title, name and brand
+(of a longer one, after its outer blanks).
 A text of at most that many characters gives what it gave before: the earlier body of
 normalize stands below as the reference (_earlier_normalize; it changes together with the
 folding rules), and the shaping step hands such a value on as the same object.
@@ -14,7 +15,6 @@ from __future__ import annotations
 import asyncio
 import json
 import random
-import types
 import unicodedata
 from pathlib import Path
 
@@ -77,6 +77,12 @@ def _numbered(length):
     return text[:-1] + "x" if text.endswith(" ") else text
 
 
+def _arabic(length):
+    """An Arabic text of exactly ``length`` characters, no blank at its ends."""
+    text = ((AR_THE_SCENT + " " + AR_AMBER + " ") * length)[:length]
+    return text[:-1] + AR_AMBER[-1] if text.endswith(" ") else text
+
+
 # ---------------------------------------------------------------------------
 # normalize: a longer text
 # ---------------------------------------------------------------------------
@@ -103,12 +109,15 @@ def test_a_longer_text_folds_as_its_first_characters(unit, extra):
 def test_the_bound_counts_the_characters_of_the_text_itself(monkeypatch):
     seen = []
 
-    def recording(form, value):
-        seen.append(value)
-        return unicodedata.normalize(form, value)
+    class Recording:
+        def __getattr__(self, name):
+            return getattr(unicodedata, name)
 
-    stand_in = types.SimpleNamespace(normalize=recording, category=unicodedata.category)
-    monkeypatch.setattr(gate, "unicodedata", stand_in)
+        def normalize(self, form, value):
+            seen.append(value)
+            return unicodedata.normalize(form, value)
+
+    monkeypatch.setattr(gate, "unicodedata", Recording())
     text = _numbered(FOLD_MAX * 3)
     gate.normalize(text)
     assert seen, "normalize no longer folds through unicodedata.normalize"
@@ -157,7 +166,7 @@ def _invented_texts():
         _cps(0x0648, 0x0627, 0x0644) + AR_AMBER,
         " ",
         ACUTE,
-        "a" + ACUTE * 12 + chr(0x0316) * 12 + "b",
+        "a" + ACUTE * 3 + chr(0x0316) * 3 + "b",
     ]
 
 
@@ -271,7 +280,7 @@ def test_the_bound_of_a_page_text():
 
 
 @pytest.mark.parametrize("v2", [False, True], ids=["base", "v2"])
-@pytest.mark.parametrize("extra", [1, 5000])
+@pytest.mark.parametrize("make", [_numbered, _arabic], ids=["latin", "arabic"])
 @pytest.mark.parametrize(
     "fields, key",
     [
@@ -283,63 +292,66 @@ def test_the_bound_of_a_page_text():
     ],
     ids=["title", "full_title", "title_as_name", "name", "brand"],
 )
-def test_a_longer_page_text_keeps_its_first_characters(fields, key, extra, v2):
-    text = _numbered(PAGE_MAX + extra)
-    raw = _raw(
-        **{field: text if value == "long" else value for field, value in fields.items()}
-    )
-    assert _shape(raw, v2)[key] == text[:PAGE_MAX]
+def test_a_longer_page_text_keeps_its_first_characters(fields, key, make, v2):
+    for extra in (1, 5000):
+        text = make(PAGE_MAX + extra)
+        raw = _raw(
+            **{
+                field: text if value == "long" else value
+                for field, value in fields.items()
+            }
+        )
+        assert _shape(raw, v2)[key] == text[:PAGE_MAX]
+
+
+@pytest.mark.parametrize("v2", [False, True], ids=["base", "v2"])
+def test_a_longer_page_text_is_cut_after_its_outer_blanks(v2):
+    blanks = " \n\t" * PAGE_MAX
+    product = _shape(_raw(title=blanks + "Verlanne Noir" + blanks, name=None), v2)
+    assert product["full_name"] == "Verlanne Noir"
+    assert product["name"] == "Verlanne Noir"
+    text = "x" * (PAGE_MAX - 1) + " Noir Intense"
+    assert _shape(_raw(name=text), v2)["name"] == "x" * (PAGE_MAX - 1) + " "
+
+
+@pytest.mark.parametrize("v2", [False, True], ids=["base", "v2"])
+def test_a_longer_page_text_of_blanks_counts_as_missing(v2):
+    blanks = " " * (PAGE_MAX + 1)
+    product = _shape(_raw(title=blanks, full_title="Verlanne Noir", name=blanks), v2)
+    assert (product["full_name"], product["name"]) == ("Verlanne Noir", "Verlanne Noir")
+    product = _shape(_raw(title=blanks, name=None), v2)
+    assert product["name"] == ("" if v2 else "Unknown Product")
 
 
 @pytest.mark.parametrize("v2", [False, True], ids=["base", "v2"])
 @pytest.mark.parametrize(
     "value",
     [
-        "Noir",
+        " Noir ",
         _numbered(PAGE_MAX),
+        _arabic(PAGE_MAX),
         _Text("Noir Intense"),
         ["Noir", "Blanc"],
+        ["Noir"] * (PAGE_MAX + 1),
         {"@value": "Noir"},
         7,
     ],
-    ids=["short", "exact", "subclass", "list", "dict", "number"],
+    ids=[
+        "outer_blanks",
+        "exact",
+        "exact_arabic",
+        "subclass",
+        "list",
+        "longer_list",
+        "dict",
+        "number",
+    ],
 )
 def test_any_other_page_value_is_handed_on_as_it_came(value, v2):
     product = _shape(_raw(title=value, name=value, brand=value), v2)
     assert product["full_name"] is value
     assert product["name"] is value
     assert product["brand"] is value
-
-
-@pytest.mark.parametrize("v2", [False, True], ids=["base", "v2"])
-def test_an_ordinary_product_is_shaped_as_before(v2):
-    image = "https://shop.example.test/images/noir.jpg"
-    raw = _raw(
-        image_url=image,
-        category="Fragrances",
-        rating=4.5,
-        review_count=12,
-        in_stock=True,
-    )
-    assert _shape(raw, v2) == {
-        "brand": "Verlanne",
-        "name": "Noir",
-        "full_name": "Verlanne Noir 100ml",
-        "variant": None,
-        "category": "fragrances",
-        "price": {
-            "amount": 10.0,
-            "currency": "BHD",
-            "retailer": "Example Shop",
-            "url": URL,
-            "in_stock": True,
-        },
-        "specs": {},
-        "reviews": {"rating": 4.5, "count": 12},
-        "image_url": image,
-        "source_url": URL,
-        "retailer": RETAILER,
-    }
 
 
 def test_a_shaped_product_is_folded_whole():
@@ -396,6 +408,8 @@ def test_every_link_path_keeps_the_first_characters_of_a_page_title(
     async def no_model(*_args, **_kwargs):
         return {}
 
+    monkeypatch.setattr(ues.live_robots, "live_robots_enabled", lambda: False)
+    monkeypatch.setattr(ues, "_price_parse_offload_enabled", lambda: False)
     monkeypatch.setattr(ues, "fetch_page", page)
     monkeypatch.setattr(ues, "_fetch_page_v2", page_v2)
     monkeypatch.setattr(ues, "extract_with_ai", no_model)

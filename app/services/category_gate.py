@@ -72,6 +72,8 @@ KEY_PREFIX_ACCT = "refusal:daily:acct:"
 
 DEFAULT_BUDGET = 10
 MAX_BUDGET = 100
+# normalize folds at most this many characters of one text: the first ones.
+MAX_TEXT_CHARS = 4096
 # The key outlives its day by one hour (the S81-04 / S81-09 grace).
 KEY_GRACE_SECONDS = 3600
 MAX_RETRY_AFTER_SECONDS = 86400
@@ -175,9 +177,11 @@ def normalize(text: Any) -> List[str]:
     the superscript alef and the tatweel dropped; alef forms, ta marbuta and alef
     maqsura folded; Arabic-Indic digits -> ASCII; any other combining mark dropped;
     every other non-letter, non-digit -> a separator; one leading Arabic article
-    stripped per token when at least two letters remain. Terms use the same function."""
+    stripped per token when at least two letters remain. Terms use the same function.
+    Of a text longer than MAX_TEXT_CHARS the first MAX_TEXT_CHARS characters are read."""
     if not isinstance(text, str) or not text:
         return []
+    text = text[:MAX_TEXT_CHARS]
     folded = unicodedata.normalize("NFKD", unicodedata.normalize("NFKC", text))
     folded = "".join(ch for ch in folded if not 0x0300 <= ord(ch) <= 0x036F)
     folded = unicodedata.normalize("NFKC", folded).casefold()

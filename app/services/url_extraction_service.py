@@ -1618,6 +1618,19 @@ async def extract_from_url(url: str, url_mode_v2: bool = False, *,
     }
 
 
+# A product keeps at most this many characters of a page's title, name or brand: the
+# first ones. "<brand> <name>" of two texts stays under category_gate.MAX_TEXT_CHARS.
+_PAGE_TEXT_MAX_CHARS = 1024
+
+
+def _bounded_page_text(value: Any) -> Any:
+    """A str longer than _PAGE_TEXT_MAX_CHARS: its outer blanks off, then its first
+    characters. Any other value as it came (the same object)."""
+    if isinstance(value, str) and len(value) > _PAGE_TEXT_MAX_CHARS:
+        return value.strip()[:_PAGE_TEXT_MAX_CHARS]
+    return value
+
+
 def normalize_product_data(raw: Dict, retailer: Dict, url: str, url_mode_v2: bool = False,
                            final_url: Optional[str] = None) -> Dict[str, Any]:
     """Normalize extracted data to our standard schema.
@@ -1628,12 +1641,10 @@ def normalize_product_data(raw: Dict, retailer: Dict, url: str, url_mode_v2: boo
     FINAL url, or None (never a list, a dict or a relative path). Default: base."""
     
     # Parse brand and name from title if needed
-    if url_mode_v2:
-        title = raw.get("title") or raw.get("full_title") or ""
-    else:
-        title = raw.get("title") or raw.get("full_title") or "Unknown Product"
-    brand = raw.get("brand")
-    name = raw.get("name") or title
+    title = _bounded_page_text(raw.get("title")) or _bounded_page_text(raw.get("full_title"))
+    title = title or ("" if url_mode_v2 else "Unknown Product")
+    brand = _bounded_page_text(raw.get("brand"))
+    name = _bounded_page_text(raw.get("name")) or title
     
     # Try to extract brand from title
     if not brand:
