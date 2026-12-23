@@ -438,7 +438,7 @@ DOWN_STATEMENTS = [
 ]
 
 #: The sha256 of the function's body as the server keeps it, in base64.
-BODY_SHA256 = "iUnFxzmsZo1XVxz/8riPE4xoc/VOwgRioo1a6JTTFDE="
+BODY_SHA256 = "4XE/k8uyPSSnlazJWIjA+t6c5xPb+v4L55QAt6O3aKw="
 
 #: The check file's expected answers, as its header gives them.
 CHECK_ANSWERS = (
@@ -477,9 +477,45 @@ CHECK_PARTS = (
     WHERE a.grantee IS DISTINCT FROM (SELECT r.oid FROM pg_catalog.pg_roles AS r
     WHERE r.rolname = 'service_role'))::text
     """,
-    """
+    r"""
+    ('arguments', pg_catalog.pg_get_function_identity_arguments(f.oid)),
+    ('security_definer', f.prosecdef::text), ('volatile', (f.vol = 'v')::text),
+    ('search_path_set', ('search_path=public' =
+    ANY(coalesce(f.proconfig, ARRAY[]::text[])))::text),
+    ('row_security_off', ('row_security=off' =
+    ANY(coalesce(f.proconfig, ARRAY[]::text[])))::text),
+    ('body_names_execute', (position('execute' IN lower(f.prosrc)) > 0)::text),
     ('body_sha256', encode(sha256(convert_to(
     replace(f.prosrc, chr(13), ''), 'UTF8')), 'base64')),
+    ('body_unqualified', regexp_count(f.prosrc,
+    '\m(from|join|update|into)\s+(?!\s|public[.]|pg_catalog[.]|[pv]_|set\M)',
+    1, 'i')::text)
+    ) AS fx (fact, value)
+    """,
+    """
+    ('bypassrls', r.rolbypassrls::text),
+    ('offers_rights', (SELECT count(*)
+    FROM (VALUES ('SELECT'), ('INSERT'), ('DELETE')) AS w (word)
+    WHERE has_table_privilege(
+    r.oid, to_regclass('public.kb_offers')::oid, w.word))::text),
+    ('records_select', coalesce(has_table_privilege(
+    r.oid, to_regclass('public.kb_import_records')::oid, 'SELECT'), false)::text),
+    ('lease_select', coalesce(has_table_privilege(
+    r.oid, to_regclass('public.kb_import_lease')::oid, 'SELECT'), false)::text),
+    ('insert_columns', (SELECT count(*) FROM pg_catalog.pg_attribute AS t
+    WHERE t.attrelid = to_regclass('public.kb_import_records')
+    AND t.attnum > 0 AND NOT t.attisdropped
+    AND has_column_privilege(r.oid, t.attrelid, t.attnum, 'INSERT'))::text),
+    ('update_columns', (SELECT count(*) FROM pg_catalog.pg_attribute AS t
+    WHERE t.attrelid = to_regclass('public.kb_import_records')
+    AND t.attname IN ('write_state', 'withdrawn_at')
+    AND has_column_privilege(r.oid, t.attrelid, t.attnum, 'UPDATE'))::text)
+    ) AS sx (fact, value)
+    """,
+    """
+    SELECT 'C06 functions of 059', 'kb_import_', 'count', (SELECT count(*)
+    FROM pg_catalog.pg_proc AS p WHERE p.pronamespace = 'public'::regnamespace
+    AND left(p.proname::text, 10) = 'kb_import_')::text
     """,
 )
 CHECK_FACTS = (
@@ -545,16 +581,21 @@ LOCK_LINE = "canceling statement due to lock timeout"
 #: The local-run page: each head and the step IDs that stand under it.
 RUN_STEPS = {
     "What is run, where": "",
-    "Setup and guards": "L01 L02 G01 L03 G02 G03 K01 U01 K02 K03 G04",
+    "Setup and guards": "L01 L02 G01 L03 G02 G03 K01 U01 K02 K02a K03 G04",
     "Rights, lease and shape": "P01 S01 S02",
     "Row security": "P02 P03 P04 P05",
-    "Written": "W01 W02 W03 W04 W05 W06 W07 W08 W09 W10 W11 W12 W13 W14 W15 W16 W17",
-    "Refused elements": "F01 F02 F03 F04 F05 F06 F07 F08 F09 F10 F11 F12 F13 F14",
-    "Calls that stop whole": "E01 E02 E03 E04",
-    "Two connections": "R01 R02 R03 R04 R05 R06",
+    "Written": (
+        "W01 W02 W03 W04 W05 W06 W07 W08 W09 W10 W11 W12 W13 W14 W15 W16 W16a W17"
+        " W18 W19 W20 W21 W22 W23"
+    ),
+    "Refused elements": (
+        "F01 F02 F03 F04 F05 F06 F07 F08 F09 F10 F11 F12 F13 F14 F15 F16 F17"
+    ),
+    "Calls that stop whole": "E01 E02 E03 E04 E05",
+    "Two connections": "R01 R02 R03 R04 R05 R06 R07 R08 R09 R10 R11 R12 R13 R14",
     "Plans": "X01 X02",
-    "Down and up": "D01 D02 D03 D04 H01",
-    "Mutants": "M01 M02 M03 M04 M05 M06 M07 M08 M09 M10 M11 M12 M13",
+    "Down and up": "D01 D02 D03 D04 K04 H01",
+    "Mutants": "M01 M02 M03 M04 M05 M06 M07 M07b M08 M09 M10 M11 M12 M13",
     "What was NOT run": "",
     "Results": "",
 }
@@ -647,6 +688,9 @@ DOWN_059_DIGEST = "Y0lHwU6CzUxioO5AeCfClNbPVIa37dlPRz81Hzi2XaY="
 
 #: In a later step only this file may name the function, on one constant line.
 C04_ALLOWED_FILE = "scripts/cron_kb_import.py"
+
+#: The one railway*.json of the root without a watch list: every merge may rebuild it.
+NO_WATCH_LIST = ("railway.json",)
 
 
 # ---------------------------------------------------------------------------
@@ -1077,6 +1121,8 @@ def test_import1_w20_check_is_one_read_only_statement():
         assert "'%s'" % fact in sql, fact
     for part in CHECK_PARTS:
         assert sql.count(_tight(part)) == 1, _tight(part)[:60]
+    stored = _function(_require(UP))[2].encode("utf-8")
+    assert _b64sha(stored) == BODY_SHA256, "the value is the one of the up file's body"
 
 
 def test_import1_w21_sitting_page():
@@ -1130,7 +1176,10 @@ def test_import1_w22_local_run_page():
     for rid, word in table:
         assert re.fullmatch(r"PASS|NOT RUN( YET)?: \S.*", word), (rid, word)
     version = r"(?m)^Server version: (PostgreSQL \d+|NOT RUN)"
-    assert len(re.findall(version, results)) == 1, "one server version line"
+    named = re.findall(version, results)
+    assert len(named) == 1, "one server version line"
+    if any(word == "PASS" for _rid, word in table):
+        assert named[0] != "NOT RUN", "a run names its server's version"
 
 
 def test_import1_w23_public_form_of_the_papers():
@@ -1253,8 +1302,11 @@ def test_import1_c03_no_job_watches_the_area():
     hits = []
     for path in files:
         data = json.loads(path.read_text(encoding="utf-8"))
-        for pattern in (data.get("build") or {}).get("watchPatterns") or []:
-            seen = [rel for rel in AREA if fnmatch.fnmatch(rel, pattern)]
+        watched = (data.get("build") or {}).get("watchPatterns") or []
+        assert watched or path.name in NO_WATCH_LIST, "%s: no watch list" % path.name
+        for pattern in watched:
+            rule = pattern.lstrip("/")
+            seen = [rel for rel in AREA if fnmatch.fnmatch(rel, rule)]
             hits += [(path.name, pattern, rel) for rel in seen]
     assert hits == [], hits
 

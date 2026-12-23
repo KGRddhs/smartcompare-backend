@@ -33,8 +33,8 @@ line you saw, word for word.
 - You paste and run every file, signed in as the project's owner. Nobody else applies a file.
 - The operator reads your screen with you, compares what you pasted with the file on main,
   and writes the record afterwards.
-- While you do it, nothing else may write: no job that writes kb_* tables runs. Never between
-  03:30 and 06:15 local time, as the operator names it for your sitting.
+- While you do it, nothing else may write: no job that writes kb_* tables runs. Never in the
+  hours that SITTING_059.md names.
 
 ## Before the sitting (the operator)
 
@@ -46,6 +46,9 @@ line you saw, word for word.
   the operator's private notes.
 
 ## Part A: 059 first
+
+The operator tells you that the hour is right, that no job writes and that the sha256 values
+are ready. Nothing is pasted before that.
 
 1. If 059 is not applied yet: go through SITTING_059.md, its steps 1 to 7, with
    docs/investigations/2026-12-18-import-1/APPLY_059_CHECK.sql before and after the apply.
@@ -90,7 +93,7 @@ line you saw, word for word.
    - C02 present true four times
    - C03 count 1, arguments p_holder text, p_rows jsonb, security_definer false, volatile true,
      search_path_set true, row_security_off true, body_names_execute false, body_unqualified 0,
-     body_sha256 iUnFxzmsZo1XVxz/8riPE4xoc/VOwgRioo1a6JTTFDE=
+     body_sha256 4XE/k8uyPSSnlazJWIjA+t6c5xPb+v4L55QAt6O3aKw=
      (the function's text is the one of the main branch, letter for letter)
    - C04 one grantee row, service_role with the privilege EXECUTE, and other_grantees 0
    - C05 the same six values as before the apply
@@ -99,10 +102,14 @@ line you saw, word for word.
    Any other value: STOP.
 
 If the outcome of the run is unknown (the page closed, the network fell): paste the check
-again in a new query. C03 reads 1: the one transaction committed whole, and the last step
-above is what is left. C03 reads 0: nothing was applied, and you paste and run the file anew
-only on the operator's word. The check decides, never a second run on your own: over a present
-function the guard refuses and changes nothing.
+again in a new query and press Run once.
+- C03 reads 1: the one transaction committed whole. Go on with OWNER STEP 5.
+- C03 reads 0: the run may still be working. Wait one minute and paste the check once more.
+  If C03 now reads 1, go on with OWNER STEP 5. If it still reads 0, nothing was applied: on
+  the operator's word, OWNER STEPS 2 to 5 again (a fresh paste, compared again).
+
+The check decides, never a second run on your own: over a present function the guard refuses
+and changes nothing.
 
 When the last check reads as above, close the query tabs. Nothing is left to run. The operator
 writes the dated record APPLY_060_RECORD.md (no address, no key, no row).
@@ -128,16 +135,19 @@ The server can add one line of its own:
 
 ## Undo
 
-Only on a ruled rollback, and only in this order:
+Only when you have decided to roll back, and only in this order:
 
-1. The import service is off and stays off. Without the function the import cannot write a
-   record. A call that is already running ends by itself.
+1. The import service is off and stays off, but for the one take-down run that the undo of 059
+   names. Without the function the import cannot write a record. A call that is already
+   running ends by itself.
 2. Open a new, empty query and paste the whole of
    migrations/rollback/060_import1_write_records.sql, from its first line
    "-- Rollback of migration 060 (IMPORT-1 WRITE)." to its last line "COMMIT;". The operator
    compares its sha256 with the one computed from main. Then press Run once. It drops the one
    function and touches no row. The staged records and the offer rows that the function wrote
    stay.
+   An ERROR line: nothing was dropped, STOP. Outcome unknown (the page closed, the network
+   fell): the check of step 3 decides.
 3. Paste the check APPLY_060_CHECK.sql: C03 count 0, and C04 with other_grantees 0 and no
    other row. Any other value: STOP.
 4. Only then, and only if 059 is to go too: the undo of 059, as the part "Undo" of
@@ -153,7 +163,7 @@ After an undo of 060 alone, 060 may be applied again at a new sitting, by Part B
   and whether its text is the right one. Its behaviour is shown by LOCAL_RUN_060.md alone (a throwaway local PostgreSQL,
   invented rows), on the version that page names; production runs PostgreSQL 17.
 - That a record sent as accepted was accepted. The function tests the words the caller sends
-  and trusts them. The service role could write both tables without the function too.
+  and trusts them.
 - What a call does with an empty amount. The function refuses that one element and writes
   nothing of it; the others of the call stand. Nothing at this sitting shows it.
 - The last moment of a call. The function tests the import lease when a call starts and again
@@ -166,5 +176,6 @@ After an undo of 060 alone, 060 may be applied again at a new sitting, by Part B
   record of the same size and shop that is sent later can still get its offer.
 - One of our own readers that is late. While an offer of the import stands, a reader of ours
   that fetched the same offer before the import's time stamp and writes after it gets the
-  server's check error (kb_offers_seen_order) on that one update. The import writes only for
-  shops that our own readers do not read, so the two meet only when a setting is wrong.
+  server's check error (kb_offers_seen_order) on that one update. Keeping the import away
+  from shops that our own readers read is the import judge's task; the function does not test
+  it.

@@ -60,7 +60,7 @@ connections open side by side.
 - K01 (sitting) the check APPLY_060_CHECK.sql: EXPECTED the BEFORE answers of its header, row for row (C03 count 0, no grantee)
 - U01 (sitting) the 060 up file whole: EXPECTED COMMIT
 - K02 (sitting) the check: EXPECTED the AFTER answers of its header, row for row (C03 count 1, one grantee)
-- K02a (sitting) the server's own value of body_sha256: the sha256 of the function's body as the server keeps it, carriage returns dropped, in base64: EXPECTED iUnFxzmsZo1XVxz/8riPE4xoc/VOwgRioo1a6JTTFDE= (to be confirmed by the local run: the value was computed from the up file, and the check's header and the sitting page name it)
+- K02a (sitting) the server's own value of body_sha256: the sha256 of the function's body as the server keeps it, carriage returns dropped, in base64: EXPECTED 4XE/k8uyPSSnlazJWIjA+t6c5xPb+v4L55QAt6O3aKw= (the value that the check's header and the sitting page name)
 - K03 (sitting) 059's own check APPLY_059_CHECK.sql: EXPECTED it runs whole with no error (the AFTER answers of its header)
 - K03a (sitting) one SELECT of 059's facts, as its own page has it: tables with row security, policies, functions, definer functions, constraints, indexes, foreign keys into kb_* tables, and the rights of others on tables, columns and functions: EXPECTED 5, 0, 6, 5, 71, 12, 14, 5, 67, 6 (unmoved by 060)
 - G04 (sitting) the 060 up file again: EXPECTED "060 guard: already present: import1_write_records (060 is applied once; read the check file)", P0001
@@ -102,7 +102,7 @@ and counts the offer rows of the pair.
 - W14 (service_role) one call of a good element, W02's element, a refused one (an offer with w3 false), a pair with a house row, and a held record: EXPECTED [offer, known, refused, pair_stands, no_offer] records 3, known 1, pair_stands 1, offers_inserted 1; the refused element left no row
 - W15 (service_role) the same good element twice in one call: EXPECTED [offer, known] records 1, known 1, offers_inserted 1; one offer row
 - W16 (service_role) 100 elements in one call, each a size of its own; then the records, the offers inserted, the number of words and the words that are not offer: EXPECTED 100, 100, 100, 0
-- W16a (service_role) the milliseconds that W16's call took, the making of its elements included: EXPECTED no error; the number is written beside the ID (it is no promise for the store)
+- W16a (service_role) the milliseconds that W16's call took, the making of its elements included: EXPECTED no error; the number is kept with the run's private notes (a number of a throwaway cluster says nothing about the store)
 - W17 (service_role) whether to_jsonb of a stored offer_stamp is a text that ends in an offset or a Z: EXPECTED t
 - W18 (service_role) a record of W12's pair observed 18 hours ago: older than W12's second record, which wrote no offer: EXPECTED [offer] records 1, offers_inserted 1; one offer row (a newer record that wrote no offer does not keep an older one, sent later, from getting one)
 - W19 (service_role) two records of one pair in one call, both with w3 true, the older first; then on another pair the newer first: EXPECTED [offer, offer] records 2, replaced 1, offers_inserted 2, offers_deleted 1; one offer row; then [offer, pair_newer] records 2, pair_newer 1, offers_inserted 1; one offer row (offers_inserted counts what went in, not what stands)
@@ -237,12 +237,12 @@ again on a new pair, gives another answer.
 - The moment between the second lease test and the commit: a lease that is taken in that moment is
   not seen, and no step can hold a call there.
 - An offer row of another writer that commits after the function's last look at the offers.
-- The time of a call on the store: the number of W16a is of a throwaway cluster and says nothing
-  about the store.
+- The time of a call on the store: W16a takes a time on a throwaway cluster, which says nothing
+  about the store, so this page gives no number.
 
 ## Results
 
-Run on 22 Dec 2026, on a throwaway local cluster: invented rows, the loopback address only, removed
+Run on 23 Dec 2026, on a throwaway local cluster: invented rows, the loopback address only, removed
 after the run. Every step came out as this page expects: 139 of 139. PASS for a step that came out
 as the page expects, and the SQLSTATE seen for a step whose error ended the client's call. A PASS
 on a step that must be refused means the refusal was seen.

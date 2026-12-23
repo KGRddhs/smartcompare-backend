@@ -1,10 +1,10 @@
 -- Migration 060 (IMPORT-1 WRITE): one function that writes a staged record with its offer rows.
 --
 -- WHAT IT DOES (no row is written, moved or deleted by this file):
---   F1  public.import1_write_records(p_holder, p_rows): writes 1 to 100 staged records of
---       migration 059 and the offer rows of each, under the import lease, in ONE
---       transaction. An offer row and the staged row that names it by id and stamp stand
---       or fall together.
+--   public.import1_write_records(p_holder, p_rows): writes 1 to 100 staged records of
+--   migration 059 and the offer rows of each, under the import lease, in ONE
+--   transaction. An offer row and the staged row that names it by id and stamp stand
+--   or fall together.
 -- No table, no column, no index, no table privilege. 059's guard, its function count and
 -- its rollback stay as they are: the name does not start with kb_import_.
 --
@@ -30,11 +30,11 @@
 -- starts or when it ends, the call does not run at READ COMMITTED, p_rows has another
 -- shape, or the server refuses a statement (a value that does not read, a CHECK, a missing
 -- size or shop, a right, a deadlock, a timeout).
--- WHAT REFUSES ONE ELEMENT (it writes nothing; the others stand): a key too many or too few,
--- offers that are not the record's own, a w3 that does not fit the record, an amount that is
--- NaN or that the column would not keep as it was sent (three decimals), an observed_at or
--- offer_stamp that is not finite, an observed_at more than a day ahead, an offer_stamp more
--- than an hour ahead.
+-- WHAT REFUSES ONE ELEMENT (it writes nothing; the others stand): a key too many or too few
+-- in the record or in an offer, offers that are not the record's own, a w3 that does not fit
+-- the record, an amount that is NaN or that the column would not keep as it was sent (three
+-- decimals), an observed_at or offer_stamp that is not finite, an observed_at more than a
+-- day ahead, an offer_stamp more than an hour ahead.
 -- A NULL IN AN OFFER: in variant_id, merchant_id, evidence_rung or amount it refuses the
 -- element; in market, observed_currency, list_vs_sale, captured_at or canonical_url it stops
 -- the call when the offer is written.
@@ -48,8 +48,9 @@
 -- LIMITS: after a newer record that wrote no offer, an older record of the same size and
 -- shop that is sent later can still get its offer. And while an offer of the import stands,
 -- one of our own readers that fetched the same offer before its time stamp and writes after
--- it gets the server's error kb_offers_seen_order on that one update; the import writes only
--- for shops that our own readers do not read, so the two meet only when a setting is wrong.
+-- it gets the server's error kb_offers_seen_order on that one update. Keeping the import
+-- away from shops that our own readers read is the import judge's task; the function does
+-- not test it.
 --
 -- Service role only. SECURITY INVOKER: the function holds no right of its own and uses the
 -- rights 045 and 059 gave service_role. Row security is off for its reads: a read that row
@@ -262,7 +263,7 @@ BEGIN
         END IF;
 
         IF v_word IS NULL AND v_sent > 0 THEN
-          -- 4. D2: any offer row of the pair stands, whoever wrote it.
+          -- 4. STANDS: any offer row of the pair stands, whoever wrote it.
           IF EXISTS (
             SELECT 1 FROM public.kb_offers AS o
              WHERE o.variant_id = v_rec.variant_id AND o.merchant_id = v_rec.merchant_id

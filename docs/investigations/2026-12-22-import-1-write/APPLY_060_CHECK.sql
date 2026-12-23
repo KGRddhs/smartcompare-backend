@@ -1,12 +1,13 @@
 -- IMPORT-1 WRITE CHECK (migrations/060_import1_write_records.sql). Read only: one SELECT over the catalog. It may
 -- be run at any time and prints names, true or false, counts and one sha256 only. Run it BEFORE the apply (after 059's own check
 -- reads right), AFTER it, when an outcome is unknown, and after a rollback. STOP means: change nothing, tell the operator.
+-- After a rollback of 060 alone: the BEFORE answers.
 --   C01 server: version_at_least_150000 true, before and after. (Below 15 the check itself stops with an ERROR line.)
 --   C02 needs: kb_offers, kb_import_records, kb_import_lease and kb_offers_observation present true, before and after.
 --   C03 function: count BEFORE 0 and no other C03 row; AFTER 1, arguments p_holder text, p_rows jsonb,
 --       security_definer false, volatile true, search_path_set true, row_security_off true,
 --       body_names_execute false, body_unqualified 0,
---       body_sha256 iUnFxzmsZo1XVxz/8riPE4xoc/VOwgRioo1a6JTTFDE=.
+--       body_sha256 4XE/k8uyPSSnlazJWIjA+t6c5xPb+v4L55QAt6O3aKw=.
 --       (body_sha256 is of the function's text as the up file gives it, in base64: another value means another text.)
 --   C04 grantees: BEFORE no grantee row and other_grantees 0. AFTER one row, service_role EXECUTE, and other_grantees 0.
 --   C05 service_role: bypassrls true, offers_rights 3, records_select true, lease_select true, insert_columns 29,
