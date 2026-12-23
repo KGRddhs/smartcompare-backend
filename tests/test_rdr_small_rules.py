@@ -172,11 +172,12 @@ def test_the_share_of_one_length(digits, good, wrong, given):
     assert (counts["sku_valid"], counts["codes_found"]) == (60 + good, 60 + given)
 
 
-def test_a_code_that_a_size_has_already_is_given_to_no_other():
+@pytest.mark.parametrize("nought", ["0", ""])
+def test_a_code_that_a_size_has_already_is_given_to_no_other(nought):
     skus = _shop(20)
     short = _code(629, 12)
     skus["short"] = {short}
-    taken = [next(iter(skus["size 3"])), "0" + short]
+    taken = [next(iter(skus["size 3"])), nought + short]
     codes, counts = rules.shop_codes(skus, gtin_check_digit_ok, taken)
     assert sorted(codes) == sorted("size %d" % n for n in range(20) if n != 3)
     assert counts["codes_two_sizes"] == 2
@@ -194,6 +195,7 @@ ONE = [
     ("Nara Oud EDP 100ml", 100),
     ("Nara Oud EDP 100 ML", 100),
     ("Nara Oud 100-ml", 100),
+    ("Nara Oud Oil 5000ml", 5000),
     ("Nara Oud (100) ml", 100),
     ("Nara Oud EDP.100ML", 100),
     ("Nara Oud 100 millilitres", 100),
@@ -304,6 +306,7 @@ NONE = [
     ("Nara EDP with Lotion 200ml", "added"),
     ("Nara EDP with Free Perfumed Body Lotion 200ml", "added"),
     ("Nara EDP 100ml with Body-Cream", "added"),
+    ("Nara EDP with Body-Cream 100ml", "added"),
     ("\u0637\u0642\u0645 \u0646\u0627\u0631\u0627 100 \u0645\u0644", "several"),
     ("\u0646\u0627\u0631\u0627 30 \u0645\u0644 4 \u0642\u0637\u0639", "several"),
     (
@@ -448,6 +451,7 @@ PAGES = [
     ("Nara A 100ml", ["100ml + 10ml"], [10], [None], dict(size_none=1)),
     ("Nara A 7.5ml", ["Default Title"], [5], [None], dict(size_none=1)),
     ("Nara A 100ml", ["7.5ml"], [5], [None], dict(size_none=1)),
+    ("Nara A 100ml", ["50ml 100ml"], [50], [None], dict(size_none=1)),
     (
         "Nara A 100ml",
         ["6000ml", "Refill"],
@@ -533,6 +537,14 @@ def test_the_codes_go_into_the_empty_rows(mode):
         _counted(shop, sku_numbers=21, sku_valid=21, codes_found=20, codes_two_skus=1)
 
 
+def test_a_number_that_fails_its_check_digit_is_no_code():
+    shop, good, rows = _shop_with_codes("apply")
+    shop.met("size 22", _wrong(_code(3001022)))
+    rows["size 22"] = {"gtin": None, "product_id": "p22"}
+    shop.fill_codes(rows)
+    assert [row["gtin"] for row in rows.values()] == good + [None]
+
+
 def test_a_code_in_a_filled_row_is_taken():
     shop, good, rows = _shop_with_codes("apply")
     rows["size 0"]["gtin"] = good[1]
@@ -564,6 +576,7 @@ def _seen(hours):
     [
         ([("a", 0), ("a", 24)], [24]),
         ([("a", 24), ("a", 0), ("a", 23.5)], [24, 23.5]),
+        ([("a", 24), ("a", 0)], [24]),
         ([("a", 0), ("a", 12)], [0, 12]),
         ([("a", 0), ("a", 12.1)], [12.1]),
         ([("a", 0), ("b", 24)], [0, 24]),
