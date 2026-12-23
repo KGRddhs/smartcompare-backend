@@ -193,6 +193,18 @@ def _assert_no_count(count, status):
     assert {name: getattr(count, name) for name in NUMBERS} == dict.fromkeys(NUMBERS)
 
 
+def _assert_no_row_taken(unit, status):
+    """There is no count, and the rows were not walked."""
+    taken = []
+
+    def rows():
+        taken.append(LIP)
+        yield unit.QueryRow(LIP)
+
+    _assert_no_count(unit.count_refusals(rows()), status)
+    assert taken == []
+
+
 def _untouchable():
     raise AssertionError("a row was taken")
     yield
@@ -427,7 +439,9 @@ def test_r12_what_is_no_usable_row(monkeypatch):
         unit.count_refusals(7)
     except TypeError:
         return
-    raise AssertionError("a value that is no iterable was taken")
+    except unit.GateCallFailed:
+        pass
+    raise AssertionError("a value that is no iterable did not raise TypeError")
 
 
 # ---------------------------------------------------------------------------
@@ -503,6 +517,10 @@ def test_r19_spellings_with_the_same_words_are_one_query():
     assert (count.once.seen, count.once.refused) == (1, 1)
     count = unit.count_refusals([unit.QueryRow("!!!"), unit.QueryRow("...")])
     assert _tallies(count) == ((2, 0, None, 0, 0), (1, 0, None, 0, 0))
+    # The same words in another order are another query.
+    turned = "Nadira Velvet Lipstick vs Sevru Velvet Lipstick"
+    count = unit.count_refusals([unit.QueryRow(LIP), unit.QueryRow(turned)])
+    assert (count.once.seen, count.once.refused) == (2, 2)
 
 
 def test_r20_two_different_words_for_one_query_are_no_word():
@@ -531,9 +549,9 @@ def test_r22_another_word_list_gives_no_count(monkeypatch, tmp_path):
     other = tmp_path / "words.json"
     shutil.copyfile(ROOT / WORD_LIST_REL, other)
     monkeypatch.setenv(PATH_KNOB, str(other))
-    _assert_no_count(unit.count_refusals(_untouchable()), "word_list_not_default")
+    _assert_no_row_taken(unit, "word_list_not_default")
     monkeypatch.setenv(PATH_KNOB, str(tmp_path / "absent.json"))
-    _assert_no_count(unit.count_refusals(_untouchable()), "word_list_not_default")
+    _assert_no_row_taken(unit, "word_list_not_default")
     monkeypatch.setenv(PATH_KNOB, "data/../" + WORD_LIST_REL)
     assert unit.count_refusals([unit.QueryRow(LIP)]).status == "ok"
 
@@ -542,7 +560,7 @@ def test_r23_an_empty_word_list_gives_no_count(monkeypatch):
     unit = _unit()
     check = _check()
     monkeypatch.setattr(check, "load_lexicon", lambda: check._EMPTY_LEXICON)
-    _assert_no_count(unit.count_refusals(_untouchable()), "word_list_not_read")
+    _assert_no_row_taken(unit, "word_list_not_read")
     monkeypatch.setattr(check, "load_lexicon", lambda: None)
     assert _failure(unit, _untouchable()).args == ("AttributeError",)
 
@@ -587,12 +605,12 @@ def test_r33_a_word_list_gone_while_a_row_is_asked_gives_no_count(monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-# a check that fails
+# a check that fails, or a source of rows that does
 # ---------------------------------------------------------------------------
 def test_r25_a_failure_shows_its_type_name_and_no_text(monkeypatch):
     unit = _unit()
     check = _check()
-    check.load_lexicon()
+    first = check.load_lexicon()
     for name, kind in (("evaluate", ValueError), ("normalize", KeyError)):
 
         def broken(text, *_args, _kind=kind, **_kwargs):
@@ -608,6 +626,29 @@ def test_r25_a_failure_shows_its_type_name_and_no_text(monkeypatch):
         assert LIP not in shown
         assert "cannot read" not in shown
 
+    # The look at the word list fails: at the first look, after the second row, and
+    # after the last row.
+    for good_looks, texts in ((0, (LIP,)), (2, (LIP, SUN)), (2, (LIP,))):
+        answers = [first] * good_looks
+
+        def look(_answers=answers):
+            if _answers:
+                return _answers.pop()
+            raise OSError(f"cannot read {LIP}")
+
+        with monkeypatch.context() as patch:
+            _record(patch)
+            patch.setattr(check, "load_lexicon", look)
+            failure = _failure(unit, [unit.QueryRow(text) for text in texts])
+        assert failure.args == ("OSError",)
+        assert answers == []
+
+    def no_path():
+        raise OSError(f"cannot find {LIP}")
+
+    monkeypatch.setattr(check, "lexicon_path", no_path)
+    assert _failure(unit, _untouchable()).args == ("OSError",)
+
 
 def test_r26_a_third_answer_ends_the_count(monkeypatch):
     unit = _unit()
@@ -622,6 +663,20 @@ def test_r34_two_answers_for_one_query_end_the_count(monkeypatch):
     _record(monkeypatch, LIP)
     rows = [unit.QueryRow(LIP), unit.QueryRow(LIP.lower())]
     assert _failure(unit, rows).args == ("outcome",)
+
+
+def test_r35_a_source_of_rows_that_fails_shows_its_type_name_and_no_text():
+    unit = _unit()
+    own = unit.GateCallFailed
+    for error in (OSError(f"lost at {LIP}"), TypeError(LIP), own(LIP), own()):
+
+        def rows(_error=error):
+            yield unit.QueryRow(LIP, "makeup")
+            raise _error
+
+        failure = _failure(unit, rows())
+        assert failure is not error
+        assert failure.args == (type(error).__name__,)
 
 
 # ---------------------------------------------------------------------------

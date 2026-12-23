@@ -2,14 +2,17 @@
 
 The caller hands in rows: a text, and if known a category word and a test mark. Each
 text that is counted is given to the check's own function
-(app/services/category_gate.py); no word and no rule of the check is copied here. What
-comes back is counts only: seen, refused, and of the refused how many are filed as
-perfume, once for every time a text was asked and once for all texts that the check
-reads as the same words. A number that cannot be known is None, never 0.
+(app/services/category_gate.py); the word list and the rules of the check are not
+copied here. What comes back is counts only: seen, refused, and of the refused how many
+are filed as perfume, once for every time a text was asked and once for all texts that
+the check reads as the same words. A number that cannot be known is None, never 0.
 
-No text, no category word and no id of a row comes out, in an answer, in an error or in
-a printed row. This module prints and logs nothing; the check itself may log one
-warning, without a text, when its word list cannot be read. Rules 2 and 3 need the
+No text, no category word and no id of a row comes out, in an answer, in an error of
+this module or in a printed row. An error that the caller's rows raise while they are
+taken ends the count under its type name only. Two things pass through as they are: an
+error raised when the walk over the rows is opened, before the first row, and an
+interrupt of the program. This module prints and logs nothing; the check itself may log
+one warning, without a text, when its word list cannot be read. Rules 2 and 3 need the
 resolved products and are not counted.
 """
 
@@ -17,7 +20,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Set, Tuple
 
 from app.services import category_gate as _gate
 
@@ -51,6 +54,8 @@ CHANGED = "word_list_changed"
 
 _REFUSE = "refuse"
 _PROCEED = "proceed"
+#: Stands for "no more rows".
+_END = object()
 _NO_COUNT_LINES = {
     NOT_DEFAULT: "Not measured: the word list is not the repository's own.\n",
     NOT_READ: "Not measured: the word list could not be read.\n",
@@ -96,8 +101,9 @@ class GateCount:
 
 
 class GateCallFailed(RuntimeError):
-    """The check raised, gave an answer that is neither of its two words, or gave two
-    answers for the same words. The message is a type name or "outcome", never a text.
+    """The check or the caller's rows raised, or the check gave an answer that is
+    neither of its two words, or two answers for the same words. The message is a type
+    name or "outcome", never a text.
     """
 
 
@@ -108,7 +114,7 @@ def _ask(function: Callable[..., Any], *args: Any) -> Any:
     error, whose message may hold the text, would hang on the new one."""
     try:
         return function(*args)
-    except Exception as exc:  # noqa: BLE001 - any failure of the check ends the count
+    except Exception as exc:  # noqa: BLE001 - any failure ends the count
         failed = type(exc).__name__
     raise GateCallFailed(failed)
 
@@ -170,7 +176,7 @@ def _no_count(status: str) -> GateCount:
     )
 
 
-def _count(rows: Iterable[QueryRow]) -> GateCount:
+def _count(rows: Iterator[QueryRow]) -> GateCount:
     """The count itself. Its frame holds texts and words while it runs.
 
     Row, text and category word are taken by their exact type: a child class could
@@ -186,7 +192,7 @@ def _count(rows: Iterable[QueryRow]) -> GateCount:
     refused_by_key: Dict[Tuple[str, ...], bool] = {}
     words_by_key: Dict[Tuple[str, ...], Set[str]] = {}
 
-    for row in rows:
+    while (row := _ask(next, rows, _END)) is not _END:
         seen_rows += 1
         if type(row) is not QueryRow:
             not_usable += 1
@@ -252,6 +258,8 @@ def count_refusals(rows: Iterable[QueryRow]) -> GateCount:
     There is no count at all when the word list is not the repository's own, holds no
     word, or is read again during the count: the check takes a missing list as an empty
     one and then refuses nothing, which would read as a true zero."""
+    # Outside the try: a value that is not iterable raises TypeError as it is.
+    rows = iter(rows)
     try:
         return _count(rows)
     except GateCallFailed as exc:
