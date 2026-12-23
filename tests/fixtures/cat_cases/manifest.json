@@ -1,0 +1,34 @@
+{
+  "version": 1,
+  "note": "136 invented cases. The 34 read by the rules are asserted through the walks. The 102 marked later are only carried: nothing asserts their answers yet. A null in an expected answer asserts nothing, an empty list asserts none. The sums are taken over each file as JSON with sorted keys, no spaces and UTF-8.",
+  "counts": {
+    "makeup": 23,
+    "skincare": 113,
+    "rules": 34,
+    "later": 102,
+    "given_with_null": 13
+  },
+  "shapes": {
+    "CHOICE": 10,
+    "BUDGET": 17,
+    "UNIT": 7,
+    "TERMS": 6,
+    "SAME": 15,
+    "RESOLVE": 8,
+    "OFFER": 12,
+    "SHADE": 4,
+    "PROMISE": 9,
+    "CLAIM": 20,
+    "STOP": 1,
+    "NOTICE": 3,
+    "AFTER": 14,
+    "SCREEN": 4,
+    "JOURNEY": 6
+  },
+  "sha256": {
+    "makeup_v1": "572600dec6a60a8b897923d9a5b16e3bc27153fb757517398ad6b530ce41c3ee",
+    "skincare_v1": "d4d1e8358f78fe550f44aff326bb969c8083d62a84d854f71228c0b158524ca2",
+    "rules_titles": "8c3d17acd116f5959a9381c35af51c83ee8c17ab4f758cdfa666bd5a8427b4c9",
+    "rules_walks": "1038ab1c43a1d7def4d7aae6408a3f7ba59eee0b3153fb9b7dbcf96b3dc4145b"
+  }
+}
