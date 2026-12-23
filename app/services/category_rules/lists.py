@@ -1,8 +1,9 @@
 """The word lists and the form table of makeup and skincare.
 
-``load_rules`` reads three data files once: one that both categories share and one per
-category. Every list word is folded the way a title is folded, so words are compared in
-one spelling. House and line names are never shipped: the caller hands them in.
+``load_rules`` reads the file that both categories share and the file of the category;
+the last 16 sets of rules are kept. Every list word is folded the way a title is
+folded, so words are compared in one spelling. House and line names are never shipped:
+the caller hands them in.
 """
 
 from __future__ import annotations
@@ -90,6 +91,7 @@ _WORD_LISTS = (
     "actives",
     "stray_percent_words",
     "discount_words",
+    "no_shade_words",
     "currency_words",
     "request_words",
     "other_product_words",
@@ -219,7 +221,7 @@ def listed(found: str, table: Any) -> str:
 
 
 def plain(rules: Rules, text: Any) -> str:
-    """The folded text with the British spellings of the list made American."""
+    """The folded text with the spellings of the list made one."""
     same, pattern = rules.lists["same_words"], rules.patterns["same_words"]
     return pattern.sub(lambda match: same[match.group(0)], fold(text))
 
@@ -239,10 +241,10 @@ def _form(category: str, row: Mapping[str, Any]) -> Form:
 def _clean_lists(doc: Mapping[str, Any], brands: Any, lines: Any) -> Dict[str, Any]:
     """The lists with every word folded, and the names the caller handed in."""
     same = {fold(old): fold(new) for old, new in doc["same_words"].items()}
-    british = re.compile(word_source(same))
+    spelled = re.compile(word_source(same))
 
     def clean(word: str) -> str:
-        return spaced(british.sub(lambda match: same[match.group(0)], fold(word)))
+        return spaced(spelled.sub(lambda match: same[match.group(0)], fold(word)))
 
     out: Dict[str, Any] = {"same_words": same}
     for name in _WORD_LISTS:
@@ -331,7 +333,8 @@ def _rules_of(category: str, brands: Any, lines: Any) -> Rules:
 def load_rules(category: str, *, brands: Any = (), lines: Any = ()) -> Rules:
     """The rules of ``makeup`` or ``skincare``; any other category is a ValueError.
     ``brands`` is ``((axis, (spelling, ...)), ...)`` and ``lines`` is
-    ``((line, axis, is_sun_line), ...)``. The same arguments give the same object."""
+    ``((line, axis, is_sun_line), ...)``. The same arguments give the same object while
+    it is among the last 16."""
     if category not in CATEGORIES:
         raise ValueError("no such category: %r" % (category,))
     houses = tuple((axis, tuple(spellings)) for axis, spellings in brands)

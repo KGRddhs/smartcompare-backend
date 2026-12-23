@@ -29,8 +29,8 @@ from .lists import (
 
 HOLD_ORDER = KIND_HOLDS + LISTING_HOLDS + (BRAND_HOLD,)
 
-# The marks. The fold takes every control character out of a title, so none of these can
-# come from a shop.
+# The marks. The fold takes every control character out of a text, one written as a
+# character reference too, and the marks are set behind it: none can come from a shop.
 GAP = "\x01"  # something was read here
 SEP = "\x02"  # a separator
 OPTION = "\x03"  # the option text starts here
@@ -38,8 +38,6 @@ SIZE = "\x04"  # a measure stood here
 FORM = "\x05"  # a form phrase stood here
 CODE = "\x06"  # the word right behind is a shade code
 HIDDEN = "\x07"  # a character the form reader must not see
-#: stands between the title and the option text while both are folded
-_JOINT = "\ue000"
 
 ML_PER_FLOZ = 29.5735
 G_PER_OZ = 28.3495
@@ -56,6 +54,8 @@ _LATIN = re.compile("[a-z\u00df-\u024f]")
 _NO_TEXT = ("default title", "default", "-")
 _SEPARATOR = re.compile(r" - |\||, ")
 _GIFT_END = re.compile("[)\x02\x03]")
+#: the plus of "SPF50+" or "PA++++" is no part of the gift behind it
+_OWN_PLUS = re.compile(r"(?<=[\d+])\+ ?")
 _SINGLE = re.compile(r"(?<!\w)pack[ -]of[ -]1(?!\d)")
 _MULTI = re.compile(
     r"(?<![\w.,])\d{1,2} ?[x\u00d7](?= ?\d|\W|$)"
@@ -70,7 +70,11 @@ _SPF_FIELD = re.compile(r"(\d{1,3})(?!\d)(\+| plus(?!\w))?")
 _NUMBER = re.compile(r"\d+(?:\.\d+)?")
 _PERCENT_COMMA = re.compile(r"(?<=\d),(?=\d{1,2} ?%)")
 _PERCENT_WORD = re.compile(r"[\d.]+pct")
-_PERCENT_PARTS = re.compile(r"\d+(?:\.\d+)? ?%|[^\W_]+|[\x01-\x05]")
+#: a comma that is left is no sure point: before three digits, or with none before it
+_UNSURE_PERCENT = r"(?:\d+|(?<!\S)),\d+ ?%"
+_PERCENT_PARTS = re.compile(
+    _UNSURE_PERCENT + r"|(?:\d+(?:\.\d+)?|(?<!\w)\.\d+) ?%|[^\W_]+|[\x01-\x05]"
+)
 
 _GLUED = r"\d{1,3}[a-z]\d{0,2}|[a-z]\d{1,3}"
 _CODE = re.compile(r"(?<![\w\x06])(?<!\d[.,])(?:" + _GLUED + r")(?![\w%])(?!\.\d)")
@@ -89,7 +93,13 @@ _CLAIMED = re.compile(r"\x06(\w+)(?: +(" + _NAME + "))?")
 _SHADE_START = re.compile(r"\x02|(?<!\w)(?:shade|(?<!\d[ -])in)(?![\w-])")
 _MARKS = re.compile("[\x01-\x07]")
 #: words of these lists alone are no shade
-_NO_SHADE_LISTS = ("formula_words", "non_form_phrases", "edition_words", "lines")
+_NO_SHADE_LISTS = (
+    "formula_words",
+    "non_form_phrases",
+    "edition_words",
+    "lines",
+    "no_shade_words",
+)
 
 
 @dataclass(frozen=True)
@@ -149,6 +159,8 @@ class _Work:
         self.holds: Set[str] = set()
         self.facts: List[Tuple[str, str]] = []
         self.counts: List[str] = []
+        #: a shade number and what stands beside it, when the two are not told apart
+        self.unclear: List[str] = []
 
     def houses_in(self, text: str) -> List[Tuple[int, int]]:
         """Where a house stands in the text, one of the names handed in or the one of
@@ -254,7 +266,8 @@ def _read_free_from(work: _Work) -> None:
 
 def _read_gifts(work: _Work) -> None:
     """A gift runs to the next separator, its own measure with it. A bare "free" opens
-    one only at a start, and only before a measure or a form phrase."""
+    one only at a start, and only before a measure or a form phrase. A plus that stands
+    right behind a digit or another plus belongs to the text before the gift."""
     text, patterns = work.text, work.rules.patterns
     ends = {match.end() for match in patterns["measure"].finditer(text)}
     spans, done = [], 0
@@ -272,6 +285,8 @@ def _read_gifts(work: _Work) -> None:
             named = named or patterns["phrase_next"].match(text, after)
             if not (at_start and named):
                 continue
+        own = _OWN_PLUS.match(text, start)
+        start = own.end() if own else start
         found = _GIFT_END.search(text, match.end())
         done = found.start() if found else len(text)
         work.facts.append(("gift_text", text[start:done].strip()))
@@ -541,7 +556,8 @@ def _find_actives(rules: Rules, words: List[str]) -> List[Tuple[int, int, str]]:
 
 def _read_strength(work: _Work) -> str:
     """Pairs each percent with the nearest active. Only the percent leaves the name; one
-    that pairs with nothing stays in it, as "5pct", unless it is a discount."""
+    that pairs with nothing stays in it, as "5pct", unless it is a discount. "0,025%" is
+    paired with nothing, and its digits stay apart."""
     lists = work.rules.lists
     text = _PERCENT_COMMA.sub(".", work.text)
     parts = list(_PERCENT_PARTS.finditer(text))
@@ -556,13 +572,16 @@ def _read_strength(work: _Work) -> str:
         ends.setdefault(last, []).append(active)
     pairs, dropped = [], set()
     for n in percents:
-        percent = float(words[n][:-1])
         beside = [k for k in (n - 1, n + 1) if 0 <= k < len(words)]
         discounts = [k for k in beside if words[k] in lists["discount_words"]]
         stray = any(words[k] in lists["stray_percent_words"] for k in beside)
         if discounts:
             dropped.update([n, *discounts])
-        elif 0 < percent <= STRONGEST and not stray:
+            continue
+        if stray or "," in words[n]:
+            continue
+        percent = float(words[n][:-1])
+        if 0 < percent <= STRONGEST:
             for away in (1, 2, 3):
                 for active in ends.get(n - away, ()):
                     pairs.append((away, n, False, active, percent))
@@ -579,8 +598,9 @@ def _read_strength(work: _Work) -> str:
         if n not in paired:
             work.counts.append("stray_percent")
             if n not in dropped:
-                shown = _number(float(words[n][:-1])) + "pct"
-                spans.append((parts[n].start(), parts[n].end(), shown))
+                digits = words[n][:-1].strip().replace(",", " 0 ")
+                shown = digits if " " in digits else _number(float(digits))
+                spans.append((parts[n].start(), parts[n].end(), shown + "pct"))
     work.text = _cut(text, spans)
     stated = [
         "%s_%spct" % (active.replace(" ", "_"), _number(strengths[active]))
@@ -611,7 +631,7 @@ def _shade_parts(rules: Rules, text: str) -> Tuple[List[str], List[str]]:
 
 def _no_shade_from(work: _Work, text: str) -> Optional[int]:
     """Where the first word starts that names no shade: a formula word, a claim, an
-    edition, a line or a house. None when there is no such word."""
+    edition, a line, a place, a word of sale or a house. None when there is none."""
     kinds = [work.rules.patterns[name] for name in _NO_SHADE_LISTS]
     starts = [match.start() for kind in kinds for match in kind.finditer(text)]
     starts += [start for start, _ in work.houses_in(text)]
@@ -662,6 +682,13 @@ def _closing_name(work: _Work, title: str, shades: Any) -> Tuple[str, List[str]]
     return rest, words_of(found.group(0))
 
 
+def _has_letters(rules: Rules, words: Iterable[str]) -> bool:
+    """True when a word is one or two letters, as in "12 W": they may be a part of the
+    code. Small words of a name, such as "of", are none."""
+    small = rules.lists["padding"] + rules.lists["two_letter_padding"]
+    return any(len(w) <= 2 and w.isalpha() and w not in small for w in words)
+
+
 def _read_shade(work: _Work, form: Optional[Form], given: str, shades: Any) -> str:
     """The field, else the option text, else the title; a code before a name."""
     if form is None:
@@ -696,6 +723,12 @@ def _read_shade(work: _Work, form: Optional[Form], given: str, shades: Any) -> s
             every, name = found, rest
     work.text = " ".join([title, OPTION, *left])
     if every:
+        beside = [word for _, words, _ in claimed + numbers for word in words]
+        if _has_letters(work.rules, [*name, *beside]):
+            # "12 W" and "12 C" are two shades: the letters are never passed over
+            work.holds.add("shade_or_size_unclear")
+            work.unclear = [every[0], *name, *beside]
+            return "unread"
         if name:
             work.note("shade_name", " ".join(name))
         return "c:" + every[0]
@@ -763,10 +796,6 @@ def _read_words(work: _Work, drop_arabic: bool) -> List[str]:
 # ---------------------------------------------------------------------------
 # a listing, and a shopper's words
 # ---------------------------------------------------------------------------
-
-
-def _as_text(value: Any) -> str:
-    return value if isinstance(value, str) else ""
 
 
 def _field(rules: Rules, value: Any) -> str:
@@ -837,9 +866,8 @@ def read_listing(
     shades: Any = (),
 ) -> Reading:
     """One listing read from its title, its option text and the fields a shop gives."""
-    head = _as_text(title).replace(_JOINT, " ")
-    text = plain(rules, head + " " + _JOINT + " " + _field(rules, option_text))
-    text = _SEPARATOR.sub(" " + SEP + " ", text.replace(_JOINT, OPTION))
+    text = " ".join([plain(rules, title), OPTION, _field(rules, option_text)])
+    text = _SEPARATOR.sub(" " + SEP + " ", text)
     given = {
         "shade_text": _field(rules, shade_text),
         "size_value": size_value,
@@ -878,7 +906,8 @@ def clean_reference(rules: Rules, text: Any) -> Reference:
     return Reference(
         text=words,
         brand_axis=reading.brand_axis,
-        tokens=tuple(sorted(set(left))),
+        # an unclear shade stays in the words: it fits no product, and none is picked
+        tokens=tuple(sorted({*left, *work.unclear})),
         forms=forms,
         shade=shade,
         size=reading.size,

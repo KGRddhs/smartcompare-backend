@@ -2,11 +2,11 @@
 
 The cases stand in tests/fixtures/cat_cases: 23 of makeup and 113 of skincare. The
 rules read 34 of them; ``rules_walks.json`` holds for each of the 34 the texts that are
-read and the answers they must give. The other 102 are only carried, and no row here
-asserts their answers. The package is reached through ``_pkg()`` (find_spec and an
-assertion), so every row fails without it on an AssertionError inside its body, and a
-data file that is missing or does not parse fails the row that reads it, never the
-collection.
+read and the answers they must give. ``NOT_CHECKED`` names the answers of the 34 that
+nothing checks. The other 102 are only carried, and no row here asserts their answers.
+The package is reached through ``_pkg()`` (find_spec and an assertion), so every row
+fails without it on an AssertionError inside its body, and a data file that is missing
+or does not parse fails the row that reads it, never the collection.
 
 A walk is ``given`` when its text stands in the case, and ``assumed`` when its title or
 its form word was added. A null in an expected answer of a case asserts nothing.
@@ -87,6 +87,8 @@ CODES = (
 )
 CODE_RUN = re.compile(r"(?<![^\W_])[0-9]{12,14}(?![^\W_])")
 HEX_RUN = re.compile(r"[0-9a-f]{17,}", re.IGNORECASE)
+# A number of a shop inside a text; an amount is no text.
+SHOP_NUMBER = re.compile(r"(?<!\d)\d{5,11}(?!\d)")
 SCHEME = ":" + "//"
 ANY_HOST = re.compile(r"(?<![\w.-])(?:[a-z0-9-]+\.)+[a-z]{2,}(?![\w-])", re.IGNORECASE)
 ENDINGS = """
@@ -146,6 +148,25 @@ MEANS = (
     ("spf", "50+", ("spf50+",)),
 )
 
+# The answers of the walked cases that nothing is checked against: words for the
+# shopper, and what no rule here reads. MU-WEB-05 has no other answer.
+NOT_CHECKED = {
+    "MU-WEB-02": ("shades_agree",),
+    "MU-WEB-04": ("shades_agree",),
+    "MU-WEB-05": ("tell_house_words", "fit_for_her"),
+    "SC-ID-10": ("one_physical_item",),
+    "SC-ID-13": ("one_unit_basis",),
+    "SC-RETURN-01": ("swap",),
+    "SC-RETURN-03": ("tell_new_name",),
+    "SC-SEARCH-01": ("may_swap_market",),
+    "SC-SEARCH-02": ("limit_fils",),
+    "SC-SEARCH-04": ("next",),
+    "SC-OFFER-08": ("closed_shop_passes",),
+    "SC-OFFER-09": ("sunscreen_ml",),
+    "SC-OFFER-11": ("show_parts",),
+    "SC-OFFER-13": ("show_as_exact_price", "budget_state", "counts_as_offer"),
+}
+
 
 def _present(name):
     try:
@@ -186,6 +207,15 @@ def _canonical_sha256(doc):
 
 def _twins():
     return [twin for name in TWIN_FILES for twin in _data(name)["cases"]]
+
+
+def _strings(value):
+    """Every text of a parsed file, the keys too."""
+    if isinstance(value, dict):
+        value = [*value, *value.values()]
+    if isinstance(value, list):
+        return [text for one in value for text in _strings(one)]
+    return [value] if isinstance(value, str) else []
 
 
 def _walk_row(twin_id):
@@ -379,6 +409,9 @@ def test_t03_no_host_address_or_foreign_code_in_the_files():
         assert ANY_HOST.findall(text) == [], name
     for name, text in texts.items():
         assert HEX_RUN.findall(text) == [], name
+    for name in TWIN_FILES:
+        words = "\n".join(_strings(_data(name)))
+        assert SHOP_NUMBER.findall(words) == [], name
     sums = sorted(_data("manifest")["sha256"].values())
     assert sorted(HEX_RUN.findall(manifest)) == sums
     sources = {name: _text(TESTS / name) for name in TEST_FILES}
@@ -422,14 +455,15 @@ def test_t06_the_walk_gives_its_answers(twin_id):
 def test_t07_no_walk_contradicts_its_twin():
     _pkg()
     twins = {twin["id"]: twin for twin in _twins()}
-    without = []
+    left = {}
     for row in _data("rules_walks")["rows"]:
         assert row["twin"] in twins, row["twin"]
         expect = twins[row["twin"]]["expect"]
         walks = {walk["name"]: walk for walk in row["walks"]}
         assert len(walks) == len(row["walks"]), row["twin"]
-        if not row["checks"]:
-            without.append(row["twin"])
+        for key, value in expect.items():
+            if value is not None and key not in row["checks"]:
+                left[row["twin"]] = left.get(row["twin"], ()) + (key,)
         for key, (walk_name, answer_name) in row["checks"].items():
             where = "%s, %s" % (row["twin"], key)
             assert expect.get(key) is not None, where
@@ -437,5 +471,4 @@ def test_t07_no_walk_contradicts_its_twin():
             answer = walks[walk_name]["expect"].get(answer_name)
             word = answer[0] if isinstance(answer, list) else answer
             assert word in _words_that_agree(key, expect[key]), where
-    # The one case whose answers are words for the shopper, which no rule here gives.
-    assert without == ["MU-WEB-05"]
+    assert left == NOT_CHECKED

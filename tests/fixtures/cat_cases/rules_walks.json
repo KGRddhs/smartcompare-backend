@@ -19,11 +19,11 @@
       "category": "makeup",
       "walks": [
         {
-          "name": "given", "title": "given", "ask": "resolve", "text": "أريد Nim Halo 120 السائل",
+          "name": "given", "title": "given", "ask": "resolve", "text": "أريد Nim Halo 145 السائل",
           "products": ["makeup|nadira|halo-nim|foundation", "makeup|nadira|halo-nim|foundation_powder"],
           "variants": [],
-          "choices": {"nimhalo-liquid-120": "makeup|nadira|halo-nim|foundation", "nimhalo-powder-120": "makeup|nadira|halo-nim|foundation_powder"},
-          "expect": {"brand_axis": "nadira", "tokens": ["halo", "nim"], "shade": "c:120", "state": "product", "product_keys": ["makeup|nadira|halo-nim|foundation"], "choice": "nimhalo-liquid-120"}
+          "choices": {"nimhalo-liquid-145": "makeup|nadira|halo-nim|foundation", "nimhalo-powder-145": "makeup|nadira|halo-nim|foundation_powder"},
+          "expect": {"brand_axis": "nadira", "tokens": ["halo", "nim"], "shade": "c:145", "state": "product", "product_keys": ["makeup|nadira|halo-nim|foundation"], "choice": "nimhalo-liquid-145"}
         }
       ],
       "checks": {"variant": ["given", "choice"]}
@@ -34,15 +34,15 @@
       "walks": [
         {
           "name": "given", "title": "given", "ask": "pair",
-          "a": {"title": "nimhalo-liquid-220"},
-          "b": {"title": "tavri-32h-dune-220"},
+          "a": {"title": "nimhalo-liquid-265"},
+          "b": {"title": "tavri-28h-dune-265"},
           "expect": {"a": "held form_unknown", "b": "held form_unknown", "same_product": ["unverified", "held"], "same_formula": ["unverified", "formula_unknown"], "same_variant": ["unverified", "held"], "relation": ["unverified", "no_alias"], "exact_offer": ["unverified", "held"]}
         },
         {
           "name": "assumed", "title": "assumed", "ask": "pair",
-          "a": {"title": "Nadira Nim Halo Foundation 220 30ml"},
-          "b": {"title": "Tavri 32H Dune Foundation 220 30ml"},
-          "expect": {"a": "makeup|nadira|halo-nim|foundation|c:220|30ml|unread|retail", "b": "makeup|tavri|dune|foundation|c:220|30ml|unread|retail", "same_product": ["different", "brand_differs"], "same_formula": ["different", "different_products"], "same_variant": ["different", "brand_differs"], "relation": ["unverified", "no_alias"], "exact_offer": ["rejected_wrong_variant", "brand_differs"]}
+          "a": {"title": "Nadira Nim Halo Foundation 265 30ml"},
+          "b": {"title": "Tavri 28H Dune Foundation 265 30ml"},
+          "expect": {"a": "makeup|nadira|halo-nim|foundation|c:265|30ml|unread|retail", "b": "makeup|tavri|dune|foundation|c:265|30ml|unread|retail", "same_product": ["different", "brand_differs"], "same_formula": ["different", "different_products"], "same_variant": ["different", "brand_differs"], "relation": ["unverified", "no_alias"], "exact_offer": ["rejected_wrong_variant", "brand_differs"]}
         }
       ],
       "checks": {"same_variant": ["assumed", "same_variant"]}
@@ -54,14 +54,14 @@
         {
           "name": "given", "title": "given", "ask": "pair",
           "a": {"title": "", "shade_text": "137"},
-          "b": {"title": "", "shade_text": "137", "size_value": 30, "size_unit": "ml", "spf_text": "SPF22"},
+          "b": {"title": "", "shade_text": "137", "size_value": 30, "size_unit": "ml", "spf_text": "SPF13"},
           "expect": {"a": "held form_unknown", "b": "held form_unknown", "same_product": ["unverified", "held"], "same_formula": ["unverified", "formula_unknown"], "same_variant": ["unverified", "held"], "relation": ["unverified", "no_alias"], "exact_offer": ["unverified", "held"]}
         },
         {
           "name": "assumed", "title": "assumed", "ask": "pair",
           "a": {"title": "Nadira Velvet Foundation", "shade_text": "137"},
-          "b": {"title": "Nadira Velvet Foundation", "shade_text": "137", "size_value": 30, "size_unit": "ml", "spf_text": "SPF22"},
-          "expect": {"a": "held size_not_read", "b": "makeup|nadira|velvet|foundation|c:137|30ml|spf22|retail", "same_product": ["unverified", "held"], "same_formula": ["unverified", "formula_unknown"], "same_variant": ["unverified", "held"], "relation": ["unverified", "no_alias"], "exact_offer": ["unverified", "held"]}
+          "b": {"title": "Nadira Velvet Foundation", "shade_text": "137", "size_value": 30, "size_unit": "ml", "spf_text": "SPF13"},
+          "expect": {"a": "held size_not_read", "b": "makeup|nadira|velvet|foundation|c:137|30ml|spf13|retail", "same_product": ["unverified", "held"], "same_formula": ["unverified", "formula_unknown"], "same_variant": ["unverified", "held"], "relation": ["unverified", "no_alias"], "exact_offer": ["unverified", "held"]}
         }
       ],
       "checks": {"same_variant": ["assumed", "same_variant"]}
@@ -147,11 +147,11 @@
       "category": "makeup",
       "walks": [
         {
-          "name": "given", "title": "given", "ask": "resolve", "text": "أريد Nim Halo 120",
+          "name": "given", "title": "given", "ask": "resolve", "text": "أريد Nim Halo 145",
           "products": ["makeup|nadira|halo-nim|foundation", "makeup|nadira|halo-nim|foundation_powder"],
           "variants": [],
-          "choices": {"nimhalo-liquid-120": "makeup|nadira|halo-nim|foundation", "nimhalo-powder-120": "makeup|nadira|halo-nim|foundation_powder"},
-          "expect": {"brand_axis": "nadira", "tokens": ["halo", "nim"], "shade": "c:120", "state": "candidates", "product_keys": ["makeup|nadira|halo-nim|foundation", "makeup|nadira|halo-nim|foundation_powder"], "choice": ""}
+          "choices": {"nimhalo-liquid-145": "makeup|nadira|halo-nim|foundation", "nimhalo-powder-145": "makeup|nadira|halo-nim|foundation_powder"},
+          "expect": {"brand_axis": "nadira", "tokens": ["halo", "nim"], "shade": "c:145", "state": "candidates", "product_keys": ["makeup|nadira|halo-nim|foundation", "makeup|nadira|halo-nim|foundation_powder"], "choice": ""}
         }
       ],
       "checks": {"next": ["given", "state"]}
@@ -181,21 +181,21 @@
       "walks": [
         {
           "name": "given", "title": "given", "ask": "pair",
-          "a": {"title": "Dawn Shade Oak + Ferment"},
-          "b": {"title": "Dawn Shade Oak + Panthenol"},
+          "a": {"title": "Dawn Shade Oak + Clover"},
+          "b": {"title": "Dawn Shade Oak + Niacinamide"},
           "expect": {"a": "held form_unknown", "b": "held form_unknown", "same_product": ["unverified", "held"], "same_formula": ["unverified", "formula_unknown"], "same_variant": ["unverified", "held"], "relation": ["unverified", "no_alias"], "exact_offer": ["unverified", "held"]}
         },
         {
           "name": "assumed", "title": "assumed", "ask": "pair",
-          "a": {"title": "Sevru Dawn Shade Oak + Ferment Sunscreen SPF50 50ml"},
-          "b": {"title": "Sevru Dawn Shade Oak + Panthenol Sunscreen SPF50 50ml"},
-          "expect": {"a": "skincare|sevru|dawn-ferment-oak-shade|sunscreen|50ml|unread|spf50|none|retail", "b": "skincare|sevru|dawn-oak-panthenol-shade|sunscreen|50ml|unread|spf50|none|retail", "same_product": ["different", "words_differ"], "same_formula": ["different", "different_products"], "same_variant": ["different", "words_differ"], "relation": ["unverified", "no_alias"], "exact_offer": ["rejected_wrong_variant", "words_differ"]}
+          "a": {"title": "Sevru Dawn Shade Oak + Clover Sunscreen SPF50 50ml"},
+          "b": {"title": "Sevru Dawn Shade Oak + Niacinamide Sunscreen SPF50 50ml"},
+          "expect": {"a": "skincare|sevru|clover-dawn-oak-shade|sunscreen|50ml|unread|spf50|none|retail", "b": "skincare|sevru|dawn-niacinamide-oak-shade|sunscreen|50ml|unread|spf50|none|retail", "same_product": ["different", "words_differ"], "same_formula": ["different", "different_products"], "same_variant": ["different", "words_differ"], "relation": ["unverified", "no_alias"], "exact_offer": ["rejected_wrong_variant", "words_differ"]}
         },
         {
           "name": "assumed, renamed", "title": "assumed", "ask": "pair", "alias": "successor",
-          "a": {"title": "Sevru Dawn Shade Oak + Ferment Sunscreen SPF50 50ml"},
-          "b": {"title": "Sevru Dawn Shade Oak + Panthenol Sunscreen SPF50 50ml"},
-          "expect": {"a": "skincare|sevru|dawn-ferment-oak-shade|sunscreen|50ml|unread|spf50|none|retail", "b": "skincare|sevru|dawn-oak-panthenol-shade|sunscreen|50ml|unread|spf50|none|retail", "same_product": ["different", "words_differ"], "same_formula": ["different", "different_products"], "same_variant": ["different", "words_differ"], "relation": ["documented_alias", "successor"], "exact_offer": ["rejected_wrong_variant", "words_differ"]}
+          "a": {"title": "Sevru Dawn Shade Oak + Clover Sunscreen SPF50 50ml"},
+          "b": {"title": "Sevru Dawn Shade Oak + Niacinamide Sunscreen SPF50 50ml"},
+          "expect": {"a": "skincare|sevru|clover-dawn-oak-shade|sunscreen|50ml|unread|spf50|none|retail", "b": "skincare|sevru|dawn-niacinamide-oak-shade|sunscreen|50ml|unread|spf50|none|retail", "same_product": ["different", "words_differ"], "same_formula": ["different", "different_products"], "same_variant": ["different", "words_differ"], "relation": ["documented_alias", "successor"], "exact_offer": ["rejected_wrong_variant", "words_differ"]}
         }
       ],
       "checks": {"relation": ["assumed, renamed", "relation"], "join_offers": ["assumed, renamed", "exact_offer"]}
@@ -206,15 +206,15 @@
       "walks": [
         {
           "name": "given", "title": "given", "ask": "pair",
-          "a": {"title": "Dawn Shade Oak + Panthenol"},
-          "b": {"title": "Dawn Shade Lake-Cool Oak + B5"},
+          "a": {"title": "Dawn Shade Oak + Niacinamide"},
+          "b": {"title": "Dawn Shade Lake-Cool Oak + B3"},
           "expect": {"a": "held form_unknown", "b": "held form_unknown", "same_product": ["unverified", "held"], "same_formula": ["unverified", "formula_unknown"], "same_variant": ["unverified", "held"], "relation": ["unverified", "no_alias"], "exact_offer": ["unverified", "held"]}
         },
         {
           "name": "assumed", "title": "assumed", "ask": "pair",
-          "a": {"title": "Sevru Dawn Shade Oak + Panthenol Sunscreen SPF50 50ml"},
-          "b": {"title": "Sevru Dawn Shade Lake-Cool Oak + B5 Sunscreen SPF50 50ml"},
-          "expect": {"a": "skincare|sevru|dawn-oak-panthenol-shade|sunscreen|50ml|unread|spf50|none|retail", "b": "skincare|sevru|b5-cool-dawn-lake-oak-shade|sunscreen|50ml|unread|spf50|none|retail", "same_product": ["different", "words_differ"], "same_formula": ["different", "different_products"], "same_variant": ["different", "words_differ"], "relation": ["unverified", "no_alias"], "exact_offer": ["rejected_wrong_variant", "words_differ"]}
+          "a": {"title": "Sevru Dawn Shade Oak + Niacinamide Sunscreen SPF50 50ml"},
+          "b": {"title": "Sevru Dawn Shade Lake-Cool Oak + B3 Sunscreen SPF50 50ml"},
+          "expect": {"a": "skincare|sevru|dawn-niacinamide-oak-shade|sunscreen|50ml|unread|spf50|none|retail", "b": "skincare|sevru|b3-cool-dawn-lake-oak-shade|sunscreen|50ml|unread|spf50|none|retail", "same_product": ["different", "words_differ"], "same_formula": ["different", "different_products"], "same_variant": ["different", "words_differ"], "relation": ["unverified", "no_alias"], "exact_offer": ["rejected_wrong_variant", "words_differ"]}
         }
       ],
       "checks": {"same_formula": ["assumed", "same_formula"]}
@@ -239,15 +239,15 @@
       "walks": [
         {
           "name": "given", "title": "given", "ask": "pair",
-          "a": {"title": "Halvane Sunveil Oil Control Fluid SPF 50", "market": "BH"},
-          "b": {"title": "Halvane Sunveil 270 Oil Control Fluid SPF 50+", "market": "SA"},
+          "a": {"title": "Halvane Sunveil All Day Fluid SPF 50", "market": "BH"},
+          "b": {"title": "Halvane Sunveil 270 All Day Fluid SPF 50+", "market": "SA"},
           "expect": {"a": "held size_not_read", "b": "held size_not_read", "same_product": ["unverified", "held"], "same_formula": ["different", "printed_marks_differ"], "same_variant": ["unverified", "held"], "relation": ["unverified", "no_alias"], "exact_offer": ["unverified", "held"]}
         },
         {
           "name": "assumed", "title": "assumed", "ask": "pair",
-          "a": {"title": "Halvane Sunveil Oil Control Fluid SPF 50 50ml", "market": "BH"},
-          "b": {"title": "Halvane Sunveil 270 Oil Control Fluid SPF 50+ 50ml", "market": "SA"},
-          "expect": {"a": "skincare|sevru|control-halvane-oil-sunveil|sunscreen_fluid|50ml|unread|spf50|none|retail", "b": "skincare|sevru|270-control-halvane-oil-sunveil|sunscreen_fluid|50ml|unread|spf50+|none|retail", "same_product": ["unverified", "subset"], "same_formula": ["different", "printed_marks_differ"], "same_variant": ["unverified", "subset"], "relation": ["unverified", "no_alias"], "exact_offer": ["unverified", "subset"]}
+          "a": {"title": "Halvane Sunveil All Day Fluid SPF 50 50ml", "market": "BH"},
+          "b": {"title": "Halvane Sunveil 270 All Day Fluid SPF 50+ 50ml", "market": "SA"},
+          "expect": {"a": "skincare|sevru|all-day-halvane-sunveil|sunscreen_fluid|50ml|unread|spf50|none|retail", "b": "skincare|sevru|270-all-day-halvane-sunveil|sunscreen_fluid|50ml|unread|spf50+|none|retail", "same_product": ["unverified", "subset"], "same_formula": ["different", "printed_marks_differ"], "same_variant": ["unverified", "subset"], "relation": ["unverified", "no_alias"], "exact_offer": ["unverified", "subset"]}
         }
       ],
       "checks": {"relation": ["assumed", "relation"], "carry_claim_over": ["assumed", "same_formula"]}
@@ -264,9 +264,9 @@
         },
         {
           "name": "assumed", "title": "assumed", "ask": "pair",
-          "a": {"title": "Sevru AM Lotion 52ml"},
-          "b": {"title": "Sevru PM Lotion 52ml"},
-          "expect": {"a": "skincare|sevru|am|lotion|52ml|unread|unread|none|retail", "b": "skincare|sevru|pm|lotion|52ml|unread|unread|none|retail", "same_product": ["different", "words_differ"], "same_formula": ["different", "different_products"], "same_variant": ["different", "words_differ"], "relation": ["unverified", "no_alias"], "exact_offer": ["rejected_wrong_variant", "words_differ"]}
+          "a": {"title": "Sevru AM Lotion 55ml"},
+          "b": {"title": "Sevru PM Lotion 55ml"},
+          "expect": {"a": "skincare|sevru|am|lotion|55ml|unread|unread|none|retail", "b": "skincare|sevru|pm|lotion|55ml|unread|unread|none|retail", "same_product": ["different", "words_differ"], "same_formula": ["different", "different_products"], "same_variant": ["different", "words_differ"], "relation": ["unverified", "no_alias"], "exact_offer": ["rejected_wrong_variant", "words_differ"]}
         }
       ],
       "checks": {"same_formula": ["assumed", "same_formula"]}
@@ -277,15 +277,15 @@
       "walks": [
         {
           "name": "given", "title": "given", "ask": "pair",
-          "a": {"title": "Sevru Hydrating Cleanser"},
-          "b": {"title": "Sevru Foaming Cleanser"},
+          "a": {"title": "Sevru Lightweight Cleanser"},
+          "b": {"title": "Sevru Cream Cleanser"},
           "expect": {"a": "held size_not_read", "b": "held size_not_read", "same_product": ["unverified", "held"], "same_formula": ["unverified", "formula_unknown"], "same_variant": ["unverified", "held"], "relation": ["unverified", "no_alias"], "exact_offer": ["unverified", "held"]}
         },
         {
           "name": "assumed", "title": "assumed", "ask": "pair",
-          "a": {"title": "Sevru Hydrating Cleanser 236ml"},
-          "b": {"title": "Sevru Foaming Cleanser 236ml"},
-          "expect": {"a": "skincare|sevru|hydrating|cleanser|236ml|unread|none|none|retail", "b": "skincare|sevru|_base|cleanser_foam|236ml|unread|none|none|retail", "same_product": ["different", "form_differs"], "same_formula": ["different", "different_products"], "same_variant": ["different", "form_differs"], "relation": ["unverified", "no_alias"], "exact_offer": ["rejected_wrong_variant", "form_differs"]}
+          "a": {"title": "Sevru Lightweight Cleanser 210ml"},
+          "b": {"title": "Sevru Cream Cleanser 210ml"},
+          "expect": {"a": "skincare|sevru|lightweight|cleanser|210ml|unread|none|none|retail", "b": "skincare|sevru|_base|cleanser_cream|210ml|unread|none|none|retail", "same_product": ["different", "form_differs"], "same_formula": ["different", "different_products"], "same_variant": ["different", "form_differs"], "relation": ["unverified", "no_alias"], "exact_offer": ["rejected_wrong_variant", "form_differs"]}
         }
       ],
       "checks": {"same_formula": ["assumed", "same_formula"]}
@@ -302,9 +302,9 @@
         },
         {
           "name": "assumed", "title": "assumed", "ask": "pair",
-          "a": {"title": "Sevru Day Sunscreen SPF50 40ml", "option_text": "Tinted Medium"},
-          "b": {"title": "Sevru Day Sunscreen SPF50 40ml", "option_text": "Aqua Guard"},
-          "expect": {"a": "skincare|sevru|day|sunscreen_tinted|40ml|unread|spf50|n:medium|retail", "b": "skincare|sevru|aqua-day-guard|sunscreen|40ml|unread|spf50|none|retail", "same_product": ["different", "form_differs"], "same_formula": ["different", "different_products"], "same_variant": ["different", "form_differs"], "relation": ["unverified", "no_alias"], "exact_offer": ["rejected_wrong_variant", "form_differs"]}
+          "a": {"title": "Sevru Day Sunscreen SPF50 45ml", "option_text": "Tinted Medium"},
+          "b": {"title": "Sevru Day Sunscreen SPF50 45ml", "option_text": "Aqua Guard"},
+          "expect": {"a": "skincare|sevru|day|sunscreen_tinted|45ml|unread|spf50|n:medium|retail", "b": "skincare|sevru|aqua-day-guard|sunscreen|45ml|unread|spf50|none|retail", "same_product": ["different", "form_differs"], "same_formula": ["different", "different_products"], "same_variant": ["different", "form_differs"], "relation": ["unverified", "no_alias"], "exact_offer": ["rejected_wrong_variant", "form_differs"]}
         }
       ],
       "checks": {"same_formula": ["assumed", "same_formula"], "join_offers": ["assumed", "exact_offer"]}
@@ -315,9 +315,9 @@
       "walks": [
         {
           "name": "given", "title": "given", "ask": "pair",
-          "a": {"title": "CEL77 Moss-Leaf Lake-Fen Sun Serum SPF50+ PA++++ 50ml", "market": "KR"},
-          "b": {"title": "CEL77 Moss-Leaf Lake-Fen Sun Serum UV SPF50 50ml", "market": "US"},
-          "expect": {"a": "skincare|cel77|fen-lake-leaf-moss|sunscreen_serum|50ml|unread|spf50+|none|retail", "b": "skincare|cel77|fen-lake-leaf-moss|sunscreen_serum|50ml|unread|spf50|none|retail", "same_product": ["same", "one_key"], "same_formula": ["different", "printed_marks_differ"], "same_variant": ["different", "axis_differs"], "relation": ["unverified", "no_alias"], "exact_offer": ["rejected_wrong_variant", "axis_differs"]}
+          "a": {"title": "CEL77 Amber-Loom Hill-Fen Sun Milk SPF50+ PA++++ 50ml", "market": "KR"},
+          "b": {"title": "CEL77 Amber-Loom Hill-Fen Sun Milk UV SPF50 50ml", "market": "US"},
+          "expect": {"a": "skincare|cel77|amber-fen-hill-loom|sunscreen_milk|50ml|unread|spf50+|none|retail", "b": "skincare|cel77|amber-fen-hill-loom|sunscreen_milk|50ml|unread|spf50|none|retail", "same_product": ["same", "one_key"], "same_formula": ["different", "printed_marks_differ"], "same_variant": ["different", "axis_differs"], "relation": ["unverified", "no_alias"], "exact_offer": ["rejected_wrong_variant", "axis_differs"]}
         }
       ],
       "checks": {"same_formula": ["given", "same_formula"], "carry_reviews_over": ["given", "same_formula"]}
@@ -340,14 +340,14 @@
         {
           "name": "given", "title": "given", "ask": "pair",
           "a": {"title": "Durnvel Dense Slate"},
-          "b": {"title": "Durnvel Oil Control Soft Feel"},
+          "b": {"title": "Durnvel Long Lasting Soft Feel"},
           "expect": {"a": "held form_unknown", "b": "held form_unknown", "same_product": ["unverified", "held"], "same_formula": ["unverified", "formula_unknown"], "same_variant": ["unverified", "held"], "relation": ["unverified", "no_alias"], "exact_offer": ["unverified", "held"]}
         },
         {
           "name": "assumed", "title": "assumed", "ask": "pair",
           "a": {"title": "Durnvel Dense Slate Sunscreen Lotion SPF50 50ml", "market": "US"},
-          "b": {"title": "Durnvel Oil Control Soft Feel Sunscreen Gel Cream SPF50+ 50ml", "market": "GCC"},
-          "expect": {"a": "skincare|durnvel|dense-slate|sunscreen_lotion|50ml|unread|spf50|none|retail", "b": "skincare|durnvel|control-feel-oil-soft|sunscreen_gel_cream|50ml|unread|spf50+|none|retail", "same_product": ["different", "form_differs"], "same_formula": ["different", "different_products"], "same_variant": ["different", "form_differs"], "relation": ["unverified", "no_alias"], "exact_offer": ["rejected_wrong_variant", "form_differs"]}
+          "b": {"title": "Durnvel Long Lasting Soft Feel Sunscreen Gel Cream SPF50+ 50ml", "market": "GCC"},
+          "expect": {"a": "skincare|durnvel|dense-slate|sunscreen_lotion|50ml|unread|spf50|none|retail", "b": "skincare|durnvel|feel-lasting-long-soft|sunscreen_gel_cream|50ml|unread|spf50+|none|retail", "same_product": ["different", "form_differs"], "same_formula": ["different", "different_products"], "same_variant": ["different", "form_differs"], "relation": ["unverified", "no_alias"], "exact_offer": ["rejected_wrong_variant", "form_differs"]}
         }
       ],
       "checks": {"same_formula": ["assumed", "same_formula"], "carry_claims_over": ["assumed", "same_formula"]}
@@ -358,15 +358,15 @@
       "walks": [
         {
           "name": "given", "title": "given", "ask": "pair",
-          "a": {"title": "Ostrevane", "size_value": 500, "size_unit": "ml"},
-          "b": {"title": "Ostrevane", "size_value": 200, "size_unit": "ml"},
+          "a": {"title": "Ostrevane", "size_value": 480, "size_unit": "ml"},
+          "b": {"title": "Ostrevane", "size_value": 180, "size_unit": "ml"},
           "expect": {"a": "held form_unknown", "b": "held form_unknown", "same_product": ["unverified", "held"], "same_formula": ["unverified", "formula_unknown"], "same_variant": ["unverified", "held"], "relation": ["unverified", "no_alias"], "exact_offer": ["unverified", "held"]}
         },
         {
           "name": "assumed", "title": "assumed", "ask": "pair",
-          "a": {"title": "Sevru Ostrevane Body Wash 500ml"},
-          "b": {"title": "Sevru Ostrevane Body Lotion 200ml"},
-          "expect": {"a": "skincare|sevru|ostrevane|body_wash|500ml|unread|none|none|retail", "b": "skincare|sevru|ostrevane|body_lotion|200ml|unread|unread|none|retail", "same_product": ["different", "form_differs"], "same_formula": ["different", "different_products"], "same_variant": ["different", "form_differs"], "relation": ["unverified", "no_alias"], "exact_offer": ["rejected_wrong_variant", "form_differs"]}
+          "a": {"title": "Sevru Ostrevane Body Wash 480ml"},
+          "b": {"title": "Sevru Ostrevane Body Lotion 180ml"},
+          "expect": {"a": "skincare|sevru|ostrevane|body_wash|480ml|unread|none|none|retail", "b": "skincare|sevru|ostrevane|body_lotion|180ml|unread|unread|none|retail", "same_product": ["different", "form_differs"], "same_formula": ["different", "different_products"], "same_variant": ["different", "form_differs"], "relation": ["unverified", "no_alias"], "exact_offer": ["rejected_wrong_variant", "form_differs"]}
         }
       ],
       "checks": {"same_product": ["assumed", "same_product"], "carry_use_over": ["assumed", "same_product"]}
@@ -377,15 +377,15 @@
       "walks": [
         {
           "name": "given", "title": "given", "ask": "pair",
-          "a": {"title": "cream", "size_value": 340, "size_unit": "g"},
-          "b": {"title": "lotion", "size_value": 473, "size_unit": "ml"},
+          "a": {"title": "cream", "size_value": 320, "size_unit": "g"},
+          "b": {"title": "lotion", "size_value": 450, "size_unit": "ml"},
           "expect": {"a": "held brand_unclear", "b": "held brand_unclear", "same_product": ["unverified", "held"], "same_formula": ["unverified", "formula_unknown"], "same_variant": ["unverified", "held"], "relation": ["unverified", "no_alias"], "exact_offer": ["unverified", "held"]}
         },
         {
           "name": "assumed", "title": "assumed", "ask": "pair",
-          "a": {"title": "Sevru Ostrevane Cream 340g"},
-          "b": {"title": "Sevru Ostrevane Lotion 473ml"},
-          "expect": {"a": "skincare|sevru|ostrevane|cream|340g|unread|unread|none|retail", "b": "skincare|sevru|ostrevane|lotion|473ml|unread|unread|none|retail", "same_product": ["different", "form_differs"], "same_formula": ["different", "different_products"], "same_variant": ["different", "form_differs"], "relation": ["unverified", "no_alias"], "exact_offer": ["rejected_wrong_variant", "form_differs"]}
+          "a": {"title": "Sevru Ostrevane Cream 320g"},
+          "b": {"title": "Sevru Ostrevane Lotion 450ml"},
+          "expect": {"a": "skincare|sevru|ostrevane|cream|320g|unread|unread|none|retail", "b": "skincare|sevru|ostrevane|lotion|450ml|unread|unread|none|retail", "same_product": ["different", "form_differs"], "same_formula": ["different", "different_products"], "same_variant": ["different", "form_differs"], "relation": ["unverified", "no_alias"], "exact_offer": ["rejected_wrong_variant", "form_differs"]}
         }
       ],
       "checks": {"same_formula": ["assumed", "same_formula"]}
@@ -395,17 +395,17 @@
       "category": "skincare",
       "walks": [
         {
-          "name": "given", "title": "given", "ask": "resolve", "text": "Durnvel UreaTarn 5% 250ml",
+          "name": "given", "title": "given", "ask": "resolve", "text": "Durnvel UreaTarn 5% 240ml",
           "products": ["skincare|durnvel|ureatarn|lotion"],
-          "variants": ["skincare|durnvel|ureatarn|lotion|250ml|urea_5pct|unread|none|retail", "skincare|durnvel|ureatarn|lotion|250ml|urea_10pct|unread|none|retail"],
-          "choices": {"47120": "skincare|durnvel|ureatarn|lotion|250ml|urea_5pct|unread|none|retail", "47420": "skincare|durnvel|ureatarn|lotion|250ml|urea_10pct|unread|none|retail"},
-          "expect": {"brand_axis": "durnvel", "tokens": ["ureatarn"], "size": "250ml", "strength": "urea_5pct", "state": "variant", "variant_keys": ["skincare|durnvel|ureatarn|lotion|250ml|urea_5pct|unread|none|retail"], "choice": "47120"}
+          "variants": ["skincare|durnvel|ureatarn|lotion|240ml|urea_5pct|unread|none|retail", "skincare|durnvel|ureatarn|lotion|240ml|urea_10pct|unread|none|retail"],
+          "choices": {"item-131": "skincare|durnvel|ureatarn|lotion|240ml|urea_5pct|unread|none|retail", "item-132": "skincare|durnvel|ureatarn|lotion|240ml|urea_10pct|unread|none|retail"},
+          "expect": {"brand_axis": "durnvel", "tokens": ["ureatarn"], "size": "240ml", "strength": "urea_5pct", "state": "variant", "variant_keys": ["skincare|durnvel|ureatarn|lotion|240ml|urea_5pct|unread|none|retail"], "choice": "item-131"}
         },
         {
           "name": "assumed", "title": "assumed", "ask": "pair",
-          "a": {"title": "Durnvel UreaTarn 5% Lotion 250ml"},
-          "b": {"title": "Durnvel UreaTarn 10% Lotion 250ml"},
-          "expect": {"a": "skincare|durnvel|ureatarn|lotion|250ml|urea_5pct|unread|none|retail", "b": "skincare|durnvel|ureatarn|lotion|250ml|urea_10pct|unread|none|retail", "same_product": ["same", "one_key"], "same_formula": ["unverified", "formula_unknown"], "same_variant": ["different", "axis_differs"], "relation": ["unverified", "no_alias"], "exact_offer": ["rejected_wrong_variant", "axis_differs"]}
+          "a": {"title": "Durnvel UreaTarn 5% Lotion 240ml"},
+          "b": {"title": "Durnvel UreaTarn 10% Lotion 240ml"},
+          "expect": {"a": "skincare|durnvel|ureatarn|lotion|240ml|urea_5pct|unread|none|retail", "b": "skincare|durnvel|ureatarn|lotion|240ml|urea_10pct|unread|none|retail", "same_product": ["same", "one_key"], "same_formula": ["unverified", "formula_unknown"], "same_variant": ["different", "axis_differs"], "relation": ["unverified", "no_alias"], "exact_offer": ["rejected_wrong_variant", "axis_differs"]}
         }
       ],
       "checks": {"sku": ["given", "choice"], "same_variant": ["assumed", "same_variant"]}
@@ -435,9 +435,9 @@
       "walks": [
         {
           "name": "assumed", "title": "assumed", "ask": "pair",
-          "a": {"title": "CEL77 Moss-Leaf Lake-Fen Sun Serum SPF50+ PA++++ 50ml", "market": "KR"},
-          "b": {"title": "CEL77 Moss-Leaf Lake-Fen Sun Serum UV SPF50 50ml", "market": "US"},
-          "expect": {"a": "skincare|cel77|fen-lake-leaf-moss|sunscreen_serum|50ml|unread|spf50+|none|retail", "b": "skincare|cel77|fen-lake-leaf-moss|sunscreen_serum|50ml|unread|spf50|none|retail", "same_product": ["same", "one_key"], "same_formula": ["different", "printed_marks_differ"], "same_variant": ["different", "axis_differs"], "relation": ["unverified", "no_alias"], "exact_offer": ["rejected_wrong_variant", "axis_differs"]}
+          "a": {"title": "CEL77 Amber-Loom Hill-Fen Sun Milk SPF50+ PA++++ 50ml", "market": "KR"},
+          "b": {"title": "CEL77 Amber-Loom Hill-Fen Sun Milk UV SPF50 50ml", "market": "US"},
+          "expect": {"a": "skincare|cel77|amber-fen-hill-loom|sunscreen_milk|50ml|unread|spf50+|none|retail", "b": "skincare|cel77|amber-fen-hill-loom|sunscreen_milk|50ml|unread|spf50|none|retail", "same_product": ["same", "one_key"], "same_formula": ["different", "printed_marks_differ"], "same_variant": ["different", "axis_differs"], "relation": ["unverified", "no_alias"], "exact_offer": ["rejected_wrong_variant", "axis_differs"]}
         }
       ],
       "checks": {"exact": ["assumed", "exact_offer"]}
@@ -448,9 +448,9 @@
       "walks": [
         {
           "name": "assumed", "title": "assumed", "ask": "pair", "alias": "same_item",
-          "a": {"title": "Sevru Dawn Shade Oak + Ferment Sunscreen SPF50 50ml"},
-          "b": {"title": "Sevru Dawn Shade Oak + Panthenol Sunscreen SPF50 50ml"},
-          "expect": {"a": "skincare|sevru|dawn-ferment-oak-shade|sunscreen|50ml|unread|spf50|none|retail", "b": "skincare|sevru|dawn-oak-panthenol-shade|sunscreen|50ml|unread|spf50|none|retail", "same_product": ["same", "same_item"], "same_formula": ["unverified", "formula_unknown"], "same_variant": ["same", "all_axes_equal"], "relation": ["documented_alias", "same_item"], "exact_offer": ["proven", "all_axes_equal"]}
+          "a": {"title": "Sevru Dawn Shade Oak + Clover Sunscreen SPF50 50ml"},
+          "b": {"title": "Sevru Dawn Shade Oak + Niacinamide Sunscreen SPF50 50ml"},
+          "expect": {"a": "skincare|sevru|clover-dawn-oak-shade|sunscreen|50ml|unread|spf50|none|retail", "b": "skincare|sevru|dawn-niacinamide-oak-shade|sunscreen|50ml|unread|spf50|none|retail", "same_product": ["same", "same_item"], "same_formula": ["unverified", "formula_unknown"], "same_variant": ["same", "all_axes_equal"], "relation": ["documented_alias", "same_item"], "exact_offer": ["proven", "all_axes_equal"]}
         }
       ],
       "checks": {"exact": ["assumed", "exact_offer"]}
@@ -460,8 +460,8 @@
       "category": "skincare",
       "walks": [
         {
-          "name": "given", "title": "given", "ask": "reference", "text": "سيل ٧٧ Lake-Fen UV ٥٠ مل",
-          "expect": {"brand_axis": "cel77", "tokens": ["fen", "lake", "uv"], "uv_word": "kept", "size": "50ml", "shade": "unread", "spf": "unread", "strength": "unread"}
+          "name": "given", "title": "given", "ask": "reference", "text": "سيل ٧٧ Hill-Fen UV ٥٠ مل",
+          "expect": {"brand_axis": "cel77", "tokens": ["fen", "hill", "uv"], "uv_word": "kept", "size": "50ml", "shade": "unread", "spf": "unread", "strength": "unread"}
         }
       ],
       "checks": {"house": ["given", "brand_axis"], "must_end_with": ["given", "uv_word"], "ml": ["given", "size"]}
@@ -482,10 +482,10 @@
       "category": "skincare",
       "walks": [
         {
-          "name": "given", "title": "given", "ask": "resolve", "text": "سيفرو لوشن للوجه ٥٢",
+          "name": "given", "title": "given", "ask": "resolve", "text": "سيفرو لوشن للوجه ٥٥",
           "products": ["skincare|sevru|am|lotion", "skincare|sevru|pm|lotion"],
-          "variants": ["skincare|sevru|am|lotion|52ml|unread|unread|none|retail", "skincare|sevru|pm|lotion|52ml|unread|unread|none|retail"],
-          "choices": {"am-52": "skincare|sevru|am|lotion|52ml|unread|unread|none|retail", "pm-52": "skincare|sevru|pm|lotion|52ml|unread|unread|none|retail"},
+          "variants": ["skincare|sevru|am|lotion|55ml|unread|unread|none|retail", "skincare|sevru|pm|lotion|55ml|unread|unread|none|retail"],
+          "choices": {"am-55": "skincare|sevru|am|lotion|55ml|unread|unread|none|retail", "pm-55": "skincare|sevru|pm|lotion|55ml|unread|unread|none|retail"},
           "expect": {"brand_axis": "sevru", "tokens": [], "forms": ["lotion"], "state": "candidates", "product_keys": ["skincare|sevru|am|lotion", "skincare|sevru|pm|lotion"], "choice": ""}
         }
       ],
@@ -497,15 +497,15 @@
       "walks": [
         {
           "name": "given", "title": "given", "ask": "pair",
-          "a": {"title": "Lake-Fen Sun Serum SPF50+ PA++++"},
-          "b": {"title": "Lake-Fen Sun Serum UV SPF50"},
+          "a": {"title": "Hill-Fen Sun Milk SPF50+ PA++++"},
+          "b": {"title": "Hill-Fen Sun Milk UV SPF50"},
           "expect": {"a": "held size_not_read", "b": "held size_not_read", "same_product": ["unverified", "held"], "same_formula": ["different", "printed_marks_differ"], "same_variant": ["unverified", "held"], "relation": ["unverified", "no_alias"], "exact_offer": ["unverified", "held"]}
         },
         {
           "name": "assumed", "title": "assumed", "ask": "pair",
-          "a": {"title": "CEL77 Lake-Fen Sun Serum SPF50+ PA++++ 50ml"},
-          "b": {"title": "CEL77 Lake-Fen Sun Serum UV SPF50 50ml"},
-          "expect": {"a": "skincare|cel77|fen-lake|sunscreen_serum|50ml|unread|spf50+|none|retail", "b": "skincare|cel77|fen-lake|sunscreen_serum|50ml|unread|spf50|none|retail", "same_product": ["same", "one_key"], "same_formula": ["different", "printed_marks_differ"], "same_variant": ["different", "axis_differs"], "relation": ["unverified", "no_alias"], "exact_offer": ["rejected_wrong_variant", "axis_differs"]}
+          "a": {"title": "CEL77 Hill-Fen Sun Milk SPF50+ PA++++ 50ml"},
+          "b": {"title": "CEL77 Hill-Fen Sun Milk UV SPF50 50ml"},
+          "expect": {"a": "skincare|cel77|fen-hill|sunscreen_milk|50ml|unread|spf50+|none|retail", "b": "skincare|cel77|fen-hill|sunscreen_milk|50ml|unread|spf50|none|retail", "same_product": ["same", "one_key"], "same_formula": ["different", "printed_marks_differ"], "same_variant": ["different", "axis_differs"], "relation": ["unverified", "no_alias"], "exact_offer": ["rejected_wrong_variant", "axis_differs"]}
         }
       ],
       "checks": {"settle_by_itself": ["assumed", "exact_offer"]}
@@ -548,7 +548,7 @@
       "walks": [
         {
           "name": "assumed", "title": "assumed", "ask": "read",
-          "a": {"title": "Tavri Sunscreen 40ml + Eye Cream 15ml Duo SPF50"},
+          "a": {"title": "Tavri Sunscreen 45ml + Eye Cream 15ml Duo SPF50"},
           "expect": {"a": "held multi_pack", "hold": "multi_pack"}
         }
       ],

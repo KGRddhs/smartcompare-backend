@@ -12,8 +12,8 @@ until the package exists; each says so.
 
 l01 to l11: the word lists and the form table. kNN: one title each, the fields and the
 expected key in tests/fixtures/cat_cases/rules_titles.json. s01 to s09: keys and codes,
-and names or values that are hard to read. g01 to g22: a run of listings. p01 to p20:
-a pair. f01 to f06: a shopper's own words.
+and names or values that are hard to read. g01 to g28: a run of listings. p01 to p20:
+a pair. f01 to f10: a shopper's own words.
 x01 and x02: the names, parameters and hold words other modules build on.
 
 Every house, line, shade, code and host here is invented; hosts stand under
@@ -50,7 +50,7 @@ LEXICON_REL = {
     "skincare": "data/category_lexicon_skincare.json",
 }
 LEXICON_SHA = {
-    "common": "5824e536c69c42acaecf72100cac37d8e2e611e8fa31fa24fbad0edc0d046b6b",
+    "common": "9a50ad76aeba65edf551b52771c74ef9021581e5522575c7f210d392c373a884",
     "makeup": "feae6440675ccd5af2dfca544a80b97c5f54250b0b27b063dc988b9fc718bbfb",
     "skincare": "cdf20586cc0ae01c4953154c60f240afe2e92e1971b63b8b9bae5c8dc9d70707",
 }
@@ -332,7 +332,7 @@ PLACEHOLDER = "0" * 13
 # ---------------------------------------------------------------------------
 
 #: k84 is a row of its own: it reads no expected key
-TITLE_IDS = tuple("K%02d" % n for n in range(1, 116) if n != 84)
+TITLE_IDS = tuple("K%02d" % n for n in range(1, 166) if n != 84)
 #: long titles, each of a shape that repeats what one step reads
 LONG_TITLES = {
     "words": ("makeup", "Nadira Velvet Foundation " * 800),
@@ -360,7 +360,7 @@ HARD_TITLES = (
         {
             "title": "Velvet Foundation 30ml",
             "brand_text": "Wexu/Dalv|House",
-            "shade_text": "Rose/Dune #4|B",
+            "shade_text": "Rose/Dune #4|Bay",
         },
     ),
     ("skincare", {"title": "Sevru Calm/Rest | #Deep Cream 50ml"}),
@@ -408,18 +408,18 @@ CALM_SPF30 = "skincare|sevru|calm|cream|50ml|unread|spf30|none|retail"
 CALM_SERUM = {"title": "Sevru Calm Serum 30ml"}
 CALM_NIGHT_SERUM = {"title": "Sevru Calm Night Serum 30ml"}
 CALM_MINI = {"title": "Sevru Calm Cream Mini 20ml"}
-FERMENT = {"title": "Sevru Dawn Shade Oak + Ferment Sunscreen SPF50 50ml"}
-PANTHENOL = {"title": "Sevru Dawn Shade Oak + Panthenol Sunscreen SPF50 50ml"}
-FERMENT_KEY = "skincare|sevru|dawn-ferment-oak-shade|sunscreen"
-PANTHENOL_KEY = "skincare|sevru|dawn-oak-panthenol-shade|sunscreen"
+CLOVER = {"title": "Sevru Dawn Shade Oak + Clover Sunscreen SPF50 50ml"}
+NIACINAMIDE = {"title": "Sevru Dawn Shade Oak + Niacinamide Sunscreen SPF50 50ml"}
+CLOVER_KEY = "skincare|sevru|clover-dawn-oak-shade|sunscreen"
+NIACINAMIDE_KEY = "skincare|sevru|dawn-niacinamide-oak-shade|sunscreen"
 T8_ORIGINAL = {"title": "Sevru Glycolic Acid 6% + T8 Original Serum 30ml"}
 T8_THISTLES = {"title": "Sevru Glycolic Acid 6% + T8 with Thistles Serum 30ml"}
-HYDRATING = {"title": "Sevru Hydrating Cleanser 236ml"}
-FOAMING = {"title": "Sevru Foaming Cleanser 236ml"}
-VELVET_220 = {"title": "Nadira Velvet Foundation 220 30ml"}
+LIGHT_CLEANSER = {"title": "Sevru Lightweight Cleanser 210ml"}
+CREAM_CLEANSER = {"title": "Sevru Cream Cleanser 210ml"}
+VELVET_265 = {"title": "Nadira Velvet Foundation 265 30ml"}
 VELVET_BEIGE = {"title": "Nadira Velvet Foundation 30ml - Warm Beige"}
 VELVET_KEY = "makeup|nadira|velvet|foundation"
-SHADE_CODE = "makeup|nadira|velvet|foundation|c:220"
+SHADE_CODE = "makeup|nadira|velvet|foundation|c:265"
 SHADE_NAME = "makeup|nadira|velvet|foundation|n:warm-beige"
 
 ONE_VARIANT = (
@@ -538,6 +538,13 @@ OTHER_MARKS = (
 PAIRS = {
     "p01_subset": ("skincare", CALM_SERUM, CALM_NIGHT_SERUM, (), OPEN_SUBSET),
     "p01_turned": ("skincare", CALM_NIGHT_SERUM, CALM_SERUM, (), OPEN_SUBSET),
+    "p01_no_word": (
+        "skincare",
+        {"title": "Sevru Cream 50ml"},
+        CALM,
+        (),
+        OPEN_SUBSET,
+    ),
     "p02_new": (
         "makeup",
         {"title": "Nadira Twin Original Foundation 7K4 30ml"},
@@ -560,7 +567,7 @@ PAIRS = {
         (),
         OPEN_FORM,
     ),
-    "p05_cleansers": ("skincare", HYDRATING, FOAMING, (), OTHER_FORM),
+    "p05_cleansers": ("skincare", LIGHT_CLEANSER, CREAM_CLEANSER, (), OTHER_FORM),
     "p06_spf_unread": (
         "skincare",
         CALM,
@@ -588,9 +595,9 @@ PAIRS = {
     ),
     "p08_same_item": (
         "skincare",
-        FERMENT,
-        PANTHENOL,
-        (("same_item", FERMENT_KEY, PANTHENOL_KEY, "house notice"),),
+        CLOVER,
+        NIACINAMIDE,
+        (("same_item", CLOVER_KEY, NIACINAMIDE_KEY, "house notice"),),
         (
             "same same_item",
             "unverified formula_unknown",
@@ -601,9 +608,9 @@ PAIRS = {
     ),
     "p08_successor": (
         "skincare",
-        FERMENT,
-        PANTHENOL,
-        (("successor", FERMENT_KEY, PANTHENOL_KEY, "house notice"),),
+        CLOVER,
+        NIACINAMIDE,
+        (("successor", CLOVER_KEY, NIACINAMIDE_KEY, "house notice"),),
         (
             "different words_differ",
             "different different_products",
@@ -614,16 +621,16 @@ PAIRS = {
     ),
     "p08_no_evidence": (
         "skincare",
-        FERMENT,
-        PANTHENOL,
-        (("same_item", FERMENT_KEY, PANTHENOL_KEY, ""),),
+        CLOVER,
+        NIACINAMIDE,
+        (("same_item", CLOVER_KEY, NIACINAMIDE_KEY, ""),),
         OTHER_WORDS,
     ),
     "p09_renamed": (
         "skincare",
-        FERMENT,
-        PANTHENOL,
-        (("renamed_same_formula", FERMENT_KEY, PANTHENOL_KEY, "house notice"),),
+        CLOVER,
+        NIACINAMIDE,
+        (("renamed_same_formula", CLOVER_KEY, NIACINAMIDE_KEY, "house notice"),),
         (
             "different words_differ",
             "unverified formula_unknown",
@@ -660,22 +667,22 @@ PAIRS = {
     ),
     "p11_shade": (
         "makeup",
-        VELVET_220,
-        {"title": "Nadira Velvet Foundation 330 30ml"},
+        VELVET_265,
+        {"title": "Nadira Velvet Foundation 385 30ml"},
         (),
         WRONG_SHADE,
     ),
     "p11_size": (
         "makeup",
-        VELVET_220,
-        {"title": "Nadira Velvet Foundation 220 50ml"},
+        VELVET_265,
+        {"title": "Nadira Velvet Foundation 265 50ml"},
         (),
         WRONG_SIZE,
     ),
     "p11_spf": (
         "makeup",
-        {"title": "Nadira Velvet Foundation SPF15 220 30ml"},
-        {"title": "Nadira Velvet Foundation SPF20 220 30ml"},
+        {"title": "Nadira Velvet Foundation SPF15 265 30ml"},
+        {"title": "Nadira Velvet Foundation SPF20 265 30ml"},
         (),
         (
             "same one_key",
@@ -687,8 +694,8 @@ PAIRS = {
     ),
     "p11_strength": (
         "skincare",
-        {"title": "Sevru UreaTarn 5% Lotion 250ml"},
-        {"title": "Sevru UreaTarn 10% Lotion 250ml"},
+        {"title": "Sevru UreaTarn 5% Lotion 240ml"},
+        {"title": "Sevru UreaTarn 10% Lotion 240ml"},
         (),
         WRONG_AXIS,
     ),
@@ -701,8 +708,8 @@ PAIRS = {
     ),
     "p11_two_apart": (
         "makeup",
-        VELVET_220,
-        {"title": "Nadira Velvet Foundation 330 50ml"},
+        VELVET_265,
+        {"title": "Nadira Velvet Foundation 385 50ml"},
         (),
         (
             "same one_key",
@@ -745,17 +752,37 @@ PAIRS = {
             "unverified formula_unknown",
         ),
     ),
-    "p16_no_alias": ("makeup", VELVET_220, VELVET_BEIGE, (), WRONG_SHADE),
+    "p13_asked_side": (
+        "skincare",
+        {"title": "Sevru Calm Cream 50ml", "several_formulas": True},
+        CALM,
+        (),
+        (
+            "same one_key",
+            "unverified formula_unknown",
+            "same all_axes_equal",
+            "unverified no_alias",
+            "unverified formula_unknown",
+        ),
+    ),
+    "p13_offered_known": (
+        "skincare",
+        {"title": "Sevru Calm Cream 50ml", "several_formulas": True},
+        {"title": "Sevru Calm Cream 50ml", "formula": "formula-1"},
+        (),
+        ONE_VARIANT,
+    ),
+    "p16_no_alias": ("makeup", VELVET_265, VELVET_BEIGE, (), WRONG_SHADE),
     "p16_shade_alias": (
         "makeup",
-        VELVET_220,
+        VELVET_265,
         VELVET_BEIGE,
         (("same_item", SHADE_NAME, SHADE_CODE, "one listing prints both"),),
         ONE_VARIANT,
     ),
     "p16_no_evidence": (
         "makeup",
-        VELVET_220,
+        VELVET_265,
         VELVET_BEIGE,
         (("same_item", SHADE_NAME, SHADE_CODE, ""),),
         WRONG_SHADE,
@@ -783,15 +810,15 @@ PAIRS = {
     ),
     "p15_held": (
         "makeup",
-        {"title": "Nadira Velvet Foundation 220"},
-        VELVET_220,
+        {"title": "Nadira Velvet Foundation 265"},
+        VELVET_265,
         (),
         ONE_HELD,
     ),
     "p15_held_marks": (
         "skincare",
-        {"title": "Halvane Sunveil Oil Control Fluid SPF 50"},
-        {"title": "Halvane Sunveil 270 Oil Control Fluid SPF 50+"},
+        {"title": "Halvane Sunveil All Day Fluid SPF 50"},
+        {"title": "Halvane Sunveil 270 All Day Fluid SPF 50+"},
         (),
         (
             "unverified held",
@@ -830,8 +857,8 @@ PAIRS = {
 WALKS = {
     "two_houses_one_number": (
         "makeup",
-        {"title": "Nadira Nim Halo Foundation 220 30ml"},
-        {"title": "Tavri 32H Dune Foundation 220 30ml"},
+        {"title": "Nadira Nim Halo Foundation 265 30ml"},
+        {"title": "Tavri 28H Dune Foundation 265 30ml"},
         (),
     ),
     "one_size_missing": (
@@ -842,7 +869,7 @@ WALKS = {
             "shade_text": "137",
             "size_value": 30,
             "size_unit": "ml",
-            "spf_text": "SPF22",
+            "spf_text": "SPF13",
         },
         (),
     ),
@@ -878,85 +905,85 @@ WALKS = {
     ),
     "a_renamed_label": (
         "skincare",
-        FERMENT,
-        PANTHENOL,
-        (("same_item", FERMENT_KEY, PANTHENOL_KEY, "house notice"),),
+        CLOVER,
+        NIACINAMIDE,
+        (("same_item", CLOVER_KEY, NIACINAMIDE_KEY, "house notice"),),
     ),
     "a_successor": (
         "skincare",
-        FERMENT,
-        PANTHENOL,
-        (("successor", FERMENT_KEY, PANTHENOL_KEY, "house notice"),),
+        CLOVER,
+        NIACINAMIDE,
+        (("successor", CLOVER_KEY, NIACINAMIDE_KEY, "house notice"),),
     ),
     "two_names_of_one_line": (
         "skincare",
-        PANTHENOL,
-        {"title": "Sevru Dawn Shade Lake-Cool Oak + B5 Sunscreen SPF50 50ml"},
+        NIACINAMIDE,
+        {"title": "Sevru Dawn Shade Lake-Cool Oak + B3 Sunscreen SPF50 50ml"},
         (),
     ),
     "one_label_longer": (
         "skincare",
-        {"title": "Halvane Sunveil Oil Control Fluid SPF 50 50ml", "market": "BH"},
+        {"title": "Halvane Sunveil All Day Fluid SPF 50 50ml", "market": "BH"},
         {
-            "title": "Halvane Sunveil 270 Oil Control Fluid SPF 50+ 50ml",
+            "title": "Halvane Sunveil 270 All Day Fluid SPF 50+ 50ml",
             "market": "SA",
         },
         (),
     ),
     "day_and_night": (
         "skincare",
-        {"title": "Sevru AM Lotion 52ml"},
-        {"title": "Sevru PM Lotion 52ml"},
+        {"title": "Sevru AM Lotion 55ml"},
+        {"title": "Sevru PM Lotion 55ml"},
         (),
     ),
-    "two_cleansers": ("skincare", HYDRATING, FOAMING, ()),
+    "two_cleansers": ("skincare", LIGHT_CLEANSER, CREAM_CLEANSER, ()),
     "tinted_and_plain": (
         "skincare",
-        {"title": "Sevru Day Sunscreen SPF50 40ml", "option_text": "Tinted Medium"},
-        {"title": "Sevru Day Sunscreen SPF50 40ml", "option_text": "Aqua Guard"},
+        {"title": "Sevru Day Sunscreen SPF50 45ml", "option_text": "Tinted Medium"},
+        {"title": "Sevru Day Sunscreen SPF50 45ml", "option_text": "Aqua Guard"},
         (),
     ),
     "two_markets": (
         "skincare",
         {
-            "title": "CEL77 Moss-Leaf Lake-Fen Sun Serum SPF50+ PA++++ 50ml",
+            "title": "CEL77 Amber-Loom Hill-Fen Sun Milk SPF50+ PA++++ 50ml",
             "market": "KR",
         },
-        {"title": "CEL77 Moss-Leaf Lake-Fen Sun Serum UV SPF50 50ml", "market": "US"},
+        {"title": "CEL77 Amber-Loom Hill-Fen Sun Milk UV SPF50 50ml", "market": "US"},
         (),
     ),
     "two_lines": (
         "skincare",
         {"title": "Durnvel Dense Slate Sunscreen Lotion SPF50 50ml", "market": "US"},
         {
-            "title": "Durnvel Oil Control Soft Feel Sunscreen Gel Cream SPF50+ 50ml",
+            "title": "Durnvel Long Lasting Soft Feel Sunscreen Gel Cream SPF50+ 50ml",
             "market": "GCC",
         },
         (),
     ),
     "rinse_off_and_leave_on": (
         "skincare",
-        {"title": "Sevru Ostrevane Body Wash 500ml"},
-        {"title": "Sevru Ostrevane Body Lotion 200ml"},
+        {"title": "Sevru Ostrevane Body Wash 480ml"},
+        {"title": "Sevru Ostrevane Body Lotion 180ml"},
         (),
     ),
     "grams_and_millilitres": (
         "skincare",
-        {"title": "Sevru Ostrevane Cream 340g"},
-        {"title": "Sevru Ostrevane Lotion 473ml"},
+        {"title": "Sevru Ostrevane Cream 320g"},
+        {"title": "Sevru Ostrevane Lotion 450ml"},
         (),
     ),
     "two_strengths": (
         "skincare",
-        {"title": "Durnvel UreaTarn 5% Lotion 250ml"},
-        {"title": "Durnvel UreaTarn 10% Lotion 250ml"},
+        {"title": "Durnvel UreaTarn 5% Lotion 240ml"},
+        {"title": "Durnvel UreaTarn 10% Lotion 240ml"},
         (),
     ),
     "two_endings": ("skincare", T8_ORIGINAL, T8_THISTLES, ()),
     "a_label_without_house_or_size": (
         "skincare",
-        {"title": "Lake-Fen Sun Serum SPF50+ PA++++"},
-        {"title": "Lake-Fen Sun Serum UV SPF50"},
+        {"title": "Hill-Fen Sun Milk SPF50+ PA++++"},
+        {"title": "Hill-Fen Sun Milk UV SPF50"},
         (),
     ),
     "a_mini_and_the_full_size": ("skincare", CALM_MINI, CALM, ()),
@@ -1231,7 +1258,7 @@ def _keyed_titles():
 
 
 def test_category_rules_l01_the_three_files_and_their_versions():
-    """A changed list needs a new version word: words and digests stand together."""
+    """The digests and the version words are pinned side by side."""
     versions = {}
     for name, rel in LEXICON_REL.items():
         doc = _json(rel)
@@ -1240,7 +1267,7 @@ def test_category_rules_l01_the_three_files_and_their_versions():
         versions[name] = (doc.get("lists_version"), doc.get("key_version"))
         assert _canonical_sha(doc) == LEXICON_SHA[name], "%s changed" % rel
     assert versions == {
-        "common": ("common-lists-1", None),
+        "common": ("common-lists-3", None),
         "makeup": ("makeup-lists-1", "mk1"),
         "skincare": ("skincare-lists-1", "sc1"),
     }
@@ -1332,7 +1359,7 @@ def test_category_rules_l07_load_rules():
         assert load_rules(category) is rules
         assert rules.category == category
         assert rules.key_version == KEY_VERSION[category]
-        assert rules.lists_version == "common-lists-1+%s-lists-1" % category
+        assert rules.lists_version == "common-lists-3+%s-lists-1" % category
     for wrong in ("hair", "", "Makeup", None):
         refused = False
         try:
@@ -1381,9 +1408,9 @@ def test_category_rules_l10_an_empty_list_finds_nothing(monkeypatch):
     # a house of this row alone, so that no other row meets these rules
     brands = (("ostmere", ("ostmere",)),)
     rules = _name("load_rules")("makeup", brands=brands)
-    title = "Ostmere Loft 24H Foundation 220 30ml"
+    title = "Ostmere Loft 24H Foundation 265 30ml"
     reading = _name("read_listing")(rules, title=title)
-    assert _shown(reading) == "makeup|ostmere|loft|foundation|c:220|30ml|unread|retail"
+    assert _shown(reading) == "makeup|ostmere|loft|foundation|c:265|30ml|unread|retail"
     assert reading.fact("wear_claim") == ("24h",)
 
 
@@ -1455,7 +1482,7 @@ def test_category_rules_k84_a_wrong_or_a_very_long_title_is_held():
 
 
 def test_category_rules_s01_no_switch_moves_a_key(monkeypatch):
-    """The two switches of the house's word splitter, each on, off and unset."""
+    """The two switches of the existing word splitter, each on, off and unset."""
     rows, brands, lines = _title_rows()
     wanted = {row["id"]: _wanted(row) for row in rows}
     for values in itertools.product((None, "true", "false"), repeat=2):
@@ -1484,8 +1511,8 @@ def test_category_rules_s02_a_variant_key_comes_apart_by_its_count_of_parts():
         CALM_KEY,
         CALM_SPF30 + "|retail",
         CALM_SPF30.rsplit("|", 1)[0],
-        VELVET_KEY + "|c:220|30ml|unread",
-        VELVET_KEY + "|30ml|unread|unread|c:220|retail",
+        VELVET_KEY + "|c:265|30ml|unread",
+        VELVET_KEY + "|30ml|unread|unread|c:265|retail",
         "hair" + CALM_SPF30[len("skincare") :],
     ):
         assert split(wrong) is None, wrong
@@ -1516,6 +1543,10 @@ def test_category_rules_s04_value_join():
     for size in (8, 12, 13, 14):
         assert value_join("0" * size) is None
         assert is_placeholder("0" * size) is True
+    # a good check digit does not make a code of one digit repeated
+    for code in ("2" * 13, "5" * 8):
+        assert value_join(code) is None, code
+        assert is_placeholder(code) is True, code
     assert is_placeholder("a-code") is False
 
 
@@ -1628,7 +1659,7 @@ def _velvet(ref, tail, *codes, host=None):
     return _listing(ref, "makeup", title, *codes, host=host)
 
 
-VELVET_VARIANT = VELVET_KEY + "|c:220|30ml|unread|retail"
+VELVET_VARIANT = VELVET_KEY + "|c:265|30ml|unread|retail"
 CALM_VARIANT = CALM_KEY + "|50ml|unread|unread|none|retail"
 BARRIER_KEY = "skincare|sevru|barrier-calm|cream"
 
@@ -1639,7 +1670,7 @@ def test_category_rules_g01_a_short_name_inside_two_longer_ones():
         "makeup|nadira|dewy-nim-soft|foundation",
         "makeup|nadira|matte-nim-plain|foundation",
     )
-    short = _listing("a", "makeup", "Nadira Nim Foundation 220 30ml")
+    short = _listing("a", "makeup", "Nadira Nim Foundation 265 30ml")
     for order in (longer, longer[::-1]):
         _, out = _run("makeup", [short], [stored(key) for key in order])
         _assert_held(out["a"], "identity_ambiguous", longer)
@@ -1677,13 +1708,17 @@ def test_category_rules_g03_a_confirmed_stored_product():
     fluid = "skincare|sevru|aqua|sunscreen_fluid"
     _, out = _run("skincare", [bare], [make(fluid)])
     _assert_held(out["b"], "identity_ambiguous", (fluid,))
+    # the other way round the longer name is the clear one
+    textured = _listing("c", "skincare", "Sevru Aqua Sunscreen Fluid SPF50 50ml")
+    _, out = _run("skincare", [textured], [make("skincare|sevru|aqua|sunscreen")])
+    _assert_keyed(out["c"], fluid + "|50ml|unread|spf50|none|retail")
 
 
 def test_category_rules_g04_one_code_in_two_categories():
-    cream = _listing("a", "makeup", "Tavri Glow BB Cream 40ml - Light", CODE_A)
-    title = "Tavri Glow Tinted Sunscreen SPF30 40ml - Light"
+    cream = _listing("a", "makeup", "Tavri Glow BB Cream 45ml - Light", CODE_A)
+    title = "Tavri Glow Tinted Sunscreen SPF30 45ml - Light"
     sun = _listing("b", "skincare", title, CODE_A)
-    bare = _listing("c", "makeup", "Tavri Glow 40ml", CODE_A)
+    bare = _listing("c", "makeup", "Tavri Glow 45ml", CODE_A)
     assert tuple(bare.reading.holds) == ("form_unknown",)
     products = (
         "makeup|tavri|glow|bb_cream",
@@ -1712,15 +1747,19 @@ def test_category_rules_g05_a_placeholder_joins_nothing():
     assert len({o.variant_key for o in out.values()}) == 20
     assert dict(result.counts).get("identifier_placeholder") == 20
     assert dict(result.counts).get("keyed") == 20
+    assert dict(result.counts).get("stray_percent") == 0
+    stray = _listing("a", "skincare", "Sevru Calm Serum 5% 30ml")
+    result, _ = _run("skincare", [stray])
+    assert dict(result.counts).get("stray_percent") == 1
 
 
 def test_category_rules_g06_one_code_on_two_sizes():
-    listings = [_velvet("a", "220 30ml", CODE_A), _velvet("b", "220 50ml", CODE_A)]
+    listings = [_velvet("a", "265 30ml", CODE_A), _velvet("b", "265 50ml", CODE_A)]
     result, out = _run("makeup", listings)
     _assert_held(out["a"], "barcode_conflict", (VELVET_KEY,))
     _assert_held(out["b"], "barcode_conflict", (VELVET_KEY,))
     assert dict(result.counts).get("barcode_conflict") == 2
-    other = VELVET_KEY + "|c:220|50ml|unread|retail"
+    other = VELVET_KEY + "|c:265|50ml|unread|retail"
     codes = (("gtin", CODE_A),)
     stored = [_name("Stored")(VELVET_KEY, other, ("s9.example.test",), codes)]
     _, out = _run("makeup", listings[:1], stored)
@@ -1728,7 +1767,7 @@ def test_category_rules_g06_one_code_on_two_sizes():
 
 
 def test_category_rules_g07_two_codes_on_one_key_at_two_hosts():
-    listings = [_velvet("a", "220 30ml", CODE_A), _velvet("b", "220 30ml", CODE_B)]
+    listings = [_velvet("a", "265 30ml", CODE_A), _velvet("b", "265 30ml", CODE_B)]
     _, out = _run("makeup", listings)
     _assert_held(out["a"], "key_conflict")
     _assert_held(out["b"], "key_conflict")
@@ -1741,8 +1780,8 @@ def test_category_rules_g07_two_codes_on_one_key_at_two_hosts():
 def test_category_rules_g08_two_codes_on_one_key_at_one_host():
     host = "s1.example.test"
     listings = [
-        _velvet("a", "220 30ml", CODE_A, host=host),
-        _velvet("b", "220 30ml", CODE_B, host=host),
+        _velvet("a", "265 30ml", CODE_A, host=host),
+        _velvet("b", "265 30ml", CODE_B, host=host),
     ]
     _, out = _run("makeup", listings)
     _assert_keyed(out["a"], VELVET_VARIANT)
@@ -1751,9 +1790,9 @@ def test_category_rules_g08_two_codes_on_one_key_at_one_host():
 
 def test_category_rules_g09_a_code_at_two_hosts_gives_the_missing_size():
     listings = [
-        _velvet("a", "220 30ml", CODE_A),
-        _velvet("b", "220 30ml", CODE_A),
-        _velvet("c", "220", CODE_A),
+        _velvet("a", "265 30ml", CODE_A),
+        _velvet("b", "265 30ml", CODE_A),
+        _velvet("c", "265", CODE_A),
     ]
     assert tuple(listings[2].reading.holds) == ("size_not_read",)
     _, out = _run("makeup", listings)
@@ -1767,7 +1806,7 @@ def test_category_rules_g09_a_code_at_two_hosts_gives_the_missing_size():
 
 
 def test_category_rules_g10_a_code_at_one_host_gives_nothing():
-    listings = [_velvet("a", "220 30ml", CODE_A), _velvet("c", "220", CODE_A)]
+    listings = [_velvet("a", "265 30ml", CODE_A), _velvet("c", "265", CODE_A)]
     _, out = _run("makeup", listings)
     _assert_keyed(out["a"], VELVET_VARIANT)
     _assert_held(out["c"], "size_not_read")
@@ -1800,8 +1839,8 @@ def test_category_rules_g12_one_strength_of_two():
 
 
 def test_category_rules_g13_a_near_spelling_joins_nothing():
-    other = "Nadira Velvett Foundation 220 30ml"
-    listings = [_velvet("a", "220 30ml"), _listing("b", "makeup", other)]
+    other = "Nadira Velvett Foundation 265 30ml"
+    listings = [_velvet("a", "265 30ml"), _listing("b", "makeup", other)]
     result, out = _run("makeup", listings)
     _assert_keyed(out["a"], VELVET_VARIANT)
     _assert_keyed(out["b"], VELVET_VARIANT.replace("velvet", "velvett"))
@@ -1865,16 +1904,16 @@ def test_category_rules_g17_one_code_on_a_cream_and_a_lotion():
 
 
 def test_category_rules_g18_one_code_on_two_shades():
-    listings = [_velvet("a", "220 30ml", CODE_A), _velvet("b", "330 30ml", CODE_A)]
+    listings = [_velvet("a", "265 30ml", CODE_A), _velvet("b", "385 30ml", CODE_A)]
     _, out = _run("makeup", listings)
     _assert_held(out["a"], "barcode_conflict", (VELVET_KEY,))
     _assert_held(out["b"], "barcode_conflict", (VELVET_KEY,))
 
 
 def test_category_rules_g19_one_code_on_two_houses():
-    other = "Tavri Velvet Foundation 220 30ml"
+    other = "Tavri Velvet Foundation 265 30ml"
     listings = [
-        _velvet("a", "220 30ml", CODE_A),
+        _velvet("a", "265 30ml", CODE_A),
         _listing("b", "makeup", other, CODE_A),
     ]
     _, out = _run("makeup", listings)
@@ -1951,6 +1990,84 @@ def test_category_rules_g22_a_run_of_one_code_is_compared_once(monkeypatch):
     assert len(walks) == 2, "the aliases are walked once in a run"
 
 
+def test_category_rules_g23_a_code_on_two_names_gives_no_size():
+    """One of the two variants stands at two hosts; the code still names both."""
+    listings = [
+        _listing("a", "skincare", CALM["title"], CODE_A),
+        _listing("b", "skincare", CALM["title"], CODE_A),
+        _listing("c", "skincare", "Sevru Calm Cream Rich 50ml", CODE_A),
+        _listing("d", "skincare", "Sevru Calm Cream", CODE_A),
+    ]
+    _, out = _run("skincare", listings)
+    _assert_held(out["d"], "size_not_read")
+
+
+def test_category_rules_g24_which_name_leads_a_joined_group():
+    """The one at most hosts, then the one with most words, then the first."""
+    night = "skincare|sevru|calm-night|cream|50ml|unread|unread|none|retail"
+    calm = _listing("a", "skincare", CALM["title"], CODE_A)
+    again = _listing("b", "skincare", CALM["title"], CODE_A)
+    rich = _listing("c", "skincare", "Sevru Calm Cream Rich 50ml", CODE_A)
+    dark = _listing("d", "skincare", "Sevru Calm Night Cream 50ml", CODE_A)
+    for listings, wanted in (
+        ((calm, again, rich), CALM_VARIANT),
+        ((rich, dark), night),
+    ):
+        for order in (listings, listings[::-1]):
+            _, out = _run("skincare", order)
+            assert {o.variant_key for o in out.values()} == {wanted}, wanted
+
+
+def test_category_rules_g25_a_joined_short_name_is_settled():
+    listings = [
+        _listing("a", "skincare", CALM["title"], CODE_A),
+        _listing("b", "skincare", CALM["title"], CODE_A),
+    ]
+    _, out = _run("skincare", listings, [_name("Stored")(BARRIER_KEY)])
+    _assert_keyed(out["a"], CALM_VARIANT)
+    _assert_keyed(out["b"], CALM_VARIANT)
+
+
+def test_category_rules_g26_which_aliases_settle_a_short_name():
+    alias = _name("Alias")
+    listing = _listing("a", "skincare", CALM["title"])
+    stored = [_name("Stored")(BARRIER_KEY)]
+    same = [alias("same_item", CALM_KEY, BARRIER_KEY, "house notice")]
+    _, out = _run("skincare", [listing], stored, same)
+    _assert_keyed(out["a"], CALM_VARIANT)
+    assert out["a"].linked_to == BARRIER_KEY
+    renamed = [alias("renamed_same_formula", CALM_KEY, BARRIER_KEY, "house notice")]
+    _, out = _run("skincare", [listing], stored, renamed)
+    _assert_held(out["a"], "identity_ambiguous", (BARRIER_KEY,))
+
+
+def test_category_rules_g27_a_held_listing_settles_no_short_name():
+    """A kit under the same code has no key, so nothing was joined; nor does one
+    listing with two codes join itself."""
+    listings = [
+        _listing("a", "skincare", CALM["title"], CODE_A),
+        _listing("b", "skincare", "Sevru Calm Cream Kit 50ml", CODE_A),
+    ]
+    _, out = _run("skincare", listings, [_name("Stored")(BARRIER_KEY)])
+    _assert_held(out["a"], "identity_ambiguous", (BARRIER_KEY,))
+    _assert_held(out["b"], "kit")
+    alone = _listing("a", "skincare", CALM["title"], CODE_A, CODE_B)
+    _, out = _run("skincare", [alone], [_name("Stored")(BARRIER_KEY)])
+    _assert_held(out["a"], "identity_ambiguous", (BARRIER_KEY,))
+
+
+def test_category_rules_g28_no_strength_beside_a_strength():
+    key = "skincare|sevru|ureatarn|lotion|240ml|urea_5pct|unread|none|retail"
+    listings = [
+        _listing("a", "skincare", "Sevru UreaTarn Lotion 240ml"),
+        _listing("b", "skincare", "Sevru UreaTarn 5% Lotion 240ml"),
+    ]
+    for order in (listings, listings[::-1]):
+        _, out = _run("skincare", order)
+        _assert_held(out["a"], "strength_partial")
+        _assert_keyed(out["b"], key)
+
+
 # ---------------------------------------------------------------------------
 # a pair (RED)
 # ---------------------------------------------------------------------------
@@ -1989,7 +2106,7 @@ def _check_pairs(*names):
 
 
 def test_category_rules_p01_one_name_inside_the_other():
-    _check_pairs("p01_subset", "p01_turned")
+    _check_pairs("p01_subset", "p01_turned", "p01_no_word")
 
 
 def test_category_rules_p02_only_edition_words_differ():
@@ -2038,7 +2155,7 @@ def test_category_rules_p12_a_mini_against_the_full_size():
 
 
 def test_category_rules_p13_a_product_with_several_formulas():
-    _check_pairs("p13_several_formulas")
+    _check_pairs("p13_several_formulas", "p13_asked_side", "p13_offered_known")
 
 
 def test_category_rules_p14_the_order_of_the_sides_changes_nothing():
@@ -2138,10 +2255,10 @@ def test_category_rules_p20_a_text_shaped_like_a_key_is_none():
     rules = _rules("makeup")
     for tail in (
         "x|x|x|x",
-        "220|30ml|unread|retail",
-        "c:220|30|unread|retail",
-        "c:220|30ml|50|retail",
-        "c:220|30ml|unread|sold",
+        "265|30ml|unread|retail",
+        "c:265|30|unread|retail",
+        "c:265|30ml|50|retail",
+        "c:265|30ml|unread|sold",
     ):
         text = VELVET_KEY + "|" + tail
         assert split(text) is None, tail
@@ -2158,6 +2275,11 @@ def test_category_rules_p20_a_text_shaped_like_a_key_is_none():
 
 HALO_LIQUID = "makeup|nadira|halo-nim|foundation"
 HALO_POWDER = "makeup|nadira|halo-nim|foundation_powder"
+#: the name of another house, and a name of the house without one of the words
+OTHER_HALOS = (
+    "makeup|tavri|halo-nim|foundation",
+    "makeup|nadira|halo|foundation",
+)
 
 
 def _ask(category, text):
@@ -2170,11 +2292,11 @@ def _resolve(category, reference, products, variants=()):
 
 
 def test_category_rules_f01_a_number_and_two_forms():
-    asked = _ask("makeup", "want Nim Halo 120")
+    asked = _ask("makeup", "want Nim Halo 145")
     assert (asked.brand_axis, tuple(asked.tokens)) == ("nadira", ("halo", "nim"))
-    assert (tuple(asked.forms), asked.shade) == ((), "c:120")
+    assert (tuple(asked.forms), asked.shade) == ((), "c:145")
     for products in ((HALO_LIQUID, HALO_POWDER), (HALO_POWDER, HALO_LIQUID)):
-        answer = _resolve("makeup", asked, products)
+        answer = _resolve("makeup", asked, products + OTHER_HALOS)
         assert answer.state == "candidates"
         assert set(answer.product_keys) == {HALO_LIQUID, HALO_POWDER}
 
@@ -2182,23 +2304,23 @@ def test_category_rules_f01_a_number_and_two_forms():
 def test_category_rules_f02_the_form_named_in_arabic():
     want = "\u0623\u0631\u064a\u062f"
     liquid = "\u0627\u0644\u0633\u0627\u0626\u0644"
-    asked = _ask("makeup", "%s Nim Halo 120 %s" % (want, liquid))
+    asked = _ask("makeup", "%s Nim Halo 145 %s" % (want, liquid))
     assert tuple(asked.forms) == ("foundation",)
     assert tuple(asked.tokens) == ("halo", "nim")
     answer = _resolve("makeup", asked, (HALO_POWDER, HALO_LIQUID))
     assert answer.state == "product"
     assert tuple(answer.product_keys) == (HALO_LIQUID,)
-    variants = tuple(HALO_LIQUID + "|c:%s|30ml|unread|retail" % n for n in (220, 120))
+    variants = tuple(HALO_LIQUID + "|c:%s|30ml|unread|retail" % n for n in (265, 145))
     answer = _resolve("makeup", asked, (HALO_POWDER, HALO_LIQUID), variants)
     assert answer.state == "variant"
     assert tuple(answer.variant_keys) == (variants[1],)
 
 
 def test_category_rules_f03_the_house_in_arabic_letters_and_digits():
-    words = "\u0633\u064a\u0644 \u0667\u0667 Lake-Fen UV \u0665\u0660 \u0645\u0644"
+    words = "\u0633\u064a\u0644 \u0667\u0667 Hill-Fen UV \u0665\u0660 \u0645\u0644"
     asked = _ask("skincare", words)
     assert asked.brand_axis == "cel77"
-    assert tuple(asked.tokens) == ("fen", "lake", "uv")
+    assert tuple(asked.tokens) == ("fen", "hill", "uv")
     assert asked.size == "50ml"
 
 
@@ -2229,9 +2351,9 @@ def test_category_rules_f05_a_line_name_with_three_products():
 def test_category_rules_f06_a_strength_picks_the_variant():
     product = "skincare|durnvel|ureatarn|lotion"
     variants = tuple(
-        product + "|250ml|urea_%dpct|unread|none|retail" % n for n in (10, 5)
+        product + "|240ml|urea_%dpct|unread|none|retail" % n for n in (10, 5)
     )
-    asked = _ask("skincare", "Durnvel UreaTarn 5% 250ml")
+    asked = _ask("skincare", "Durnvel UreaTarn 5% 240ml")
     assert (asked.brand_axis, asked.strength) == ("durnvel", "urea_5pct")
     answer = _resolve("skincare", asked, (product,), variants)
     assert answer.state == "variant"
@@ -2248,6 +2370,42 @@ def test_category_rules_f06_a_strength_picks_the_variant():
         answer = _resolve("skincare", _ask("skincare", text), (product,), variants)
         assert answer.state == "variant", text
         assert tuple(answer.variant_keys) == (variants[1],), text
+
+
+def test_category_rules_f07_nothing_fits():
+    asked = _ask("makeup", "want Nim Halo 145")
+    others = (HALO_LIQUID + "|c:265|30ml|unread|retail",)
+    for products, variants in ((OTHER_HALOS, ()), ((HALO_LIQUID,), others)):
+        answer = _resolve("makeup", asked, products, variants)
+        found = (answer.state, answer.product_keys, answer.variant_keys)
+        assert found == ("none", (), ()), products
+
+
+def test_category_rules_f08_words_that_name_no_product_fit_none():
+    """No house, no word of a name and no form: one product handed in is no answer."""
+    for text in ("", "looking for", "\u062d\u0644\u0648", "50ml"):
+        asked = _ask("skincare", text)
+        assert (asked.brand_axis, asked.tokens, asked.forms) == ("", (), ()), text
+        answer = _resolve("skincare", asked, (CALM_KEY,), (CALM_VARIANT,))
+        assert answer.state == "none", text
+
+
+def test_category_rules_f09_a_word_with_two_forms_and_a_word_like_a_code():
+    asked = _ask("makeup", "Nadira Halo Powder")
+    assert tuple(asked.forms) == ("foundation_powder", "powder")
+    assert asked.tokens == ("halo",)
+    asked = _ask("skincare", "Sevru Calm B5")
+    assert (asked.shade, asked.tokens) == ("unread", ("b5", "calm"))
+
+
+def test_category_rules_f10_a_shade_that_is_not_clear_is_no_other_shade():
+    """The number and its letters stay in the words, so the one variant is no answer."""
+    others = (HALO_LIQUID + "|c:385|30ml|unread|retail",)
+    for text in ("Nim Halo Foundation 12 W", "Nim Halo Foundation in 12 C"):
+        asked = _ask("makeup", text)
+        answer = _resolve("makeup", asked, (HALO_LIQUID,), others)
+        assert (answer.state, answer.variant_keys) == ("none", ()), answer
+        assert "12" in asked.tokens, text
 
 
 # ---------------------------------------------------------------------------

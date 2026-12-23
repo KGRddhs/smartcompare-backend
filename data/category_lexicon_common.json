@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "lists_version": "common-lists-1",
+  "lists_version": "common-lists-3",
   "status": "starting values: a proposal until real titles are counted",
   "same_words": {"moisturising": "moisturizing", "moisturiser": "moisturizer", "colour": "color", "gray": "grey"},
   "padding": ["and", "with", "the", "authentic", "genuine", "اصلي", "و"],
@@ -23,6 +23,7 @@
   "actives": ["retinol", "niacinamide", "hyaluronic acid", "vitamin c", "salicylic acid", "urea", "azelaic acid", "glycolic acid", "lactic acid", "panthenol", "zinc oxide", "titanium dioxide"],
   "stray_percent_words": ["pure", "organic", "natural", "origin", "mineral", "free"],
   "discount_words": ["off", "sale", "discount"],
+  "no_shade_words": ["bahrain", "manama", "saudi", "saudi arabia", "ksa", "uae", "emirates", "dubai", "kuwait", "qatar", "oman", "gcc", "gulf", "italy", "france", "germany", "spain", "poland", "uk", "usa", "canada", "korea", "japan", "china", "turkey", "بحرين", "سعوديه", "امارات", "كويت", "قطر", "made", "imported", "price", "best price", "sale", "offer", "offers", "deal", "discount", "stock", "store", "stores", "shop", "online", "delivery", "best", "free", "buy", "now", "سعر", "عرض"],
   "currency_words": ["bd", "bhd", "د.ب", "دينار", "fils", "فلس"],
   "wear_claim_units": {"spaced_or_glued": ["h", "hr", "hrs"], "spaced": ["hour", "hours"], "glued": ["d"]},
   "units": {

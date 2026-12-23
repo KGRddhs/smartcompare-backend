@@ -353,9 +353,11 @@ def group_pass(
         leading = _leading_variant(variants) if variants else ""
         hosts = [len(seen) for seen in variants.values()]
         sure = len(hosts) == 1 and hosts[0] >= 2
-        together[joins] = (mates, clash, products, leading, sure)
+        keyed = len({id(mate) for mate in mates if mate.variant})
+        together[joins] = (keyed, clash, products, leading, sure)
 
-    # codes: one code on one variant joins, on two it holds every listing that has it
+    # codes: one code on two categories, houses, forms or values of an axis holds every
+    # listing that has it; else it joins them under one name, also when names differ
     keys: List[str] = []
     reasons: List[str] = []
     candidates: List[Tuple[str, ...]] = []
@@ -363,12 +365,13 @@ def group_pass(
     for place, (row, listing) in enumerate(zip(rows, listings)):
         key, reason, found = row.variant, listing.reading.hold, ()
         if row.joins:
-            mates, clash, products, leading, sure = together[row.joins]
+            keyed, clash, products, leading, sure = together[row.joins]
             if clash:
                 key, reason, found = "", "barcode_conflict", products
-            elif any(mate is not row for mate in mates):
-                if row.variant or (row.product and sure):
-                    key, reason = leading, ""
+            elif row.variant or (row.product and sure):
+                key, reason = leading, ""
+                # a held listing has no key: beside it alone nothing is joined
+                if keyed > bool(row.variant):
                     joined.add(place)
         keys.append(key)
         reasons.append(reason)
@@ -396,7 +399,7 @@ def group_pass(
         settled = place in joined or product in confirmed
         if key in doubled:
             reasons[place] = "key_conflict"
-        elif own and any(own < other for other in strengths[product]):
+        elif any(own < other for other in strengths[product]):
             reasons[place] = "strength_partial"
         elif not settled and product not in targets:
             candidates[place] = _wider(rules, shelves, product)
@@ -623,8 +626,9 @@ def _wrong_axis(asked: Side, offered: Side, aliases: Any) -> Answer:
 
 
 def exact_offer(rules: Rules, asked: Side, offered: Side, aliases: Any = ()) -> Answer:
-    """Whether the offer is the asked variant. The key does not hold the formula, so an
-    offer of another formula is never proven."""
+    """Whether the offer is the asked variant. The key does not hold the formula: an
+    offer known to be of another formula is never proven; an unknown formula stops the
+    answer only when several are known to exist."""
     aliases = tuple(aliases)
     product = same_product(rules, asked, offered, aliases)
     if product.value == "different":
@@ -692,7 +696,10 @@ def _agrees(rules: Rules, reference: Reference, variant: str) -> bool:
 def resolve_reference(
     rules: Rules, reference: Reference, products: Any, variants: Any = ()
 ) -> Resolution:
-    """What the words fit. ``candidates`` means that a person must be asked."""
+    """What the words fit. ``candidates`` means that a person must be asked. Words that
+    name no house, no product and no form fit nothing."""
+    if not (reference.brand_axis or reference.tokens or reference.forms):
+        return Resolution("none", (), ())
     fitting = {product for product in products if _fits(rules, reference, product)}
     agreeing: Dict[str, List[str]] = {}
     for key in sorted({key for key in variants if isinstance(key, str)}):
