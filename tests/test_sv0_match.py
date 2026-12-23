@@ -44,6 +44,7 @@ CLEARED_ENV = (
     "ENABLE_LISTING_MATCH_PLAIN_LINES", "ENABLE_MATCH_FOLD", "ENABLE_MATCH_BASE_GUARDS",
     "ENABLE_MATCH_TWIN_GUARDS", "ENABLE_FRAGRANCE_GLASS_EXEMPTION", "ENABLE_BUDGET_FRAGRANCE_FLOOR",
     "ENABLE_SYNC_DB_OFFLOAD", "ENABLE_SV0_SIZE_PEND", "ENABLE_SV0_MARKET_BOUND",
+    "ENABLE_SV0_READ_TIME",
 )
 NOW = datetime(2026, 12, 12, 6, 0, 0, tzinfo=timezone.utc)
 MONO = 1000.0
@@ -666,15 +667,17 @@ def rule_r57(mp, caplog, mod):
     tree = ast.parse(src)
     env_consts = [n.value for n in ast.walk(tree) if isinstance(n, ast.Constant) and isinstance(n.value, str)
                   and re.fullmatch(r"ENABLE_[A-Z0-9_]+", n.value)]
-    # SV0b (tests/test_sv0b_size_pend.py) and SV0-MKT (tests/test_sv0_mkt_market_bound.py): the module
-    # reads its own three switches and no other.
+    # SV0b (tests/test_sv0b_size_pend.py), SV0-MKT (tests/test_sv0_mkt_market_bound.py) and SV0-TIME
+    # (tests/test_sv0_time_read_bound.py): the module reads its own four switches and no other.
     size_pend_switch = "ENABLE_SV0_SIZE_PEND"
     market_bound_switch = "ENABLE_SV0_MARKET_BOUND"
-    assert env_consts == [SWITCH, size_pend_switch, market_bound_switch], env_consts
-    assert set(re.findall(r"ENABLE_[A-Z0-9_]+", src)) == {SWITCH, size_pend_switch, market_bound_switch}
+    read_time_switch = "ENABLE_SV0_READ_TIME"
+    own = [SWITCH, size_pend_switch, market_bound_switch, read_time_switch]
+    assert env_consts == own, env_consts
+    assert set(re.findall(r"ENABLE_[A-Z0-9_]+", src)) == set(own)
     env_reads = [n for n in ast.walk(tree) if isinstance(n, ast.Attribute) and isinstance(n.value, ast.Name)
                  and n.value.id == "os" and n.attr in ("getenv", "environ", "putenv", "unsetenv")]
-    assert len(env_reads) == 3, len(env_reads)
+    assert len(env_reads) == 4, len(env_reads)
     results = []
     for name in ("ENABLE_NORMALIZE_WORDS_EMPTY_FIX", "ENABLE_EXACT_PRICE_GATE"):
         for value in (None, "true"):
