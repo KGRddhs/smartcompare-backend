@@ -221,6 +221,14 @@ THROTTLE_STOP_REASON = "throttle_stop"
 #: RDR-THROTTLE: a Retry-After of 0..RETRY_AFTER_MAX seconds is logged as its integer, else as a fixed word.
 RETRY_AFTER_MAX = 86400
 _RETRY_DIGITS = re.compile(r"[0-9]+")
+#: RDR-RETRY: the one second ask's switch (common.run_mode: unset / blank / garbage / "dry" OFF, nothing below runs;
+#: a truthy word DRY logs and counts the waits it would have made and makes none; apply waits and asks again), read
+#: once per run at the top of _run.
+RETRY_ONCE_FLAG = "ENABLE_FEED_WALKER_RETRY_AFTER"
+#: RDR-RETRY: a 429 whose Retry-After names 1..RETRY_WAIT_MAX seconds is waited for; any other one is as before.
+RETRY_WAIT_MAX = 120
+#: RDR-RETRY: the named waits of one run add up to at most this many seconds; a wait that would pass it is not made.
+RETRY_RUN_MAX = 900
 #: the Arabic-script blocks: Arabic, Arabic Supplement, Arabic Extended-A and the two presentation-form blocks
 _ARABIC_BLOCKS = ((0x0600, 0x06FF), (0x0750, 0x077F), (0x08A0, 0x08FF), (0xFB50, 0xFDFF), (0xFE70, 0xFEFF))
 _FOLD_RUN = re.compile(r"[\W_]+")
@@ -397,6 +405,12 @@ def throttle_stop_mode() -> str:
     """ENABLE_FEED_WALKER_THROTTLE_STOP with common.run_mode, read once per run at the top of _run (RDR-THROTTLE: dry
     logs what the stop would do and walks every host, apply skips)."""
     return common.run_mode(THROTTLE_STOP_FLAG)
+
+
+def retry_once_mode() -> str:
+    """ENABLE_FEED_WALKER_RETRY_AFTER with common.run_mode, read once per run at the top of _run (RDR-RETRY: dry logs
+    the waits it would make, apply makes them and asks once more)."""
+    return common.run_mode(RETRY_ONCE_FLAG)
 
 
 def category_count_enabled() -> bool:
@@ -1896,6 +1910,70 @@ def _throttle_after(stop: ThrottleStop, walk: HostWalk, asked: bool) -> None:
         logger.warning("%s throttle_stop failed host=%s", PREFIX, walk.host)
 
 
+class RetryOnce:
+    """RDR-RETRY: the run's one fetcher, with one polite second ask per host. _run builds it only while the unit's
+    switch is not off, and every reader of the run then asks through it. When a host answers 429 and names 1 to
+    RETRY_WAIT_MAX seconds, that time is waited, the same request (address, gates, headers, usual pause) is made
+    once more, and its answer is the one the reader gets. Every other answer is handed on untouched: a 429 that
+    names no such time, that is a challenge or that came after a redirect, any other status, a gate's or the
+    validator's word, a second refusal of a host in the run, and a wait that would take the run's waits past
+    RETRY_RUN_MAX. Dry (a truthy switch) waits for nothing and asks nothing more."""
+
+    def __init__(self, inner: Any, mode: str) -> None:
+        self.inner = inner
+        self.mode = mode
+        self.hosts: set = set()  # the hosts whose one second ask is used (dry: would be)
+        self.waits = self.seconds = self.answered = self.run_full = 0
+
+    @property
+    def requests(self) -> int:
+        return self.inner.requests
+
+    @property
+    def require_tos(self) -> bool:
+        return self.inner.require_tos
+
+    def _wait(self, url: str, host: Any, res: Any) -> int:
+        """The seconds to wait before the one second ask, counted as used; 0: the answer stands as it is."""
+        from app.services import robots_registry as rr
+
+        if res.status != 429 or res.refused is not None or res.url != url or host is None or host in self.hosts:
+            return 0
+        word = _retry_after_word(res.headers)
+        seconds = int(word) if word.isdigit() else 0
+        if not 1 <= seconds <= RETRY_WAIT_MAX or rr._challenge(res.status, res.headers, res.body):
+            return 0
+        if self.seconds + seconds > RETRY_RUN_MAX:
+            self.run_full += 1
+            return 0
+        self.hosts.add(host)
+        self.waits += 1
+        self.seconds += seconds
+        return seconds
+
+    async def get(self, url: str, row: Any = None, now: Any = None, **kwargs: Any) -> Any:
+        from app.services import robots_registry as rr
+
+        res = await self.inner.get(url, row, now, **kwargs)
+        host = row.get("host") if isinstance(row, dict) else None
+        try:
+            seconds = self._wait(url, host, res)
+        except Exception:  # noqa: BLE001 - an answer that cannot be judged stands as it is
+            seconds = 0
+        if not seconds:
+            return res
+        if self.mode != common.MODE_APPLY:
+            logger.info("%s retry would_wait host=%s seconds=%d", PREFIX, host, seconds)
+            return res
+        # the fetcher's own injected sleep (asyncio.sleep in production), as seed_kb_brands_wikidata._pause waits
+        await rr._maybe_await(self.inner._polite._sleep(seconds))
+        res = await self.inner.get(url, row, now, **kwargs)
+        outcome = _end_reason(res) or "answered"
+        self.answered += outcome == "answered"
+        logger.info("%s retry host=%s seconds=%d outcome=%s", PREFIX, host, seconds, outcome)
+        return res
+
+
 async def _check_meta(walk: HostWalk, fetcher: Any, origin: str, row_cur: str, now: Any,
                       delay: float) -> Optional[str]:
     """Strict mode: ONE read of the shop's ``/meta.json`` before page 1, under the
@@ -2080,6 +2158,13 @@ async def _run(args: argparse.Namespace, mode: str, client: Any) -> int:
     stop = ThrottleStop(stop_mode) if stop_mode != common.MODE_OFF else None
     if stop is not None:
         logger.info("%s throttle_stop mode=%s after=%d", PREFIX, stop_mode, THROTTLE_STOP_AFTER)
+    # RDR-RETRY: the one second ask's switch, read once per run; while it is off the run keeps its plain fetcher and
+    # no line of the unit is logged.
+    retry_mode = retry_once_mode()
+    retry = RetryOnce(fetcher, retry_mode) if retry_mode != common.MODE_OFF else None
+    if retry is not None:
+        fetcher = retry
+        logger.info("%s retry mode=%s wait_max=%d run_max=%d", PREFIX, retry_mode, RETRY_WAIT_MAX, RETRY_RUN_MAX)
     # CAT-1: the category counts' switch, read once per run; while it is off no hook of the unit runs and no line of
     # it is logged. The run's tables: each field summed over the hosts, and fold -> [drops, hosts].
     cat_on = category_count_enabled()
@@ -2234,6 +2319,9 @@ async def _run(args: argparse.Namespace, mode: str, client: Any) -> int:
     totals["juices"] = len(ranking)
     totals["multi_merchant"] = sum(1 for n, _ in ranking if n > 1)
     common.log_counts(PREFIX, totals)
+    if retry is not None:
+        logger.info("%s retry totals waits=%d seconds=%d answered=%d run_full=%d", PREFIX, retry.waits,
+                    retry.seconds, retry.answered, retry.run_full)
     if neg_mode != common.MODE_OFF:
         try:
             _log_neg(neg_mode, perf_mode, neg_hosts, neg_totals)
