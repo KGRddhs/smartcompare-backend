@@ -4,8 +4,8 @@ This page is public. It holds names, steps and expected answers only: no address
 database, no key, no stored row and no count of the store is written here. It speaks to
 you, the owner of the project.
 
-Nothing is applied by the merge. The pull request only adds files, and no code calls the new
-function. You apply it; nobody else does. You apply each file once, by hand, in your own
+Nothing is applied by the merge. The pull requests only change files of the repository, and no
+code calls the new function. You apply it; nobody else does. You apply each file once, by hand, in your own
 browser sign-in. This page leads both files at one sitting: 059 first, then 060.
 
 What 060 is: one function that writes a staged record of 059 together with its offer rows,
@@ -55,10 +55,12 @@ This holds for every file of this sitting: those of 059, the checks and the roll
 
 ## Before the sitting (the operator)
 
-- Both pull requests are merged; neither merge applied anything.
+- The pull requests are merged: the one of 059, and the two that 060's text comes from (the one
+  that added it, and the later one that changed the function and this page). No merge applied
+  anything.
 - Every line of the Results of LOCAL_RUN_059.md and of LOCAL_RUN_060.md reads PASS (a line
   marked NOT RUN says why).
-- The operator computes from main the sha256 of the six files: the check, the up file and the
+- The operator computes, from a main that holds all of them, the sha256 of the six files: the check, the up file and the
   rollback of 059, the check, the up file and the rollback of 060 (LF line ends, one final
   newline). They stay in the operator's private notes.
 - The name and the reference of the production project stand in the operator's private notes,
@@ -119,9 +121,18 @@ are ready. Nothing is pasted before that.
    060 is not applied at this sitting.
 2. Step 8 of that page says that nothing is left to run. At this sitting, go on with Part B
    instead of closing the editor.
-3. If 059 was applied on an earlier day: paste APPLY_059_CHECK.sql once and press Run once.
+3. If 059 was applied on an earlier day: paste the whole of APPLY_059_CHECK.sql into a new,
+   empty query. Before you press Run, send the operator the editor text: the operator
+   compares its sha256 with the one computed from main. If they differ, STOP: nothing was run.
+   Else click once in the query, so that no text stays selected, and press Run once.
    It must read the answers its header gives for AFTER, K09 as said above. Any other value: STOP.
 4. In both cases, no import job runs before Part B is done.
+
+After a STOP that follows the apply of 059, K03 of APPLY_059_CHECK.sql says what stands. K03
+present true five times: 059 stands whole, its tables are empty and no code uses them. It may stay
+so: 060 is not applied at this sitting, no import job runs, and the operator puts the part "Undo"
+of SITTING_059.md to you; you decide. K03 present false five times: nothing of 059 stands. The
+operator writes the record of 059 in both cases.
 
 ## Part B: 060
 
@@ -132,7 +143,10 @@ The operator tells you again that the hour is right and that no job writes. Noth
 pasted before that.
 
 1. OWNER STEP 1: the check, BEFORE. Open a new, empty query. Paste the whole of
-   docs/investigations/2026-12-22-import-1-write/APPLY_060_CHECK.sql and press Run once. You
+   docs/investigations/2026-12-22-import-1-write/APPLY_060_CHECK.sql.
+   Before you press Run, send the operator the editor text: the operator
+   compares its sha256 with the one computed from main. If they differ, STOP: nothing was run.
+   Else click once in the query, so that no text stays selected, and press Run once. You
    must see a grid of four columns (section, object, fact, value) and no line that starts
    with ERROR. The operator reads it with you:
    - C01 version_at_least_150000 true
@@ -158,7 +172,10 @@ pasted before that.
    what the editor answered, word for word.
 5. OWNER STEP 5: the check, AFTER. Open a new, empty query, paste
    docs/investigations/2026-12-22-import-1-write/APPLY_060_CHECK.sql again (a fresh copy from
-   main) and press Run once. The operator reads it with you:
+   main). Before you press Run, send the operator the editor text: the operator
+   compares its sha256 with the one computed from main. If they differ, STOP: nothing was run.
+   Else click once in the query, so that no text stays selected, and press Run once.
+   The operator reads it with you:
    - C01 version_at_least_150000 true
    - C02 present true four times
    - C03 count 1, arguments p_holder text, p_rows jsonb, security_definer false, volatile true,
@@ -174,7 +191,7 @@ pasted before that.
    not there: the operator leads you through the lines on an unknown outcome, next.
 
 If the outcome of the run is unknown (the page closed, the network fell): paste the check
-again in a new query and press Run once.
+again in a new query, and compare and run it as in OWNER STEP 1.
 - C03 reads 1: the one transaction committed whole. Go on with OWNER STEP 5.
 - C03 reads 0: the run may still be working. Wait one minute and paste the check once more.
   If C03 now reads 1, go on with OWNER STEP 5. If it still reads 0, nothing was applied: on
@@ -225,6 +242,14 @@ the operator names the project in the chat again and you read it back, as the pa
 project, before anything is pasted" says. If what you read differs, STOP: nothing of the undo
 is run.
 
+Then the check, before anything is dropped. Paste the whole of APPLY_060_CHECK.sql into a new,
+empty query. Before you press Run, send the operator the editor text: the operator
+compares its sha256 with the one computed from main. If they differ, STOP: nothing was run.
+Else click once in the query, so that no text stays selected, and press Run once.
+C03 count 1 says that the function stands: go on with step 1. If C03 reads 0, there is nothing to
+drop: go to step 4, and only if 059 is to go too. If C03 reads any other count, or an ERROR line
+comes, STOP.
+
 1. The import service is off and stays off, but for the one take-down run that the undo of 059
    names. Without the function the import cannot write a record. A call that is already
    running ends by itself.
@@ -237,9 +262,14 @@ is run.
    text selected in the query. It drops the one
    function and touches no row. The staged records and the offer rows that the function wrote
    stay.
-   An ERROR line: nothing was dropped, STOP. Outcome unknown (the page closed, the network
+   An ERROR line: nothing was dropped. If the line is "canceling statement due to lock timeout",
+   press Run once more, on the operator's word and one time only. If that line comes again, STOP.
+   If it is any other ERROR line, STOP at once. Outcome unknown (the page closed, the network
    fell): the check of step 3 decides.
-3. Paste the check APPLY_060_CHECK.sql: C03 count 0, and C04 with other_grantees 0 and no
+3. Paste the whole of the check APPLY_060_CHECK.sql into a new, empty query. Before you press Run, send the operator the editor text: the operator
+   compares its sha256 with the one computed from main. If they differ, STOP: nothing was run.
+   Else click once in the query, so that no text stays selected, and press Run once.
+   You must see C03 count 0, and C04 with other_grantees 0 and no
    other row. Any other value: STOP.
 4. Only then, and only if 059 is to go too: the undo of 059, as the part "Undo" of
    SITTING_059.md says. In the other order the function of 060 would be left standing without
@@ -255,6 +285,12 @@ the sitting" on, with step 3 of Part A, then Part B.
 - What the function does when it is called. The check reads its name, its settings, its rights
   and whether its text is the right one. Its behaviour is shown by LOCAL_RUN_060.md alone (a throwaway local PostgreSQL,
   invented rows), on the version that page names; production runs PostgreSQL 17.
+- What the function does on PostgreSQL 17. That run was on 18.1, and neither the apply nor the check
+  calls the function. So it was never called on PostgreSQL 17 before the first import write, unless
+  a trial run on 17 comes first.
+- That every time reads as the caller means it. The caller sends every time with Z or a numeric
+  offset, because a time that ends in zone letters can read as another moment on PostgreSQL 17 than
+  on 18. The function does not test it.
 - What the two trial readings of production showed. Both checks were run there, read only, on
   PostgreSQL 17.6 before 059 was applied, and gave no error. They do not show: the parts of the
   checks that read the new tables (there was no such table yet); the tests of the functions'
@@ -286,7 +322,8 @@ the sitting" on, with step 3 of Part A, then Part B.
   exactly that observed time. An element that fails one of the two is refused with a word of its
   own, refused_stamp or refused_capture. The stamp must also be a real time and at most one hour
   ahead of the server's clock. It is not compared with the stamps of the offers that stand. A stamp that
-  is far too old passes, and it becomes the first and the last seen time of the offer.
+  is far too old passes, and it becomes the first and the last seen time of the offer. The
+  two time tests compare times inside one element, so times that are all wrong in the same way pass.
 - That an older price never comes back. After a newer record that wrote no offer, an older
   record of the same size and shop that is sent later can still get its offer. The same holds
   after a newer record whose offer is gone, once its staged row is gone too: the prune of 059

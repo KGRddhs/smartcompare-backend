@@ -49,6 +49,8 @@
 -- A NULL IN A RECORD: a null size, shop, id, stamp or observed_at that its offers need, and
 -- a null state or write_state with w3 true, refuse the element; any other null in a column
 -- that 059 keeps NOT NULL stops the call when the row is written.
+-- TIMES: the caller sends every time with Z or a numeric offset. The function does not test it.
+-- Why: a time that ends in zone letters can read as another moment on PostgreSQL 17 than on 18.
 --
 -- ONE CALL AT A TIME: a call that holds the lease takes a lock of its own and keeps it until
 -- its commit. A second call waits there and then sees the first one's rows.

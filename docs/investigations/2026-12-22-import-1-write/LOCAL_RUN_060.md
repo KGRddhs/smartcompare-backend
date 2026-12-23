@@ -32,6 +32,8 @@ connections open side by side.
   first is a sale and the second a list price of "15.000". It was observed one day ago; "newer"
   means twelve hours ago. Its stamp is one hour before its observed time.
   The capture time of each offer is the observed time.
+- THE TIMES: the caller sends every time with Z or a numeric offset, because a time that ends in
+  zone letters can read as another moment on PostgreSQL 17 than on 18. No step sends zone letters.
 - A pair is one size at one shop. Each step has a pair of its own, unless it names another step's.
 - An answer is written as [the words in order], then every count that is not 0. A count that is
   not named is 0. Every answer must hold the eleven counts and the outcomes and no other key.
@@ -254,6 +256,8 @@ on a step that must be refused means the refusal was seen.
 What this run does not show: it ran on PostgreSQL 18.1 in a cluster without a locale, while the
 database this text is written for runs 17.6 with the ICU provider and an English UTF-8 collation.
 Not called on 17 before the first import write; replacing an older offer is first met on 17 later.
+
+After this run only comment lines changed in the up file and in the check: their head notes.
 
 Server version: PostgreSQL 18.1 (production runs PostgreSQL 17)
 

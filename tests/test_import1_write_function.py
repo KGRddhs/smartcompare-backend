@@ -552,6 +552,9 @@ CHECK_ANSWERS = (
     "C06 functions of 059: count 6, before and after.",
 )
 
+#: The rule for every time a caller sends: in the header, on both pages.
+TIME_RULE = "caller sends every time with Z or a numeric offset"
+
 #: The check's head notes: the seven answers without 059, then the word on 060.
 CHECK_WITHOUT_059 = """
 WITHOUT 059 (its tables and functions do not exist): these seven values, and every other
@@ -861,8 +864,9 @@ SITTING_PLACES = {
         "",
         "- The name and the reference of the production project",
         """
-        The operator computes from main the sha256 of the six files: the check, the up
-        file and the rollback of 059, the check, the up file and the rollback of 060
+        The operator computes, from a main that holds all of them, the sha256 of the six
+        files: the check, the up file and the rollback of 059, the check, the up file
+        and the rollback of 060
         """,
     ),
     "the sign-in": (
@@ -954,6 +958,8 @@ SITTING_PLACES = {
         a word of its own, refused_stamp or refused_capture. The stamp must also be a
         real time and at most one hour ahead of the server's clock. It is not compared
         with the stamps of the offers that stand. A stamp that is far too old passes
+        [...] The two time tests compare times inside one element, so times that are all
+        wrong in the same way pass.
         """,
     ),
     "the project at Part A": (
@@ -1022,6 +1028,124 @@ SITTING_PLACES = {
         the sitting needs its own run of the check.
         """,
     ),
+    "the pull requests": (
+        "## Before the sitting (the operator)",
+        "",
+        "- Every line of the Results",
+        """
+        The pull requests are merged: the one of 059, and the two that 060's text comes
+        from (the one that added it, and the later one that changed the function and
+        this page). No merge applied anything.
+        """,
+    ),
+    "a check compared at Part A": (
+        "## Part A: 059 first",
+        "3. If 059 was applied on an earlier day:",
+        "It must read the answers its header gives for AFTER",
+        """
+        Before you press Run, send the operator the editor text: the operator compares
+        its sha256 with the one computed from main. If they differ, STOP: nothing was
+        run. Else click once in the query, so that no text stays selected, and press Run
+        once.
+        """,
+    ),
+    "a check compared before 060": (
+        "## Part B: 060",
+        "OWNER STEP 1:",
+        "You must see a grid of four columns",
+        """
+        Before you press Run, send the operator the editor text: the operator compares
+        its sha256 with the one computed from main. If they differ, STOP: nothing was
+        run. Else click once in the query, so that no text stays selected, and press Run
+        once.
+        """,
+    ),
+    "a check compared after 060": (
+        "## Part B: 060",
+        "OWNER STEP 5: the check, AFTER.",
+        "- C03 count 1, arguments",
+        """
+        Before you press Run, send the operator the editor text: the operator compares
+        its sha256 with the one computed from main. If they differ, STOP: nothing was
+        run. Else click once in the query, so that no text stays selected, and press Run
+        once.
+        """,
+    ),
+    "a check compared before the undo": (
+        "## Undo",
+        "Then the check, before anything is dropped.",
+        "C03 count 1 says that the function stands:",
+        """
+        Before you press Run, send the operator the editor text: the operator compares
+        its sha256 with the one computed from main. If they differ, STOP: nothing was
+        run. Else click once in the query, so that no text stays selected, and press Run
+        once.
+        """,
+    ),
+    "a check compared after the undo": (
+        "## Undo",
+        "3. Paste the whole of the check APPLY_060_CHECK.sql",
+        "You must see C03 count 0,",
+        """
+        Before you press Run, send the operator the editor text: the operator compares
+        its sha256 with the one computed from main. If they differ, STOP: nothing was
+        run. Else click once in the query, so that no text stays selected, and press Run
+        once.
+        """,
+    ),
+    "059 after a STOP at Part A": (
+        "## Part A: 059 first",
+        "no import job runs before Part B is done.",
+        "",
+        """
+        After a STOP that follows the apply of 059, K03 of APPLY_059_CHECK.sql says what
+        stands. K03 present true five times: 059 stands whole, its tables are empty and
+        no code uses them. It may stay so: 060 is not applied at this sitting, no import
+        job runs, and the operator puts the part "Undo" of SITTING_059.md to you; you
+        decide. K03 present false five times: nothing of 059 stands. The operator writes
+        the record of 059 in both cases.
+        """,
+    ),
+    "what stands before the undo": (
+        "## Undo",
+        "nothing of the undo is run. Then the check, before anything is dropped.",
+        "1. The import service is off",
+        """
+        C03 count 1 says that the function stands: go on with step 1. If C03 reads 0,
+        there is nothing to drop: go to step 4, and only if 059 is to go too. If C03
+        reads any other count, or an ERROR line comes, STOP.
+        """,
+    ),
+    "the rollback's lock": (
+        "## Undo",
+        "An ERROR line: nothing was dropped.",
+        "Outcome unknown",
+        """
+        If the line is "canceling statement due to lock timeout", press Run once more,
+        on the operator's word and one time only. If that line comes again, STOP. If it
+        is any other ERROR line, STOP at once.
+        """,
+    ),
+    "not called on 17": (
+        "## What this sitting does not prove",
+        "- What the function does on PostgreSQL 17.",
+        "- That every time reads as the caller means it.",
+        """
+        neither the apply nor the check calls the function. So it was never called on
+        PostgreSQL 17 before the first import write, unless a trial run on 17 comes
+        first.
+        """,
+    ),
+    "the time rule": (
+        "## What this sitting does not prove",
+        "- That every time reads as the caller means it.",
+        "- What the two trial readings of production showed.",
+        """
+        The caller sends every time with Z or a numeric offset, because a time that ends
+        in zone letters can read as another moment on PostgreSQL 17 than on 18. The
+        function does not test it.
+        """,
+    ),
 }
 
 #: Every sentence of the sitting page that holds STOP, part by part, in order.
@@ -1054,15 +1178,22 @@ STOPS = {
         "If what you read differs, STOP: neither 059 nor 060 is applied.",
         "If it moved, STOP.",
         "Any other value: STOP, and 060 is not applied at this sitting.",
+        "If they differ, STOP: nothing was run.",
         "Any other value: STOP.",
+        """
+        After a STOP that follows the apply of 059, K03 of APPLY_059_CHECK.sql says what
+        stands.
+        """,
     ],
     "## Part B: 060": [
         "If what you read differs, STOP: nothing of 060 is run.",
+        "If they differ, STOP: nothing was run.",
         "Any other value: STOP, and apply nothing.",
         """
         If they differ, STOP: nothing was run; clear the query and paste again only when
         the operator says so.
         """,
+        "If they differ, STOP: nothing was run.",
         "Any other value: STOP.",
         "- C03 reads any other count, or the check gives an ERROR line: STOP.",
         "After a STOP anywhere in Part B, 059 stays as Part A left it.",
@@ -1080,11 +1211,15 @@ STOPS = {
     ],
     "## Undo": [
         "If what you read differs, STOP: nothing of the undo is run.",
+        "If they differ, STOP: nothing was run.",
+        "If C03 reads any other count, or an ERROR line comes, STOP.",
         """
         If they differ, STOP: nothing of the undo is run; clear the query and paste
         again only when the operator says so.
         """,
-        "An ERROR line: nothing was dropped, STOP.",
+        "If that line comes again, STOP.",
+        "If it is any other ERROR line, STOP at once.",
+        "If they differ, STOP: nothing was run.",
         "Any other value: STOP.",
     ],
 }
@@ -1943,6 +2078,44 @@ def test_import1_w59_the_check_names_both_states():
     notes = _compact(re.sub(r"(?m)^\s*--", " ", raw.split("\nWITH ", 1)[0]))
     assert notes.count(_compact(CHECK_WITHOUT_059)) == 1, "the state without 059"
     assert "TWO STATES, one expected answer for each row in each of them:" in notes
+
+
+def test_import1_w60_each_check_is_compared_at_its_step():
+    _stands("a check compared at Part A")
+    _stands("a check compared before 060")
+    _stands("a check compared after 060")
+    _stands("a check compared before the undo")
+    _stands("a check compared after the undo")
+
+
+def test_import1_w61_the_pull_requests_060_comes_from():
+    _stands("the pull requests")
+
+
+def test_import1_w62_what_stands_after_a_stop_in_part_a():
+    _stands("059 after a STOP at Part A")
+
+
+def test_import1_w63_a_check_before_the_undo():
+    _stands("what stands before the undo")
+
+
+def test_import1_w64_the_rollback_meets_a_lock():
+    _stands("the rollback's lock")
+
+
+def test_import1_w65_every_time_with_an_offset():
+    _stands("the time rule")
+    header = _header(_require(UP))
+    assert "TIMES: the %s. The function does not test it." % TIME_RULE in header
+    why = "a time that ends in zone letters can read as another moment on PostgreSQL 17"
+    assert header.count(why + " than on 18.") == 1, "the reason in the header"
+    want = "THE TIMES: the %s, because %s than on 18." % (TIME_RULE, why)
+    assert _compact(_require(LOCAL_RUN)).count(want) == 1, "the local-run page"
+
+
+def test_import1_w66_limit_not_called_on_17():
+    _stands("not called on 17")
 
 
 def test_import1_w53_the_capture_time_is_the_observed_time():
