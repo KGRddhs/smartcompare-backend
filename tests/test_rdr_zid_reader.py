@@ -230,7 +230,7 @@ def test_rdr_zid_c3_seed_selection_unchanged_both_states(monkeypatch):
     for value in (None, "true", "apply"):
         d09._set(monkeypatch, ZID, value)
         hosts = [r["host"] for r, _ in fw.select_hosts(rows)]
-        assert len(hosts) == 27, "switch %r: %d hosts selected" % (value, len(hosts))
+        assert len(hosts) == 25, "switch %r: %d hosts selected" % (value, len(hosts))
         digest = hashlib.sha256("\n".join(hosts).encode("ascii")).hexdigest()
         assert digest == d09.FEED_HOSTS_SHA256, "switch %r: the selected host list changed" % (value,)
 

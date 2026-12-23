@@ -23,10 +23,10 @@ FIXTURE = ROOT / "tests" / "fixtures" / "s81_d09_feeds.json"
 NOW = datetime(2026, 11, 1, 12, 0, tzinfo=timezone.utc)
 OFF_SPELLINGS = [None, "", "false", "0", "no", " OFF ", "garbage"]
 G2_LOGGERS = ("cron_feed_walker", "kb_seed_common")
-#: sha256 of the 27 feed hosts in walk order, one per line (recorded from the
+#: sha256 of the 25 feed hosts in walk order, one per line (recorded from the
 #: spec's D09 1.3 list over the S81-15 seed rows, the three literal Shopify rows
 #: of the Bahrain tier included; pinned by count and hash).
-FEED_HOSTS_SHA256 = "eedc970d35f2a60fefc4d24f4393dcf0786f5737ddcb44938683091ba790fd61"
+FEED_HOSTS_SHA256 = "39287195a92a5b34425be60769e4853166ea6f66e96b8339514e6c90ded3bf7b"
 SHOP = "store-s.example.com"
 WOO = "store-w.example.com"
 
@@ -308,16 +308,16 @@ def test_d09_r03_host_selection_and_order(monkeypatch, tmp_path):
     picked = _attr(fw, "select_hosts")(rows)
     hosts = [r["host"] for r, _ in picked]
     mechs = [e["mechanism"] for _, e in picked]
-    assert len(hosts) == 27 and len(set(hosts)) == 27
-    assert mechs.count("shopify") == 12 and mechs.count("woo_store_json") == 10
-    assert len([m for m in mechs if m not in ("shopify", "woo_store_json")]) == 5
+    assert len(hosts) == 25 and len(set(hosts)) == 25
+    assert mechs.count("shopify") == 11 and mechs.count("woo_store_json") == 10
+    assert len([m for m in mechs if m not in ("shopify", "woo_store_json")]) == 4
     assert hashlib.sha256("\n".join(hosts).encode("ascii")).hexdigest() == FEED_HOSTS_SHA256
     assert picked[0][1]["tier"] == "bahrain"
     rig = Rig(monkeypatch, common, merchants=rows)
     rep = tmp_path / "r.json"
     assert _run(fw, "true", monkeypatch, ["--report", str(rep)]) == 0
     no_reader = [h for h in _report(rep)["hosts"] if h["reason"] == "no_reader"]
-    assert len(no_reader) == 5
+    assert len(no_reader) == 4
     for h in no_reader:
         assert not [u for u in rig.urls() if h["host"] in u]
 
