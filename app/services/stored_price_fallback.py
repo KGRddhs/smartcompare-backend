@@ -13,6 +13,12 @@ all its offers, its rows of other markets too. No such shop left refuses ``marke
 shop read reaching its row bound refuses ``too_many``; more than the bound kept refuses
 ``too_many`` as before. Within the bound the step is unchanged and the switch is not read.
 
+SV0-TIME: ``ENABLE_SV0_READ_TIME`` (default OFF, the same idiom, read PER CALL and only
+where a read is about to start). Off, the bound of the read is 1.5 seconds. On, it is what
+the comparison has left beyond the seconds kept for the work after the step (the scores and
+the verdict), never under 1.5 and never over 4.0; it is 4.0 when the caller has no deadline.
+The calls, their order and every rule below are the same.
+
 What it does. For a Bahrain fragrance comparison, ONE step after the fairness
 reconcile and the two pre-scoring guards (and before scoring and any yield) looks
 at each product slot whose price the user would NOT see, decided by the builder's
@@ -88,6 +94,9 @@ SV0_SIZE_PEND_SWITCH = "ENABLE_SV0_SIZE_PEND"
 #: SV0-MKT: over the shop bound only the served market's shops are counted (default OFF;
 #: read per call, only where the shop bound would refuse a slot).
 SV0_MARKET_BOUND_SWITCH = "ENABLE_SV0_MARKET_BOUND"
+#: SV0-TIME: the bound of the read follows the time the comparison has left (default OFF;
+#: read per call, only where a read is about to start).
+SV0_READ_TIME_SWITCH = "ENABLE_SV0_READ_TIME"
 
 # --------------------------------------------------------------------------- the relations
 SV0_PRODUCTS_TABLE = "kb_products"
@@ -117,8 +126,12 @@ SV0_FUTURE_SKEW_SECONDS = 300
 SV0_MAX_BHD = 2000.0
 #: The far-price ratio between shops.
 SV0_FAR_RATIO = 1.5
-#: The one bound on the read.
+#: The one bound on the read (SV0-TIME: the least one with its switch on).
 SV0_TIMEOUT_SECONDS = 1.5
+#: SV0-TIME: the largest bound on the read.
+SV0_LONG_TIMEOUT_SECONDS = 4.0
+#: SV0-TIME: what a longer bound leaves of the comparison for the work after the step.
+SV0_TAIL_SECONDS = 5.5
 #: With a deadline, the read runs only with at least this much left.
 SV0_MIN_RESIDUAL_SECONDS = 1.5
 #: Reads in flight in the process at most.
@@ -218,6 +231,25 @@ def _market_bound_on() -> bool:
     """SV0-MKT: True iff the market bound switch is truthy. Read PER CALL, and only where the
     shop bound would refuse a slot (never with the main switch off)."""
     return os.getenv(SV0_MARKET_BOUND_SWITCH, "").strip().lower() in _TRUTHY
+
+
+def _read_time_on() -> bool:
+    """SV0-TIME: True iff the read time switch is truthy. Read PER CALL, and only where a read
+    is about to start (never with the main switch off)."""
+    return os.getenv(SV0_READ_TIME_SWITCH, "").strip().lower() in _TRUTHY
+
+
+def _read_bound(deadline: Any) -> float:
+    """SV0-TIME: the bound of the read about to start, in seconds. Switch off:
+    SV0_TIMEOUT_SECONDS, and no clock is read. On: the time left to the deadline less
+    SV0_TAIL_SECONDS, from SV0_TIMEOUT_SECONDS to SV0_LONG_TIMEOUT_SECONDS; with no deadline
+    SV0_LONG_TIMEOUT_SECONDS."""
+    if not _read_time_on():
+        return SV0_TIMEOUT_SECONDS
+    if deadline is None:
+        return SV0_LONG_TIMEOUT_SECONDS
+    spare = float(deadline) - _monotonic() - SV0_TAIL_SECONDS
+    return min(SV0_LONG_TIMEOUT_SECONDS, max(SV0_TIMEOUT_SECONDS, spare))
 
 
 def _now() -> datetime:
@@ -1262,6 +1294,7 @@ async def _fill(product_data: Any, products: Any, *, query: Any, explicit_pair: 
     if client is None:
         raise RuntimeError("no service-role client")
     loop = asyncio.get_running_loop()
+    bound = _read_bound(deadline)
     with _INFLIGHT_LOCK:
         _INFLIGHT["n"] += 1
     try:
@@ -1272,7 +1305,7 @@ async def _fill(product_data: Any, products: Any, *, query: Any, explicit_pair: 
             _INFLIGHT["n"] = max(0, _INFLIGHT["n"] - 1)
         raise
     try:
-        status, payload = await asyncio.wait_for(asyncio.shield(future), timeout=SV0_TIMEOUT_SECONDS)
+        status, payload = await asyncio.wait_for(asyncio.shield(future), timeout=bound)
     except asyncio.TimeoutError:
         for slot in slots:
             reasons[slot["i"]] = "timeout"
