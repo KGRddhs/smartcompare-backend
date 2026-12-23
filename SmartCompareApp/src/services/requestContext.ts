@@ -14,12 +14,13 @@
  *   X-Compare-Request-Id   a lower-case uuid4 minted by newCompareRequestId()
  *                          at the compare call site (one per compare attempt)
  *                          and passed in; never derived from a path list.
- *   X-Client-Capabilities  CLIENT_CAPABILITIES joined with ','. INC-C1a
+ *   X-Client-Capabilities  clientCapabilities() joined with ','. INC-C1a
  *                          declares 'price_size' (the card draws the bottle
  *                          size); INC-C1 adds 'price_asof' (the card words a
- *                          dated price as "Last checked ..."). This build
- *                          never declares 'vision_anthropic': the server's
- *                          camera vision gate reads that token.
+ *                          dated price as "Last checked ..."). CAM-2 adds
+ *                          'vision_anthropic', which the server's camera
+ *                          vision gate reads, when the native version (read
+ *                          per call) is at least 1.0.1.
  *
  * X-Device-Fingerprint-Legacy is NOT built here: it rides register and the two
  * social sign-ins only (authService), never a metered request.
@@ -34,11 +35,42 @@
  * resolves (or returns) normally: a failing builder only omits its header.
  */
 
+import * as Application from 'expo-application';
 import * as Crypto from 'expo-crypto';
 import { getDeviceFingerprint } from './deviceFingerprint';
+import { compareVersions } from '../utils/versionCompare';
 
 /** The capabilities this client renders (R-S08-6; INC-C1a: the bottle size; INC-C1: the price date). */
 export const CLIENT_CAPABILITIES: readonly string[] = ['price_size', 'price_asof'];
+
+/** CAM-2: the token a binary whose native camera and photo prompts name Anthropic declares. */
+export const VISION_CAPABILITY = 'vision_anthropic';
+
+/** CAM-2: the first native version whose prompts name Anthropic (CAM-1). */
+export const VISION_MIN_NATIVE_VERSION = '1.0.1';
+
+/**
+ * CAM-2: true only when the NATIVE version (expo-application, read per call,
+ * never the bundle) parses and is at or above VISION_MIN_NATIVE_VERSION. An
+ * unparseable or absent version or a failing read is false: web or a missing
+ * native module sends no token; Expo Go reports its own host version and is
+ * not a supported runtime for this check.
+ */
+export function nativeVisionCapable(): boolean {
+  try {
+    const c = compareVersions(Application.nativeApplicationVersion, VISION_MIN_NATIVE_VERSION);
+    return c === 0 || c === 1;
+  } catch {
+    return false;
+  }
+}
+
+/** CAM-2: the capability list of one request (a fresh copy; the constant never changes). */
+export function clientCapabilities(): string[] {
+  const list = [...CLIENT_CAPABILITIES];
+  if (nativeVisionCapable()) list.push(VISION_CAPABILITY);
+  return list;
+}
 
 /** The request-config key a call site sets to put a request on the metered allowlist. */
 export const REQUEST_CONTEXT_MARKER = 'qarenRequestContext';
@@ -152,8 +184,9 @@ export async function buildContextHeaders(
   }
   const id = opts && opts.compareRequestId;
   if (typeof id === 'string' && UUID_V4.test(id)) headers['X-Compare-Request-Id'] = id;
-  if (CLIENT_CAPABILITIES.length > 0) {
-    headers['X-Client-Capabilities'] = CLIENT_CAPABILITIES.join(',');
+  const capabilities = clientCapabilities();
+  if (capabilities.length > 0) {
+    headers['X-Client-Capabilities'] = capabilities.join(',');
   }
   return headers;
 }
