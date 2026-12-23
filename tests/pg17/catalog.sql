@@ -1,5 +1,5 @@
 -- Schema public as the texts can change it, one line a fact: kind, object, name, value.
--- Left out: extensions and what belongs to them, types, comments, default rights, grant options.
+-- Left out: extensions and what belongs to them, types, comments, the order of columns, default rights, grant options.
 WITH own AS (
     SELECT c.oid, c.relname::text AS name, c.relkind, c.relrowsecurity, c.relforcerowsecurity, c.reloptions, c.relacl, c.relowner
     FROM pg_catalog.pg_class AS c
