@@ -348,9 +348,10 @@ NEG_LOG_KEYS = tuple(name for name, _forms in NEG_FAMILIES) + NEG_HELD + ("error
 #: garbage, false, 0, no, off and the word dry): no rule is built, the own-brand setting is not read, no product
 #: field is read for the unit, no other function of it is called and no line of it is logged. A truthy word (dry) only
 #: counts and samples: every product is kept or dropped as before. The word apply drops, before any id or row, a
-#: product whose title or address marks it as a copy of another brand's perfume, a "<house> type" product and a
+#: product whose title, brand field, option text or address marks it as a copy of another brand's perfume and a
 #: product of a host of the own-brand setting that stands under another brand: it counts as copy on its host's
-#: line (a second format, at apply only), in the report and in the totals. A mark that stands only in a kind is
+#: line (a second format, at apply only), in the report and in the totals (a title that an earlier guard drops stays
+#: counted there). One marked option drops the whole product. A mark that stands only in a kind is
 #: noted (counted and sampled, never dropped). The words live in scripts/copy_marks.py, imported inside functions.
 COPY_MARK_FLAG = "ENABLE_FEED_WALKER_COPY_MARK"
 #: RDR-COPY: the operator's own-brand setting: JSON text of an object, host -> list of brand texts. A host of it is
@@ -359,9 +360,10 @@ COPY_MARK_FLAG = "ENABLE_FEED_WALKER_COPY_MARK"
 #: walked host it is, a brand of it only as a product's own stored brand in a dry sample; the list line holds its
 #: host count only.
 OWN_BRAND_HOSTS_SETTING = "FEED_WALKER_OWN_BRAND_HOSTS"
-#: RDR-COPY: the integers of the copy and copy_total lines, in line order (copy = title + address + brand_type +
-#: listed; kind counts the noted products).
-COPY_LOG_KEYS = ("copy", "title", "kind", "address", "brand_type", "listed", "noted", "stopped", "genuine", "error")
+#: RDR-COPY: the integers of the copy and copy_total lines, in line order (copy = title + address + brand + option +
+#: brand_type + listed; kind counts the noted products).
+COPY_LOG_KEYS = ("copy", "title", "kind", "address", "brand", "option", "brand_type", "listed", "noted", "stopped",
+                 "genuine", "error")
 #: RDR-COPY, dry mode: at most this many copy_sample lines per host and outcome (held: stopped and genuine together),
 #: each title and seen text folded to one line and cut as a perf sample's title.
 COPY_SAMPLE_CAPS = {"copy": 12, "noted": 4, "held": 4}
@@ -1238,9 +1240,10 @@ def _count_clean(walk: HostWalk, brand: str, title: str) -> None:
 
 
 def _copy_start(mode: str) -> Tuple[str, Any, Dict[str, Tuple[str, ...]]]:
-    """RDR-COPY, switch not off, once per run: the rules (a fault runs the walk as off; the setting is then not
-    read) and the own-brand setting (a fault leaves it empty and the marks still act), a fault logged once with its
-    type's name only; then the copy_list line with the setting's host count. Returns (mode, rules, hosts)."""
+    """RDR-COPY, switch not off, once per run: the rules (a fault, copy_rules_skipped, runs the walk as off; the
+    setting is then not read) and the own-brand setting (a fault, copy_list_skipped, leaves it empty and the marks
+    still act), a fault logged once with its type's name only; then the copy_list line with the setting's host
+    count. Returns (mode, rules, hosts)."""
     rules: Any = None
     hosts: Dict[str, Tuple[str, ...]] = {}
     fault: Optional[BaseException] = None
@@ -1255,16 +1258,16 @@ def _copy_start(mode: str) -> Tuple[str, Any, Dict[str, Tuple[str, ...]]]:
         except Exception as exc:  # noqa: BLE001 - a bad setting leaves the list empty
             fault = exc
     except Exception as exc:  # noqa: BLE001 - rules that do not build run the walk as off
-        rules, fault = None, exc
+        logger.warning("%s copy_rules_skipped (%s)", PREFIX, type(exc).__name__)
+        return common.MODE_OFF, None, {}
     if fault is not None:
         logger.warning("%s copy_list_skipped (%s)", PREFIX, type(fault).__name__)
-    if rules is None:
-        return common.MODE_OFF, None, {}
     logger.info("%s copy_list mode=%s hosts=%d version=%d", PREFIX, mode, len(hosts), version)
     return mode, rules, hosts
 
 
-def _copy_note(walk: HostWalk, title: str, kinds: Optional[List[Any]], address: Optional[str], brand: str) -> bool:
+def _copy_note(walk: HostWalk, title: str, kinds: Optional[List[Any]], address: Optional[str], brand: str,
+               options: Optional[List[Any]] = None) -> bool:
     """RDR-COPY, switch not off: the copy mark's verdict of one product into walk.copy (copy and its place or
     brand_type, noted and kind, stopped, genuine), and in the dry mode a sample within COPY_SAMPLE_CAPS (outcome,
     place, word, brand, title, seen; title and seen cut as a perf sample's title). Every count is applied after the
@@ -1272,7 +1275,7 @@ def _copy_note(walk: HostWalk, title: str, kinds: Optional[List[Any]], address: 
     try:
         from scripts import copy_marks as cm
 
-        got = cm.verdict(walk.copy_rules, title, kinds, address, brand, own_brands=walk.copy_own)
+        got = cm.verdict(walk.copy_rules, title, kinds, address, brand, own_brands=walk.copy_own, options=options)
         outcome = got.outcome
         if outcome == "copy":
             keys = ["copy", "brand_type" if got.family == "brand_type" else got.place]
@@ -1301,8 +1304,8 @@ def _log_copy(walk: HostWalk, perf: str) -> List[int]:
     """RDR-COPY, switch not off, right after a host's host line: its copy line (the host, the perfume test's mode
     and counts only), then its dry samples. Returns the line's integers."""
     values = [walk.copy.get(key, 0) for key in COPY_LOG_KEYS]
-    logger.info("%s copy host=%s perf=%s copy=%d title=%d kind=%d address=%d brand_type=%d listed=%d noted=%d "
-                "stopped=%d genuine=%d error=%d", PREFIX, walk.host, perf, *values)
+    logger.info("%s copy host=%s perf=%s copy=%d title=%d kind=%d address=%d brand=%d option=%d brand_type=%d "
+                "listed=%d noted=%d stopped=%d genuine=%d error=%d", PREFIX, walk.host, perf, *values)
     for outcome, place, word, brand, title, seen in walk.copy_samples:
         logger.info("%s copy_sample host=%s outcome=%s place=%s word=%s brand=%s title=%s seen=%s", PREFIX,
                     walk.host, outcome, place, word, brand, title, seen)
@@ -1313,19 +1316,20 @@ def _log_copy_total(mode: str, hosts: int, totals: Dict[str, int]) -> None:
     """RDR-COPY, switch not off, once per run after the totals line (and the neg line): the copy_total line (the
     hosts with a copy, then each field summed over the run's hosts). Fixed words and integers only."""
     values = [totals.get(key, 0) for key in COPY_LOG_KEYS]
-    logger.info("%s copy_total mode=%s hosts=%d copy=%d title=%d kind=%d address=%d brand_type=%d listed=%d "
-                "noted=%d stopped=%d genuine=%d error=%d", PREFIX, mode, hosts, *values)
+    logger.info("%s copy_total mode=%s hosts=%d copy=%d title=%d kind=%d address=%d brand=%d option=%d brand_type=%d "
+                "listed=%d noted=%d stopped=%d genuine=%d error=%d", PREFIX, mode, hosts, *values)
 
 
 def _product(walk: HostWalk, brand: Any, title: str, gtins: List[Optional[str]], observed: Any, *,
-             kinds: Optional[List[Any]] = None, address: Optional[str] = None) -> Optional[str]:
+             kinds: Optional[List[Any]] = None, address: Optional[str] = None,
+             options: Optional[List[Any]] = None) -> Optional[str]:
     """The juice id through the S81-14 identity helper; never a guessed brand."""
     kb = common.kb_leaf()
     if not isinstance(brand, str) or not brand.strip():
         walk.bump("no_brand")
         return None
     # RDR-COPY, switch not off: the copy mark asked of the brand to be stored, before any id or row.
-    if walk.copy_mode != common.MODE_OFF and _copy_note(walk, title, kinds, address, brand.strip()):
+    if walk.copy_mode != common.MODE_OFF and _copy_note(walk, title, kinds, address, brand.strip(), options):
         walk.bump("copy")
         return None
     pid = kb.kb_product_id(brand.strip(), title)
@@ -1446,14 +1450,18 @@ def map_shopify(walk: HostWalk, origin: str, product: Any, currency: str, observ
              for v in variants]
     copy_kinds: Optional[List[Any]] = None
     copy_address: Optional[str] = None
+    copy_options: Optional[List[Any]] = None
     if walk.copy_mode != common.MODE_OFF:
-        # RDR-COPY: the kinds are the product type and each tag, the address is the handle (switch not off only).
+        # RDR-COPY: the kinds are the product type and each tag, the address is the handle, the options are the
+        # variants' titles (switch not off only).
         raw_tags = product.get("tags")
         tags_list = raw_tags.split(",") if isinstance(raw_tags, str) else raw_tags
         copy_kinds = [ptype] + ([t.strip() for t in tags_list if isinstance(t, str)] if isinstance(tags_list, list)
                                 else [])
         copy_address = product.get("handle") if isinstance(product.get("handle"), str) else None
-    pid = _product(walk, product.get("vendor"), title, gtins, observed, kinds=copy_kinds, address=copy_address)
+        copy_options = [v.get("title") for v in variants]
+    pid = _product(walk, product.get("vendor"), title, gtins, observed, kinds=copy_kinds, address=copy_address,
+                   options=copy_options)
     if pid is None:
         return
     walk.kept += 1
