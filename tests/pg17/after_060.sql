@@ -1,5 +1,5 @@
--- Every function that the texts bring is called: the import's seven as the service role, the savings sum as it asks to
--- be called, and the two app roles are turned away. Invented rows only; at the end none is left.
+-- Every function that the texts bring is called once or twice, by the names of its arguments and with the roles that may
+-- call it; the two app roles are turned away from the import's. Invented rows only; at the end none is left.
 SET ROLE service_role;
 DO $import$
 DECLARE
@@ -10,7 +10,8 @@ DECLARE
   answer jsonb;
   n bigint;
 BEGIN
-  IF public.kb_import_lease_take(run, 900) IS DISTINCT FROM true OR public.kb_import_lease_renew(run, 900) IS DISTINCT FROM true THEN
+  IF public.kb_import_lease_take(p_holder => run, p_seconds => 900) IS DISTINCT FROM true
+    OR public.kb_import_lease_renew(p_holder => run, p_seconds => 900) IS DISTINCT FROM true THEN
     RAISE EXCEPTION 'pg17: the lease was not given';
   END IF;
   element := jsonb_build_object(
@@ -31,7 +32,7 @@ BEGIN
       'canonical_url', 'https://testhouse.example.test/velvet')));
 
   -- a good record is written with its offer; the same record again is known and writes nothing
-  answer := public.import1_write_records(run, jsonb_build_array(element));
+  answer := public.import1_write_records(p_holder => run, p_rows => jsonb_build_array(element));
   IF answer -> 'outcomes' IS DISTINCT FROM '["offer"]' OR answer -> 'records' IS DISTINCT FROM '1' OR answer -> 'offers_inserted' IS DISTINCT FROM '1' THEN
     RAISE EXCEPTION 'pg17: the first call answered %', answer;
   END IF;
@@ -41,7 +42,7 @@ BEGIN
   IF n <> 1 THEN
     RAISE EXCEPTION 'pg17: the staged row does not name the offer row';
   END IF;
-  answer := public.import1_write_records(run, jsonb_build_array(element));
+  answer := public.import1_write_records(p_holder => run, p_rows => jsonb_build_array(element));
   IF answer -> 'outcomes' IS DISTINCT FROM '["known"]' OR answer -> 'records' IS DISTINCT FROM '0' OR answer -> 'offers_inserted' IS DISTINCT FROM '0' THEN
     RAISE EXCEPTION 'pg17: the second call answered %', answer;
   END IF;
@@ -49,11 +50,12 @@ BEGIN
   -- one closed host is cleared; a body whose record is not held is pruned, and nothing else
   INSERT INTO public.kb_import_host_closings (line_no, host, host_form, opened_sha256, opened_by, file_sha256, first_answer)
   VALUES (1, 'closed.example.test', 'source', repeat('d', 64), 'record', repeat('c', 64), '403');
-  IF public.kb_import_clear_host(run, 'closed.example.test', 'ruling-1', now(), 1, false) IS DISTINCT FROM 1 THEN
+  IF public.kb_import_clear_host(p_holder => run, p_host => 'closed.example.test', p_ruling => 'ruling-1',
+    p_seen_before => now(), p_expect => 1, p_subdomains => false) IS DISTINCT FROM 1 THEN
     RAISE EXCEPTION 'pg17: the closed host was not cleared';
   END IF;
   INSERT INTO public.kb_import_bodies (record_version, record_sha256, record) VALUES (1, repeat('a', 64), '{"version": 1}');
-  answer := public.kb_import_prune(run, 7, 72, 100);
+  answer := public.kb_import_prune(p_holder => run, p_unwritten_days => 7, p_body_hours => 72, p_limit => 100);
   IF answer IS DISTINCT FROM '{"unwritten": 0, "older_offer": 0, "gone_offer": 0, "bodies": 1}' THEN
     RAISE EXCEPTION 'pg17: the prune answered %', answer;
   END IF;
@@ -61,7 +63,7 @@ BEGIN
   IF answer - 'bytes' IS DISTINCT FROM '{"records": 1, "held": 0, "bodies": 0, "closings_open": 0}' THEN
     RAISE EXCEPTION 'pg17: the size answered %', answer;
   END IF;
-  IF public.kb_import_lease_give(run) IS DISTINCT FROM true THEN
+  IF public.kb_import_lease_give(p_holder => run) IS DISTINCT FROM true THEN
     RAISE EXCEPTION 'pg17: the lease was not taken back';
   END IF;
 END
@@ -92,7 +94,9 @@ BEGIN
     PERFORM set_config('request.jwt.claim.role', caller.claimed, true),
       set_config('request.jwt.claim.sub', coalesce(caller.sub::text, ''), true),
       set_config('request.jwt.claims', jsonb_build_object('role', caller.claimed, 'sub', caller.sub)::text, true);
-    SELECT s.savings_bhd, s.decisions_count INTO answer FROM public.home_savings_aggregate(me) AS s;
+    EXECUTE format('SET LOCAL ROLE %I', caller.claimed);
+    SELECT s.savings_bhd, s.decisions_count INTO answer FROM public.home_savings_aggregate(p_user_id => me) AS s;
+    RESET ROLE;
     IF answer.savings_bhd IS DISTINCT FROM caller.savings OR answer.decisions_count IS DISTINCT FROM caller.decisions THEN
       RAISE EXCEPTION 'pg17: % reads %', caller.who, answer;
     END IF;
@@ -122,7 +126,7 @@ BEGIN
     END IF;
     EXECUTE format('SET LOCAL ROLE %I', who);
     BEGIN
-      PERFORM public.import1_write_records('run-aaaa1111', '[]');
+      PERFORM public.import1_write_records(p_holder => 'run-aaaa1111', p_rows => '[]');
       RAISE EXCEPTION 'pg17: % was let in', who;
     EXCEPTION WHEN insufficient_privilege THEN
       IF SQLERRM <> 'permission denied for function import1_write_records' THEN
