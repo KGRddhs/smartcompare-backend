@@ -15,8 +15,9 @@ shop read reaching its row bound refuses ``too_many``; more than the bound kept 
 
 SV0-TIME: ``ENABLE_SV0_READ_TIME`` (default OFF, the same idiom, read PER CALL and only
 where a read is about to start). Off, the bound of the read is 1.5 seconds. On, it is what
-the comparison has left beyond the seconds kept for the work after the step (the scores and
-the verdict), never under 1.5 and never over 4.0; it is 4.0 when the caller has no deadline.
+the comparison has left beyond the 6.0 seconds kept for the work after the step (the scores,
+the verdict and the check of its text), never under 1.5 and never over 4.0; it is 4.0 when
+the caller has no deadline.
 The calls, their order and every rule below are the same.
 
 What it does. For a Bahrain fragrance comparison, ONE step after the fairness
@@ -131,7 +132,7 @@ SV0_TIMEOUT_SECONDS = 1.5
 #: SV0-TIME: the largest bound on the read.
 SV0_LONG_TIMEOUT_SECONDS = 4.0
 #: SV0-TIME: what a longer bound leaves of the comparison for the work after the step.
-SV0_TAIL_SECONDS = 5.5
+SV0_TAIL_SECONDS = 6.0
 #: With a deadline, the read runs only with at least this much left.
 SV0_MIN_RESIDUAL_SECONDS = 1.5
 #: Reads in flight in the process at most.

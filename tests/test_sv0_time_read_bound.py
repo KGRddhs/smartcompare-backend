@@ -2,7 +2,7 @@
 
 ENABLE_SV0_READ_TIME (default OFF, the house boolean idiom, read per call and only where
 the bound of a read is set). Off: the bound is 1.5 seconds, as before the switch. On: the
-bound is what the comparison has left beyond the 5.5 seconds kept for the work after the
+bound is what the comparison has left beyond the 6.0 seconds kept for the work after the
 step, never under 1.5 and never over 4.0; it is 4.0 when the caller has no deadline. The
 calls, their order, the rules of what may be served, the places in flight and the log line
 stay as they were.
@@ -61,12 +61,12 @@ TICK = 0.1  # the coarse clock of a test machine
 BOUNDS = (
     (None, 4.0),
     (30.0, 4.0),
-    (9.75, 4.0),
-    (9.5, 4.0),
-    (9.25, 3.75),
-    (8.25, 2.75),
-    (7.25, 1.75),
-    (7.0, 1.5),
+    (10.25, 4.0),
+    (10.0, 4.0),
+    (9.75, 3.75),
+    (8.75, 2.75),
+    (7.75, 1.75),
+    (7.5, 1.5),
     (6.0, 1.5),
     (1.5, 1.5),
 )
@@ -109,9 +109,9 @@ class SlowClient(FakeClient):
 
 
 class Result:
-    def __init__(self, pd, client, records, bounds, seconds, places):
+    def __init__(self, pd, client, records, bounds, seconds, places, cut):
         self.pd, self.client, self.bounds = pd, client, bounds
-        self.seconds, self.places = seconds, places
+        self.seconds, self.places, self.cut = seconds, places, cut
         mine = [r for r in records if r.getMessage().startswith("[SV0]")]
         self.lines = [r.getMessage() for r in mine if r.levelno == logging.INFO]
         self.warnings = [r.getMessage() for r in mine if r.levelno == logging.WARNING]
@@ -161,8 +161,21 @@ def _spy_bounds(mp):
     return seen
 
 
-def _step(mp, caplog, *, left, client=None, clock=None, pd=None, main="true"):
-    """One run of the step, both slots without a price; ``left`` seconds to the deadline."""
+def _step(
+    mp,
+    caplog,
+    *,
+    left,
+    client=None,
+    clock=None,
+    pd=None,
+    main="true",
+    limit=None,
+    after=None,
+):
+    """One run of the step, both slots without a price; ``left`` seconds to the deadline.
+    ``limit``: the comparison's own limit round the step; ``after()`` runs once it is over.
+    """
     mod = _mod()
     clock = clock or (lambda: MONO)
     client = client if client is not None else FakeClient(_two())
@@ -176,8 +189,8 @@ def _step(mp, caplog, *, left, client=None, clock=None, pd=None, main="true"):
     caplog.clear()
 
     async def _timed():
-        started = time.monotonic()
-        await mod.fill_missing_prices(
+        started, cut = time.monotonic(), False
+        step = mod.fill_missing_prices(
             pd,
             [_prod(ASK_A), _prod(OTHER)],
             query=ASK_A + " vs " + OTHER,
@@ -186,7 +199,14 @@ def _step(mp, caplog, *, left, client=None, clock=None, pd=None, main="true"):
             category="fragrances",
             deadline=deadline,
         )
-        return time.monotonic() - started, mod._INFLIGHT["n"]
+        try:
+            await (step if limit is None else asyncio.wait_for(step, limit))
+        except asyncio.TimeoutError:
+            cut = True
+        got = time.monotonic() - started, mod._INFLIGHT["n"], cut
+        if after is not None:
+            after()
+        return got
 
     with mp.context() as own:
         own.setattr(mod, "SV0_EXTRA_HOUSES", ())
@@ -194,10 +214,20 @@ def _step(mp, caplog, *, left, client=None, clock=None, pd=None, main="true"):
         own.setattr(mod, "_now", lambda: NOW)
         own.setattr(mod, "_monotonic", clock)
         bounds = _spy_bounds(own)
-        seconds, places = asyncio.run(_timed())
-    return Result(
-        pd, client, list(caplog.records), [b for _t, b in bounds], seconds, places
-    )
+        got = asyncio.run(_timed())
+    return Result(pd, client, list(caplog.records), [b for _t, b in bounds], *got)
+
+
+def _held():
+    """A store that answers only once ``release`` is set (or, so that a wrong step fails
+    instead of hanging, 20 seconds after the first call)."""
+    release = threading.Event()
+
+    def _before():
+        if not release.wait(20.0):
+            release.set()
+
+    return release, SlowClient(_two(), before=_before)
 
 
 def _both_served(got):
@@ -237,7 +267,7 @@ def test_t02_every_on_spelling(monkeypatch, caplog, value):
 
 @pytest.mark.parametrize("left, bound", BOUNDS)
 def test_t03_the_bound_follows_the_time_left(monkeypatch, caplog, left, bound):
-    """T03 (RED where the bound is over 1.5): the time left less 5.5, from 1.5 to 4.0."""
+    """T03 (RED where the bound is over 1.5): the time left less 6.0, from 1.5 to 4.0."""
     _switch(monkeypatch, ON)
     got = _step(monkeypatch, caplog, left=left)
     assert got.bounds == [bound], (left, got.bounds)
@@ -248,7 +278,7 @@ def test_t04_the_three_numbers():
     """T04 (RED): the module's own numbers."""
     mod = _mod()
     names = ("SV0_TIMEOUT_SECONDS", "SV0_LONG_TIMEOUT_SECONDS", "SV0_TAIL_SECONDS")
-    assert [getattr(mod, name, None) for name in names] == [1.5, 4.0, 5.5]
+    assert [getattr(mod, name, None) for name in names] == [1.5, 4.0, 6.0]
     assert mod.SV0_MIN_RESIDUAL_SECONDS == 1.5 and mod.SV0_MAX_INFLIGHT == 2
 
 
@@ -262,7 +292,7 @@ def test_t05_off_a_slow_store_loses_both_prices(monkeypatch, caplog):
     client = SlowClient(_two(), delay=DELAY)
     got = _step(monkeypatch, caplog, left=20.0, client=client, clock=time.monotonic)
     _both_timed_out(got)
-    assert TODAY - TICK < got.seconds < CALLS * DELAY, got.seconds
+    assert got.bounds == [TODAY] and got.seconds > TODAY - TICK, got.seconds
 
 
 def test_t06_on_the_same_store_serves_both_prices(monkeypatch, caplog):
@@ -283,26 +313,50 @@ def test_t07_on_a_late_comparison_keeps_the_bound(monkeypatch, caplog):
     client = SlowClient(_two(), delay=DELAY)
     got = _step(monkeypatch, caplog, left=6.0, client=client, clock=time.monotonic)
     _both_timed_out(got)
-    assert TODAY - TICK < got.seconds < CALLS * DELAY, got.seconds
+    assert got.bounds == [TODAY] and got.seconds > TODAY - TICK, got.seconds
 
 
 def test_t08_on_the_longer_bound_ends_too(monkeypatch, caplog):
     """T08 (RED): a store that never answers in time: the step returns at the longer bound,
     the read keeps its place until it ENDS, and then gives it back."""
     _switch(monkeypatch, ON)
-    release = threading.Event()
-    timer = threading.Timer(3.2, release.set)
-    client = SlowClient(_two(), before=lambda: release.wait(6.0))
-    timer.start()
-    try:
-        got = _step(monkeypatch, caplog, left=7.75, client=client, clock=time.monotonic)
-    finally:
-        release.set()
-        timer.cancel()
+    release, client = _held()
+    got = _step(monkeypatch, caplog, left=8.25, client=client, after=release.set)
     _both_timed_out(got)
-    assert 2.25 - TICK < got.seconds < 3.2, got.seconds
+    assert got.bounds == [2.25] and got.seconds > 2.25 - TICK, got.seconds
     assert got.places == 1, "the read still runs, so its place is taken"
     assert _mod()._INFLIGHT["n"] == 0, "the read has ended, so its place is free"
+
+
+@pytest.mark.parametrize("value, bound", ((None, TODAY), (ON, 4.0)), ids=repr)
+def test_t14_the_comparisons_own_limit_ends_the_wait(monkeypatch, caplog, value, bound):
+    """T14 (RED with the switch on): the comparison's own limit falls inside the wait: the
+    step is cut there and writes nothing; the read keeps its place until it ENDS."""
+    _switch(monkeypatch, value)
+    release, client = _held()
+    got = _step(
+        monkeypatch, caplog, left=20.0, client=client, limit=0.3, after=release.set
+    )
+    assert got.cut is True and got.bounds == [0.3, bound], got.bounds
+    assert got.lines == [] and got.warnings == [], (got.lines, got.warnings)
+    assert [p["price"] for p in got.pd] == [None, None], got.pd
+    assert got.places == 1, "the read still runs, so its place is taken"
+    assert _mod()._INFLIGHT["n"] == 0, "the read has ended, so its place is free"
+
+
+@pytest.mark.parametrize("empty", (0, 1))
+def test_t15_one_slot_without_a_price(monkeypatch, caplog, empty):
+    """T15 (RED): one slot shows a live price, the other has none: the read for that one
+    slot gets the longer bound too, and the shown price stays."""
+    _switch(monkeypatch, ON)
+    pd = [_pd(ASK_A, price=dict(seam.LIVE0)), _pd(OTHER, price=dict(seam.LIVE1))]
+    pd[empty]["price"] = None
+    got = _step(monkeypatch, caplog, left=20.0, pd=pd)
+    assert got.bounds == [4.0], got.bounds
+    assert got.words() == (("served", "-"), ("-", "served"))[empty], got.lines
+    want = [dict(seam.LIVE0), dict(seam.LIVE1)]
+    want[empty] = (PRICE_A, PRICE_B)[empty]
+    assert [p["price"] for p in got.pd] == want, got.pd
 
 
 # ---------------------------------------------------------------------------
@@ -347,7 +401,7 @@ def test_t11_read_only_where_a_bound_is_set(monkeypatch, caplog):
         return real(name, *args, **kwargs)
 
     monkeypatch.setattr(os, "getenv", _spy)
-    shown = [_pd(ASK_A, price=dict(PRICE_A)), _pd(OTHER, price=dict(PRICE_B))]
+    shown = [_pd(ASK_A, price=dict(seam.LIVE0)), _pd(OTHER, price=dict(seam.LIVE1))]
     got = _step(monkeypatch, caplog, left=20.0, main=None)
     assert got.lines == [] and got.client.tables == []
     got = _step(monkeypatch, caplog, left=20.0, pd=shown)
@@ -386,11 +440,11 @@ def test_t12_off_reads_no_clock_for_the_bound(monkeypatch, caplog, left, reads):
 def test_t13_the_plain_comparison_hands_over_its_time(
     monkeypatch, caplog, value, bound
 ):
-    """T13 (RED with the switch on): a driven plain comparison without prices, 8.25 seconds
+    """T13 (RED with the switch on): a driven plain comparison without prices, 8.75 seconds
     before its own deadline: that deadline reaches the step and sets the bound."""
     _switch(monkeypatch, value)
     state = {"prices": [None, None]}
-    seam._seam_on(monkeypatch, _mod(), state, residual=8.25)
+    seam._seam_on(monkeypatch, _mod(), state, residual=8.75)
     seen = _spy_bounds(monkeypatch)
     body = seam._compare(monkeypatch, "rest", state=state)
     assert body.get("success") is True, str(body)[:300]
