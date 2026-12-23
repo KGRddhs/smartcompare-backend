@@ -1,16 +1,28 @@
-"""RDR-SMALL: four small rules of the nightly reader. Functions only: no request, no log, no switch.
+"""RDR-SMALL: four small rules of the nightly reader. No request, no log, no settings read.
 
 - market_code: the two-letter code of a market that the catalogue writes with three letters.
 - second_page: whether a page's handle names a shop's second page of a product, for its staff.
 - shop_codes: the barcodes of a shop that keeps them in its SKU field.
 - one_size: the size of a title that names exactly one bottle.
+- newest_readings: stored price rows without those that a rule's new row has replaced.
+- RowRules: the four for one shop's walk, each off, dry (it counts) or apply (it changes rows).
 """
 
 from __future__ import annotations
 
 import re
 from collections import Counter
-from typing import Any, Callable, Dict, Optional, Set, Tuple
+from datetime import datetime, timedelta
+from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Set, Tuple
+
+#: the four rules, each with its switch, which scripts.kb_seed_common.run_mode reads as off, dry or apply
+FLAGS = {
+    "market": "ENABLE_FEED_WALKER_MARKET_ISO",
+    "second_page": "ENABLE_FEED_WALKER_SECOND_PAGE",
+    "codes": "ENABLE_FEED_WALKER_SKU_GTIN",
+    "size": "ENABLE_FEED_WALKER_SIZE_RULE",
+}
+ALL_OFF = dict.fromkeys(FLAGS, "off")
 
 MARKET_CODES = {"UAE": "AE", "KSA": "SA"}
 
@@ -20,32 +32,46 @@ def market_code(value: Any) -> Any:
     return MARKET_CODES.get(value, value) if isinstance(value, str) else value
 
 
-_SECOND_PAGE = re.compile(r"(?:\A|-)employees?(?:-\d+)?\Z")
+_SECOND_PAGE = re.compile(r"(?:\A|(?<!-for)-)employees?(?:-\d+)?\Z")
 
 
 def second_page(handle: Any) -> bool:
-    """True when the last word of a Shopify handle is employee or employees, also with a number after it."""
+    """True when the last word of a Shopify handle is employee or employees, also with a number after it,
+    but not after "for": gifts-for-employees is a page for customers."""
     return isinstance(handle, str) and _SECOND_PAGE.search(handle) is not None
 
 
 #: a shop's SKU field holds barcodes when it has this many 12 or 13 digit numbers ...
 CODES_NEEDED = 20
-#: ... and this many in a hundred of them end in the right check digit
-CODES_SHARE = 90
-CODE_COUNTS = ("numbers", "valid", "given", "two_skus", "two_sizes", "refused_range")
+#: ... and this many in a hundred of them end in the right check digit; the numbers of one length
+#: count only when this many in a hundred of that length do
+CODES_SHARE, LENGTH_SHARE = 90, 80
+CODE_COUNTS = (
+    "sku_numbers",
+    "sku_valid",
+    "codes_found",
+    "codes_two_skus",
+    "codes_two_sizes",
+    "codes_refused_range",
+    "codes_of_sets",
+)
 _NUMBER = re.compile(r"[0-9]{12,13}")
-#: the 13-digit form's ranges for use inside a shop, for refunds and for coupons
-_REFUSED_RANGE = re.compile(r"0[245]|2|9[89]|0{13}")
+#: the 13-digit form's ranges for use inside a shop, for refunds and for coupons, and a short
+#: number of a till that was filled up with noughts
+_REFUSED_RANGE = re.compile(r"0[245]|2|9[89]|0{5}")
 
 
 def shop_codes(
-    skus: Dict[str, Set[Optional[str]]], valid: Callable[[str], bool]
+    skus: Dict[str, Set[Optional[str]]],
+    valid: Callable[[str], bool],
+    taken: Sequence[str] = (),
 ) -> Tuple[Dict[str, str], Dict[str, int]]:
     """(size id -> barcode, the counts of CODE_COUNTS) for one shop.
 
     ``skus`` holds, for each size id, every SKU that the shop's pages gave it (None for a page
-    without one); ``valid`` tests the check digit. A size with two SKUs gets no code, and a code
-    on two sizes goes to neither."""
+    without one); ``valid`` tests the check digit; ``taken`` holds the barcodes that sizes have
+    already. A size with two SKUs gets no code, and a code on two sizes goes to neither.
+    """
     counts = dict.fromkeys(CODE_COUNTS, 0)
     numbers = {
         sku
@@ -54,32 +80,39 @@ def shop_codes(
         if sku and _NUMBER.fullmatch(sku)
     }
     good = {sku for sku in numbers if valid(sku)}
-    counts["numbers"], counts["valid"] = len(numbers), len(good)
+    counts["sku_numbers"], counts["sku_valid"] = len(numbers), len(good)
     if len(numbers) < CODES_NEEDED or 100 * len(good) < CODES_SHARE * len(numbers):
         return {}, counts
+    for length in (12, 13):
+        same = {sku for sku in numbers if len(sku) == length}
+        if 100 * len(same & good) < LENGTH_SHARE * len(same):
+            good -= same
     sizes = Counter(
         code
         for found in skus.values()
         for code in {sku.zfill(13) for sku in found & good}
     )
+    sizes.update(code.zfill(13) for code in taken)
     codes: Dict[str, str] = {}
     for size, found in skus.items():
         if not found & good:
             continue
         sku = next(iter(found))
         if len(found) > 1:
-            counts["two_skus"] += 1
+            counts["codes_two_skus"] += 1
         elif _REFUSED_RANGE.match(sku.zfill(13)):
-            counts["refused_range"] += 1
+            counts["codes_refused_range"] += 1
         elif sizes[sku.zfill(13)] > 1:
-            counts["two_sizes"] += 1
+            counts["codes_two_sizes"] += 1
         else:
             codes[size] = sku
-    counts["given"] = len(codes)
+    counts["codes_found"] = len(codes)
     return codes, counts
 
 
 TEXT_CUT = 500
+#: the largest size in ml that a row can hold (ML_MAX of the reader)
+LARGEST = 5000
 #: Arabic and Persian digits, the Arabic decimal sign, the multiplication sign and the Cyrillic letter like x
 _PLAIN = str.maketrans(
     "\u0660\u0661\u0662\u0663\u0664\u0665\u0666\u0667\u0668\u0669"
@@ -89,17 +122,17 @@ _PLAIN = str.maketrans(
 #: the Arabic stretch sign and vowel marks
 _MARKS = re.compile("[\u0640\u064b-\u0652]")
 _ML = (
-    r"(?:ml|m\.l\.?|mil+ilit(?:er|re)s?|\u0645\u0644\u0644\u064a|\u0645\u0644\u064a|\u0645\u0644\u0644|\u0645\u0644)"
+    r"(?:mls?|m\.l\.?|mil+ilit(?:er|re)s?|\u0645\u0644\u0644\u064a|\u0645\u0644\u064a|\u0645\u0644\u0644|\u0645\u0644)"
     r"(?![a-z\u0621-\u064a])"
 )
 _OZ = r"(?:fl\.? ?)?oz\b"
 _UNIT = "(?:" + _ML + "|" + _OZ + ")"
-_AMOUNT = r"(?<!\d)(?<!\d[.,])(\d{1,4}(?:[.,]\d{1,2})?|[.,]\d{1,2})\)? ?-? ?"
+_AMOUNT = r"(?<![\d\u2044])(?<!\d[.,])(\d{1,4}(?:[.,]\d{1,2})?|[.,]\d{1,2})\)? ?-? ?"
 _IN_ML, _IN_OZ = re.compile(_AMOUNT + _ML), re.compile(_AMOUNT + _OZ)
 _N = r"(?:[2-9]|[1-9]\d)"
 _PIECES = (
     r"(?:pcs?|pieces?|packs?|pk|units|bottles|vials|perfumes|parfums|fragrances|scents|miniatures|minis"
-    r"|\u0642\u0637\u0639|\u062d\u0628\u0627\u062a|\u0639\u0637\u0648\u0631|\u0639\u0628\u0648\u0627\u062a"
+    r"|\u0642\u0637\u0639[\u0629\u0647]?|\u062d\u0628(?:\u0627\u062a|[\u0629\u0647])|\u0639\u0637\u0648\u0631|\u0639\u0628\u0648\u0627\u062a"
     r"|\u0639\u0644\u0628|\u0632\u062c\u0627\u062c\u0627\u062a)"
 )
 _SEVERAL = re.compile(
@@ -107,28 +140,50 @@ _SEVERAL = re.compile(
         [
             # a set or several bottles, in words
             r"(?:\b|gift)sets?\b|\bg/s\b|\bcoffret|\bkit\b|\b(?:duo|trio|combo|dozen|bundle|each)\b",
-            r"\btwin pack|\bbuy \d|\blot de \w|\b(?:box|case|pack|lot) of \w",
-            r"\u0637\u0642\u0645|\u0645\u062c\u0645\u0648\u0639\u0629|\u062f\u0631\u0632\u0646|\u062f\u0632\u064a\u0646\u0629",
+            r"\b(?:twin|double|triple|multi)[ -]?pack|\bbogo\b|\bbuy[ -]?(?:\d|one\b|two\b)",
+            r"\blot de \w|\b(?:box|case|pack|lot) of (?!1\b|one\b)\w",
+            r"\u0637\u0642\u0645|(?<!\u0645\u0646 )\u0645\u062c\u0645\u0648\u0639[\u0629\u0647]|\u062f\u0631\u0632\u0646|\u062f\u0631?\u0632\u064a\u0646[\u0629\u0647]"
+            r"|\u0628\u0643\u062c|\u0628\u0627\u0643\u062c|\b\u0633\u064a\u062a\b",
             r"\u062d\u0628\u062a\u064a\u0646|\u0642\u0637\u0639\u062a\u064a\u0646|\u0639\u0628\u0648\u062a\u064a\u0646"
-            r"|\u0632\u062c\u0627\u062c\u062a\u064a\u0646|\u0639\u0637\u0631\u064a\u0646",
-            r"\u0639\u062f\u062f ?" + _N + r"|\u0627\u0634\u062a\u0631\u064a",
+            r"|\u0632\u062c\u0627\u062c\u062a\u064a\u0646|\u0639\u0637\u0631\u064a\u0646|\u0639\u0644\u0628\u062a\u064a\u0646",
+            r"\u0639\u062f\u062f ?" + _N + r"|[\u0627\u0625]\u0634\u062a\u0631",
             # a number of pieces: 3 pcs, 3 x 10ml, 10ml x 3, x3
             r"(?<![\w.])" + _N + " ?-? ?" + _PIECES + r"\b",
-            r"(?<![\w.])" + _N + r" ?[x*] ?[^+]{0,40}?\d ?" + _UNIT,
+            r"(?<![\w.])" + _N + r" ?[x*] ?.{0,40}?\d ?" + _UNIT,
             _UNIT + r"[) (]*(?:ed[ptc] )?[x*] ?" + _N + r"\b",
             r"\bx ?" + _N + r"\b(?! ?" + _UNIT + ")",
-            # something added: a plus before a word or a number, or a second size after "and" or "with"
+        ]
+    )
+)
+#: lotion, cream, gel, shampoo, scented cream
+_SECOND = r"(?:\u0644\u0648\u0634\u0646|\u0643\u0631\u064a\u0645|\u062c\u0644|\u0634\u0627\u0645\u0628\u0648|\u0645\u062e\u0645\u0631\u064a[\u0629\u0647])\b"
+#: the Arabic "and" is written on its word: it is read before a blank, before "perfume" and before these words
+_AND = (
+    r"\)? ?(?:ed[ptc] )?(?:&|and\b|with\b|\u0645\u0639\b|\u0648(?= |\u0639\u0637\u0631|"
+    + _SECOND
+    + ")) ?"
+)
+_ADDED = re.compile(
+    "|".join(
+        [
+            # a plus before a word or a number
             r"\+ ?\(?\w",
+            # a second product: with body lotion, 100ml & deodorant
+            r"\bwith (?:\w+[ -]){0,3}?(?:lotion|gel|deo\w*|mist|cream|shampoo)\b",
             _UNIT
-            + r"\)? ?(?:ed[ptc] )?(?:&|and\b|with\b|\u0648(?= )) ?.{0,80}?\d ?"
-            + _UNIT,
+            + _AND
+            + r"(?:\w+[ -]){0,3}?(?:(?:lotion|gel|deo\w*|mist|cream|shampoo|candle|oil)\b|"
+            + _SECOND
+            + ")",
+            # a second size
+            _UNIT + _AND + r".{0,80}?\d ?" + _UNIT,
         ]
     )
 )
 #: a choice whose unit is written once: 50/100ml, 50 or 100 ml, 2, 5, 10 ml
 _CHOICE = re.compile(
     r"(?<![\w.,])\d{1,3}(?: ?(?:/|&|\bor\b|\band\b|\bto\b|\bou\b|\u0623\u0648|\u0627\u0648|\u0648) ?"
-    r"|-|(?:, ?\d{1,3})+, ?)\d{1,3} ?" + _UNIT
+    r"|-|(?:, ?\d{1,3}){1,8}, ?)\d{1,3} ?" + _UNIT
 )
 
 
@@ -139,8 +194,9 @@ def _number(match: "re.Match[str]") -> float:
 def one_size(text: Any) -> Tuple[Optional[int], str]:
     """(size in ml, "one") when ``text`` names exactly one bottle, else (None, the reason).
 
-    The reasons: several (a set, a pack, something added; asked first, so also where no size stands);
-    no_size; many (two sizes or a choice); decimal (a size that is no whole number). Ounces count only where no ml stands, as
+    The reasons: several (a set or a pack) and added (a second product or a second size beside the
+    first), both asked first, so also where no size stands; no_size; many (two sizes or a choice);
+    odd (no whole number, or above LARGEST). Ounces count only where no ml stands, as
     price_service.extract_size_ml_any reads them. The first TEXT_CUT characters are read.
     """
     from app.services import kb_text_clean
@@ -151,14 +207,171 @@ def one_size(text: Any) -> Tuple[Optional[int], str]:
     plain = _MARKS.sub("", kb_text_clean.key_text(text[:TEXT_CUT])).translate(_PLAIN)
     if _SEVERAL.search(plain):
         return None, "several"
-    sizes = {_number(m) for m in _IN_ML.finditer(plain)}
+    if _ADDED.search(plain):
+        return None, "added"
+    sizes = {_number(m) for m in _IN_ML.finditer(plain)} - {0}
     if not sizes:
-        sizes = {
-            ps.extract_size_ml_any("%s oz" % _number(m)) for m in _IN_OZ.finditer(plain)
-        }
+        ounces = {_number(m) for m in _IN_OZ.finditer(plain)} - {0}
+        sizes = {ps.extract_size_ml_any("%s oz" % ounce) for ounce in ounces}
     if not sizes:
         return None, "no_size"
     if len(sizes) > 1 or _CHOICE.search(plain):
         return None, "many"
     size = sizes.pop()
-    return (int(size), "one") if size == int(size) else (None, "decimal")
+    if size != int(size) or size > LARGEST:
+        return None, "odd"
+    return int(size), "one"
+
+
+def newest_readings(
+    rows: Iterable[Dict[str, Any]], seen: Callable[[Any], Optional[datetime]]
+) -> List[Dict[str, Any]]:
+    """The stored price rows without those that a later reading of their page has replaced.
+
+    A rule that gives a page another market or size makes a second row; the old one stays in the
+    store. A row counts as replaced when its shop and address have a row that was seen more than
+    half a day later. ``seen`` reads a stored time (None when it cannot: the row stays).
+    """
+    read = [
+        (
+            row,
+            (row.get("merchant_id"), row.get("canonical_url")),
+            seen(row.get("last_seen")),
+        )
+        for row in rows
+    ]
+    newest: Dict[Any, datetime] = {}
+    for _, page, at in read:
+        if at is not None:
+            newest[page] = max(at, newest.get(page, at))
+    half_a_day = timedelta(hours=12)
+    return [
+        row for row, page, at in read if at is None or newest[page] - at <= half_a_day
+    ]
+
+
+COUNTS = (
+    ("market", "second_page")
+    + CODE_COUNTS
+    + ("size_same", "size_none", "size_other", "options_lost", "error")
+)
+
+
+def counts_line(counts: Dict[str, int]) -> str:
+    """The counts as a log line shows them, in the order of COUNTS."""
+    return " ".join("%s=%d" % (name, counts[name]) for name in COUNTS)
+
+
+class RowRules:
+    """The four rules for one shop's walk. ``modes`` gives each name of FLAGS off, dry or apply.
+
+    A rule that is off is not asked. In dry it counts and today's value stays. A fault counts one
+    error and today's value stays."""
+
+    def __init__(self, modes: Dict[str, str]) -> None:
+        self.modes = modes
+        self.counts = dict.fromkeys(COUNTS, 0)
+        self.skus: Dict[str, Set[Optional[str]]] = {}
+        self.sets: Set[str] = set()
+
+    def _ask(
+        self, rule: str, today: Any, answer: Callable[..., Any], *given: Any
+    ) -> Any:
+        if self.modes[rule] == "off":
+            return today
+        try:
+            new = answer(*given)
+        except Exception:  # noqa: BLE001 - a fault in a rule never changes a walk
+            self.counts["error"] += 1
+            return today
+        return new if self.modes[rule] == "apply" else today
+
+    def market(self, country: Any) -> Any:
+        """The market of a price row."""
+        return self._ask("market", country, self._market, country)
+
+    def _market(self, country: Any) -> Any:
+        code = market_code(country)
+        self.counts["market"] += code != country
+        return code
+
+    def leaves_out(self, handle: Any) -> bool:
+        """True when the page with this handle makes no row."""
+        return self._ask("second_page", False, self._leaves_out, handle)
+
+    def _leaves_out(self, handle: Any) -> bool:
+        second = second_page(handle)
+        self.counts["second_page"] += second
+        return second
+
+    def named(self, product_id: str, title: Any) -> None:
+        """Notes a product that one of the shop's pages sells as a set or with something added."""
+        self._ask("codes", None, self._named, product_id, title)
+
+    def _named(self, product_id: str, title: Any) -> None:
+        if one_size(title)[1] in ("several", "added"):
+            self.sets.add(product_id)
+
+    def met(self, size_id: str, sku: Optional[str]) -> None:
+        """Notes the SKU that a page gave a size row; a row keeps the first page's only."""
+        if self.modes["codes"] != "off":
+            self.skus.setdefault(size_id, set()).add(sku)
+
+    def fill_codes(self, rows: Dict[str, Dict[str, Any]]) -> None:
+        """Writes the shop's barcodes into its size rows without one, once its feed is read to the end."""
+        for size_id, code in self._ask("codes", {}, self._codes, rows).items():
+            rows[size_id]["gtin"] = code
+
+    def _codes(self, rows: Dict[str, Dict[str, Any]]) -> Dict[str, str]:
+        from app.services import kb_service as kb
+
+        empty = {
+            size_id: skus
+            for size_id, skus in self.skus.items()
+            if rows[size_id]["gtin"] is None
+        }
+        taken = [row["gtin"] for row in rows.values() if row["gtin"]]
+        codes, counts = shop_codes(empty, kb.gtin_check_digit_ok, taken)
+        # the store has no row of its own for a set: its barcode would stand on the single bottle's
+        single = {
+            size_id: code
+            for size_id, code in codes.items()
+            if rows[size_id]["product_id"] not in self.sets
+        }
+        counts.update(codes_found=len(single), codes_of_sets=len(codes) - len(single))
+        self.counts.update(counts)
+        return single
+
+    def size(self, text: Any, today: Optional[int]) -> Optional[int]:
+        """The size of a page that has one text."""
+        return self.sizes(text, [None], [today])[0]
+
+    def sizes(
+        self, title: Any, options: Sequence[Any], today: List[Optional[int]]
+    ) -> List[Optional[int]]:
+        """The sizes of a page's options: an option's own; the title's for a single option that names
+        none. None for every option of a page whose title names a set or a pack, and for a single
+        option when the title names something added."""
+        return self._ask("size", today, self._sizes, title, options, today)
+
+    def _sizes(
+        self, title: Any, options: Sequence[Any], today: List[Optional[int]]
+    ) -> List[Optional[int]]:
+        whole, why = one_size(title)
+        none = why == "several" or why == "added" and len(options) == 1
+        new = []
+        for text in options:
+            # the slash with which Shopify joins an option's parts is no choice of sizes
+            text = text.replace(" / ", " | ") if isinstance(text, str) else text
+            own, reason = one_size(text)
+            if reason == "no_size" and len(options) == 1:
+                own = whole
+            new.append(None if none else own)
+        for size, before in zip(new, today, strict=True):
+            if size == before:
+                self.counts["size_same"] += 1
+            else:
+                self.counts["size_none" if size is None else "size_other"] += 1
+            # the strict mapper refuses options of one size; counted when today it does not
+            self.counts["options_lost"] += new.count(size) > 1 >= today.count(before)
+        return new
