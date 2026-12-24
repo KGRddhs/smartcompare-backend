@@ -36,7 +36,7 @@ has a named mutant inside the area):
   R09 the committed list's entry count (the items of its "hosts" list) equals the walker's
       SALLA_LIST_ENTRIES;
   C01 the list switch unset or off in any spelling, the Salla switch unset, dry or apply: the selection
-      over the seed and a listed invented row is the seed's (27 hosts, FEED_HOSTS_SHA256) and the list's
+      over the seed and a listed invented row is the seed's (25 hosts, FEED_HOSTS_SHA256) and the list's
       loader is never called;
   C02 the committed list (read as empty while absent) names no row held out by the relay, no dead Salla
       row, no host of the Shopify side file, and only hosts of the 12 rows and of SHOPS7_TWO;
@@ -109,10 +109,10 @@ HELD_OUT = (332, 353)
 #: the dead Salla rows of the census
 DEAD_SALLA = (77, 91, 143, 144, 146, 148, 149, 150, 151, 152, 153, 154, 156, 157, 161)
 #: hosts of the D09 seed picked with the list switch unset, and with both Salla switches on
-SEED_OFF = 27
-SEED_ON = 37
-#: picked seed hosts whose entry has no reader with both Salla switches on (5 with the list switch unset)
-NO_READER_ON = 3
+SEED_OFF = 25
+SEED_ON = 35
+#: picked seed hosts whose entry has no reader with both Salla switches on (4 with the list switch unset)
+NO_READER_ON = 2
 #: sha256 of the 12 rows' catalogue objects in index order, one canonical JSON line each (taken at base)
 ROWS_SHA = "aa44bc59a237307d25624d10476a6235ab93180136c842b8d74f6ab22607e8d3"
 ORIGINAL_PATTERNS = ["scripts/cron_feed_walker.py", "scripts/kb_seed_common.py", "railway.feedwalker.json"]

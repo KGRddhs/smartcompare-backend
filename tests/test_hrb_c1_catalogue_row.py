@@ -236,7 +236,7 @@ def _check_r07(monkeypatch, root):
     picked = d09._attr(fw, "select_hosts")(d09._seed_rows())
     hosts = [r["host"] for r, _ in picked]
     assert BH_APEX not in hosts
-    assert len(hosts) == 27, len(hosts)
+    assert len(hosts) == 25, len(hosts)
     assert hashlib.sha256("\n".join(hosts).encode("ascii")).hexdigest() == d09.FEED_HOSTS_SHA256
 
 

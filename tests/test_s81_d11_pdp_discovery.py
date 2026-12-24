@@ -22,8 +22,8 @@ FIXTURE = ROOT / "tests" / "fixtures" / "s81_d11_sitemaps.json"
 NOW = datetime(2026, 11, 1, 12, 0, tzinfo=timezone.utc)
 OFF_SPELLINGS = [None, "", "false", "0", "no", " OFF ", "garbage"]
 G2_LOGGERS = ("cron_pdp_discovery", "kb_seed_common")
-#: sha256 of the 71 JSON-LD hosts in walk order (the spec's D11 1.3 list), one per line.
-JSONLD_HOSTS_SHA256 = "b0da63d96079a13087725db9e0cd58d4a48f36155c04d79a6f83c317a0879961"
+#: sha256 of the 68 JSON-LD hosts in walk order (the spec's D11 1.3 list, no banned host), one per line.
+JSONLD_HOSTS_SHA256 = "809bf56d46668647138709ec2979825e4e10342874515f29b93f721b0707971d"
 HOST = "store-d.example.com"
 INDEX = "CC-MAIN-2026-40"
 
@@ -305,7 +305,7 @@ def test_d11_r03_host_selection(monkeypatch):
     rows = _seed_rows()
     picked = _attr(pd, "select_hosts")(rows)
     hosts = [r["host"] for r in picked]
-    assert len(hosts) == 71 and len(set(hosts)) == 71
+    assert len(hosts) == 68 and len(set(hosts)) == 68
     tiers = [common.registry_entries(r)[0]["tier"] for r in picked]
     assert tiers[:6] == ["bahrain"] * 6 and "bahrain" not in tiers[6:]
     for r in picked:

@@ -25,6 +25,8 @@ from app.services import llm_router as _llm_router
 # D14 (ENABLE_LIVE_ROBOTS_REGISTRY): the persisted robots verdict before a URL-mode
 # fetch (the flag is read per call at each hook; fetch_page itself is untouched).
 from app.services import live_robots
+# D03b: the ONE banned-host list, asked on the link path with no switch.
+from app.services.deny_hosts import is_denied_url
 
 logger = logging.getLogger(__name__)
 
@@ -93,7 +95,7 @@ def detect_retailer(url: str) -> Optional[Dict[str, Any]]:
 # ============================================
 # Default OFF. The ROUTE reads the flag ONCE per request and threads a bool down
 # (`url_mode_v2=True`, a conditional kwarg), so one request never mixes states and
-# nothing below runs, imports price_service or reads the env on the flag-OFF path.
+# nothing below runs or reads the env on the flag-OFF path (but D03b's _picture_as_read).
 # Spec .qa-s80/B4_UNIT_SPEC.md (session 80), rulings B4-R1..R11, RED gate GC-1..GC-8.
 
 # Copy constants (Build Principle #4: calm, no "couldn't" / "try again" / "Failed to").
@@ -509,7 +511,8 @@ def normalize_image_url(value: Any, base_url: Any) -> Optional[str]:
     """schema.org / og `image` -> the FIRST absolute https url string, joined against
     ``base_url`` (the FINAL fetched url), else None. A str, a list or an
     ImageObject is read through price_service._jsonld_image_urls; a
-    protocol-relative '//cdn/x.jpg' takes the base scheme; http is refused."""
+    protocol-relative '//cdn/x.jpg' takes the base scheme; http is refused, and so
+    is a host on the banned list (D03b)."""
     from app.services.price_service import _jsonld_image_urls
     base = base_url if isinstance(base_url, str) else ""
     for candidate in _jsonld_image_urls(value):
@@ -519,9 +522,36 @@ def normalize_image_url(value: Any, base_url: Any) -> Optional[str]:
             host = parts.hostname
         except ValueError:
             continue
-        if parts.scheme == "https" and host:
+        if parts.scheme == "https" and host and not is_denied_url(joined):
             return joined
     return None
+
+
+# D03b: the pictures of one page that are read (a page names a handful).
+_PAGE_PICTURES_MAX = 50
+
+
+def _picture_as_read(value: Any, page_url: Any) -> Any:
+    """D03b: the page's picture value as it came, without a picture whose address (the
+    one read for it, joined against the page's) is on the banned list; None when none
+    is left."""
+    from app.services.price_service import _jsonld_image_urls
+    base = page_url if isinstance(page_url, str) else ""
+
+    def listed(item: Any) -> bool:
+        for address in _jsonld_image_urls(item)[:_PAGE_PICTURES_MAX]:
+            try:
+                address = urljoin(base, address)
+            except ValueError:
+                pass  # the list reads the address as it came
+            if is_denied_url(address):
+                return True
+        return False
+
+    if not isinstance(value, list):
+        return None if listed(value) else value
+    kept = [item for item in value[:_PAGE_PICTURES_MAX] if not listed(item)]
+    return value if len(kept) == len(value) else (kept or None)
 
 
 def _v2_code_message(code: Any) -> str:
@@ -572,7 +602,7 @@ async def fetch_page(url: str) -> Optional[str]:
     # validator inline (byte-identical).
     from app.utils.url_validator import _validate_url_offloop_or_sync
 
-    if not await _validate_url_offloop_or_sync(url):
+    if is_denied_url(url) or not await _validate_url_offloop_or_sync(url):
         # INC-U1 U-10 (both flag states): the host only, never the pasted path or query.
         logger.warning("[SSRF] Blocked initial URL: host=%s", _host_only(url))
         return None
@@ -583,7 +613,7 @@ async def fetch_page(url: str) -> Optional[str]:
                 response = await client.get(current, headers=headers)
                 if response.is_redirect and response.next_request is not None:
                     nxt = str(response.next_request.url)
-                    if not await _validate_url_offloop_or_sync(nxt):
+                    if is_denied_url(nxt) or not await _validate_url_offloop_or_sync(nxt):
                         logger.warning("[SSRF] Blocked redirect to host=%s", _host_only(nxt))
                         return None
                     current = nxt
@@ -612,7 +642,7 @@ async def _fetch_page_v2(url: str, *, link_result: bool = False) -> Dict[str, An
     Returns {"status": int|None, "final_url": str, "text": str|None,
     "outcome": "ok"|"blocked"|"redirect_cap"|"error", "error_type": str|None};
     a non-2xx is outcome "ok" with its status (the caller classifies it).
-    fetch_page itself stays byte-unchanged (its pins). Log lines carry the host
+    fetch_page itself is pinned by its text. Log lines carry the host
     only (GC-1 / U8d): never the pasted path, query or a redirect target's path."""
     headers = {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
@@ -634,7 +664,7 @@ async def _fetch_page_v2(url: str, *, link_result: bool = False) -> Dict[str, An
     result: Dict[str, Any] = {
         "status": None, "final_url": url, "text": None, "outcome": "error", "error_type": None,
     }
-    if not await _validate_url_offloop_or_sync(url):
+    if is_denied_url(url) or not await _validate_url_offloop_or_sync(url):
         logger.warning("[SSRF] Blocked initial URL: host=%s", _host_only(url))
         _log_fetch_failed(url, "blocked", None)
         result["outcome"] = "blocked"
@@ -650,7 +680,7 @@ async def _fetch_page_v2(url: str, *, link_result: bool = False) -> Dict[str, An
                 response = await client.get(current, headers=headers)
                 if response.is_redirect and response.next_request is not None:
                     nxt = str(response.next_request.url)
-                    if not await _validate_url_offloop_or_sync(nxt):
+                    if is_denied_url(nxt) or not await _validate_url_offloop_or_sync(nxt):
                         logger.warning("[SSRF] Blocked redirect to host=%s", _host_only(nxt))
                         _log_fetch_failed(url, "blocked", None)
                         result.update(outcome="blocked", final_url=current)
@@ -1063,8 +1093,8 @@ URL_EXTRACTION_PROMPT_V2 = _derive_url_extraction_prompt_v2(URL_EXTRACTION_PROMP
 
 def _price_parse_offload_enabled() -> bool:
     """ENABLE_PRICE_PARSE_OFFLOAD (W0-4, default OFF), read PER CALL. A local
-    one-liner (like structured_comparison_service's) so the flag-OFF path never
-    imports price_service."""
+    one-liner (like structured_comparison_service's): the read itself imports
+    nothing."""
     return os.getenv("ENABLE_PRICE_PARSE_OFFLOAD", "false").strip().lower() in (
         "true", "1", "yes", "on",
     )
@@ -1681,7 +1711,7 @@ def normalize_product_data(raw: Dict, retailer: Dict, url: str, url_mode_v2: boo
             "count": raw.get("review_count")
         },
         "image_url": (normalize_image_url(raw.get("image_url"), final_url or url)
-                      if url_mode_v2 else raw.get("image_url")),
+                      if url_mode_v2 else _picture_as_read(raw.get("image_url"), url)),
         "source_url": url,
         "retailer": retailer
     }

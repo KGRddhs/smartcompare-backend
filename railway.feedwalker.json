@@ -12,6 +12,7 @@
       "app/services/kb_text_clean.py",
       "data/feed_walker_brand_spellings.json",
       "data/perfume_shops.json",
+      "app/services/deny_hosts.py",
       "railway.feedwalker.json"
     ]
   },

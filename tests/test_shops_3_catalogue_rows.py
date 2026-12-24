@@ -19,7 +19,7 @@ build, each with a named mutation that turns it red):
        keeps it a provider-test-candidate;
   R04  the seed builds each row as a stored candidate with one catalogue entry (the
        WooCommerce form with its platform pair, the Shopify form with none);
-  R05  the seed's dry-run counts: 435 rows, 317 live, 117 candidate, 1 blocked,
+  R05  the seed's dry-run counts: 435 rows, 309 live, 116 candidate, 10 blocked,
        1 collision, 436 entries;
   R06  the seed plan inserts exactly the six new hosts, as candidates, and its updates
        write only seed-owned columns;
@@ -169,7 +169,7 @@ DESCRIPTORS_SHA = "cec5f6f97c483ad8efa2c133c49567e1d4d99cbe65035286c155ba439d32e
 #: sha256 of the rows other than this file's six (387 rows since SHOPS-7; the generator's dump).
 MAIN_CATALOGUE_SHA = "32d3cf71acacd5bf1fd37f1fe3750936a07a2cb91222c7bb9841a4f101c20a19"
 MAIN_CATALOGUE_ROWS = 387
-SEED_COUNTS = {"rows": 435, "live": 317, "candidate": 117, "blocked": 1, "collisions": 1, "entries": 436}
+SEED_COUNTS = {"rows": 435, "live": 309, "candidate": 116, "blocked": 10, "collisions": 1, "entries": 436}
 SIDE_COUNT = 41
 SIDE_OLD_COUNT = 39
 #: sha256 of the side file's "about" text (ASCII) and of its 39 older entries and of all 41 (canonical).
@@ -628,9 +628,9 @@ def _check_c05(monkeypatch, rows):
         hosts = [r["host"] for r, _ in picked]
         hits = sorted(set(hosts) & set(NEW_HOSTS))
         assert hits == [], (state, "new hosts in the feed list: %r" % hits)
-        # off: the 27 feed hosts; on: the same 27 plus the 34 older side-file views (the two new entries
+        # off: the 25 feed hosts; on: the same 25 plus the 34 older side-file views (the two new entries
         # stay out while their stored rows are candidates)
-        assert len(hosts) == {None: 27, "true": 61}[state], (state, "feed hosts: %d" % len(hosts))
+        assert len(hosts) == {None: 25, "true": 59}[state], (state, "feed hosts: %d" % len(hosts))
         if state is None:
             assert _sha("\n".join(hosts)) == d09.FEED_HOSTS_SHA256, (state, "the feed host list moved")
     monkeypatch.delenv(RO_FLAG, raising=False)

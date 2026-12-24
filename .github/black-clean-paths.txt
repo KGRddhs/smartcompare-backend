@@ -51,6 +51,7 @@ tests/fixtures/lane1/__init__.py
 tests/perf/__init__.py
 tests/test_channel_freshness.py
 tests/test_ci_gates.py
+tests/test_d03b_link_banned_list.py
 tests/test_fan_out_budget_env.py
 tests/test_parallel_race_escalation.py
 tests/test_price_consolidation.py

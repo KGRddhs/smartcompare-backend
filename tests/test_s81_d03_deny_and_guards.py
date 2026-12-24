@@ -17,8 +17,9 @@ Row kinds:
     against a downgrade the "as if absent" design could create (ruling B2).
 
 Scope (ruling R-D03-1): the URL-mode half (pre-gate refusal, hop deny,
-normalize_image_url skip, the V2-OFF base-path deny) is carved out to D03b; this
-file asserts only that D03 does not touch the url_* files (P14). Prompt-input
+normalize_image_url skip, the V2-OFF base-path deny) is unit D03b; its rows are
+in tests/test_d03b_link_banned_list.py, and this file holds only that the url_*
+files ask the one list without the switch (P14). Prompt-input
 filtering is D03c (R-D03-2); the omega / tiffany tokens are D03d (R-D03-3).
 
 Hermetic: no network (the conftest netguard is on), no Supabase / OpenAI /
@@ -1741,12 +1742,15 @@ def test_p11_reader_falsy_consumers_as_base(flag, monkeypatch):
     assert rs.get_rating_tier("Fragrantica") == 2
 
 
-def test_p14_url_files_untouched_scope_fence():
-    """Ruling R-D03-1: D03 edits no url_* file (the URL half is D03b)."""
+def test_p14_url_files_ask_the_list_without_the_switch():
+    """D03b: both url_* files ask the one list by name; neither reads the D03 switch."""
     for rel in ("app/api/url_routes.py", "app/services/url_extraction_service.py"):
         text = (ROOT / rel).read_text(encoding="utf-8")
-        assert "deny_hosts" not in text and "denied_source" not in text, rel
-        assert "ENABLE_DATA_GUARDS_V2" not in text, rel
+        assert (
+            text.count("from app.services.deny_hosts import is_denied_url\n") == 1
+        ), rel
+        assert text.count("deny_hosts") == 1 and "denied_source" not in text, rel
+        assert "ENABLE_DATA_GUARDS_V2" not in text and "data_guards_v2" not in text, rel
 
 
 # ---------------------------------------------------------------------------
