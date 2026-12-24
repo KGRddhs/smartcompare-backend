@@ -709,16 +709,25 @@ def rule_e16b(mp, caplog, mod):
     _shows(out, 1, PRICE1)
     assert out.reasons == ("served", "served") and out.step == [(1,)]
     assert out.warnings == [early] and out.count == "2 1 0 0 0 0 1"
+
     # both: one read for both, as today
-    first, second = _then_fault(), _then_fault()
+    def _both(hold):
+        async def _between(handle):
+            for held in hold.values():
+                await _release_soon(held)(handle)
 
-    async def _both(handle):
-        await _release_soon(first)(handle)
-        await _release_soon(second)(handle)
+        return {"hold": hold, "between": _between}
 
-    out = _flow(mp, caplog, mod, hold={0: first, 1: second}, between=_both)
+    out = _flow(mp, caplog, mod, **_both({0: _then_fault(), 1: _then_fault()}))
     assert out.reasons == ("served", "served") and out.step == [(0, 1)]
     assert out.warnings == [early] * 2 and out.count == "2 0 0 0 0 0 2"
+    # both still run when the step comes, one ends well: a read for the other alone
+    for i in (0, 1):
+        out = _flow(mp, caplog, mod, **_both({i: Held(), 1 - i: _then_fault()}))
+        _shows(out, 0, PRICE0)
+        _shows(out, 1, PRICE1)
+        assert out.reasons == ("served", "served") and out.step == [(1 - i,)], i
+        assert out.warnings == [early] and out.count == "2 1 0 0 0 0 1", i
     # today's read cannot be made or fails: the partner's price stays
     for client, inflight, reason, more in (
         (None, 2, "busy", []),
@@ -732,13 +741,14 @@ def rule_e16b(mp, caplog, mod):
         _shows(out, 0, PRICE0)
         assert out.reasons == ("served", reason) and out.step == [], reason
         assert sorted(out.warnings) == sorted([early] + more), reason
-    # and one that was refused in the wait keeps its reason
-    fault, bad = _then_fault(), _pair_store()
+    # and one that was refused before the wait or in it keeps its reason
+    bad = _pair_store()
     bad.offers[0]["in_stock"] = False
-    kw = {"hold": {1: fault}, "between": _release_soon(fault), "early_store": bad}
-    out = _flow(mp, caplog, mod, **kw)
-    assert out.reasons[0] not in ("served", "read_failed") and out.step == [(1,)]
-    _shows(out, 1, PRICE1)
+    for first in ({}, {0: Held()}):
+        kw = {"early_store": bad, **_both({**first, 1: _then_fault()})}
+        out = _flow(mp, caplog, mod, **kw)
+        assert out.reasons[0] not in ("served", "read_failed") and out.step == [(1,)]
+        _shows(out, 1, PRICE1)
 
 
 def rule_e16c(mp, caplog, mod):
