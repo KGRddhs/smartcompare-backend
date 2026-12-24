@@ -78,12 +78,13 @@ def test_a_failure_makes_the_script_red():
     for line, times in [
         ("""stop() { echo "$*"; exit 1; }""", 1),
         ("""same() { diff "$OUT/$1" "$OUT/$2" || stop "$3"; }""", 1),
+        ("""if [ -z "$file" ]; then stop "$1 has no check file"; fi""", 1),
         ("""db < "migrations/$f\"""", 2),  # the first time and the last
         ("""db < "$HERE/after_060.sql" >/dev/null""", 1),
         ("""db < "migrations/rollback/$f\"""", 1),
     ]:
         assert lines.count(line) == times, line
-    assert len([line for line in lines if line.startswith("same ")]) == 6
+    assert len([line for line in lines if line.startswith("same ")]) == 7
 
 
 def test_the_server_is_the_pinned_image_inside_the_job():
@@ -91,9 +92,10 @@ def test_the_server_is_the_pinned_image_inside_the_job():
     assert set(_job()["env"]) == {"PG17_IMAGE"}
     assert re.fullmatch(pinned, _job()["env"]["PG17_IMAGE"])
     script = _text(HERE / "run.sh")
-    assert re.findall(r"docker (?:run|exec) .*", script) == [
+    assert re.findall(r"docker (?:run|exec|pull) .*", script) == [
         'docker exec -i "$NAME" psql -h 127.0.0.1 -U postgres -d postgres -X -q'
         ' -v ON_ERROR_STOP=1 "$@"; }',
+        'docker pull -q "$PG17_IMAGE" || { sleep 20; docker pull -q "$PG17_IMAGE"; }',
         'docker run -d --name "$NAME" -e POSTGRES_PASSWORD="$(openssl rand -hex 24)"'
         ' "$PG17_IMAGE" >/dev/null',
     ]

@@ -4,7 +4,7 @@ BEGIN;
 -- 057 reads these three columns.
 CREATE TABLE public.comparisons (
     user_id uuid,
-    schema_version integer,
+    schema_version integer NOT NULL,
     full_response jsonb
 );
 ALTER TABLE public.comparisons ENABLE ROW LEVEL SECURITY;

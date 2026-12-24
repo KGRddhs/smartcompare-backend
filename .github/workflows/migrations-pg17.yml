@@ -1,7 +1,8 @@
 name: migrations-pg17
 
 # The migration texts from 056 on, their check files and their rollbacks, on a fresh PostgreSQL 17 with
-# invented rows (tests/pg17/run.sh). No secret, no outside database. Not a required check.
+# invented rows (tests/pg17/run.sh). No secret, no outside database. Never a required check: with its
+# path filter it does not report on other pull requests, and they would wait for it.
 on:
   workflow_dispatch:
   pull_request:

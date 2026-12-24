@@ -3,7 +3,8 @@
 # before and after, and with the lines that it takes out of the catalog and brings into it. A second run must change
 # nothing or be refused. The new functions are called. Each rollback must give back the state from before its text; then
 # every text must go in once more. Needs docker and the image's name in PG17_IMAGE (see the workflow).
-# A new text joins by its number; what it needs beyond 045 and 052 goes into base.sql.
+# A new text joins by its number; what it needs beyond 045 and 052 goes into base.sql. This job prints the catalog: a text
+# that takes rights from an object that already stands is agreed on before its branch is pushed.
 set -euo pipefail
 export LC_ALL=C
 cd "$(dirname "$0")/../.."
@@ -25,12 +26,14 @@ same() { diff "$OUT/$1" "$OUT/$2" || stop "$3"; }
 ask() {
   local file
   file=$(find docs/investigations -name "APPLY_$1_CHECK.sql")
-  if [ -z "$file" ]; then echo "$1 has no check file"; : > "$OUT/$1.$2"; return; fi
+  if [ -z "$file" ] && [ "$1" = 057 ]; then echo "057 has no check file"; : > "$OUT/057.$2"; return; fi
+  if [ -z "$file" ]; then stop "$1 has no check file"; fi
   db -A -t -F $'\t' < "$file" > "$OUT/$1.$2"
   if [ ! -s "$OUT/$1.$2" ]; then stop "the check file of $1 answered nothing"; fi
 }
 
 say "start"
+docker pull -q "$PG17_IMAGE" || { sleep 20; docker pull -q "$PG17_IMAGE"; }
 docker run -d --name "$NAME" -e POSTGRES_PASSWORD="$(openssl rand -hex 24)" "$PG17_IMAGE" >/dev/null
 for i in $(seq 1 90); do
   if db -c 'select 1' >/dev/null 2>&1; then break; fi
@@ -44,7 +47,11 @@ db < migrations/045_kb_core.sql
 db < migrations/052_kb_brands.sql
 db < "$HERE/base.sql"
 catalog base
-cat "$OUT/base"
+# A forgotten REVOKE shows in the listing only where a new table is open to the two app roles by default.
+for who in anon authenticated; do
+  if ! grep -q $'^right\tcomparisons\t'"$who"$'\tINSERT$' "$OUT/base"; then stop "the image keeps new tables from $who"; fi
+done
+grep -v $'^[a-z]*\tcomparisons\t' "$OUT/base"  # the invented stand-in is not printed
 
 for f in $(texts); do
   n=${f%%_*}
@@ -54,6 +61,11 @@ for f in $(texts); do
   db < "migrations/$f"
   catalog "$n.now"
   ask "$n" after
+  if [ "$n" = 056 ]; then  # its K05: the rows of every table that stood before are the same after it
+    grep $'^K05 kb_row_fingerprints\t' "$OUT/056.before" > "$OUT/rows_old"
+    grep -F -f <(cut -f 1,2 "$OUT/rows_old" | sed 's/$/\t/') "$OUT/056.after" > "$OUT/rows_now"
+    same rows_old rows_now "056 changes a row"
+  fi
   if cmp -s "$OUT/$n.old" "$OUT/$n.now"; then stop "$f leaves the catalog as it was"; fi
   comm -23 "$OUT/$n.old" "$OUT/$n.now" > "$OUT/$n.gone"
   comm -13 "$OUT/$n.old" "$OUT/$n.now" > "$OUT/$n.new"
