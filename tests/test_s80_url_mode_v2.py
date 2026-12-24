@@ -85,7 +85,7 @@ UP_MSG = "We did not find a product on that page. Paste the product's own page l
 FORBIDDEN_COPY = ("couldn't", "try again", "failed to")
 
 BASE_PROMPT_SHA = "411169d46826f09e5e27c76e9d7905864a6e91681ab5bb7f5ee609f176b508a9"
-BASE_FETCH_PAGE_SHA = "e2d4b8dd2e729481566787f5b9a0dbbe4058d350f77c962efb7349c15f316c7e"
+BASE_FETCH_PAGE_SHA = "04d49ffc3efd3470826dbbb916b310b4fc0e5bdd17fe57d5b874c70eb546d4be"
 # The flag-OFF extract_with_ai user message for the W4-11 recorder's inputs,
 # measured at base 81df2b64 (the fixture key holds the PRE-fence render).
 BASE_URL_EXTRACT_USER_SHA = "65edcacae42a8287a66e784f3d963eb41fba80b0219caae25fe10bef2c853a66"
@@ -1437,8 +1437,9 @@ def test_v2_kwarg_is_conditional(monkeypatch, client, verb, flag):
 
 
 def test_fetch_page_untouched_pin(monkeypatch):
-    """PIN (R39, review C18): fetch_page's source is byte-identical to base and
-    it still blocks a redirect to the metadata address without requesting it."""
+    """PIN (R39, review C18): fetch_page's source is the pinned text (D03b: it asks the
+    banned-host list too) and it still blocks a redirect to the metadata address without
+    requesting it."""
     src = inspect.getsource(ues.fetch_page).replace("\r", "")
     assert hashlib.sha256(src.encode("utf-8")).hexdigest() == BASE_FETCH_PAGE_SHA
     h = H()

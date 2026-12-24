@@ -1335,6 +1335,10 @@ _ALLOWED_CTX_FILES = {
     # the compare request id, the device key and the pepper NAME; the import shape and
     # the attribute uses are pinned below; no needle string in the file.
     "app/services/compare_runs.py",
+    # LOG-RED (the S81-06 E9 form): the tag of a typed text in a log line reads the
+    # pepper NAME; the import shape and the attribute use are pinned below; no needle
+    # string in the file.
+    "app/utils/typed_text.py",
 }
 # S81-06 (E9): the router's only reads of the leaf.
 _ROUTER_CTX_ATTRS = {"consent_version", "header_state"}
@@ -1365,6 +1369,7 @@ _CTX_CONSUMER_ATTRS = {
     "app/services/category_gate.py": _GATE_CTX_ATTRS,
     "app/services/database_service.py": _LOG_SEARCH_CTX_ATTRS,
     "app/services/compare_runs.py": _RUNS_CTX_ATTRS,
+    "app/utils/typed_text.py": {"PEPPER_ENV"},
 }
 
 

@@ -2,6 +2,7 @@
 
 Functions are standalone (no self) — pass shopping_items_cache dict where needed.
 """
+import bisect
 import os
 import re
 import json
@@ -13940,6 +13941,163 @@ def _adjacent_currency_matches(text: str) -> Any:
             pos = _ADJACENT_CURRENCY_RUN_RE.match(text, at).end()
 
 
+#: The most characters read of a number in a tag's text, or of a currency, and of an item type.
+#: Real ones are far shorter. A number in a ``content`` attribute is not cut.
+_VALUE_READ_CAP = 100
+_TYPE_READ_CAP = 500
+
+_DIGIT_RE = re.compile(r"\d")
+#: A character that is neither white space nor a direction mark.
+_SOLID_CHAR_RE = re.compile("[^\\s" + _BIDI_CONTROLS + "]")
+
+
+def _capped(text: str) -> str:
+    """``text`` up to the cap; a cut one ends in an ellipsis, so that it never reads as a code."""
+    return text if len(text) <= _VALUE_READ_CAP else text[:_VALUE_READ_CAP] + "…"
+
+
+class _PageStrings:
+    """The strings of a parsed page, read in one walk, and which of them lie inside each tag,
+    so that asking for the text of many tags walks the page once and not once per tag.
+
+    A tag's strings are the ones ``get_text(..., strip=True)`` joins for it: stripped, none of
+    them empty, in document order, and of the kinds that tag counts (a script's or a
+    template's own strings count for that tag alone). The walk happens at the first question."""
+
+    def __init__(self, soup) -> None:
+        self._soup = soup
+        self._runs: Optional[Dict[int, Tuple[List[str], int, int]]] = None
+        self._hits: Dict[Tuple[int, Any], Tuple[List[int], List[int]]] = {}
+
+    def _walk(self) -> Dict[int, Tuple[List[str], int, int]]:
+        """For each tag's id: the list that holds its strings, the place of its first string
+        there, and the place past its last."""
+        from bs4 import CData, NavigableString
+
+        plain: List[str] = []
+        lists: Dict[Any, List[str]] = {NavigableString: plain, CData: plain}
+        runs: Dict[int, Tuple[List[str], int, int]] = {}
+        open_tags: List[Tuple[Any, List[str], int]] = []
+
+        def _open(tag) -> None:
+            own = lists.setdefault(next(iter(tag.interesting_string_types)), [])
+            open_tags.append((tag, own, len(own)))
+
+        def _close() -> None:
+            tag, own, start = open_tags.pop()
+            runs[id(tag)] = (own, start, len(own))
+
+        _open(self._soup)
+        for node in self._soup.descendants:
+            while open_tags[-1][0] is not node.parent:
+                _close()
+            if not isinstance(node, NavigableString):
+                _open(node)
+                continue
+            own = lists.get(type(node))
+            piece = node.strip() if own is not None else ""
+            if piece:
+                own.append(piece)
+        while open_tags:
+            _close()
+        return runs
+
+    def _run(self, tag) -> Tuple[List[str], int, int]:
+        if self._runs is None:
+            self._runs = self._walk()
+        return self._runs[id(tag)]
+
+    def _first(self, own: List[str], start: int, past: int, pattern) -> Optional[Tuple[int, int]]:
+        """Where ``pattern`` first finds something in the strings ``own[start:past]``, as the
+        place of the string and the position in it, or None. Each string is searched once
+        per pattern."""
+        key = (id(own), pattern)
+        if key not in self._hits:
+            places: List[int] = []
+            positions: List[int] = []
+            for at, piece in enumerate(own):
+                hit = pattern.search(piece)
+                if hit:
+                    places.append(at)
+                    positions.append(hit.start())
+            self._hits[key] = (places, positions)
+        places, positions = self._hits[key]
+        index = bisect.bisect_left(places, start)
+        if index < len(places) and places[index] < past:
+            return places[index], positions[index]
+        return None
+
+    @staticmethod
+    def _joined(own: List[str], start: int, past: int, joiner: str) -> str:
+        """The strings ``own[start:past]`` joined, up to one character past the cap."""
+        most = _VALUE_READ_CAP + 1
+        pieces = own[start:min(past, start + most)]
+        return joiner.join([piece[:most] for piece in pieces])[:most]
+
+    def number_text(self, tag) -> str:
+        """The part of ``tag.get_text(" ", strip=True)`` that its first number is read from: a
+        leading minus sign, then the text from the first digit on, up to the cap; "" when the
+        text holds no digit."""
+        own, start, past = self._run(tag)
+        digit = self._first(own, start, past, _DIGIT_RE)
+        if digit is None:
+            return ""
+        at, position = digit
+        text = own[at][position:position + _VALUE_READ_CAP]
+        text += " " + self._joined(own, at + 1, past, " ")
+        at, position = self._first(own, start, past, _SOLID_CHAR_RE)
+        return ("-" if own[at][position] == "-" else "") + text[:_VALUE_READ_CAP]
+
+    def currency_text(self, tag, joiner: str) -> str:
+        """``tag.get_text(joiner, strip=True)``, up to the cap."""
+        return _capped(self._joined(*self._run(tag), joiner))
+
+    def installment_beside(self, tag) -> bool:
+        """Whether ``tag``'s text and then its parent's, joined by a space, hold an installment
+        marker. A marker stands in one string or, as only white space may stand inside it, runs
+        over the join of two neighbours."""
+        own, start, past = self._run(tag)
+        beside, first, last = self._run(tag.parent)
+        return (
+            self._marked(own, start, past)
+            or self._marked(beside, first, last)
+            or (start < past and first < last and _marker_joins(own[past - 1], beside[first]))
+        )
+
+    def _marked(self, own: List[str], start: int, past: int) -> bool:
+        """Whether the strings ``own[start:past]``, joined by a space, hold an installment marker."""
+        if self._first(own, start, past, _INSTALLMENT_RE) is not None:
+            return True
+        key = (id(own), _marker_joins)
+        if key not in self._hits:
+            joins = [at for at in range(len(own) - 1) if _marker_joins(own[at], own[at + 1])]
+            self._hits[key] = (joins, joins)
+        joins = self._hits[key][0]
+        index = bisect.bisect_left(joins, start)
+        return index < len(joins) and joins[index] + 1 < past
+
+
+def _marker_joins(left: str, right: str) -> bool:
+    """Whether an installment marker runs over the space that joins these two strings."""
+    return _INSTALLMENT_JOIN_RE.search(left[-3:] + " " + right[:5]) is not None
+
+
+def _currency_said_inside(soup, strings: _PageStrings) -> Dict[int, str]:
+    """For the page and each tag that has an ``itemprop=priceCurrency`` tag inside it, by id: what
+    the first one there says, its ``content`` or else its text. One search of the page, and
+    each currency tag is read once."""
+    inside: Dict[int, str] = {}
+    for tag in soup.find_all(attrs={"itemprop": "priceCurrency"}):
+        said = tag.get("content") or strings.currency_text(tag, "")
+        if len(said) > _VALUE_READ_CAP:
+            said = _capped(said.strip()) or " "  # a blank one stays blank
+        node = tag.parent
+        while node is not None and id(node) not in inside:
+            inside[id(node)] = said
+            node = node.parent
+    return inside
+
+
 def _microdata_currency_tokens(soup) -> set:
     """Every ISO code the document declares through a schema.org microdata
     ``priceCurrency``, which NEITHER existing rung reads.
@@ -13953,12 +14111,15 @@ def _microdata_currency_tokens(soup) -> set:
         tags = soup.find_all(attrs={"itemprop": "priceCurrency"})
     except Exception:  # noqa: BLE001 — evidence must never break a capture
         return out
+    strings = _PageStrings(soup)
     for tag in tags or ():
-        for raw in (tag.get("content"), tag.get("value"), tag.get_text(" ")):
-            code = _resolve_iso_currency(raw)
-            if code:
-                out.add(code)
-                break
+        code = (
+            _resolve_iso_currency(tag.get("content"))
+            or _resolve_iso_currency(tag.get("value"))
+            or _resolve_iso_currency(strings.currency_text(tag, " "))
+        )
+        if code:
+            out.add(code)
     return out
 
 
@@ -15160,9 +15321,9 @@ def _microdata_availability(soup, offer_scope) -> Optional[bool]:
 def _microdata_offer_scope(el) -> Tuple[bool, Any]:
     """Walk up to the enclosing schema.org Offer/Product itemscope.
 
-    Lifted VERBATIM out of ``_extract_microdata_price``'s loop so both flag
-    states run the identical walk. It is pure — it only reads ancestors — so
-    hoisting it above the amount parse (which the flag-ON path needs, because
+    Lifted out of ``_extract_microdata_price``'s loop so both flag states run
+    the identical walk; an item type is read to a cap. It is pure — it only
+    reads ancestors — so hoisting it above the amount parse (which the flag-ON path needs, because
     the Offer's own currency settles the comma/dot reading) cannot change any
     outcome; it can only do the walk on a node the legacy body would have
     skipped first.
@@ -15171,7 +15332,7 @@ def _microdata_offer_scope(el) -> Tuple[bool, Any]:
     for _ in range(5):
         if scope is None or not hasattr(scope, "get"):
             break
-        itemtype = scope.get("itemtype") or ""
+        itemtype = (scope.get("itemtype") or "")[:_TYPE_READ_CAP]
         if "Offer" in itemtype or "Product" in itemtype:
             return True, scope
         scope = scope.parent
@@ -16100,6 +16261,8 @@ def _extract_woocommerce_price(
 _INSTALLMENT_RE = re.compile(
     r"/\s*month|per\s*month|/mo\b|monthly|installment|EPP|تقسيط", re.I
 )
+#: The markers of ``_INSTALLMENT_RE`` that hold white space, over the join of two strings.
+_INSTALLMENT_JOIN_RE = re.compile(r"(?:/|per) month", re.I)
 
 
 # ---------------------------------------------------------------------------
@@ -16325,8 +16488,13 @@ def _extract_microdata_price(
     _first = jsonld_first_enabled()
     best = None  # (in_offer_scope: bool, amount, currency)
     best_scope = None
+    # What the candidates share is read once for the call: the page's strings, the currency
+    # said inside each scope, and the page's currency evidence.
+    _strings = _PageStrings(soup)
+    _currency_in = _currency_said_inside(soup, _strings)
+    _evidence: Dict[str, Any] = {}
     for el in candidates:
-        raw = el.get("content") or el.get_text(" ", strip=True)
+        raw = el.get("content") or _strings.number_text(el)
         if not raw:
             continue
 
@@ -16340,21 +16508,15 @@ def _extract_microdata_price(
         # the currency is what settles a comma with a 3-digit tail ("12,500" is
         # 12.5 on BHD and 12500 on SAR).
         in_offer, offer_scope = _microdata_offer_scope(el)
-        cur = None
-        if offer_scope is not None:
-            cur_el = offer_scope.find(attrs={"itemprop": "priceCurrency"})
-            if cur_el is not None:
-                cur = cur_el.get("content") or cur_el.get_text(strip=True)
+        # The scope's own currency, else the page's first; None when the page has no such tag.
+        cur = _currency_in.get(id(offer_scope)) or _currency_in.get(id(soup))
 
         if _first:
-            if not cur:
-                cur_el = soup.find(attrs={"itemprop": "priceCurrency"})
-                cur = (cur_el.get("content") or cur_el.get_text(strip=True)) if cur_el else None
             # (b) + (c) — expected currency for a silent page, ISO-validated,
             # but PAGE EVIDENCE first: niche-beauty.com publishes no
             # itemprop=priceCurrency anywhere and an og:price:currency of EUR,
             # and 195 EUR is not 195 BHD.
-            cur = _currency_label_for(cur, currency, soup)
+            cur = _currency_label_for(cur, currency, soup, evidence_memo=_evidence)
             # (a) — ONE canonical parser. ``display_text`` is False for a
             # ``content`` attribute, which schema.org specifies as the
             # MACHINE-readable value, and True for the node's visible text.
@@ -16377,18 +16539,11 @@ def _extract_microdata_price(
         # (a genuine Offer price is the product price even if an installment
         # widget shares an outer container). Check the node's own + immediate
         # parent text for a per-month / EPP marker.
-        if not in_offer:
-            ctx = el.get_text(" ", strip=True)
-            if el.parent is not None:
-                ctx += " " + el.parent.get_text(" ", strip=True)
-            if _INSTALLMENT_RE.search(ctx):
-                continue
+        if not in_offer and _strings.installment_beside(el):
+            continue
 
         if not _first:
-            if not cur:
-                cur_el = soup.find(attrs={"itemprop": "priceCurrency"})
-                cur = (cur_el.get("content") or cur_el.get_text(strip=True)) if cur_el else "USD"
-            cur = str(cur).strip().upper()  # lulu lowercase "bhd" -> "BHD"
+            cur = "USD" if cur is None else cur.strip().upper()  # lulu lowercase "bhd" -> "BHD"
 
         # Prefer an Offer-scoped price; among equals, the larger plausible value.
         #
@@ -17649,9 +17804,32 @@ async def fetch_shopify_price(
 _BOLO_NUXT_PRICE_RE = re.compile(r'"price"\s*:\s*([0-9]+(?:\.[0-9]+)?)')
 # The genuine-currency guard for the Nuxt fallback: a <sup class="currency">BHD
 # </sup> must be present so we never stamp BHD on a non-BHD Nuxt number.
-_BOLO_BHD_SUP_RE = re.compile(
-    r'<sup[^>]*class="[^"]*currency[^"]*"[^>]*>\s*BHD\s*</sup>', re.I
-)
+#: Read in one pass by ``_bolo_shows_bhd``: a ``<sup`` with all that stands before the next
+#: ">", the start of a class value, the word inside the value, and what follows the tag.
+_BOLO_SUP_RE = re.compile(r"<sup[^>]*", re.I)
+_BOLO_CLASS_RE = re.compile(r'class="', re.I)
+_BOLO_CURRENCY_RE = re.compile(r"currency", re.I)
+_BOLO_BHD_END_RE = re.compile(r">\s*BHD\s*</sup>", re.I)
+
+
+def _bolo_shows_bhd(html: str) -> bool:
+    """Whether the page holds a ``<sup class="...currency...">BHD</sup>``, in any case and with
+    other attributes allowed: the answer one search for the whole shape gives, in one pass."""
+    for sup in _BOLO_SUP_RE.finditer(html):
+        tag_end = sup.end()
+        ends_well = _BOLO_BHD_END_RE.match(html, tag_end)
+        attr = _BOLO_CLASS_RE.search(html, sup.start(), tag_end)
+        while attr is not None:
+            quote = html.find('"', attr.end())
+            if quote < 0:
+                return False  # no value closes from here on
+            if quote > tag_end:  # the value holds a ">" itself, so the tag ends at a later one
+                close = html.find(">", quote)
+                ends_well = close >= 0 and _BOLO_BHD_END_RE.match(html, close)
+            if ends_well and _BOLO_CURRENCY_RE.search(html, attr.end(), quote):
+                return True
+            attr = _BOLO_CLASS_RE.search(html, attr.end(), tag_end)
+    return False
 
 
 def _bolo_jsonld_main_price(
@@ -17776,7 +17954,7 @@ def _bolo_nuxt_main_price(html: str, currency: str) -> Optional[Dict[str, Any]]:
     so a non-BHD number is never BHD-stamped. Returns a price dict or None."""
     target = (currency or "BHD").upper()
     # Only honor the Nuxt number when the page shows a BHD currency marker.
-    if target == "BHD" and not _BOLO_BHD_SUP_RE.search(html or ""):
+    if target == "BHD" and not _bolo_shows_bhd(html or ""):
         return None
     m = _BOLO_NUXT_PRICE_RE.search(html or "")
     if not m:

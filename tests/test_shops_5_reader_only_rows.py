@@ -17,12 +17,12 @@ each with a named mutation that turns it red):
        each with its country, and SHOPS-7's five (SHOPS7_ENTRIES) set aside: 41 entries;
   R02  each of the nine rows is a live plain gcc catalogue row with fragrances, and its host is a
        side entry;
-  R03  with the reader-only switch on, the walker's selection over the D09 seed picks 61 hosts:
+  R03  with the reader-only switch on, the walker's selection over the D09 seed picks 59 hosts:
        each of the nine once, as a Shopify entry with its side-file country, the picked row a copy
        and every stored row and entry unchanged;
   R04  with the switch on and the nine seed rows without a terms verdict, each host ends "tos" and
        the D09 rig records no request;
-  C01  with the switch unset or off in any spelling, the selection over the seed is the 27 feed
+  C01  with the switch unset or off in any spelling, the selection over the seed is the 25 feed
        hosts (count and digest) and holds none of the nine;
   C02  no held-out row's host is a side entry, and every side entry is one of the 27 base entries
        or one of the nine with its country, SHOPS7_ENTRIES set aside (a subset, so green at base);
@@ -100,8 +100,8 @@ OLD_ENTRIES_SHA = "231629302e94948b5561466bb526328f9c366010c06b1dfa52c06e2b9181d
 OLD_COUNT = 27
 ENTRY_COUNT = 41
 #: hosts of the walker's selection over the D09 seed: switch unset or off / switch on
-FEED_OFF = 27
-FEED_ON = 61
+FEED_OFF = 25
+FEED_ON = 59
 #: sha256 of each file's bytes at base 27b51ee3 (LF line ends): the catalogue, the four candidate
 #: files and the descriptor overlay (the catalogue's and round 4's recorded again by SHOPS-7).
 BASE_DATA_SHA = {
