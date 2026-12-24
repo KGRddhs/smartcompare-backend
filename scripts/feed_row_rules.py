@@ -323,8 +323,9 @@ class RowRules:
             rows[size_id]["gtin"] = code
 
     def _codes(self, rows: Dict[str, Dict[str, Any]]) -> Dict[str, str]:
-        from app.services import kb_service as kb
+        from scripts import kb_seed_common as common
 
+        kb = common.kb_leaf()
         empty = {
             size_id: skus
             for size_id, skus in self.skus.items()
