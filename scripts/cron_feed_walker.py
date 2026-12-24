@@ -905,9 +905,11 @@ class HostWalk:
         # RDR-RETRY, set by _run for the throttle stop only: the shop was refused and got its one second ask.
         self.retry_refused = False
         # RDR-KEEP, set by _run only while the kept cut's switch is not off (else it stays as here and no hook of the
-        # unit runs): keep_on for the page loop, which then says in cut how the reading was cut, see _cut_short.
+        # unit runs): keep_on for the page loop, which then says in cut how the reading was cut, see _cut_short; asks
+        # counts what _standing asks the store.
         self.keep_on = False
         self.cut = ""
+        self.asks = 0
         self.product_rows: Dict[str, Dict[str, Any]] = {}
         self.variant_rows: Dict[str, Dict[str, Any]] = {}
         self.offer_rows: List[Dict[str, Any]] = []
@@ -2237,14 +2239,15 @@ def _shown(rows: List[Dict[str, Any]]) -> int:
     return shown
 
 
-def _standing(client: Any, host: str) -> int:
+def _standing(client: Any, walk: HostWalk) -> int:
     """RDR-KEEP: how many sizes of this shop the app can still show if tonight writes nothing: of the shop's newest
-    reading, the only one that the stored price step looks at, without what runs out within KEEP_SOON. Raises when the
-    store does not answer as asked."""
+    reading, the only one that the stored price step looks at, without what runs out within KEEP_SOON. Counts in
+    walk.asks what it asks the store, and raises when the store does not answer as asked."""
     from app.services import stored_price_fallback as spf
 
     def offers(columns: str) -> Any:
-        return client.table(common.KB_OFFERS_TABLE).select(columns).eq("merchant_id", host)
+        walk.asks += 1
+        return client.table(common.KB_OFFERS_TABLE).select(columns).eq("merchant_id", walk.host)
 
     newest = offers("last_seen").order("last_seen", desc=True).limit(1).execute().data
     if newest == []:
@@ -2264,17 +2267,18 @@ def _standing(client: Any, host: str) -> int:
 def _keep_cut(client: Any, walk: HostWalk, mode: str, totals: Dict[str, int]) -> bool:
     """RDR-KEEP: whether tonight's pages of a cut shop are written: at apply, when the app can show more sizes from
     them than it still can without them. It shows a shop's newest reading only, so fewer would hide the rest. One line
-    per cut shop, dry too; standing=-1: not asked (a proof, a no) or not answered."""
+    per cut shop, dry too: rows are the prices on its pages, holds the sizes that can be shown from them, asks the
+    questions to the store; standing=-1: not asked (a proof, a no) or not answered."""
     holds = standing = -1
     try:
         holds = _shown(walk.offer_rows)
         if walk.cut not in ("check", "denied"):
-            standing = _standing(client, walk.host)
+            standing = _standing(client, walk)
     except Exception as exc:  # noqa: BLE001 - what cannot be counted leaves the night as it was
         logger.warning("%s keep_cut_unread host=%s (%s)", PREFIX, walk.host, type(exc).__name__)
     gain = 0 <= standing < holds
-    logger.info("%s keep_cut host=%s end=%s pages=%d holds=%d standing=%d gain=%d", PREFIX, walk.host, walk.cut,
-                walk.pages, holds, standing, gain)
+    logger.info("%s keep_cut host=%s end=%s pages=%d rows=%d holds=%d standing=%d gain=%d asks=%d", PREFIX, walk.host,
+                walk.cut, walk.pages, len(walk.offer_rows), holds, standing, gain, walk.asks)
     common.bump(totals, "hosts")
     common.bump(totals, "gain", int(gain))
     common.bump(totals, "holds", holds if gain else 0)

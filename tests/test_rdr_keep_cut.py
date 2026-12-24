@@ -190,9 +190,12 @@ def _others(run, totals=True):
     return [m for m in lines if totals or " totals " not in m]
 
 
-def _held(label, end="wait", pages=2, holds=4, standing=0, gain=1):
-    said = "keep_cut host=%s end=%s pages=%d holds=%d standing=%d gain=%d"
-    return said % (rty._h(label), end, pages, holds, standing, gain)
+def _held(label, end="wait", pages=2, holds=4, standing=0, gain=1, asks=1, rows=None):
+    said = (
+        "keep_cut host=%s end=%s pages=%d rows=%d holds=%d standing=%d gain=%d asks=%d"
+    )
+    rows = holds if rows is None else rows
+    return said % (rty._h(label), end, pages, rows, holds, standing, gain, asks)
 
 
 def _total(hosts, gain, holds):
@@ -235,9 +238,10 @@ def test_k01_the_pages_before_a_cut_are_written(go, label, last, reason, end):
     assert _lines(run) == ["keep_cut mode=apply"] + held and _lines(before) == []
 
 
-def test_k02_a_cut_at_the_second_page(go):
-    run = go(_shops(("S1", {2: rty._no(None)})), "apply")
-    assert _lines(run)[1:] == [_held("S1", pages=1, holds=2), _total(1, 1, 2)]
+@pytest.mark.parametrize("last, end", [(rty._no(None), "wait"), (rty._fail, "silent")])
+def test_k02_a_cut_at_the_second_page(go, last, end):
+    run = go(_shops(("S1", {2: last})), "apply")
+    assert _lines(run)[1:] == [_held("S1", end, pages=1, holds=2), _total(1, 1, 2)]
     assert _written(run) == 2
 
 
@@ -247,7 +251,8 @@ def test_k03_every_shop_for_itself(go):
     world += (("S6", {3: rty._no(None)}),)
     store = Store(_aged(*[DAY] * 9, label="S6"))
     run = go(_shops(*world), "apply", store=store)
-    held = [_held("S1"), _held("W4", "silent", 1, 2), _held("S6", standing=9, gain=0)]
+    held = [_held("S1"), _held("W4", "silent", 1, 2)]
+    held.append(_held("S6", standing=9, gain=0, asks=2))
     assert _lines(run)[1:] == held + [_total(3, 2, 6)]
     said = [run.reason(label, "k03") for label, _ in world]
     ends = ["throttled", "ok", "throttled", "bad_feed", "bad_feed", "throttled"]
@@ -277,7 +282,7 @@ def test_k04_the_sizes_that_can_be_shown_are_counted(go):
     run = go(_shops(("S1", {1: first, 2: second, 3: rty._no(None)})), "apply")
     entry = run.report["hosts"][0]
     assert [entry[key] for key in ("products", "kept", "offers")] == [10, 9, 11]
-    assert _lines(run)[1:] == [_held("S1", holds=2), _total(1, 1, 2)]
+    assert _lines(run)[1:] == [_held("S1", holds=2, rows=11), _total(1, 1, 2)]
 
 
 # ---------------------------------------------- only where it brings more than it hides
@@ -290,6 +295,9 @@ STANDING = pytest.mark.parametrize(
         (_aged(*[2 * DAY] * 3), 3),
         (_aged(*[2 * DAY] * 4), 4),
         (_aged(*[2 * DAY] * 5, **SALE), 5),
+        # a whole reading earlier in the same night
+        (_aged(*[2 * HOUR] * 3), 3),
+        (_aged(*[2 * HOUR] * 4), 4),
         # out of their seven days within the hour
         (_aged(*[6 * DAY + 20 * HOUR] * 5), 5),
         (_aged(*[GONE - MINUTE] * 5), 5),
@@ -326,18 +334,17 @@ def test_k05_a_cut_is_written_where_it_brings_more(go, rows, standing):
     gain = int(standing < 4)
     for mode, writes in (("true", 0), ("apply", 4 * gain)):
         run = go(CUT, mode, store=store)
-        held = _held("S1", standing=standing, gain=gain)
+        held = _held("S1", standing=standing, gain=gain, asks=2 if rows else 1)
         assert _lines(run)[1:] == [held, _total(1, gain, 4 * gain)]
         assert _written(run) == writes
     assert set(store.asked) == {rty._h("S1")}
     assert len(store.asked) == (4 if rows else 2)
 
 
-@STANDING
-def test_k05b_the_stored_price_step_shows_as_many(monkeypatch, rows, standing):
-    """The same prices before the step itself, an hour on. That it never shows a size
-    without millilitres or strength is decided earlier in the step, so by the id here.
-    """
+def _step_shows(monkeypatch, rows):
+    """The sizes that the stored price step itself shows from these prices, an hour on.
+    That it never shows one without millilitres or strength is decided earlier in the
+    step, so by the id here."""
     from app.services import deny_hosts
     from app.services import stored_price_fallback as spf
 
@@ -348,15 +355,56 @@ def test_k05b_the_stored_price_step_shows_as_many(monkeypatch, rows, standing):
     shop["tos"] = {"verdict": "allowed"}
     ctx = {"now": now + HOUR, "ask": None, "groups": ()}
     ctx.update(no_house=False, word_rule=False)
-    offers, shown = [spf._parse_offer(row) for row in Store(rows).rows], 0
+    offers, shown = [spf._parse_offer(row) for row in Store(rows).rows], set()
     newest = {host: max((offer["seen"] for offer in offers), default=None)}
     for size in {offer["variant_id"] for offer in offers}:
         if "|-" not in size:
             ctx["rows_by_variant"] = {size: {"head": (), "whole": ()}}
             group = [offer for offer in offers if offer["variant_id"] == size]
             asked = (None, deny_hosts, group, {host: shop}, newest, ctx)
-            shown += spf._offer_verdict(*asked)[0] is not None
-    assert shown == standing
+            if spf._offer_verdict(*asked)[0] is not None:
+                shown.add(size)
+    return shown
+
+
+def _new_prices(run):
+    """What the run wrote, as the store gives it back: with the amount as a number."""
+    rows = run.rig.client.rows("kb_offers")
+    return [{**row, "amount": float(row["amount"])} for row in rows]
+
+
+@STANDING
+def test_k05b_the_stored_price_step_shows_as_many(monkeypatch, rows, standing):
+    assert len(_step_shows(monkeypatch, rows)) == standing
+
+
+@STANDING
+def test_k05c_the_app_never_shows_fewer_than_without_it(
+    go, monkeypatch, rows, standing
+):
+    run = go(CUT, "apply", store=Store(rows))
+    after = _step_shows(monkeypatch, rows + _new_prices(run))
+    assert len(after) >= max(4, standing)
+
+
+def test_k05d_single_prices_give_way_to_more_others(go, monkeypatch):
+    rows = _aged(*[DAY] * 3)
+    run = go(CUT, "apply", store=Store(rows))
+    before = _step_shows(monkeypatch, rows)
+    after = _step_shows(monkeypatch, rows + _new_prices(run))
+    assert (len(before), len(after), before & after) == (3, 4, set())
+
+
+def test_k05e_what_was_not_read_is_not_touched(go):
+    """Stored prices from pages that tonight did not reach: the run writes what it writes
+    for a shop that has the pages read and no more, and it takes nothing away."""
+    run = go(CUT, "apply", store=Store(_aged(*[DAY] * 3)))
+    whole = go(_shops(("S1", {})))
+    assert _writes(run) == _writes(whole)
+    calls = [call for call in _writes(run) if call[0] != "kb_merchants"]
+    sent = json.dumps(calls, default=str)
+    assert "scent-" not in sent and '"upsert"' in sent
+    assert not any('"%s"' % word in sent for word in ("update", "delete", "insert"))
 
 
 @pytest.mark.parametrize("number, questions", [(3, 3), (4, 4), (5, 4)])
@@ -364,26 +412,26 @@ def test_k06_a_large_shop_is_read_to_its_end(go, monkeypatch, number, questions)
     monkeypatch.setattr(rty._d09()._mods()[0], "PAGE_SIZE", 2)
     store = Store(_aged(*[DAY] * number))
     run = go(CUT, "true", store=store)
-    assert _held("S1", standing=number, gain=int(number < 4)) in _lines(run)
-    assert len(store.asked) == questions
+    held = _held("S1", standing=number, gain=int(number < 4), asks=questions)
+    assert held in _lines(run) and len(store.asked) == questions
 
 
 @pytest.mark.parametrize(
-    "store, error",
+    "store, error, asks",
     [
-        ({"fails": True}, "RuntimeError"),
-        ({"rows": _aged(DAY), "mute": 1}, "TypeError"),
-        ({"rows": _aged(DAY), "mute": 2}, "TypeError"),
-        ({"rows": _aged(DAY, canonical_url=None)}, "TypeError"),
-        ({"rows": _aged(DAY, last_seen="x")}, "TypeError"),
+        ({"fails": True}, "RuntimeError", 1),
+        ({"rows": _aged(DAY), "mute": 1}, "TypeError", 1),
+        ({"rows": _aged(DAY), "mute": 2}, "TypeError", 2),
+        ({"rows": _aged(DAY, canonical_url=None)}, "TypeError", 2),
+        ({"rows": _aged(DAY, last_seen="x")}, "TypeError", 1),
     ],
 )
-def test_k07_a_store_that_does_not_answer(go, store, error):
+def test_k07_a_store_that_does_not_answer(go, store, error, asks):
     world = _shops(("S1", {3: rty._no(None)}), ("S2", {}))
     before, run = go(world), go(world, "apply", store=Store(**store))
     assert _writes(run) == _writes(before) and _others(run) == before.msgs
     unread = "keep_cut_unread host=%s (%s)" % (rty._h("S1"), error)
-    held = [unread, _held("S1", standing=-1, gain=0), _total(1, 0, 0)]
+    held = [unread, _held("S1", standing=-1, gain=0, asks=asks), _total(1, 0, 0)]
     assert _lines(run)[1:] == held
 
 
@@ -396,7 +444,7 @@ def test_k07b_a_count_of_our_own_that_fails(go, monkeypatch):
     monkeypatch.setattr(spf, "_collision", broken)
     store = Store()
     run = go(CUT, "apply", store=store)
-    held = _held("S1", holds=-1, standing=-1, gain=0)
+    held = _held("S1", holds=-1, standing=-1, gain=0, asks=0, rows=4)
     unread = "keep_cut_unread host=%s (KeyError)" % rty._h("S1")
     assert _lines(run)[1:] == [unread, held, _total(1, 0, 0)]
     assert _written(run) == 0 and store.asked == []
@@ -418,6 +466,7 @@ def test_k07b_a_count_of_our_own_that_fails(go, monkeypatch):
         {3: lambda url: (302, {"location": url}, "")},
         {3: (200, {}, "<html>no list</html>")},
         {3: (200, {}, '{"error": 1}')},
+        {3: (200, {}, '{"products": [{"id": 1')},
         {},
     ],
 )
@@ -485,7 +534,7 @@ def _kept_nothing(go, last, end):
     before, run = go(world), go(world, "apply", store=store)
     assert rty._snap(run, records=False) == rty._snap(before, records=False)
     assert _others(run) == before.msgs and store.asked == []
-    held = _held("S1", end, standing=-1, gain=0)
+    held = _held("S1", end, standing=-1, gain=0, asks=0)
     assert _lines(run)[1:] == [held, _total(1, 0, 0)]
 
 
