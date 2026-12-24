@@ -5,10 +5,10 @@ functions only). Each form is matched as a run of whole words of category_gate.n
 at a digit or at a letter of another script too, and an Arabic form is read with one glued particle before it), in the
 places its entry names: the title, each kind (type, tag or category, each read on its own) and the last part of the
 address; the brand field and each option text are read with the forms of a title and of a kind. A stop list holds
-ordinary uses, genuine lines named with such a word are held, and "<house> type", a maker named by the title beside
-another brand and another house in a bracket of the title are families of their own. `verdict` is pure given its
-rules: it reads no clock, no setting and no file; `rules()` reads the fragrance lexicon through the category module's
-own loader and the price service's brand list and alias groups, once per call.
+ordinary uses, genuine lines named with such a word are held, and "<house> type", a maker of perfumes named by the
+title beside another brand and another house in a bracket of the title are families of their own. `verdict` is pure
+given its rules: it reads no clock, no setting and no file; `rules()` reads the fragrance lexicon through the category
+module's own loader and the price service's brand list and alias groups, once per call.
 
 Outcomes: copy (a mark in the title, the brand field, an option text or the address, "<house> type", or a host of the
 operator's own-brand setting whose product stands under another brand), noted (a mark that stands only in a kind:
@@ -25,8 +25,8 @@ from typing import Any, Dict, FrozenSet, List, Optional, Sequence, Tuple
 from urllib.parse import unquote, urlsplit
 
 #: The version of the list: a changed form, place, need or family changes it and TABLE_SHA256; a changed stop
-#: entry changes it.
-COPY_MARKS_VERSION = 2
+#: entry changes it, and so does a changed rule of a family that has no form in the table.
+COPY_MARKS_VERSION = 3
 
 _ALL = ("title", "kind", "address")
 _KA = ("kind", "address")
@@ -134,12 +134,15 @@ SIZE_UNITS = ("ml", "cl", "l", "ltr", "g", "gm", "gr", "kg", "mg", "oz", "fl", "
 #: the operator's ordinary words (a material, a colour, a mood): a one-token house run that is one of them is no
 #: other house for the bare inspiration and impression, for "<house> type" and in a bracket
 ORDINARY_HOUSE_WORDS = ("oud", "rose", "musk", "amber", "blue", "black", "love", "mind", "classic")
-#: the word before a maker's name, and the words that stand around that name and are no part of it (sizes and numbers
-#: are stepped over too)
+#: the word before a maker's name, the words that stand around that name and are no part of it (sizes and numbers are
+#: stepped over too), and the words that say a maker of perfumes: a perfume's own name may hold "by" and more words, so
+#: a name behind "by" is a maker's only when it holds a listed house or one of these. No word that is stepped over and
+#: none that a perfume's own name would hold behind "by" stands here.
 MAKER_WORD = "by"
 MAKER_STEP_WORDS = ("edp", "edt", "edc", "eau", "parfum", "extrait", "cologne", "elixir", "perfume", "fragrance", "oil",
                     "attar", "spray", "mist", "roll", "tester", "for", "men", "women", "man", "woman", "unisex", "him",
                     "her")
+MAKER_NAME_WORDS = ("perfumes", "parfums", "fragrances", "perfumery", "parfumerie", "attars")
 
 #: Genuine lines whose own name holds a mark word: (family, house phrases). A form of the family is genuine when a
 #: phrase stands in the brand or the title and the word stands at its place's start or right after exactly one house
@@ -348,7 +351,7 @@ def rules() -> CopyRules:
              "ar_substitute": fold(AR_SUBSTITUTE_STOP), "ar_matching": fold(AR_MATCHING_STOP),
              "denials": fold(DENIAL_WORDS), "originals": fold(ORIGINAL_WORDS),
              "concentrations": fold(CONCENTRATION_WORDS), "label_oil": fold(TYPE_LABEL_OIL),
-             "maker_steps": fold(MAKER_STEP_WORDS),
+             "maker_steps": fold(MAKER_STEP_WORDS), "maker_names": fold(MAKER_NAME_WORDS),
              "type_before": fold(TYPE_STOP_BEFORE), "type_next": fold(TYPE_STOP_NEXT), "units": fold(SIZE_UNITS)}
     genuine = tuple((fam, tuple(_tokens(p) for p in phrases)) for fam, phrases in GENUINE_LINES)
     lexicon = cg.load_lexicon()
@@ -419,6 +422,19 @@ def _same_house(rules: CopyRules, name: Sequence[str], brand: Sequence[str]) -> 
         return words.issuperset(toks) or any(words.issuperset(run) for _at, run in _house_runs(rules, toks))
 
     return any(named(a, words) and named(b, words) for words in rules.same_house)
+
+
+def _one_name(rules: CopyRules, name: Sequence[str], brand: Sequence[str]) -> bool:
+    """Two names are the same one (the word and left out on both sides), written in one word or in several, or two
+    listed spellings of one house: each holds nothing but words of that house's spellings, and is a listed house or
+    two words or more. A name that only holds the other is another one."""
+    a, b = (tuple(t for t in words if t != "and") for words in (name, brand))
+    if not a or not b:
+        return False
+    if "".join(a) == "".join(b):
+        return True
+    return any(all(words.issuperset(toks) and (len(toks) > 1 or _is_house(rules, toks)) for toks in (a, b))
+               for words in rules.same_house)
 
 
 def _other_house(rules: CopyRules, toks: Sequence[str], brand: Tuple[str, ...]) -> bool:
@@ -642,8 +658,10 @@ def _brand_type(rules: CopyRules, toks: Sequence[str], brand: Tuple[str, ...], d
 
 def _maker(rules: CopyRules, toks: Sequence[str], brand: Tuple[str, ...]) -> bool:
     """The title names a maker behind its last "by" and the stored brand is another name: the words behind it up to
-    a size, a number or a step word are the maker's name (the ones before the name are stepped over). A name that is
-    no spelling of the stored brand is another maker's."""
+    a size, a number or a step word are the name (the ones before the name are stepped over). A name that is no
+    spelling of the stored brand is another maker's when it holds a listed house that is no spelling of that brand, or
+    one of MAKER_NAME_WORDS (each also with a size glued to it); any other name is read as the perfume's own. Two
+    names that differ in such words alone are one house: what is left of each must be the same name (`_one_name`)."""
     if not brand or MAKER_WORD not in toks:
         return False
     name: List[str] = []
@@ -654,7 +672,15 @@ def _maker(rules: CopyRules, toks: Sequence[str], brand: Tuple[str, ...]) -> boo
             break
         if not step:
             name.append(token)
-    return bool(name) and not _same_house(rules, name, brand)
+    if not name or _same_house(rules, name, brand):
+        return False
+    makers = rules.stops["maker_names"]
+    own, stored = ([t for t in side if makers.isdisjoint(_parts(t))] for side in (name, brand))
+    if _one_name(rules, own, stored):
+        return False
+    cut = [part for token in name for part in _parts(token)]
+    return (any(_other_house(rules, words, brand) for words in (name, cut))
+            or not makers.isdisjoint(cut))
 
 
 def _bracket(rules: CopyRules, toks: Sequence[str], brand: Tuple[str, ...], gaps: Sequence[Tuple[str, str]]) -> bool:

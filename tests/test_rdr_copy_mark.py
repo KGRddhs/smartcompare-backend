@@ -55,7 +55,7 @@ ALL = ("title", "kind", "address")
 KA = ("kind", "address")
 TK = ("title", "kind")
 #: the version of the list
-VERSION = 2
+VERSION = 3
 #: the word families in order: (family, ((form, places, needs an object), ...)); "<house> type" (brand_type), a maker at
 #: the title's end (maker) and a house in a bracket of the title (bracket) are families without a form of their own
 FAMILIES = (
@@ -129,7 +129,8 @@ NEW_WORDS = (
     ("MAKER_WORD", "by"),
     ("MAKER_STEP_WORDS", ("edp", "edt", "edc", "eau", "parfum", "extrait", "cologne", "elixir", "perfume", "fragrance",
                           "oil", "attar", "spray", "mist", "roll", "tester", "for", "men", "women", "man", "woman",
-                          "unisex", "him", "her")))
+                          "unisex", "him", "her")),
+    ("MAKER_NAME_WORDS", ("perfumes", "parfums", "fragrances", "perfumery", "parfumerie", "attars")))
 #: the size units: a number with one of them glued to it, or with one of two characters or more as its next word, is a
 #: size
 UNITS = ("ml", "cl", "l", "ltr", "g", "gm", "gr", "kg", "mg", "oz", "fl", "\u0645\u0644", "\u0645\u0644\u064a",
@@ -1559,19 +1560,24 @@ def test_rdr_copy_r27_a_mark_glued_to_a_size_or_a_sign(monkeypatch):
 
 
 def test_rdr_copy_r28_a_maker_at_the_titles_end(monkeypatch):
-    """A title that names a maker behind its last "by" while the brand field holds another name is a copy of the
-    family maker, sizes and concentration words stepped over, whether or not a list holds the maker. The stored
-    brand's own name there, a part of it, a name that holds it and another listed spelling or script of it are no
-    other maker; a title with nothing but sizes behind "by" names none."""
+    """A title that names a listed house behind its last "by" while the brand field holds another name is a copy of
+    the family maker, sizes and concentration words stepped over, a size glued to the house too. The stored brand's
+    own name there, a part of it, a name that holds it and another listed spelling or script of it are no other maker;
+    a name that holds no listed house and no maker word is none; a title with nothing but sizes behind "by" names
+    none."""
     cm, rules = _rules(monkeypatch, TEST_HOUSES)
     rules = _spelled(rules)
+    rules = dataclasses.replace(rules, houses=rules.houses | {("lumen8",)})
     met = ("copy", "maker", "title")
     cases = [(title, None, met) for title in (
         "Velvet Night Oil by Quorvelle", "Velvet Night by Quorvelle 100ml", "Velvet Night Oil By Quorvelle EDP 100 ml",
-        "Velvet Night by Lumen Dusk Eau de Parfum for Women", "Velvet Night (by Quorvelle)",
-        "Velvet Night 10ml by Perfume House Lumen", "Velvet by Maison Exemple Oil by Quorvelle",
-        "Velvet Night by Maison Quorvelle", "Velvet Night by Quorvelle for Maison Exemple")]
+        "Velvet Night by Quorvelle Dusk Eau de Parfum for Women", "Velvet Night (by Quorvelle)",
+        "Velvet Night 10ml by Perfume House Quorvelle", "Velvet by Maison Exemple Oil by Quorvelle",
+        "Velvet Night by Maison Quorvelle", "Velvet Night by Quorvelle for Maison Exemple",
+        "Velvet Night by Quorvelle100ml", "Velvet Night by Lumen8 100ml")]
     cases += [(title, None, NOT_MARKED) for title in (
+        "Velvet Night by Lumen Dusk Eau de Parfum for Women", "Velvet Night 10ml by Perfume House Lumen",
+        "Velvet Night by Maison Exemple100ml",
         "Velvet Night by Maison Exemple", "Velvet Night EDP by Maison Exemple 100ml", "Velvet Night by Exemple",
         "Velvet Night by Maison Exemple Paris", "Velvet Night by Mex 100ml", "Velvet Night by %s 100ml" % AR_MEX,
         "Velvet Night by MaisonExemple", "Velvet Night by 100ml", "Velvet Night by", "Velvet Baby Night 100ml")]
@@ -1942,3 +1948,90 @@ def test_rdr_copy_r40_a_label_beside_an_oil_in_a_kind(monkeypatch, tmp_path, cap
     assert run.rc == 0 and names == {lines[2], lines[5]}, "r40: %d stored products, want 2" % len(names)
     for host in (SHOP_C, WOO_C):
         assert (INFO, _copy_line(host, copy=2, brand_type=2)) in _unit(run), "r40: the copy line of %s" % host
+
+
+#: genuine lines whose own name holds "by" and more words (all invented)
+BY_LINES = ("Velvet by Night", "Touched by the Quiet Sea", "Kissed by Ember", "Day by Day", "Stand by Your Moon",
+            "Led by a Slow Blue Lantern", "Woven by Oud and Rose")
+
+
+def test_rdr_copy_r41_a_line_whose_own_name_holds_by(monkeypatch):
+    """A genuine perfume whose own name holds "by" and more words is no copy by the family maker, under its right
+    house and under another house in the brand field: the words behind "by" hold no listed house (an ordinary word is
+    none) and no word that says a maker of perfumes. A perfumer's name behind "by" is no maker of copies either."""
+    cm, rules = _rules(monkeypatch, TEST_HOUSES)
+    rules = _spelled(rules)
+    names = BY_LINES + ("Velvet Night by Jean Velour",)
+    cases = [(form % name, None, NOT_MARKED) for name in names for form in (
+        "Maison Exemple %s EDP 100ml", "%s 100ml", "%s Eau de Parfum for Women", "Maison Exemple %s")]
+    for brand in (HOUSE, "Quorvelle", "Lumen House"):
+        assert _wrong(cm, rules, cases, brand) == [], "r41: under %s cases %s" % (
+            brand, _wrong(cm, rules, cases, brand))
+    assert _v(cm, rules, "Velvet by Night Dupe") == ("copy", "dupe", "title"), "r41: another family still acts"
+    assert _v(cm, rules, "Velvet (Quorvelle) by Night") == ("copy", "bracket", "title"), "r41: a bracket still acts"
+
+
+def test_rdr_copy_r42_a_maker_named_with_a_maker_word(monkeypatch):
+    """An oil "by" a maker that no list holds is a copy of the family maker when the maker's name holds a word that
+    says a maker of perfumes: each word of the list, also with a size glued to it or behind a sign. The stored brand's
+    own name with such a word is no other maker; such a word before "by" or behind a size names none."""
+    cm, rules = _rules(monkeypatch, TEST_HOUSES)
+    rules = _spelled(rules)
+    met = ("copy", "maker", "title")
+    each = [("Velvet Night Oil by Lumen %s" % word, None, met) for word in (
+        "Perfumes", "Parfums", "Fragrances", "Perfumery", "Parfumerie", "Attars")]
+    assert _wrong(cm, rules, each) == [], "r42: words %s" % _wrong(cm, rules, each)
+    cases = [(title, None, met) for title in (
+        "Velvet Night Oil by Lumen Perfumes 10ml", "Velvet Night Oil by Lumen Perfumes10ml",
+        "Velvet Night Oil (by Lumen Perfumes)", "Velvet Night Oil by Lumen-Perfumes 10ml",
+        "Velvet Night Oil By: Lumen Perfumes(10ml)", "Velvet Night Oil by Lumen &amp; Dusk Fragrances",
+        "Velvet Night Oil by Lumen Parfums\u2122 10ml", "Velvet Night Oil by 10ml Lumen Perfumery",
+        "Velvet by Night Oil by Lumen Attars")]
+    cases += [(title, None, NOT_MARKED) for title in (
+        "Velvet Night by Maison Exemple Perfumes", "Velvet Night by Mex Parfums 100ml", "Perfumes Velvet by Night",
+        "Velvet by Night 100ml Perfumes", "Velvet Night Oil by Lumen")]
+    assert _wrong(cm, rules, cases) == [], "r42: cases %s" % _wrong(cm, rules, cases)
+    assert _v(cm, rules, "Velvet Night by Lumen Perfumes", brand="Lumen") == NOT_MARKED, "r42: its own maker"
+
+
+def test_rdr_copy_r43_the_own_house_with_another_maker_word(monkeypatch):
+    """The stored brand's own name behind "by" with another maker word (or with one where the brand has none) is the
+    same house: the maker words are left out of both names, one with a size glued to it too, and what is left must be
+    the same name, written in one word or in several, or two listed spellings of one house. A name that only holds the
+    other, another name beside a maker word, a word of a listed spelling alone, and a name or a brand of maker words
+    alone are not the same house. With the committed lists: every two listed spellings of one house are one."""
+    cm, rules = _rules(monkeypatch, TEST_HOUSES)
+    for words in _need(rules, "same_house"):
+        inside = sorted(h for h in rules.houses if words.issuperset(h))
+        for one, two in ((one, two) for one in inside for two in inside):
+            assert _v(cm, rules, "Velvet Night by %s Parfums" % " ".join(one), brand="%s Perfumes" % " ".join(two)) == (
+                NOT_MARKED), "r43: two listed spellings of one house"
+    rules = _spelled(rules)
+    rules = dataclasses.replace(rules, houses=rules.houses | {("dvl",)},
+                                same_house=rules.same_house + (frozenset({"dusk", "velour", "dvl"}),))
+    met = ("copy", "maker", "title")
+    for title, brand, want in (
+            ("Velvet Night by Lumen Parfums", "Lumen Perfumes", NOT_MARKED),
+            ("Velvet Night by Lumen Perfumes", "Lumen Parfums", NOT_MARKED),
+            ("Velvet Night by Lumen Perfumes10ml", "Lumen Parfums", NOT_MARKED),
+            ("Velvet Night by MaisonLumen Parfums", "Maison Lumen Perfumes", NOT_MARKED),
+            ("Velvet Night by Orlen Parfums", "Lumen Perfumes", met),
+            ("Velvet Night by Orlen Perfumes", "Lumen Perfumes", met),
+            ("Velvet Night by Lumen Fragrances", "Lumen House", met),
+            ("Velvet Night by House Perfumes", "Lumen House", met),
+            ("Velvet Night by The Lumen Parfums", "Lumen Perfumes", met),
+            ("Velvet Night by The Parfums", "The Perfumes", NOT_MARKED),
+            ("Velvet Night by The Lumen Parfums", "The Perfumes", met),
+            ("Velvet Night by Quorvelle Parfums", "Quorvelle Perfumes", NOT_MARKED),
+            ("Velvet Night by Quorvelle Parfums", "Lumen Perfumes", met),
+            ("Velvet Night by Mex Parfums 100ml", "Maison Exemple Perfumes", NOT_MARKED),
+            ("Velvet Night by %s Parfums" % AR_MEX, "Maison Exemple Perfumes", NOT_MARKED),
+            ("Velvet Night by Maison Parfums", "Mex Perfumes", met),
+            ("Velvet Night by Dusk Velour Parfums", "DVL Perfumes", NOT_MARKED),
+            ("Velvet Night by DVL Parfums", "Dusk Velour Perfumes", NOT_MARKED),
+            ("Velvet Night by Dusk Parfums", "DVL Perfumes", met),
+            ("Velvet Night by Dusk Velour Orlen Parfums", "DVL Perfumes", met),
+            ("Velvet Night by Perfumes", "Lumen Perfumes", NOT_MARKED),
+            ("Velvet Night by Parfums", "Lumen Perfumes", met),
+            ("Velvet Night by Lumen Parfums", "Perfumes", met)):
+        assert _v(cm, rules, title, brand=brand) == want, "r43: %s under %s" % (title, brand)
