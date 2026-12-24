@@ -80,6 +80,7 @@ tests/test_inc_sec1_app_user_access.py
 tests/test_inc_u1b_lift_rule_f.py
 tests/test_inc_i2c_guard_recall.py
 tests/test_inc_i2c_fix1.py
+tests/test_link_bound_text_length.py
 app/services/robots_linear.py
 scripts/kb_import_plan.py
 tests/test_import1_plan.py
