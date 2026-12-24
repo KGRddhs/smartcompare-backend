@@ -19,7 +19,7 @@ named mutation that turns it red):
        it a provider-test-candidate;
   R04  the seed builds each as a stored candidate with one catalogue entry (order 1000 + index, its
        mechanism), its country, currency hint, adapter and platform pair;
-  R05  the seed's dry-run counts: 435 rows, 317 live, 117 candidate, 1 blocked, 1 collision, 436 entries;
+  R05  the seed's dry-run counts: 435 rows, 309 live, 116 candidate, 10 blocked, 1 collision, 436 entries;
   R06  the seed plan inserts exactly the twelve new hosts, as candidates, and its updates write only
        seed-owned columns (and the platform pair), never a status;
   R07  each row's robots probe plan: its sample's origin (the www origin for row 385), the sample path, the
@@ -41,8 +41,8 @@ named mutation that turns it red):
   C04  the whole-file catalogue rules hold (no www domain, lower case, no duplicate) and each new row
        present has an https ASCII sample on its own site, a status other than live and the tier of its
        currency;
-  C05  the walker's host list over the D09 seed: 27 hosts (digest) with every switch unset, 61 with the
-       reader-only switch on, 37 with both Salla switches on; none of the twelve;
+  C05  the walker's host list over the D09 seed: 25 hosts (digest) with every switch unset, 59 with the
+       reader-only switch on, 35 with both Salla switches on; none of the twelve;
   C06  a stored candidate is never fetched: both per-URL gates answer "not_live" on each frozen row's
        sample and feed address;
   C07  the stored-price step answers "market" for each gcc row's own market and currency and for a
@@ -165,7 +165,7 @@ FROZEN_INDEX = {"almashoq.com": 375, "asraroud.sa": 377, "bazperfumes.com": 378,
                 "fhkuwait.com": 381, "halaperfumesbh.com": 133, "hamdanperfume.com": 134, "kunoozalteeb.com": 384,
                 "lamarperfumes.com": 385, "musk.sa.com": 387, "oudhoney.com": 391, "rosegallery.qa": 392}
 CATALOGUE_ROWS = 393
-SEED_COUNTS = {"rows": 435, "live": 317, "candidate": 117, "blocked": 1, "collisions": 1, "entries": 436}
+SEED_COUNTS = {"rows": 435, "live": 309, "candidate": 116, "blocked": 10, "collisions": 1, "entries": 436}
 #: The seed's platform pair: from the mechanism (app/services/merchant_registry.py:95-101, :545-550).
 _PLATFORM = {h: ("shopify", "mechanism") if h == "halaperfumesbh.com" else ("woocommerce", "mechanism")
              if h == "hamdanperfume.com" else (None, None) for h in NEW_HOSTS}
@@ -187,9 +187,9 @@ SALLA_OLD_SHA = "e5048f21c514d54057910c78378d84f8db89cc8b4d2cd1e2c77c7020a32ad43
 HELD_OUT_HOSTS = ("sa.ghawali.com", "future.com.kw", "numberc.com", "om.asgharali.com", "om.junaidperfumes.com",
                   "ghawali.com", "khadlaj-perfumes.com", "samawa.ae", "vanilla.sa", "alrehabstore.com")
 #: hosts of the walker's selection over the D09 seed: every switch unset / reader-only on / both Salla on
-FEED_OFF = 27
-FEED_ON = 61
-SALLA_ON = 37
+FEED_OFF = 25
+FEED_ON = 59
+SALLA_ON = 35
 MAIN_LIVE_COUNT = 275
 MAIN_LIVE_SHA = "dca781938ac802d308d99ee366fd8d82d5a0b6e31efa3f7e1d6c05f8eb1bba03"
 DESCRIPTORS_SHA = "cec5f6f97c483ad8efa2c133c49567e1d4d99cbe65035286c155ba439d32e528"

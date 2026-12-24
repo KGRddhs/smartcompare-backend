@@ -118,6 +118,9 @@ The run of the relay's helper on 14 Dec 2026, before the merge: 39 steps ran and
 (stand-ins took the place of the real files, as this page allows). An empty SQLSTATE cell means the helper
 reported the step's result only; a PASS on a step that must be refused means its EXPECTED was met.
 
+After this run the up file changed in comment text only: its header and the description of
+the table (COMMENT ON TABLE).
+
 | ID | Result | SQLSTATE seen |
 |---|---|---|
 | L01 | PASS |  |

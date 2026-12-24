@@ -33,7 +33,9 @@ memory)" means PostgreSQL or editor behaviour that no repository file proves.
   (SOURCED: the up file's header and the 056 sitting page.)
 - The relay reads by name the switches whose code writes kb_* tables, as the 056
   sitting page lists them, re-read at that time.
-- Nothing reads or writes kb_product_keys yet (SOURCED: the repository).
+- Nothing reads kb_product_keys yet, and only the hand-run key backfill writes it
+  (scripts/kb_key_backfill.py, off by default): it is not run before the sitting is
+  over (SOURCED: the repository).
 - The relay names to the owner before the sitting the one statement the editor may
   treat as destructive: the REVOKE (for the undo, the DROP TABLE).
 - The relay computes from main the sha256 of the up file and of the check file (LF line
@@ -76,8 +78,8 @@ Then the relay runs the check: K03 present false, K09 14.
 
 Run it BEFORE any rollback of 045 (the trigger needs the 045 function, which the rollback keeps).
 
-Until the backfill of step P2-4 exists the table holds no row; later it holds derived
-rows only (rebuilt by re-applying 058 and re-running the backfill).
+Until the first backfill run that applies, the table holds no row; later it holds
+derived rows only (rebuilt by re-applying 058 and re-running the backfill).
 
 ## What this sitting does not prove
 
@@ -85,4 +87,4 @@ rows only (rebuilt by re-applying 058 and re-running the backfill).
   at the sitting.
 - The hosted server's version differs from the local run's (the 056 local-run page
   records 17.6 for production: SOURCED).
-- The key's meaning is step P2-4's.
+- The key's meaning. It stands in app/services/kb_store_key.py (key version k3).

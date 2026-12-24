@@ -14,8 +14,9 @@ after the build, each with a named mutation that turns it red):
        at its frozen index, its keys in the generator's order (data);
   R03  the generator's consolidation emits each row and the merge with the prior
        file keeps it a provider-test-candidate;
-  R04  the seed builds each row as a stored candidate with one catalogue entry;
-  R05  the seed's dry-run counts: 435 rows, 317 live, 117 candidate, 1 blocked,
+  R04  the seed builds each row as a stored candidate with one catalogue entry (a
+       host on the one banned-host list as a stored blocked row, D03b);
+  R05  the seed's dry-run counts: 435 rows, 309 live, 116 candidate, 10 blocked,
        1 collision, 436 entries;
   R06  the seed plan inserts exactly the four new hosts and its updates write only
        seed-owned columns;
@@ -124,7 +125,7 @@ DESCRIPTORS_SHA = "cec5f6f97c483ad8efa2c133c49567e1d4d99cbe65035286c155ba439d32e
 #: dumps them (389 rows since SHOPS-7; the same computation over main's 368 gave 1d93fd7c).
 BASE_CATALOGUE_SHA = "bbc3c62eed59eeb3e64c0b125ed87596cfecb66d6ebbb4f10aa3760239bc81a3"
 BASE_CATALOGUE_ROWS = 389
-SEED_COUNTS = {"rows": 435, "live": 317, "candidate": 117, "blocked": 1, "collisions": 1, "entries": 436}
+SEED_COUNTS = {"rows": 435, "live": 309, "candidate": 116, "blocked": 10, "collisions": 1, "entries": 436}
 SHARAF_HOST = "bahrain.sharafdg.com"
 GCC_HOSTS = ("stardustperfume.com", "mawazperfume.com", "azaherelteeb.com")
 ALLOW_BODY = "User-agent: *\nAllow: /\n"
@@ -263,13 +264,22 @@ def _check_r03(path):
             host, merged[host]["status"])
 
 
+def _is_closed(host):
+    """The one banned-host list holds the host: its row is stored blocked and never read (D03b)."""
+    from app.services import deny_hosts
+
+    return deny_hosts.is_denied_host(host)
+
+
 def _check_r04(rows):
     from app.services import kb_service as kb
 
     for host in NEW_HOSTS:
         row = _seed_row(rows, host)
         got = (row["status"], row["country"], row["currency_hint"], row["adapter"])
-        assert got == ("candidate", _COUNTRY[host], _CURRENCY[host], "woo_store_api"), (host, got)
+        want = "blocked" if _is_closed(host) else "candidate"
+        assert got == (want, _COUNTRY[host], _CURRENCY[host], "woo_store_api"), (host, got)
+        assert row["deny"] is _is_closed(host), (host, row["deny"])
         assert (row["platform"], row["platform_confidence"]) == ("woocommerce", "mechanism"), host
         assert row["robots"] == {} and row["tos"] == {}, "%s robots or tos not empty" % host
         assert len(row["registry"]) == 1, "%s entries: %d" % (host, len(row["registry"]))
@@ -296,7 +306,8 @@ def _check_r06(rows):
     hosts = sorted(r["host"] for r in inserts)
     assert set(hosts) == set(NEW_HOSTS) and len(hosts) == len(NEW_HOSTS), "inserts: %d %r" % (len(hosts), hosts)
     for r in inserts:
-        assert r["status"] == "candidate", "insert %s status %r" % (r["host"], r["status"])
+        want = "blocked" if _is_closed(r["host"]) else "candidate"
+        assert r["status"] == want, "insert %s status %r" % (r["host"], r["status"])
     allowed = set(mr.SEED_OWNED_COLUMNS) | {"platform", "platform_confidence"}
     for host, payload in updates:
         extra = sorted(set(payload) - allowed)
@@ -325,6 +336,10 @@ def _check_r08(rows):
         plan = rr.probe_plan(row)
         verdict = rr.decide_robots(200, {}, ALLOW_BODY, plan.probe_urls)
         assert verdict.state == "allow", (host, verdict.state)
+        if _is_closed(host):  # the job never reads it and never writes its row
+            assert rr.entry_refusal(row) == rr.DENY_REFUSAL, host
+            assert rr.next_row_update(row, verdict, d09.NOW) is None, host
+            continue
         fetched, slept = [], []
 
         async def fetch(url, headers=None, timeout=None, allow_redirects=None):
@@ -359,6 +374,9 @@ def _check_r09(monkeypatch, tmp_path, rows):
     for host in NEW_HOSTS:
         stored = _stored_live(_seed_row(rows, host))
         picked = d09._attr(fw, "select_hosts")([stored])
+        if _is_closed(host):
+            assert picked == [], "%s selected" % host
+            continue
         assert [r["host"] for r, _ in picked] == [host], "%s not selected" % host
         assert picked[0][1].get("mechanism") == "woo_store_json", (host, picked[0][1].get("mechanism"))
         origin = "https://" + host
@@ -412,9 +430,11 @@ def _check_c02(monkeypatch, rows):
     from app.services import merchant_registry as mr
 
     d = mr._decode(rows, True)
-    for part in ("selection", "lookup"):
+    closed = sorted(host for host in NEW_HOSTS if _is_closed(host))
+    for part, want in (("selection", []), ("lookup", closed)):  # a banned host is known as one (D03b)
         hits = sorted({s.domain for s in d[part]} & set(NEW_HOSTS))
-        assert hits == [], "new hosts in the decode %s: %r" % (part, hits)
+        assert hits == want, "new hosts in the decode %s: %r" % (part, hits)
+    assert all(s.deny and s.status == "blocked" for s in d["lookup"] if s.domain in closed), closed
     left = {s.domain for s in d["selection"]}
     _point_catalogue(monkeypatch, CATALOGUE_PATH)
     monkeypatch.setenv(CATALOG_FLAG, "true")
@@ -497,7 +517,7 @@ def _check_c05(rows):
     hosts = [r["host"] for r, _ in picked]
     hits = sorted(set(hosts) & set(NEW_HOSTS))
     assert hits == [], "new hosts in the feed list: %r" % hits
-    assert len(hosts) == 27, "feed hosts: %d" % len(hosts)
+    assert len(hosts) == 25, "feed hosts: %d" % len(hosts)
     assert _sha("\n".join(hosts)) == d09.FEED_HOSTS_SHA256, "the feed host list moved"
 
 
@@ -513,10 +533,11 @@ def _check_c06(frozen_rows):
         stored["tos"] = {"verdict": "allowed"}
         stored["robots"] = d09._robots("https://" + host)
         url = "https://" + host + WOO_PATH
+        want = "denied" if _is_closed(host) else "not_live"
         got = common.url_gate(stored, url, d09.NOW, require_tos=True)
-        assert got == "not_live", (host, "url_gate", got)
+        assert got == want, (host, "url_gate", got)
         got = live_robots.url_verdict(url, stored, d09.NOW)
-        assert got == "not_live", (host, "url_verdict", got)
+        assert got == want, (host, "url_verdict", got)
 
 
 def _check_c07(literals, catalogue_path=None):

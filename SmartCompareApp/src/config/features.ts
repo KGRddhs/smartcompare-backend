@@ -118,6 +118,18 @@ export const features = {
   get ENABLE_EXPO_FETCH_SSE(): boolean {
     return _expoFetchSseOverride ?? ENABLE_EXPO_FETCH_SSE_DEFAULT;
   },
+
+  /**
+   * LINK-1 - when true, a pasted link arrives whole in TwoInputShell: a
+   * name box lets a long paste in and cuts a name to 80 characters itself,
+   * a Link box keeps the one address of a text and completes one without
+   * its scheme, and a text that holds an address is no valid name. When
+   * false (default), the shell is what it was. Rollout knob: this value,
+   * flipped via EAS Update.
+   */
+  get ENABLE_LINK_PASTE_WHOLE(): boolean {
+    return false;
+  },
 } as const;
 
 export type FeatureFlag = keyof typeof features;

@@ -6,7 +6,8 @@ probed, and no licence covers their data. ``fimgs.net`` (the Fragrantica image
 CDN) is denied for images. robots stays fail-closed. A denied host is never
 fetched, scored, rated, quoted or shown by any path that consults this module.
 
-This module holds the two deny literal tuples, ``DENY_HOSTS`` and the
+This module holds the three deny literal tuples, ``DENY_HOSTS``,
+``CLOSED_HOSTS`` (further hosts that are not read, D03b) and the
 re-exported ``LEGACY_DESCRIPTOR_DENY_HOSTS``; no other deny literal list exists
 in ``app/`` (pinned by the D03 RED file, row R1i, which scans every module but
 this one). ``DENY_HOSTS`` holds bare registrable domains only (no scheme, no
@@ -29,6 +30,11 @@ MATCHING (ruling C10, gate rulings GC-1..GC-3). A host is denied when
      exotic multi-label public suffixes are not recognised by this stdlib
      heuristic; the 26-host tuple still catches the listed hosts by suffix.
 
+A ``CLOSED_HOSTS`` entry is denied by rule 1 alone, itself and its sub-hosts: its
+parent, and its name under another suffix, stay open.
+
+The dots of a host name are the four of RFC 3490, section 3.1 (D03b).
+
 FLAG. The match functions are pure and flag-FREE. The flag is read PER CALL at
 each consumer site (``source_router``, ``rating_service``,
 ``search_descriptor_service``, ``image_service``, ``review_service``,
@@ -36,7 +42,9 @@ each consumer site (``source_router``, ``rating_service``,
 every behavioural branch (a pure base precondition, such as an empty-input
 check, may run first), so flag OFF reads no other state. The KB-writer
 guard (``kb_source_allowed`` / ``assert_kb_source_allowed``) is flag-free on
-purpose: the KB units call it unconditionally behind their own flags.
+purpose: the KB units call it unconditionally behind their own flags. The link
+path (``url_routes``, ``url_extraction_service``) asks ``is_denied_url`` with no
+flag (D03b).
 
 This module is a stdlib-only leaf (no ``app.*`` import), so every service can
 import it at module top without an import cycle. Every function here never
@@ -80,6 +88,26 @@ DENY_HOSTS: Tuple[str, ...] = (
     "fimgs.net",
 )
 
+#: Further hosts that are not read (D03b), each as the bare host that is meant.
+CLOSED_HOSTS: Tuple[str, ...] = (
+    "airenoworld.com",
+    "alrehabstore.com",
+    "asteribeauty.com",
+    "bahrain.albait-aldimashqi.com",
+    "bawwaba.om",
+    "bh.azhaperfumes.com",
+    "bh.osmaperfumes.com",
+    "calvinklein.bh",
+    "carencurepharmacy.com",
+    "eitara.com",
+    "klinq.com",
+    "naturalblendscosmetics.com",
+    "qyubic.com",
+    "stardustperfume.com",
+    "thecraftyhiveofficial.com",
+    "vanilla.sa",
+)
+
 #: The registrable labels of the banned sites (ruling C10): a host whose
 #: registrable label is one of these is denied with any public suffix, and a
 #: source NAME ("Fragrantica", "Parfumo.de") carrying one as a whole token is
@@ -105,10 +133,22 @@ _LABEL_TOKEN_RE = re.compile(
     r"(?<![a-z0-9])(?:" + "|".join(sorted(DENY_LABELS)) + r")(?![a-z0-9])"
 )
 
+# A listed name anywhere in an authority that readers take in two ways, or in an
+# address ``urlsplit`` rejects: a banned label, or a closed host, as a whole (D03b).
+_LISTED_NAME_RE = re.compile(
+    _LABEL_TOKEN_RE.pattern
+    + r"|(?<![a-z0-9-])(?:"
+    + "|".join(map(re.escape, CLOSED_HOSTS))
+    + r")(?!\.?[a-z0-9-])"
+)
+
 _TRUTHY = ("true", "1", "yes", "on")
 
 # The backslash, spelled by its code point (fix-round ruling F1-4).
 _BACKSLASH = chr(92)
+
+# The dots of a host name beside the plain one (RFC 3490, section 3.1).
+_HOST_DOTS = "".join(map(chr, (0x3002, 0xFF0E, 0xFF61)))
 
 
 def data_guards_v2_enabled() -> bool:
@@ -134,6 +174,13 @@ def normalize_host(value: Any) -> str:
     return h
 
 
+def _with(text: str, signs: str, new: str) -> str:
+    """``text`` with ``new`` in the place of each of ``signs``."""
+    for sign in signs:
+        text = text.replace(sign, new)
+    return text
+
+
 def _registrable_label(host: str) -> str:
     labels = host.split(".")
     if len(labels) < 2:
@@ -152,13 +199,20 @@ def is_denied_host(host: Any) -> bool:
 
     Flag-free, pure, never raises: ``notfragrantica.com`` and
     ``fragrantica.com.evil.test`` are False, ``fr.fragrantica.com`` and
-    ``fragrantica.cn`` are True.
+    ``fragrantica.cn`` are True. The text is read as it came and, where it
+    holds one of ``_HOST_DOTS``, with the plain dot in its place (D03b).
     """
+    if not isinstance(host, str):
+        return False
+    return any(_is_listed(h) for h in {host, _with(host, _HOST_DOTS, ".")})
+
+
+def _is_listed(host: str) -> bool:
     h = normalize_host(host)
     if not h:
         return False
     # Rule 1, the suffix arm (defence in depth, gate ruling GC-2).
-    for d in DENY_HOSTS:
+    for d in DENY_HOSTS + CLOSED_HOSTS:
         if h == d or h.endswith("." + d):
             return True
     # Rule 2, the registrable label (ruling C10).
@@ -173,13 +227,25 @@ def is_denied_url(url: Any) -> bool:
     protocol-relative ``//host/x`` and a schemeless ``host/x`` are read as
     ``//host/x``. An authority carrying a backslash is one a WHATWG parser
     (a browser, an image loader) reads differently (the backslash ends the
-    authority there), so it is denied conservatively when a banned label
-    appears in that authority anywhere (fix-round ruling F1-4); a label in the
-    path, the query or the fragment is never a host. A non-str, an empty
-    string or a value ``urlsplit`` rejects is False. Flag-free, never raises.
+    authority there), so it is denied conservatively when a banned label or a
+    closed host appears in that authority anywhere (fix-round ruling F1-4); a
+    name in the path, the query or the fragment is never a host. A value
+    ``urlsplit`` rejects is denied when it carries one anywhere (D03b); a non-str
+    or an empty string is False. Flag-free, never raises.
+    The text is read as it came and without its tabs and line ends, which
+    ``urlsplit`` drops too (D03b).
     """
     if not isinstance(url, str):
         return False
+    return any(_has_listed_host(u) for u in {url, _with(url, "\t\r\n", "")})
+
+
+def _names_a_listed_host(text: str) -> bool:
+    text = _with(text, _HOST_DOTS, ".").casefold()
+    return _LISTED_NAME_RE.search(text) is not None
+
+
+def _has_listed_host(url: str) -> bool:
     s = url.strip()
     if not s:
         return False
@@ -189,8 +255,8 @@ def is_denied_url(url: Any) -> bool:
         parts = urlsplit(s)
         host = parts.hostname
     except ValueError:
-        return False
-    if _BACKSLASH in parts.netloc and _LABEL_TOKEN_RE.search(parts.netloc.casefold()):
+        return _names_a_listed_host(s)
+    if _BACKSLASH in parts.netloc and _names_a_listed_host(parts.netloc):
         return True
     return is_denied_host(host or "")
 
@@ -230,6 +296,7 @@ def assert_kb_source_allowed(value: Any) -> None:
 
 
 __all__ = [
+    "CLOSED_HOSTS",
     "DENY_HOSTS",
     "DENY_LABELS",
     "LEGACY_DESCRIPTOR_DENY_HOSTS",

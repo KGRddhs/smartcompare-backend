@@ -17,7 +17,7 @@ build, each with a named mutation that turns it red):
        keeps it a provider-test-candidate;
   R04  the seed builds each row as a stored candidate with one catalogue entry and the
        WooCommerce platform pair;
-  R05  the seed's dry-run counts: 435 rows, 317 live, 117 candidate, 1 blocked,
+  R05  the seed's dry-run counts: 435 rows, 309 live, 116 candidate, 10 blocked,
        1 collision, 436 entries;
   R06  the seed plan inserts exactly the three new hosts, as candidates, and its updates
        write only seed-owned columns (and the platform pair);
@@ -37,7 +37,7 @@ build, each with a named mutation that turns it red):
        unit, and no new row carries a search key;
   C04  the catalogue rules hold for the whole file and the new rows; the hosts not in this
        unit have no candidate object, no catalogue row and no side entry;
-  C05  the feed reader's host list over the D09 seed is unchanged (27 hosts; 61 with the
+  C05  the feed reader's host list over the D09 seed is unchanged (25 hosts; 59 with the
        reader-only switch on);
   C06  a stored candidate is never fetched (both per-URL gates answer "not_live" on each
        row's Store API path);
@@ -136,7 +136,7 @@ DESCRIPTORS_SHA = "cec5f6f97c483ad8efa2c133c49567e1d4d99cbe65035286c155ba439d32e
 #: sha256 of the rows other than this file's three (390 rows since SHOPS-7; the generator's dump).
 BASE_CATALOGUE_SHA = "e097237001fc324366b7feddd5e1009a2bda6cad752e83122e507bec369ab84a"
 BASE_CATALOGUE_ROWS = 390
-SEED_COUNTS = {"rows": 435, "live": 317, "candidate": 117, "blocked": 1, "collisions": 1, "entries": 436}
+SEED_COUNTS = {"rows": 435, "live": 309, "candidate": 116, "blocked": 10, "collisions": 1, "entries": 436}
 #: sha256 of the reader-only side file's bytes (41 entries since SHOPS-7; LF line ends).
 SIDE_SHA = "3be30864cd7d9ef7c8d0d89e6bf77a4c554b1cf91ba0a8d682ad79468e11d2ab"
 ROUND4_OLD_COUNT = 28
@@ -557,8 +557,8 @@ def _check_c05(monkeypatch, rows):
         hosts = [r["host"] for r, _ in picked]
         hits = sorted(set(hosts) & set(NEW_HOSTS))
         assert hits == [], (state, "new hosts in the feed list: %r" % hits)
-        # off: the 27 feed hosts; on: the same 27 plus the 34 older side-file views
-        assert len(hosts) == {None: 27, "true": 61}[state], (state, "feed hosts: %d" % len(hosts))
+        # off: the 25 feed hosts; on: the same 25 plus the 34 older side-file views
+        assert len(hosts) == {None: 25, "true": 59}[state], (state, "feed hosts: %d" % len(hosts))
         if state is None:
             assert _sha("\n".join(hosts)) == d09.FEED_HOSTS_SHA256, (state, "the feed host list moved")
     monkeypatch.delenv(RO_FLAG, raising=False)
