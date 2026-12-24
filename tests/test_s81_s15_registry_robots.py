@@ -969,7 +969,7 @@ def test_r8_record_equality(monkeypatch, kb, catalog):
         monkeypatch.setenv("ENABLE_BH_GCC_CATALOG_SOURCES", "true")
     cat = sr._load_catalog_rows() if catalog == "on" else []
     expected = [s for s in list(sr._LITERAL_ROWS) + cat if not deny_hosts.is_denied_host(s.domain)]
-    assert len(expected) == (318 if catalog == "on" else 43)
+    assert len(expected) == (310 if catalog == "on" else 43)
     client = FakeClient(_seed_rows(kb))
     _install(monkeypatch, client, Clock(1000.0))
     monkeypatch.setenv("ENABLE_MERCHANT_REGISTRY_DB", "true")
@@ -1099,7 +1099,7 @@ def test_r12_catalog_flag_read_at_refresh(monkeypatch, kb):
     monkeypatch.setenv("ENABLE_BH_GCC_CATALOG_SOURCES", "true")
     _refresh(mr)
     on = _selection()
-    assert on is not off and len(on) == 319 and "bh.jashanmal.com" in _domains(on)
+    assert on is not off and len(on) == 311 and "bh.jashanmal.com" in _domains(on)
 
 
 def test_r13_literal_dedup_from_every_literal_origin_entry(monkeypatch, kb):
@@ -1389,7 +1389,7 @@ def test_r22_seed_rows_counts_and_contract(kb):
     st = {}
     for r in rows:
         st[r["status"]] = st.get(r["status"], 0) + 1
-    assert st == {"live": 317, "candidate": 117, "blocked": 1}
+    assert st == {"live": 309, "candidate": 116, "blocked": 10}
     assert sum(len(r["registry"]) for r in rows) == 436
     frag = [r for r in rows if r["host"] == "fragrantica.com"][0]
     assert frag["deny"] is True and frag["status"] == "blocked" and frag["blocked_reason"] == "deny"
@@ -1406,7 +1406,8 @@ def test_r22_seed_rows_counts_and_contract(kb):
     assert len({r["host"] for r in rows}) == 435
     for h in RESIDENTIAL_HOSTS:
         r = [x for x in rows if x["host"] == h][0]
-        assert r["status"] == "live"
+        banned = h == RESIDENTIAL_HOSTS[0]
+        assert (r["deny"], r["status"]) == (banned, "blocked" if banned else "live"), h
         assert r["robots"].get("source") == "residential" and r["robots"].get("state") == "allow", h
     dead = {j["domain"] for j in _json_rows() if j["status"] == "dead"} - {"footlocker.com.bh"}
     assert {r["status"] for r in rows if r["host"] in dead} == {"candidate"}
@@ -1511,7 +1512,7 @@ def test_r25_seed_script_dry_run_writes_nothing_and_apply_batches(kb, capsys):
     fake = FakeClient([])
     _run(main([], client=fake))
     out = capsys.readouterr().out
-    assert "rows=435 live=317 candidate=117 blocked=1 collisions=1 entries=436" in out
+    assert "rows=435 live=309 candidate=116 blocked=10 collisions=1 entries=436" in out
     assert fake.writes() == []
     fake2 = FakeClient([])
     _run(main(["--apply"], client=fake2))

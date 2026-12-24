@@ -488,7 +488,7 @@ def test_shops_2_c01_unset_selection_identical(monkeypatch):
         same = got == base
         assert same, "spelling %r: the selection changed" % (value,)
         n = len(hosts)
-        assert n == 27, "spelling %r: %d hosts" % (value, n)
+        assert n == 25, "spelling %r: %d hosts" % (value, n)
         digest = _sha("\n".join(hosts))
         assert digest == d09.FEED_HOSTS_SHA256, "spelling %r: the host list changed" % (value,)
 

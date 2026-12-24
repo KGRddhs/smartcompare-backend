@@ -13,6 +13,18 @@ all its offers, its rows of other markets too. No such shop left refuses ``marke
 shop read reaching its row bound refuses ``too_many``; more than the bound kept refuses
 ``too_many`` as before. Within the bound the step is unchanged and the switch is not read.
 
+SV0-EARLY: ``ENABLE_SV0_EARLY_READ`` (default OFF, the same idiom, read once per compare and
+only with the main switch on). On, :func:`begin_early_read` starts the read of each typed slot
+beside the live search: one worker thread per slot, under a bound of its own, on a service-role
+connection of its own. Who gets a stored price is still decided at the step, after the live
+search, by the same preparation; only the read is replaced, and only by an answer to the same
+question (the text asked, the full name and the category are equal). A finished answer counts at
+once; a running one is waited for like the step's own read, unless it is older than five seconds;
+in every other case the step reads as before, also when the early read fails in that wait (in what
+is left of the one bound). The two rules that know the live result (the shop of a hidden price) are
+applied at the step, at their own place of the order. Off, nothing is started and the step is
+called as before.
+
 What it does. For a Bahrain fragrance comparison, ONE step after the fairness
 reconcile and the two pre-scoring guards (and before scoring and any yield) looks
 at each product slot whose price the user would NOT see, decided by the builder's
@@ -52,19 +64,24 @@ The rules, in order (each refusal has one fixed reason word, logged as a count):
 The read: one worker thread under one bound, only with an eligible slot, through
 the service-role client; reads only; no request to any shop or other host, no
 HTTP client, and an offer's address is never opened. A timed-out thread cannot be
-cancelled, so at most two reads run at once in the process.
+cancelled, so at most two reads run at once in the process (and at most two early ones).
 
 Logging: one INFO line ``[SV0] slots=<n> served=<n> r0=<reason> r1=<reason>
 ms=<int>`` per compare with an eligible slot, and one WARNING ``[SV0] read failed:
 <type name>`` on a fault. Reasons are fixed words; no product, brand, host,
-address, amount or query is ever logged. No ERROR line.
+address, amount or query is ever logged. No ERROR line. SV0-EARLY: one INFO line
+``[SV0E] started=<n> used=<n> unused=<n> late=<n> other=<n> full=<n> fault=<n>`` per compare
+that wanted an early read and reached the step (late: still running; other: the step asked another
+question; full: no place was free, so not started), and one WARNING ``[SV0E] read failed: <type
+name>`` per fault. A compare that ends before the step leaves no line.
 
-Seams for tests: ``_now``, ``_monotonic``, ``_admin_client``, ``_read_store``;
+Seams for tests: ``_now``, ``_monotonic``, ``_admin_client``, ``_early_client``, ``_read_store``;
 ``SV0_PLACE_WORDS`` and ``SV0_EXTRA_HOUSES`` are read at call time.
 """
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import contextvars
 import copy
 import logging
@@ -88,6 +105,9 @@ SV0_SIZE_PEND_SWITCH = "ENABLE_SV0_SIZE_PEND"
 #: SV0-MKT: over the shop bound only the served market's shops are counted (default OFF;
 #: read per call, only where the shop bound would refuse a slot).
 SV0_MARKET_BOUND_SWITCH = "ENABLE_SV0_MARKET_BOUND"
+#: SV0-EARLY: the read of the typed slots starts beside the live search (default OFF; read once
+#: per compare, only with the main switch on).
+SV0_EARLY_READ_SWITCH = "ENABLE_SV0_EARLY_READ"
 
 # --------------------------------------------------------------------------- the relations
 SV0_PRODUCTS_TABLE = "kb_products"
@@ -123,6 +143,10 @@ SV0_TIMEOUT_SECONDS = 1.5
 SV0_MIN_RESIDUAL_SECONDS = 1.5
 #: Reads in flight in the process at most.
 SV0_MAX_INFLIGHT = 2
+#: SV0-EARLY: early reads (one per slot) in flight in the process at most, beside the step's own.
+SV0_MAX_EARLY_INFLIGHT = 2
+#: SV0-EARLY: an early read still running this long after its start is not waited for.
+SV0_EARLY_MAX_AGE_SECONDS = 5.0
 #: Shops per slot at most.
 SV0_MAX_SHOPS = 5
 #: Row bounds of the read (reaching a bound is an overflow: refused).
@@ -192,6 +216,10 @@ _VS_RE = re.compile(r" vs ", re.IGNORECASE)
 
 _INFLIGHT: Dict[str, int] = {"n": 0}
 _INFLIGHT_LOCK = threading.Lock()
+_EARLY_INFLIGHT: Dict[str, int] = {"n": 0}
+_EARLY_LOCK = threading.Lock()
+_EARLY_CLIENT: Dict[str, Any] = {}
+_EARLY_CLIENT_LOCK = threading.Lock()
 
 
 class _Refused(Exception):
@@ -220,6 +248,12 @@ def _market_bound_on() -> bool:
     return os.getenv(SV0_MARKET_BOUND_SWITCH, "").strip().lower() in _TRUTHY
 
 
+def _early_read_on() -> bool:
+    """SV0-EARLY: True iff the early read's switch is truthy. Read once per compare, and never
+    with the main switch off."""
+    return os.getenv(SV0_EARLY_READ_SWITCH, "").strip().lower() in _TRUTHY
+
+
 def _now() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -232,6 +266,20 @@ def _admin_client() -> Any:
     from app.services.database_service import get_admin_supabase_client
 
     return get_admin_supabase_client()
+
+
+def _early_client() -> Any:
+    """SV0-EARLY: the early reads' own service-role client, built once and in the worker, on the
+    app's pooled transport (one connection per request). Without that transport the app's builder
+    would hand back a client on one shared connection: then there is no early read."""
+    with _EARLY_CLIENT_LOCK:
+        if "client" not in _EARLY_CLIENT:
+            from app.services import database_service
+
+            if database_service.get_shared_httpx_client() is None:
+                raise RuntimeError("no pooled transport")
+            _EARLY_CLIENT["client"] = database_service._construct_admin_client(True)
+        return _EARLY_CLIENT["client"]
 
 
 def _ps() -> Any:
@@ -1040,6 +1088,14 @@ def _served_market(client: Any, offers: List[Dict[str, Any]]
     return [o for o in offers if o["host"] in kept], hosts, shops
 
 
+def _live_refused(dh: Any, slot: Dict[str, Any], host: str) -> bool:
+    """True when the live result rules the stored offer's shop out: the shop whose live price is
+    hidden, or (SV0c) the exact shop whose listing was out of stock."""
+    if slot["live_host"] and _same_shop(dh, slot["live_host"], host):
+        return True
+    return bool(slot.get("oos_host")) and dh.normalize_host(host) == slot["oos_host"]
+
+
 def _judge_slot(ps: Any, dh: Any, client: Any, slot: Dict[str, Any], now: datetime) -> Tuple[Optional[Dict[str, Any]], str]:
     """One eligible slot: the queries Q1 to Q6 and the rules. (the price or None,
     the reason). A malformed response raises (the whole read is then a fault)."""
@@ -1121,10 +1177,9 @@ def _judge_slot(ps: Any, dh: Any, client: Any, slot: Dict[str, Any], now: dateti
         winner, reason = _offer_verdict(ps, dh, offers, shops, shop_newest, ctx)
         if winner is None:
             raise _Refused(reason)
-        if slot["live_host"] and _same_shop(dh, slot["live_host"], winner["host"]):
+        slot["winner_host"] = winner["host"]  # SV0-EARLY: the step asks _live_refused with it
+        if _live_refused(dh, slot, winner["host"]):
             raise _Refused("live_refused_same_shop")
-        if slot.get("oos_host") and dh.normalize_host(winner["host"]) == slot["oos_host"]:
-            raise _Refused("live_refused_same_shop")  # SV0c: that exact shop's listing was out of stock
         row = matched[winner["variant_id"]]
         # The stored title is shipped as the price's title: it may name no size other
         # than the asked one (two sizes always refuse). Never a fallback to another shop.
@@ -1174,23 +1229,229 @@ def _guarded_read(client: Any, plan: Dict[str, Any]) -> Tuple[str, Any]:
             _INFLIGHT["n"] = max(0, _INFLIGHT["n"] - 1)
 
 
+# --------------------------------------------------------------------------- SV0-EARLY: the early read
+def _early_slot(ps: Any, i: int, product: Any, query: Any, explicit_pair: Any) -> Optional[Dict[str, Any]]:
+    """The slot as the step will ask it, from the typed product alone (the full name is built as
+    the product data builds it; the live result is not known yet); None for a camera product and
+    for a text that asks for no one product."""
+    if not isinstance(product, dict) or "_vision" in product:
+        return None
+    raw, own_text, _why = _raw_text(i, product, query, explicit_pair)
+    if raw is None:
+        return None
+    try:
+        ask = _ask(ps, product, raw, own_text, query)
+    except _Refused:
+        return None
+    from app.services.text_sanitize import dedup_brand_name
+
+    name = product.get("name", "")
+    full_name = dedup_brand_name(product.get("brand", ""), f"{name} {product.get('variant') or ''}".strip())
+    return {"i": i, "ask": ask, "live_host": "", "oos_host": "", "full_name": full_name or name or "",
+            "category": SV0_CATEGORY}
+
+
+def _early_done(place: Dict[str, bool]) -> None:
+    """Gives one early read's place back, once."""
+    with _EARLY_LOCK:
+        if place.pop("held", False):
+            _EARLY_INFLIGHT["n"] = max(0, _EARLY_INFLIGHT["n"] - 1)
+
+
+def _early_work(slot: Dict[str, Any], now: datetime, place: Dict[str, bool]) -> Tuple[str, Any]:
+    """One slot's early read (worker thread); never raises; gives its place back when it ENDS."""
+    try:
+        if not place:  # its start was reported as failed: the step reads
+            return "fault", "NotStarted"
+        return "ok", _read_store(_early_client(), {"now": now, "slots": [slot]})[slot["i"]]
+    except BaseException as exc:  # noqa: BLE001 - a worker thread: no fault of it may reach a compare
+        return "fault", type(exc).__name__
+    finally:
+        _early_done(place)
+
+
+def _not_started(exc: BaseException) -> None:
+    """The one line of a start that failed; where that line fails too, nothing leaves the start."""
+    with contextlib.suppress(Exception):
+        logger.warning("[SV0E] not started: %s", type(exc).__name__)
+
+
+def begin_early_read(products: Any, *, query: Any, explicit_pair: Any, region: Any, category: Any) -> Any:
+    """SV0-EARLY: start the store read of each typed slot beside the live search. Returns the
+    handle ``fill_missing_prices`` takes as ``early``, or None when no slot wanted one. Never
+    raises and never waits; the answers live in the handle, so in this compare alone."""
+    if not _switch_on() or not _early_read_on():
+        return None
+    try:
+        return _start_early(products, query=query, explicit_pair=explicit_pair, region=region, category=category)
+    except Exception as exc:  # noqa: BLE001 - the step then reads as before
+        _not_started(exc)
+        return None
+
+
+def _start_early(products: Any, *, query: Any, explicit_pair: Any, region: Any, category: Any) -> Any:
+    if region != SV0_REGION or category != SV0_CATEGORY:
+        return None
+    if not isinstance(products, (list, tuple)) or len(products) < 2:
+        return None
+    ps = _ps()
+    slots = [_early_slot(ps, i, products[i], query, explicit_pair) for i in (0, 1)]
+    early: Dict[str, Any] = {"t0": _monotonic(), "jobs": {}, "full": 0}
+    now, loop = _now(), asyncio.get_running_loop()
+    for slot in slots:
+        if slot is None:
+            continue
+        with _EARLY_LOCK:
+            full = _EARLY_INFLIGHT["n"] >= SV0_MAX_EARLY_INFLIGHT
+            if not full:
+                _EARLY_INFLIGHT["n"] += 1
+        if full:
+            early["full"] += 1
+            continue
+        place = {"held": True}
+        try:
+            future = loop.run_in_executor(None, contextvars.copy_context().run, _early_work, slot, now, place)
+        except BaseException as exc:
+            _early_done(place)
+            if not isinstance(exc, Exception):
+                raise
+            _not_started(exc)  # the other slot goes on
+            continue
+        early["jobs"][slot["i"]] = {"slot": slot, "future": future, "state": "unused"}
+    return early if early["jobs"] or early["full"] else None
+
+
+def _early_outcome(job: Dict[str, Any]) -> Tuple[str, Any]:
+    """('ok', the slot's answer), ('fault', the type name) or ('running', None)."""
+    future = job["future"]
+    if not future.done():
+        return "running", None
+    return ("fault", "CancelledError") if future.cancelled() else future.result()
+
+
+def _take_early(dh: Any, slot: Dict[str, Any], job: Dict[str, Any], reasons: List[str],
+                served: Dict[int, Dict[str, Any]]) -> bool:
+    """True when the early answer settles the slot: its price, or its reason, under the live result."""
+    status, got = _early_outcome(job)
+    if status != "ok":
+        return False
+    host = job["slot"].get("winner_host")
+    if host and _live_refused(dh, slot, host):
+        got = (None, "live_refused_same_shop")
+    _settle(slot["i"], got, reasons, served)
+    job["state"] = "used"
+    return True
+
+
+def _from_early(dh: Any, early: Dict[str, Any], slots: List[Dict[str, Any]], eligible: Dict[int, str],
+                reasons: List[str], served: Dict[int, Dict[str, Any]]) -> Tuple[Dict[int, str], Dict[int, Any]]:
+    """Take every finished early answer to the same question. (the slots still open; the running
+    early reads to wait for: only when EVERY open slot with a clear question has a young one, so
+    the step waits for the early reads or reads itself, never both)."""
+    rest, waits, unanswered = dict(eligible), {}, 0
+    for slot in slots:
+        i = slot["i"]
+        job = early["jobs"].get(i)
+        if job is not None and any(job["slot"][key] != slot[key] for key in ("ask", "full_name", "category")):
+            job["state"], job = "other", None  # another question
+        if job is not None and _take_early(dh, slot, job, reasons, served):
+            del rest[i]
+            continue
+        unanswered += 1
+        if job is not None and _early_outcome(job)[0] == "running":
+            job["state"] = "late"
+            if _monotonic() - early["t0"] <= SV0_EARLY_MAX_AGE_SECONDS:
+                waits[i] = (slot, job)
+    return rest, (waits if len(waits) == unanswered else {})
+
+
+async def _wait_early(dh: Any, waits: Dict[int, Any], reasons: List[str],
+                      served: Dict[int, Dict[str, Any]]) -> List[int]:
+    """The wait for the running early reads, under the one bound of the step's own read. Returns the
+    slots whose early read failed in it: the step reads those itself."""
+    await asyncio.wait([job["future"] for _slot, job in waits.values()], timeout=SV0_TIMEOUT_SECONDS)
+    failed = []
+    for i, (slot, job) in waits.items():
+        if _take_early(dh, slot, job, reasons, served):
+            continue
+        reasons[i] = "read_failed" if job["future"].done() else "timeout"
+        if job["future"].done():
+            failed.append(i)
+    if "timeout" in reasons:
+        logger.warning("[SV0] read failed: %s", "TimeoutError")
+    return failed
+
+
+def _log_early(early: Dict[str, Any]) -> None:
+    """The line of numbers, once per compare that reached the step with a handle."""
+    count = {"used": 0, "unused": 0, "late": 0, "other": 0, "fault": 0}
+    for job in early["jobs"].values():
+        status, got = _early_outcome(job)
+        if status == "fault":
+            logger.warning("[SV0E] read failed: %s", got)
+        count["fault" if status == "fault" else job["state"]] += 1
+    logger.info("[SV0E] started=%d used=%d unused=%d late=%d other=%d full=%d fault=%d", len(early["jobs"]),
+                count["used"], count["unused"], count["late"], count["other"], early["full"], count["fault"])
+
+
 # --------------------------------------------------------------------------- the entry
 async def fill_missing_prices(product_data: Any, products: Any, *, query: Any, explicit_pair: Any,
-                              region: Any, category: Any, deadline: Any) -> None:
+                              region: Any, category: Any, deadline: Any, early: Any = None) -> None:
     # The switch is read FIRST: off returns before any other work (no import, no
     # clock, no log, no read). Every caught fault leaves product_data as it was; a
     # cancellation propagates (only Exception is caught).
     if not _switch_on():
         return
     try:
-        await _fill(product_data, products, query=query, explicit_pair=explicit_pair, region=region,
-                    category=category, deadline=deadline)
+        try:
+            await _fill(product_data, products, query=query, explicit_pair=explicit_pair, region=region,
+                        category=category, deadline=deadline, early=early)
+        finally:
+            if early is not None:
+                with contextlib.suppress(Exception):  # only a line: a compare that is cut stays cut
+                    _log_early(early)
     except Exception as exc:  # noqa: BLE001 - today's result on any fault
         logger.warning("[SV0] read failed: %s", type(exc).__name__)
 
 
+def _slots(ps: Any, dh: Any, eligible: Dict[int, str], products: Any, product_data: Any, query: Any,
+           explicit_pair: Any, reasons: List[str]) -> List[Dict[str, Any]]:
+    """The eligible slots with one clear question; the others get their reason."""
+    slots = []
+    for i, live_host in sorted(eligible.items()):
+        product, pd = products[i], product_data[i]
+        raw, own_text, why = _raw_text(i, product, query, explicit_pair)
+        if raw is None:
+            reasons[i] = why or "no_text"
+            continue
+        try:
+            ask = _ask(ps, product, raw, own_text, query)
+        except _Refused as refusal:
+            reasons[i] = refusal.reason
+            continue
+        oos_host, why = _stock_evidence(dh, pd, ask)  # SV0c
+        if why:
+            reasons[i] = why
+            continue
+        slots.append({"i": i, "ask": ask, "live_host": live_host, "oos_host": oos_host,
+                      "full_name": pd.get("full_name") or pd.get("name") or "",
+                      "category": pd.get("category")})
+    return slots
+
+
+def _settle(i: int, got: Any, reasons: List[str], served: Dict[int, Dict[str, Any]]) -> None:
+    """One slot's answer: its reason, and its price when it is served."""
+    if not (isinstance(got, tuple) and len(got) == 2 and isinstance(got[1], str)):
+        reasons[i] = "read_failed"
+        return
+    price, why = got
+    if isinstance(price, dict) and why == R_SERVED:
+        served[i] = price
+    reasons[i] = why
+
+
 async def _fill(product_data: Any, products: Any, *, query: Any, explicit_pair: Any, region: Any,
-                category: Any, deadline: Any) -> None:
+                category: Any, deadline: Any, early: Any = None) -> None:
     t0 = _monotonic()
     if not isinstance(product_data, list) or not isinstance(products, (list, tuple)):
         return
@@ -1218,6 +1479,44 @@ async def _fill(product_data: Any, products: Any, *, query: Any, explicit_pair: 
         logger.info("[SV0] slots=%d served=%d r0=%s r1=%s ms=%d", len(eligible), len(served),
                     reasons[0], reasons[1], ms)
 
+    rest: Dict[int, str] = eligible
+    waits: Dict[int, Any] = {}
+    if early is not None:
+        await asyncio.sleep(0)  # an answer that has just ended is handed over on the loop's next turn
+        # the same preparation as below, its reasons kept aside: a slot it refuses stays open
+        asked = _slots(ps, dh, eligible, products, product_data, query, explicit_pair, [R_SHOWN, R_SHOWN])
+        rest, waits = _from_early(dh, early, asked, eligible, reasons, served)
+    if rest:
+        try:
+            await _read_now(ps, dh, rest, waits, products, product_data, query=query, explicit_pair=explicit_pair,
+                            deadline=deadline, reasons=reasons, served=served)
+        except Exception as exc:  # noqa: BLE001 - a price the early read already gave stays
+            if not served:
+                raise
+            for i in rest:
+                reasons[i] = "read_failed"
+            logger.warning("[SV0] read failed: %s", type(exc).__name__)
+    _log()
+    # every write after the read returned whole, and nothing after the writes
+    for i, price in served.items():
+        pd = product_data[i]
+        pd["price"] = price
+        pd["best_price"] = price["amount"]
+        pd["currency"] = SV0_CURRENCY
+        pd["retailer"] = price["retailer"]
+        # the slot's price is now shown: the stale pend reasons of the live path go (their
+        # only reader is the builder's diagnostic harvest; no write-back guard reads them)
+        pd.pop(SV0_PRESCORING_STASH, None)
+        pd.pop(SV0_REGION_STASH, None)
+        pd.pop(SV0_SIZE_PEND_STASH, None)  # SV0c: read by this step only
+
+
+async def _read_now(ps: Any, dh: Any, eligible: Dict[int, str], waits: Dict[int, Any], products: Any,
+                    product_data: Any, *, query: Any, explicit_pair: Any, deadline: Any, reasons: List[str],
+                    served: Dict[int, Dict[str, Any]]) -> None:
+    """The step's own read of the open slots (``waits``: first the wait for their early reads, then
+    only the slots whose early read failed in it, in what is left of the bound)."""
+    bound = SV0_TIMEOUT_SECONDS
     if deadline is not None:
         try:
             residual = float(deadline) - _monotonic()
@@ -1226,37 +1525,27 @@ async def _fill(product_data: Any, products: Any, *, query: Any, explicit_pair: 
         if not residual >= SV0_MIN_RESIDUAL_SECONDS:
             for i in eligible:
                 reasons[i] = "no_time"
-            _log()
+            return
+    if waits:
+        # the open slots without a running early read have no clear question: their reasons only
+        _slots(ps, dh, {i: host for i, host in eligible.items() if i not in waits}, products, product_data,
+               query, explicit_pair, reasons)
+        began = _monotonic()
+        failed = await _wait_early(dh, waits, reasons, served)
+        for i in [i for i in eligible if i not in failed]:
+            del eligible[i]  # settled
+        bound -= _monotonic() - began
+        if not eligible or bound <= 0:
             return
     with _INFLIGHT_LOCK:
         busy = _INFLIGHT["n"] >= SV0_MAX_INFLIGHT
     if busy:
         for i in eligible:
             reasons[i] = "busy"
-        _log()
         return
     now = _now()
-    slots = []
-    for i, live_host in sorted(eligible.items()):
-        product, pd = products[i], product_data[i]
-        raw, own_text, why = _raw_text(i, product, query, explicit_pair)
-        if raw is None:
-            reasons[i] = why or "no_text"
-            continue
-        try:
-            ask = _ask(ps, product, raw, own_text, query)
-        except _Refused as refusal:
-            reasons[i] = refusal.reason
-            continue
-        oos_host, why = _stock_evidence(dh, pd, ask)  # SV0c
-        if why:
-            reasons[i] = why
-            continue
-        slots.append({"i": i, "ask": ask, "live_host": live_host, "oos_host": oos_host,
-                      "full_name": pd.get("full_name") or pd.get("name") or "",
-                      "category": pd.get("category")})
+    slots = _slots(ps, dh, eligible, products, product_data, query, explicit_pair, reasons)
     if not slots:
-        _log()
         return
     client = _admin_client()
     if client is None:
@@ -1272,39 +1561,16 @@ async def _fill(product_data: Any, products: Any, *, query: Any, explicit_pair: 
             _INFLIGHT["n"] = max(0, _INFLIGHT["n"] - 1)
         raise
     try:
-        status, payload = await asyncio.wait_for(asyncio.shield(future), timeout=SV0_TIMEOUT_SECONDS)
+        status, payload = await asyncio.wait_for(asyncio.shield(future), timeout=bound)
     except asyncio.TimeoutError:
         for slot in slots:
             reasons[slot["i"]] = "timeout"
         logger.warning("[SV0] read failed: %s", "TimeoutError")
-        _log()
         return
     if status != "ok" or not isinstance(payload, dict):
         for slot in slots:
             reasons[slot["i"]] = "read_failed"
         logger.warning("[SV0] read failed: %s", payload if isinstance(payload, str) else "ValueError")
-        _log()
         return
     for slot in slots:
-        i = slot["i"]
-        got = payload.get(i)
-        if not (isinstance(got, tuple) and len(got) == 2 and isinstance(got[1], str)):
-            reasons[i] = "read_failed"
-            continue
-        price, why = got
-        if isinstance(price, dict) and why == R_SERVED:
-            served[i] = price
-        reasons[i] = why
-    _log()
-    # every write after the read returned whole, and nothing after the writes
-    for i, price in served.items():
-        pd = product_data[i]
-        pd["price"] = price
-        pd["best_price"] = price["amount"]
-        pd["currency"] = SV0_CURRENCY
-        pd["retailer"] = price["retailer"]
-        # the slot's price is now shown: the stale pend reasons of the live path go (their
-        # only reader is the builder's diagnostic harvest; no write-back guard reads them)
-        pd.pop(SV0_PRESCORING_STASH, None)
-        pd.pop(SV0_REGION_STASH, None)
-        pd.pop(SV0_SIZE_PEND_STASH, None)  # SV0c: read by this step only
+        _settle(slot["i"], payload.get(slot["i"]), reasons, served)
