@@ -4957,6 +4957,8 @@ class StructuredComparisonService:
                 self._kb_cards_task = asyncio.ensure_future(kb_serve.fetch_cards(products, output_lang))
                 self._kb_hit_marks = ["miss", "miss"]
                 self._kb_views = [None, None]
+            # SV0-EARLY (ENABLE_SV0_EARLY_READ): the stored price's read starts beside the live search.
+            _sv0_early = _sv0.begin_early_read(products, query=query, explicit_pair=explicit_pair, region=region, category=category_used)
             # Step 2: Fetch data for each product (parallel)
             product_data = await asyncio.gather(
                 self._fetch_product_data(products[0], region, include_specs, include_reviews, nocache, partial_slot=0),
@@ -5042,7 +5044,7 @@ class StructuredComparisonService:
                 apply_region_currency_guard(product_data, region)
             except Exception as _e:  # noqa: BLE001 — never block the response
                 logger.warning("region-currency guard skipped (sync): %s", _e)
-            await _sv0.fill_missing_prices(product_data, products, query=query, explicit_pair=explicit_pair, region=region, category=category_used, deadline=getattr(self, "_compare_deadline", None))
+            await _sv0.fill_missing_prices(product_data, products, query=query, explicit_pair=explicit_pair, region=region, category=category_used, deadline=getattr(self, "_compare_deadline", None), **({"early": _sv0_early} if _sv0_early is not None else {}))
 
             # Fetch behavioral profile + demographics_profile if user is logged in.
             # I5.6 lever-2: the fetch was kicked off above (concurrent with the
@@ -5700,6 +5702,8 @@ class StructuredComparisonService:
                 self._kb_cards_task = asyncio.ensure_future(kb_serve.fetch_cards(products, output_lang))
                 self._kb_hit_marks = ["miss", "miss"]
                 self._kb_views = [None, None]
+            # SV0-EARLY (ENABLE_SV0_EARLY_READ): the stored price's read starts beside the live search.
+            _sv0_early = _sv0.begin_early_read(products, query=query, explicit_pair=explicit_pair, region=region, category=category_used)
             # Bundle E § Decision 8 — hard 25s cap on the data-fetch step.
             # Wraps both products' fetches together so a single hung scraper
             # can't extend the stream beyond the budget. On timeout we yield
@@ -5842,7 +5846,7 @@ class StructuredComparisonService:
                 apply_region_currency_guard(product_data, region)
             except Exception as _e:  # noqa: BLE001 — never block the stream
                 logger.warning("region-currency guard skipped (stream): %s", _e)
-            await _sv0.fill_missing_prices(product_data, products, query=query, explicit_pair=explicit_pair, region=region, category=category_used, deadline=(_stream_deadline if _full_deadline_on else None))
+            await _sv0.fill_missing_prices(product_data, products, query=query, explicit_pair=explicit_pair, region=region, category=category_used, deadline=(_stream_deadline if _full_deadline_on else None), **({"early": _sv0_early} if _sv0_early is not None else {}))
 
             # Yield specs (Bundle E S3 — piggyback image_url onto specs event
             # since both land together at end of Phase 1; avoids adding a new
