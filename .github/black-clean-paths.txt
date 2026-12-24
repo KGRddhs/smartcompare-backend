@@ -91,3 +91,5 @@ tests/test_import1_write_function.py
 scripts/kb_match_sample.py
 tests/test_match_sample.py
 tests/test_inc_px1d_bounds.py
+app/utils/typed_text.py
+tests/test_log_red_typed_text.py

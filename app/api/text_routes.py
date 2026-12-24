@@ -46,6 +46,7 @@ from app.services.usage_service import (
     usage_limit_extras,  # S81-09: {} for every base consume result
 )
 from app.utils.async_utils import fire_and_forget
+from app.utils.typed_text import typed_text_tag
 from app.services.extraction_service import normalize_output_lang
 # B1 (S80, ENABLE_RESULT_STATUS_METADATA): one status message per delivery exit.
 from app.services.sentry_service import capture_result_status
@@ -753,7 +754,7 @@ async def text_compare(request: Request, body: TextCompareRequest, user: Optiona
     - Pros/cons
     - Winner recommendation
     """
-    logger.info(f"Text comparison request: {body.query}")
+    logger.info("Text comparison request: %s", typed_text_tag(body.query))
 
     service = get_comparison_service()
     start_time = time.time()
@@ -1445,7 +1446,7 @@ async def text_compare_stream(
                     # captured, but stop pushing bytes to a dead socket.
                     continue
                 if await request.is_disconnected():
-                    logger.info(f"[SSE] Client disconnected during stream for query: {q}")
+                    logger.info("[SSE] Client disconnected during stream for query: %s", typed_text_tag(q))
                     client_gone = True
                     if complete_response is None and preverdict_disconnect_abort_enabled():
                         # Half B (dark): nobody will read this comparison, so stop
