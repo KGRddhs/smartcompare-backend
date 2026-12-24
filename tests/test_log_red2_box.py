@@ -1519,6 +1519,25 @@ def test_h02_a_failed_spine_read_says_the_type_and_the_code(monkeypatch):
     assert left(output, *WORDS) == []
 
 
+@pytest.mark.parametrize("code, said_code", [("23505", "23505"), ("Zorvex 1", "None")])
+def test_h05_a_failed_drug_read_says_the_type_and_the_code(
+    monkeypatch, code, said_code
+):
+    """A code that is no short word of letters and digits is left out."""
+    from app.services import drug_database_service
+    from app.utils.typed_text import typed_text_tag
+
+    monkeypatch.setattr(_Refused, "code", code)
+    monkeypatch.setattr(drug_database_service, "get_supabase_client", _Client)
+    with written() as output:
+        asked = drug_database_service.find_matching_drugs("Zorvex Quillane")
+        assert asyncio.run(asked) == []
+    said = [l["message"] for l in output.lines() if "Drug database" in l["message"]]
+    known = "Drug database lookup failed: %s type=_Refused code=%s"
+    assert said == [known % (typed_text_tag("Zorvex Quillane"), said_code)]
+    assert left(output, *WORDS) == []
+
+
 async def _lost():
     raise ValueError(TEXT)
 

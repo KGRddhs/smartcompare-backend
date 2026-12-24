@@ -1,10 +1,10 @@
 """LOG-RED: the log lines that name a comparison's request text carry its tag (typed_text_tag).
 
-T rows: the tag itself. S row: the line at startup says whether the tags carry a code. F row: no log
-call of the three files receives ``query``, ``q`` or ``.query`` as it is. L rows: twelve of the
+T rows: the tag itself. S row: the line at startup says whether the tags carry a code. F rows: no
+log call of the three files receives a request text (TYPED_NAMES) as it is. L rows: thirteen of the
 fourteen lines are made to fire with an invented request in the phone's form, two typed halves; the
-line holds the tag, and no line of the row holds a word of the text. The route's line for a POST is
-held by the S81-10 golden, and the stream's line after the prices by the F row.
+line holds the tag, and no line of the row holds a word of the text (l9 reads its own line only).
+The route's line for a POST is held by the S81-10 golden.
 """
 
 import ast
@@ -25,6 +25,7 @@ from app import main as app_main
 from app.api import text_routes
 from app.services import extraction_service, structured_comparison_service as scs
 from app.utils.typed_text import typed_text_keyed, typed_text_tag
+from tests import test_m13_04_full_stream_deadline as m13
 
 ROOT = Path(__file__).resolve().parent.parent
 PEPPER_ENV = "DEVICE_KEY_PEPPER"
@@ -41,11 +42,22 @@ def _expected(text, pepper=PEPPER):
 
 # --------------------------------------------------------------------------- T: the tag
 @pytest.mark.parametrize(
-    "text", [TYPED, "a", " ", "\u0639\u0637\u0631", "\U0001f9f4", "x" * 5000]
+    "text",
+    [
+        TYPED,
+        "a",
+        " ",
+        "\u0639\u0637\u0631",
+        "\U0001f9f4",
+        "x" * 5000,
+        "zorvex\nquillane",
+        "\r\n",
+    ],
 )
 def test_t1_a_keyed_code_and_the_length(monkeypatch, text):
     monkeypatch.setenv(PEPPER_ENV, " %s " % PEPPER)
     assert typed_text_tag(text) == _expected(text)
+    assert len(typed_text_tag(text).splitlines()) == 1
     monkeypatch.setenv(PEPPER_ENV, "another")
     assert typed_text_tag(text) == _expected(text, "another") != _expected(text)
 
@@ -79,6 +91,10 @@ def test_s1_the_line_at_startup(monkeypatch, caplog, pepper, keyed):
 
 
 # --------------------------------------------------------------------------- F: the fence
+#: The names that a request text goes by in the three files.
+TYPED_NAMES = ("query", "q", "product_a", "product_b", "product1", "product2")
+
+
 def _as_it_is(node):
     """True when a log argument holds the request text itself, not its length or its tag."""
     if isinstance(node, ast.Call) and getattr(node.func, "id", None) in (
@@ -87,8 +103,8 @@ def _as_it_is(node):
     ):
         return False
     if isinstance(node, ast.Name):
-        return node.id in ("query", "q")
-    if isinstance(node, ast.Attribute) and node.attr == "query":
+        return node.id in TYPED_NAMES
+    if isinstance(node, ast.Attribute) and node.attr in TYPED_NAMES:
         return True
     return any(_as_it_is(child) for child in ast.iter_child_nodes(node))
 
@@ -117,6 +133,25 @@ def test_f1_no_log_call_receives_the_request_text(path):
         for value in [*call.args, *(k.value for k in call.keywords)]
     ]
     assert [line for line, value in values if _as_it_is(value)] == []
+
+
+@pytest.mark.parametrize(
+    "said, seen",
+    [
+        ("%s", True),
+        ("body.%s", True),
+        ("%s.strip()[:40]", True),
+        ("f'for {%s!r}'", True),
+        ("{'text': [region, %s or '']}", True),
+        ("len(%s)", False),
+        ("typed_text_tag(body.%s)", False),
+        ("'%s'", False),
+        ("request.%s_id", False),
+    ],
+)
+def test_f2_what_the_fence_sees(said, seen):
+    for name in TYPED_NAMES:
+        assert _as_it_is(ast.parse(said % name, mode="eval").body) is seen, name
 
 
 # --------------------------------------------------------------------------- L: the lines
@@ -294,3 +329,17 @@ def test_l8_the_phone_leaves_during_a_stream(monkeypatch, log):
 
     asyncio.run(run())
     log("Client disconnected during stream for query: ")
+
+
+def test_l9_the_time_limit_behind_the_products(monkeypatch, caplog, log, service):
+    """With the longer time limit on, a verdict that never comes writes this line."""
+    monkeypatch.setenv("ENABLE_FULL_STREAM_DEADLINE", "true")
+    monkeypatch.setattr(scs, "STREAM_HARD_CAP_SECONDS", 0.5)
+    m13._mock_to_verdict(monkeypatch, service)
+    monkeypatch.setattr(scs, "generate_comparison", _hang)
+    monkeypatch.setattr(service, "_partial_has_usable_data", lambda: True)
+    assert _stream(service)[-1] == ("complete", {"success": True})
+    lines = [r.getMessage() for r in caplog.records]
+    (line,) = [line for line in lines if "full-stream deadline" in line]
+    assert _expected(TYPED) in line
+    assert not [word for word in WORDS if word in line.lower()]
