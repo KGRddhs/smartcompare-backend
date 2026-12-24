@@ -144,6 +144,65 @@ RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER
 SET search_path = public SET row_security = off
 """
 
+#: Step 1: a stamp later than the record's own time, with its word; null passes.
+STAMP_TEST = """
+AND v_rec.offer_stamp <= now() + interval '1 hour', true);
+IF v_rec.offer_stamp > v_rec.observed_at THEN
+  v_why := 'refused_stamp';
+END IF;
+END IF;
+FOR v_j IN 0 .. v_sent - 1 LOOP
+"""
+
+#: Step 1, each offer: its capture time is the record's own time; null is refused.
+CAPTURE_TEST = """
+IF (v_offer.captured_at = v_rec.observed_at) IS NOT TRUE THEN
+  v_why := coalesce(v_why, 'refused_capture');
+END IF;
+IF v_j = 0 THEN
+  v_first := v_offer;
+END IF;
+END IF;
+END LOOP;
+"""
+
+#: Step 1, after the offers: the word of what was wrong before, then the two offers.
+PAIR_TEST = """
+END LOOP;
+IF NOT v_ok THEN
+  v_why := 'refused';
+ELSIF v_why IS NULL AND v_sent = 2 AND (
+  v_first.market = v_offer.market
+  AND v_first.observed_currency = v_offer.observed_currency
+  AND ((v_first.list_vs_sale = 'sale' AND v_offer.list_vs_sale = 'list'
+  AND v_first.amount < v_offer.amount)
+  OR (v_first.list_vs_sale = 'list' AND v_offer.list_vs_sale = 'sale'
+  AND v_offer.amount < v_first.amount))
+) IS NOT TRUE THEN
+  v_why := 'refused_offers';
+END IF;
+IF v_why IS NOT NULL THEN
+"""
+
+#: What the local run's steps F19 and F20 send.
+CAPTURE_CASES = (
+    "one second after the record's observed time",
+    "a day before it",
+    '"infinity"',
+    "and null",
+    "a good element, whose capture time is the observed time",
+)
+PAIR_CASES = (
+    "two list prices",
+    "two sale prices",
+    "a sale price equal to its list price",
+    "a sale price above its list price",
+    "two markets",
+    "two currencies",
+    "then one sale price below one list price",
+    "the same with the list price first",
+)
+
 #: Straight after the first lease test: the isolation level the later reads need.
 READ_COMMITTED = """
 IF current_setting('transaction_isolation') <> 'read committed' THEN
@@ -205,6 +264,9 @@ IF v_ok THEN
     AND v_rec.observed_at <= now() + interval '1 day', true)
     AND coalesce(isfinite(v_rec.offer_stamp)
     AND v_rec.offer_stamp <= now() + interval '1 hour', true);
+  IF v_rec.offer_stamp > v_rec.observed_at THEN
+    v_why := 'refused_stamp';
+  END IF;
 END IF;
 FOR v_j IN 0 .. v_sent - 1 LOOP
   EXIT WHEN NOT v_ok;
@@ -223,9 +285,27 @@ FOR v_j IN 0 .. v_sent - 1 LOOP
     AND v_offer.evidence_rung = 'expected_missing'
     AND v_offer.amount <> 'NaN'::numeric
     AND (v_item -> 'offers' -> v_j ->> 'amount')::numeric = v_offer.amount, false);
+    IF (v_offer.captured_at = v_rec.observed_at) IS NOT TRUE THEN
+      v_why := coalesce(v_why, 'refused_capture');
+    END IF;
+    IF v_j = 0 THEN
+      v_first := v_offer;
+    END IF;
   END IF;
 END LOOP;
 IF NOT v_ok THEN
+  v_why := 'refused';
+ELSIF v_why IS NULL AND v_sent = 2 AND (
+  v_first.market = v_offer.market
+  AND v_first.observed_currency = v_offer.observed_currency
+  AND ((v_first.list_vs_sale = 'sale' AND v_offer.list_vs_sale = 'list'
+  AND v_first.amount < v_offer.amount)
+  OR (v_first.list_vs_sale = 'list' AND v_offer.list_vs_sale = 'sale'
+  AND v_offer.amount < v_first.amount))
+) IS NOT TRUE THEN
+  v_why := 'refused_offers';
+END IF;
+IF v_why IS NOT NULL THEN
   RAISE EXCEPTION 'import1_write_records: an element is refused'
   USING ERRCODE = 'KB601';
 END IF;
@@ -308,6 +388,7 @@ ELEMENT_START = """
 FOR v_i IN 0 .. v_count - 1 LOOP
   v_item := p_rows -> v_i;
   v_word := NULL;
+  v_why := NULL;
   v_kept := '{}';
   v_replaced := 0;
   v_deleted := 0;
@@ -319,12 +400,13 @@ FOR v_i IN 0 .. v_count - 1 LOOP
 AFTER_BLOCK = """
 END;
 v_words := v_words || v_word;
-IF v_word NOT IN ('known', 'refused') THEN
+IF v_word NOT IN
+('known', 'refused', 'refused_stamp', 'refused_capture', 'refused_offers') THEN
 """
 
 HANDLERS = """
 EXCEPTION
-WHEN SQLSTATE 'KB601' THEN v_word := 'refused';
+WHEN SQLSTATE 'KB601' THEN v_word := v_why;
 WHEN SQLSTATE 'KB602' THEN v_word := 'known';
 END;
 """
@@ -332,6 +414,9 @@ END;
 RECORDS = (
     "v_count - cardinality(array_positions(v_words, 'known'))"
     " - cardinality(array_positions(v_words, 'refused'))"
+    " - cardinality(array_positions(v_words, 'refused_stamp'))"
+    " - cardinality(array_positions(v_words, 'refused_capture'))"
+    " - cardinality(array_positions(v_words, 'refused_offers'))"
 )
 
 #: The answer: key -> its expression, in the order of the file.
@@ -359,7 +444,7 @@ TOTALS = {
     "v_all_inserted": "cardinality(v_kept)",
 }
 
-#: The seven words of one element.
+#: The ten words of one element.
 WORDS = (
     "known",
     "pair_newer",
@@ -368,6 +453,9 @@ WORDS = (
     "offer",
     "no_offer",
     "refused",
+    "refused_stamp",
+    "refused_capture",
+    "refused_offers",
 )
 
 #: Every relation the body reads or writes.
@@ -438,7 +526,7 @@ DOWN_STATEMENTS = [
 ]
 
 #: The sha256 of the function's body as the server keeps it, in base64.
-BODY_SHA256 = "4XE/k8uyPSSnlazJWIjA+t6c5xPb+v4L55QAt6O3aKw="
+BODY_SHA256 = "/QqwkmJpZaCs8bZWwdQpxlVudN63zPf1r4lPrptRbWM="
 
 #: The check file's expected answers, as its header gives them.
 CHECK_ANSWERS = (
@@ -463,6 +551,18 @@ CHECK_ANSWERS = (
     """,
     "C06 functions of 059: count 6, before and after.",
 )
+
+#: The rule for every time a caller sends: in the header, on both pages.
+TIME_RULE = "caller sends every time with Z or a numeric offset"
+
+#: The check's head notes: the seven answers without 059, then the word on 060.
+CHECK_WITHOUT_059 = """
+WITHOUT 059 (its tables and functions do not exist): these seven values, and every other
+row as BEFORE below. C02 kb_import_records present false, kb_import_lease present false;
+C05 records_select false, lease_select false, insert_columns 0, update_columns 0; C06
+count 0. In this state: do not apply 060. WITH 059 (the only state in which 060 is
+applied): C01 server:
+"""
 
 #: Parts of the check's one statement (comments dropped).
 CHECK_PARTS = (
@@ -578,6 +678,552 @@ OWNER_STEPS = (
 )
 LOCK_LINE = "canceling statement due to lock timeout"
 
+#: Every head of the sitting page, in order.
+PAGE_HEADS = [
+    "## Every paste and every Run",
+    "## Who does what",
+    "## Before the sitting (the operator)",
+    "## The order of the migrations (the operator)",
+    "## The right project, before anything is pasted",
+    *SITTING_HEADS,
+]
+
+#: What the page must say at one place: the head of the part, the words just before the
+#: place, the words just after it ("" is the edge of the part), and the text that stands
+#: between them ("[...]" marks where other words may stand).
+SITTING_PLACES = {
+    "the project": (
+        "## The right project, before anything is pasted",
+        "",
+        "No check of this sitting can show a wrong project",
+        """
+        The operator names the production project to you in the chat: its name and its
+        reference, from the private notes. Sign in to the dashboard, open that project,
+        and read its name and its reference back to the operator from your screen [...]
+        If what you read differs from what the operator named, STOP: nothing is run,
+        neither 059 nor 060, until the right project is open [...] open every query of
+        this sitting in this project and in no other.
+        """,
+    ),
+    "the project's notes": (
+        "## Before the sitting (the operator)",
+        "",
+        "- The operator reads again, by name only,",
+        """
+        The name and the reference of the production project stand in the operator's
+        private notes, written down before the sitting and not copied from your screen.
+        """,
+    ),
+    "the project at the undo": (
+        "## Undo",
+        "only in this order:",
+        "1. The import service is off",
+        """
+        Then the operator names the project in the chat again and you read it back, as
+        the part "The right project, before anything is pasted" says. If what you read
+        differs, STOP: nothing of the undo is run.
+        """,
+    ),
+    "the undo's compare": (
+        "## Undo",
+        'to its last line "COMMIT;".',
+        "It drops the one function",
+        """
+        Do not run it yet: send the operator the editor text. The operator compares its
+        sha256 with the one computed from main. If they differ, STOP: nothing of the
+        undo is run; clear the query and paste again only when the operator says so. If
+        they are the same, press Run once
+        """,
+    ),
+    "the hour before Part B": (
+        "## Part B: 060",
+        "",
+        "1. OWNER STEP 1:",
+        """
+        The operator tells you again that the hour is right and that no job writes.
+        Nothing of 060 is pasted before that.
+        """,
+    ),
+    "the hour before the undo": (
+        "## Undo",
+        "only in this order:",
+        "1. The import service is off",
+        """
+        Before step 1 the operator tells you again that the hour is right and that no
+        job writes.
+        """,
+    ),
+    "a STOP after the apply": (
+        "## Part B: 060",
+        "- C06 count 6 Any other value: STOP.",
+        "If the outcome of the run is unknown",
+        """
+        If C03 reads count 1, the function stands: no import job runs, and the operator
+        puts the part Undo to you; you decide. If C03 reads count 0, the function is not
+        there: the operator leads you through the lines on an unknown outcome, next.
+        """,
+    ),
+    "059 after a STOP": (
+        "## Part B: 060",
+        "the guard refuses and changes nothing.",
+        "When the last check reads as above",
+        """
+        After a STOP anywhere in Part B, 059 stays as Part A left it. When its own check
+        read right, it may stand alone until a new sitting. No import job runs before
+        060 is applied.
+        """,
+    ),
+    "nothing selected": (
+        "## Every paste and every Run",
+        "A second difference ends the sitting.",
+        "- The editor may ask you to confirm",
+        """
+        Click once in the query, so that no text stays selected, and only then press Run
+        once
+        """,
+    ),
+    "nothing selected at the apply": (
+        "## Part B: 060",
+        "OWNER STEP 4:",
+        "What you must see: no line that starts with ERROR.",
+        "with no text selected in the query, press Run once.",
+    ),
+    "nothing selected at the undo": (
+        "## Undo",
+        "If they are the same,",
+        "It drops the one function",
+        "press Run once, with no text selected in the query.",
+    ),
+    "a destructive statement": (
+        "## Every paste and every Run",
+        "- The editor may ask you to confirm a statement",
+        "",
+        """
+        The operator names those statements to you before the sitting: in the up file of
+        060 the one REVOKE, and the DELETE and UPDATE lines inside the function, which
+        do not run at the apply; in the rollback of 060 the one DROP FUNCTION; those of
+        059 from its own files. If the editor names no other statement, confirm once, as
+        part of the same step. If it names another one, STOP: confirm nothing.
+        """,
+    ),
+    "the records": (
+        "## Part B: 060",
+        "The records:",
+        "",
+        """
+        the operator writes the dated record APPLY_060_RECORD.md, and
+        APPLY_059_RECORD.md too when 059 was applied at this sitting, even if Part B
+        ended in a STOP. They hold names and results only: no address, no project name,
+        no key, no sha256, no row and no count of the store.
+        """,
+    ),
+    "056 first": (
+        "## The order of the migrations (the operator)",
+        "",
+        "- K09 of APPLY_059_CHECK.sql counts the foreign keys",
+        """
+        The order is 056, then 059, then 060. [...] 056 must be applied before 059 and
+        060. [...] its record APPLY_056_RECORD.md stands on the main branch. If the
+        record is missing, STOP: no sitting of 059 and 060 begins.
+        """,
+    ),
+    "058 apart": (
+        "## The order of the migrations (the operator)",
+        "- 058 refuses to apply without 056.",
+        "- 059 must be applied before 060.",
+        """
+        059 and 060 do not use it: it may be applied or not, and it is not applied at
+        this sitting. Its own check, APPLY_058_CHECK.sql, shows which: K03 present true
+        when it is applied, false when it is not.
+        """,
+    ),
+    "059 before 060": (
+        "## The order of the migrations (the operator)",
+        "- 059 must be applied before 060.",
+        "",
+        """
+        It is applied when APPLY_059_CHECK.sql reads K03 present true five times. [...]
+        the up file of 060 refuses without it. [...] 060 is applied when
+        APPLY_060_CHECK.sql reads C03 count 1
+        """,
+    ),
+    "every paste compared": (
+        "## Every paste and every Run",
+        "This holds for every file of this sitting: those of 059, the checks and the"
+        " rollbacks too.",
+        "- Click once in the query",
+        """
+        Before you press Run, send the operator the editor text. The operator compares
+        its sha256 with the one computed from main [...] If they differ, STOP: nothing
+        was run; clear the query and paste again only when the operator says so. A
+        second difference ends the sitting.
+        """,
+    ),
+    "six sums": (
+        "## Before the sitting (the operator)",
+        "",
+        "- The name and the reference of the production project",
+        """
+        The operator computes, from a main that holds all of them, the sha256 of the six
+        files: the check, the up file and the rollback of 059, the check, the up file
+        and the rollback of 060
+        """,
+    ),
+    "the sign-in": (
+        "## Who does what",
+        "Nobody else applies a file.",
+        "- The operator reads your screen with you",
+        "You sign in yourself. Nobody else types or sees your sign-in details.",
+    ),
+    "the switches": (
+        "## Before the sitting (the operator)",
+        "not copied from your screen.",
+        "",
+        """
+        The operator reads again, by name only, the state of the switches whose code
+        reads or writes kb_* tables (SITTING_056.md lists them), and decides the hour
+        from them. The states stay in the private notes.
+        """,
+    ),
+    "a second error": (
+        "## What a refusal looks like, and what you do then",
+        "never on your own)",
+        "",
+        "A second lock timeout, or any other ERROR line, ends the sitting.",
+    ),
+    "any other count": (
+        "## Part B: 060",
+        "(a fresh paste, compared again).",
+        "The check decides,",
+        "C03 reads any other count, or the check gives an ERROR line: STOP.",
+    ),
+    "nobody calls it": (
+        "## Part B: 060",
+        "close the query tabs.",
+        "The records:",
+        """
+        Nothing is left to run, and nobody calls the function until the import job uses
+        it.
+        """,
+    ),
+    "before 045's rollback": (
+        "## Undo",
+        "the rollback of 060 still removes it.",
+        "After an undo of 060 alone,",
+        """
+        Both go before any rollback of 045, which drops the offers table that the
+        function writes to.
+        """,
+    ),
+    "applied again": (
+        "## Undo",
+        "After an undo of 060 alone,",
+        "",
+        """
+        060 may be applied again at a new sitting: from the part "Before the sitting"
+        on, with step 3 of Part A, then Part B.
+        """,
+    ),
+    "a call that stays open": (
+        "## What this sitting does not prove",
+        "- A call that stays open.",
+        "- Another writer that comes later.",
+        """
+        A call keeps its lock until its transaction commits or is undone. While that
+        transaction stays open, every later call that holds the lease waits behind it,
+        and the function sets no limit to that wait.
+        """,
+    ),
+    "another writer": (
+        "## What this sitting does not prove",
+        "- Another writer that comes later.",
+        "- That an offer's time stamp is right.",
+        """
+        stands beside the import's row. A later call does not always end that. The
+        function takes the import's row out only when a call brings a newer accepted
+        record of the same size and shop, sent as the newest of its file, [...] That
+        call then adds no offer of its own, because the reader's row stands [...]
+        Otherwise the import's row stands until the next run of the import job [...] The
+        job is a later change.
+        """,
+    ),
+    "the stamp": (
+        "## What this sitting does not prove",
+        "- That an offer's time stamp is right.",
+        "- That an older price never comes back.",
+        """
+        The function makes two time tests against the record: the stamp is not later
+        than the time the record was observed, and the offer's own capture time is
+        exactly that observed time. An element that fails one of the two is refused with
+        a word of its own, refused_stamp or refused_capture. The stamp must also be a
+        real time and at most one hour ahead of the server's clock. It is not compared
+        with the stamps of the offers that stand. A stamp that is far too old passes
+        [...] The two time tests compare times inside one element, so times that are all
+        wrong in the same way pass.
+        """,
+    ),
+    "the project at Part A": (
+        "## Part A: 059 first",
+        "",
+        "056 must be applied first.",
+        """
+        The operator names the project in the chat and you read it back, as the part
+        above says. If what you read differs, STOP: neither 059 nor 060 is applied.
+        """,
+    ),
+    "056 at Part A": (
+        "## Part A: 059 first",
+        "neither 059 nor 060 is applied.",
+        "The operator tells you that the hour is right",
+        """
+        056 must be applied first. The first run of APPLY_059_CHECK.sql shows it: K09
+        count 14 says that 056 is applied, and you go on. K09 count 8 says that it is
+        not: nothing is wrong with the database, but this sitting ends here and nothing
+        is applied. After the apply of 059 K09 reads the same number as before it. If it
+        moved, STOP.
+        """,
+    ),
+    "the project at Part B": (
+        "## Part B: 060",
+        "",
+        "The operator tells you again that the hour is right",
+        """
+        The operator names the project in the chat again and you read it back. If what
+        you read differs, STOP: nothing of 060 is run.
+        """,
+    ),
+    "an older price": (
+        "## What this sitting does not prove",
+        "- That an older price never comes back.",
+        "- One of our own readers that is late.",
+        """
+        After a newer record that wrote no offer, an older record of the same size and
+        shop that is sent later can still get its offer. [...] the prune of 059 deletes
+        a staged row that names no standing offer about two days after it was stored
+        [...] from then on nothing remembers the newer record. So files are applied
+        oldest first
+        """,
+    ),
+    "K09 both ways": (
+        "## The order of the migrations (the operator)",
+        "counts the foreign keys into the kb_* tables.",
+        "- 058 refuses to apply without 056.",
+        """
+        It reads 8 before and after 059 where 056 is not applied, and 14 before and
+        after 059 where it is. Neither number is a fault. If the number moves between
+        the two runs of the check, STOP. [...] An 8 at the first run says that 056 is
+        not applied, whatever the record says. Such a database gets no sitting of 059
+        and 060: nothing is applied, and 056 comes first
+        """,
+    ),
+    "the trial readings": (
+        "## What this sitting does not prove",
+        "- What the two trial readings of production showed.",
+        "- That a record sent as accepted was accepted.",
+        """
+        They do not show: the parts of the checks that read the new tables (there was no
+        such table yet); the tests of the functions' bodies (there was no such function
+        yet); whether the apply itself succeeds; and what K16 of APPLY_059_CHECK.sql
+        reads for another role than the one of that connection. The role that you use at
+        the sitting needs its own run of the check.
+        """,
+    ),
+    "the pull requests": (
+        "## Before the sitting (the operator)",
+        "",
+        "- Every line of the Results",
+        """
+        The pull requests are merged: the one of 059, and the two that 060's text comes
+        from (the one that added it, and the later one that changed the function and
+        this page). No merge applied anything.
+        """,
+    ),
+    "a check compared at Part A": (
+        "## Part A: 059 first",
+        "3. If 059 was applied on an earlier day:",
+        "It must read the answers its header gives for AFTER",
+        """
+        Before you press Run, send the operator the editor text: the operator compares
+        its sha256 with the one computed from main. If they differ, STOP: nothing was
+        run. Else click once in the query, so that no text stays selected, and press Run
+        once.
+        """,
+    ),
+    "a check compared before 060": (
+        "## Part B: 060",
+        "OWNER STEP 1:",
+        "You must see a grid of four columns",
+        """
+        Before you press Run, send the operator the editor text: the operator compares
+        its sha256 with the one computed from main. If they differ, STOP: nothing was
+        run. Else click once in the query, so that no text stays selected, and press Run
+        once.
+        """,
+    ),
+    "a check compared after 060": (
+        "## Part B: 060",
+        "OWNER STEP 5: the check, AFTER.",
+        "- C03 count 1, arguments",
+        """
+        Before you press Run, send the operator the editor text: the operator compares
+        its sha256 with the one computed from main. If they differ, STOP: nothing was
+        run. Else click once in the query, so that no text stays selected, and press Run
+        once.
+        """,
+    ),
+    "a check compared before the undo": (
+        "## Undo",
+        "Then the check, before anything is dropped.",
+        "C03 count 1 says that the function stands:",
+        """
+        Before you press Run, send the operator the editor text: the operator compares
+        its sha256 with the one computed from main. If they differ, STOP: nothing was
+        run. Else click once in the query, so that no text stays selected, and press Run
+        once.
+        """,
+    ),
+    "a check compared after the undo": (
+        "## Undo",
+        "3. Paste the whole of the check APPLY_060_CHECK.sql",
+        "You must see C03 count 0,",
+        """
+        Before you press Run, send the operator the editor text: the operator compares
+        its sha256 with the one computed from main. If they differ, STOP: nothing was
+        run. Else click once in the query, so that no text stays selected, and press Run
+        once.
+        """,
+    ),
+    "059 after a STOP at Part A": (
+        "## Part A: 059 first",
+        "no import job runs before Part B is done.",
+        "",
+        """
+        After a STOP that follows the apply of 059, K03 of APPLY_059_CHECK.sql says what
+        stands. K03 present true five times: 059 stands whole, its tables are empty and
+        no code uses them. It may stay so: 060 is not applied at this sitting, no import
+        job runs, and the operator puts the part "Undo" of SITTING_059.md to you; you
+        decide. K03 present false five times: nothing of 059 stands. The operator writes
+        the record of 059 in both cases.
+        """,
+    ),
+    "what stands before the undo": (
+        "## Undo",
+        "nothing of the undo is run. Then the check, before anything is dropped.",
+        "1. The import service is off",
+        """
+        C03 count 1 says that the function stands: go on with step 1. If C03 reads 0,
+        there is nothing to drop: go to step 4, and only if 059 is to go too. If C03
+        reads any other count, or an ERROR line comes, STOP.
+        """,
+    ),
+    "the rollback's lock": (
+        "## Undo",
+        "An ERROR line: nothing was dropped.",
+        "Outcome unknown",
+        """
+        If the line is "canceling statement due to lock timeout", press Run once more,
+        on the operator's word and one time only. If that line comes again, STOP. If it
+        is any other ERROR line, STOP at once.
+        """,
+    ),
+    "not called on 17": (
+        "## What this sitting does not prove",
+        "- What the function does on PostgreSQL 17.",
+        "- That every time reads as the caller means it.",
+        """
+        neither the apply nor the check calls the function. So it was never called on
+        PostgreSQL 17 before the first import write, unless a trial run on 17 comes
+        first.
+        """,
+    ),
+    "the time rule": (
+        "## What this sitting does not prove",
+        "- That every time reads as the caller means it.",
+        "- What the two trial readings of production showed.",
+        """
+        The caller sends every time with Z or a numeric offset, because a time that ends
+        in zone letters can read as another moment on PostgreSQL 17 than on 18. The
+        function does not test it.
+        """,
+    ),
+}
+
+#: Every sentence of the sitting page that holds STOP, part by part, in order.
+STOPS = {
+    "": [
+        """
+        STOP on this page always means: change nothing, run nothing else, and tell the
+        operator the line you saw, word for word.
+        """,
+    ],
+    "## Every paste and every Run": [
+        """
+        If they differ, STOP: nothing was run; clear the query and paste again only when
+        the operator says so.
+        """,
+        "If it names another one, STOP: confirm nothing.",
+    ],
+    "## The order of the migrations (the operator)": [
+        "If the record is missing, STOP: no sitting of 059 and 060 begins.",
+        "If the number moves between the two runs of the check, STOP.",
+    ],
+    "## The right project, before anything is pasted": [
+        """
+        - If what you read differs from what the operator named, STOP: nothing is run,
+        neither 059 nor 060, until the right project is open and has been named and read
+        back in the same way.
+        """,
+    ],
+    "## Part A: 059 first": [
+        "If what you read differs, STOP: neither 059 nor 060 is applied.",
+        "If it moved, STOP.",
+        "Any other value: STOP, and 060 is not applied at this sitting.",
+        "If they differ, STOP: nothing was run.",
+        "Any other value: STOP.",
+        """
+        After a STOP that follows the apply of 059, K03 of APPLY_059_CHECK.sql says what
+        stands.
+        """,
+    ],
+    "## Part B: 060": [
+        "If what you read differs, STOP: nothing of 060 is run.",
+        "If they differ, STOP: nothing was run.",
+        "Any other value: STOP, and apply nothing.",
+        """
+        If they differ, STOP: nothing was run; clear the query and paste again only when
+        the operator says so.
+        """,
+        "If they differ, STOP: nothing was run.",
+        "Any other value: STOP.",
+        "- C03 reads any other count, or the check gives an ERROR line: STOP.",
+        "After a STOP anywhere in Part B, 059 stays as Part A left it.",
+        """
+        The records: the operator writes the dated record APPLY_060_RECORD.md, and
+        APPLY_059_RECORD.md too when 059 was applied at this sitting, even if Part B
+        ended in a STOP.
+        """,
+    ],
+    "## What a refusal looks like, and what you do then": [
+        """
+        Then you STOP: change nothing, run nothing else, do not edit the file, and tell
+        the operator the line, word for word.
+        """,
+    ],
+    "## Undo": [
+        "If what you read differs, STOP: nothing of the undo is run.",
+        "If they differ, STOP: nothing was run.",
+        "If C03 reads any other count, or an ERROR line comes, STOP.",
+        """
+        If they differ, STOP: nothing of the undo is run; clear the query and paste
+        again only when the operator says so.
+        """,
+        "If that line comes again, STOP.",
+        "If it is any other ERROR line, STOP at once.",
+        "If they differ, STOP: nothing was run.",
+        "Any other value: STOP.",
+    ],
+}
+
 #: The local-run page: each head and the step IDs that stand under it.
 RUN_STEPS = {
     "What is run, where": "",
@@ -589,7 +1235,8 @@ RUN_STEPS = {
         " W18 W19 W20 W21 W22 W23"
     ),
     "Refused elements": (
-        "F01 F02 F03 F04 F05 F06 F07 F08 F09 F10 F11 F12 F13 F14 F15 F16 F17"
+        "F01 F02 F03 F04 F05 F06 F07 F08 F09 F10 F11 F12 F13 F14 F15 F16 F17 F18"
+        " F19 F20"
     ),
     "Calls that stop whole": "E01 E02 E03 E04 E05",
     "Two connections": "R01 R02 R03 R04 R05 R06 R07 R08 R09 R10 R11 R12 R13 R14",
@@ -902,6 +1549,22 @@ def _section(raw: str, head: str) -> str:
     return found[0]
 
 
+def _stands(name: str) -> None:
+    """The words of SITTING_PLACES[name] stand at their place of the page, in order."""
+    head, before, after, want = SITTING_PLACES[name]
+    part = _compact(_section(_require(SITTING), head))
+    start = 0
+    if before:
+        assert part.count(before) == 1, (name, "before", part.count(before))
+        start = part.index(before) + len(before)
+    end = len(part)
+    if after:
+        assert part.count(after) == 1, (name, "after", part.count(after))
+        end = part.index(after)
+    assert start <= end, (name, "the place ends before it starts")
+    _once_in_order(part[start:end], [_compact(w) for w in want.split("[...]")], name)
+
+
 # ---------------------------------------------------------------------------
 # the up file
 # ---------------------------------------------------------------------------
@@ -1036,7 +1699,8 @@ def test_import1_w14_answer_keys_and_words():
     keys = [k.strip("'") for k in items[0::2]]
     assert keys == list(ANSWER) + ["outcomes"], keys
     assert items[-1] == "to_jsonb(v_words)", items[-1]
-    used = re.findall(r"v_word := (?:coalesce\(v_word, )?'(\w+)'", body)
+    given = r"v_(?:word|why) := (?:coalesce\(v_(?:word|why), )?'(\w+)'"
+    used = re.findall(given, body)
     assert set(used) == set(WORDS), sorted(set(used) ^ set(WORDS))
     assert "in the order given: %s." % ", ".join(WORDS) in _header(raw)
 
@@ -1272,6 +1936,234 @@ def test_import1_w29_read_committed_only():
     want = "%s %s " % (tests[0], _tight(READ_COMMITTED))
     assert body.count(want) == 1, "straight after the first lease test"
     assert body.count("transaction_isolation") == 1
+
+
+# ---------------------------------------------------------------------------
+# the sitting page: what the operator needs, each at its place
+# ---------------------------------------------------------------------------
+
+
+def test_import1_w30_the_right_project_before_part_a():
+    heads = re.findall(r"(?m)^## .*$", _require(SITTING))
+    assert heads == PAGE_HEADS, heads
+    _stands("the project")
+    _stands("the project's notes")
+    _stands("the project at Part A")
+
+
+def test_import1_w31_the_right_project_again_later():
+    _stands("the project at Part B")
+    _stands("the project at the undo")
+
+
+def test_import1_w32_the_undo_stops_on_another_sha256():
+    _stands("the undo's compare")
+
+
+def test_import1_w33_the_hour_is_said_again():
+    _stands("the hour before Part B")
+    _stands("the hour before the undo")
+
+
+def test_import1_w34_what_stands_after_a_stop():
+    _stands("a STOP after the apply")
+    _stands("059 after a STOP")
+
+
+def test_import1_w35_run_with_nothing_selected():
+    _stands("nothing selected")
+    _stands("nothing selected at the apply")
+    _stands("nothing selected at the undo")
+
+
+def test_import1_w36_a_statement_the_editor_asks_about():
+    _stands("a destructive statement")
+
+
+def test_import1_w37_the_record_of_059_too():
+    _stands("the records")
+
+
+def test_import1_w38_the_order_of_the_migrations():
+    _stands("056 first")
+    _stands("K09 both ways")
+    _stands("056 at Part A")
+    _stands("058 apart")
+    _stands("059 before 060")
+
+
+def test_import1_w39_every_paste_is_compared():
+    _stands("every paste compared")
+    _stands("six sums")
+
+
+def test_import1_w40_nobody_else_signs_in():
+    _stands("the sign-in")
+
+
+def test_import1_w41_the_switches_are_read_again():
+    _stands("the switches")
+
+
+def test_import1_w42_a_second_error_ends_the_sitting():
+    _stands("a second error")
+
+
+def test_import1_w43_any_other_count_is_a_stop():
+    _stands("any other count")
+
+
+def test_import1_w44_nobody_calls_the_function():
+    _stands("nobody calls it")
+
+
+def test_import1_w45_the_undo_keeps_the_order():
+    _stands("before 045's rollback")
+    _stands("applied again")
+
+
+def test_import1_w46_limit_a_call_that_stays_open():
+    _stands("a call that stays open")
+
+
+def test_import1_w47_limit_another_writer():
+    _stands("another writer")
+
+
+def test_import1_w48_limit_the_stamp():
+    _stands("the stamp")
+
+
+def test_import1_w49_no_stamp_after_the_observed_time():
+    header = _header(_require(UP))
+    assert _body().count(_flat(STAMP_TEST)) == 1, "the test and its word"
+    assert "refused_stamp an offer_stamp later than the record's observed_at;" in header
+
+
+def test_import1_w50_the_local_run_shows_the_stamp_test():
+    page = _compact(_require(LOCAL_RUN))
+    assert page.count("Its stamp is one hour before its observed time.") == 1
+    steps = re.findall(r"- F18 \(service_role\) (.*?): EXPECTED (.*?);", page)
+    assert len(steps) == 1, "one step F18"
+    what, answer = steps[0]
+    assert "one microsecond after the record's observed time" in what, what
+    assert "the good element's stamp is that time itself" in what, what
+    assert answer == "[refused_stamp, offer] records 1, offers_inserted 1", answer
+
+
+def test_import1_w51_every_stop_sentence_stands():
+    parts = re.split(r"(?m)^(## .*)$", _require(SITTING))
+    seen = {}
+    for head, text in zip(["", *parts[1::2]], parts[0::2]):
+        sentences = re.split(r"(?<=\.) | - |(?<=count 6) ", _compact(text))
+        found = [s for s in sentences if "STOP" in s]
+        if found:
+            seen[head] = found
+    assert list(seen) == list(STOPS), list(seen)
+    for head, want in STOPS.items():
+        assert seen[head] == [_compact(s) for s in want], head
+
+
+def test_import1_w52_limit_an_older_price():
+    _stands("an older price")
+    assert "So files are applied oldest first." in _header(_require(UP))
+
+
+def test_import1_w58_limit_the_trial_readings():
+    _stands("the trial readings")
+
+
+def test_import1_w59_the_check_names_both_states():
+    raw = _require(CHECK)
+    notes = _compact(re.sub(r"(?m)^\s*--", " ", raw.split("\nWITH ", 1)[0]))
+    assert notes.count(_compact(CHECK_WITHOUT_059)) == 1, "the state without 059"
+    assert "TWO STATES, one expected answer for each row in each of them:" in notes
+
+
+def test_import1_w60_each_check_is_compared_at_its_step():
+    _stands("a check compared at Part A")
+    _stands("a check compared before 060")
+    _stands("a check compared after 060")
+    _stands("a check compared before the undo")
+    _stands("a check compared after the undo")
+
+
+def test_import1_w61_the_pull_requests_060_comes_from():
+    _stands("the pull requests")
+
+
+def test_import1_w62_what_stands_after_a_stop_in_part_a():
+    _stands("059 after a STOP at Part A")
+
+
+def test_import1_w63_a_check_before_the_undo():
+    _stands("what stands before the undo")
+
+
+def test_import1_w64_the_rollback_meets_a_lock():
+    _stands("the rollback's lock")
+
+
+def test_import1_w65_every_time_with_an_offset():
+    _stands("the time rule")
+    header = _header(_require(UP))
+    assert "TIMES: the %s. The function does not test it." % TIME_RULE in header
+    why = "a time that ends in zone letters can read as another moment on PostgreSQL 17"
+    assert header.count(why + " than on 18.") == 1, "the reason in the header"
+    want = "THE TIMES: the %s, because %s than on 18." % (TIME_RULE, why)
+    assert _compact(_require(LOCAL_RUN)).count(want) == 1, "the local-run page"
+
+
+def test_import1_w66_limit_not_called_on_17():
+    _stands("not called on 17")
+
+
+def test_import1_w53_the_capture_time_is_the_observed_time():
+    raw = _require(UP)
+    assert _body().count(_flat(CAPTURE_TEST)) == 1, "the test of each offer"
+    header = _header(raw)
+    want = "refused_capture an offer whose captured_at is not the record's observed_at;"
+    assert want in header
+    assert "evidence_rung, amount or captured_at it refuses the element" in header
+
+
+def test_import1_w54_two_offers_are_one_sale_below_one_list():
+    raw = _require(UP)
+    body = _body()
+    assert body.count(_flat(PAIR_TEST)) == 1, "the test of the two offers"
+    assert body.count("IF v_j = 0 THEN v_first := v_offer; END IF;") == 1
+    want = "refused_offers two offers that are not one sale price below one list price"
+    assert want + " in one market and one currency." in _header(raw)
+
+
+def test_import1_w55_the_local_run_shows_the_capture_time():
+    page = _compact(_require(LOCAL_RUN))
+    steps = re.findall(r"- F19 \(service_role\) (.*?): EXPECTED (.*?);", page)
+    assert len(steps) == 1, "one step F19"
+    _once_in_order(steps[0][0], CAPTURE_CASES, "F19")
+    refused = ", ".join(["refused_capture"] * 4)
+    assert steps[0][1] == "[%s, offer] records 1, offers_inserted 1" % refused
+
+
+def test_import1_w56_the_local_run_shows_the_two_offers():
+    page = _compact(_require(LOCAL_RUN))
+    steps = re.findall(r"- F20 \(service_role\) (.*?): EXPECTED (.*?);", page)
+    assert len(steps) == 1, "one step F20"
+    _once_in_order(steps[0][0], PAIR_CASES, "F20")
+    refused = ", ".join(["refused_offers"] * 6)
+    assert steps[0][1] == "[%s, offer, offer] records 2, offers_inserted 4" % refused
+
+
+def test_import1_w57_each_refusal_has_its_own_word():
+    body = _body()
+    words = [word for word in WORDS if word.startswith("refused")]
+    assert len(words) == 4, words
+    for word in words:
+        given = re.findall(r"v_why := (?:coalesce\(v_why, )?'%s'" % word, body)
+        assert len(given) == 1, (word, len(given))
+        assert body.count("array_positions(v_words, '%s')" % word) == 1, word
+    assert body.count("v_word := v_why;") == 1, "the word reaches the answer"
+    assert body.count("v_why := NULL;") == 1, "each element starts without one"
 
 
 # ---------------------------------------------------------------------------

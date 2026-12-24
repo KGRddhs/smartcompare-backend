@@ -107,8 +107,8 @@ OTHER_ROWS_DIGEST = "V1MeN/G3kG2UbX715gtOGWB7W7zWLDLPXRpN3DjMAI0="
 MIG030_LF_SHA256 = "6fdNVEWy/cZtX3cxtSodSNesheQaKrWDaoWbEPepsos="
 MIG030_RB_LF_SHA256 = "mOm6jLF1NuhI+O8iIyUDsmQTAJrjBI0fYcBTPsz7ydk="
 # the sorted file listings of migrations/ and migrations/rollback/ ("\n"-joined):
-MIG_LISTING_DIGEST = "ZUhQMA5OYpf8sVewfotUnzvIes6OkRBPeKVKl0dwEXs="
-MIG_RB_LISTING_DIGEST = "I6oMpKXDtpIvLWiWDNpn7tdSBCExMRf7cln7NkMYP9g="
+MIG_LISTING_DIGEST = "7Z6uoZ0aDwE3m2QegnQ0VY37h987gZhvyccW477nnGA="
+MIG_RB_LISTING_DIGEST = "GxRDOHNe43T9XzI4WrPY2Jwwdjai+PX2Y4lQkD55gQg="
 
 
 @pytest.fixture(autouse=True)
@@ -451,7 +451,9 @@ def test_p3_the_table_and_its_migration_kept():
     IMPORT-1 step 2: migrations/059_import1_staging.sql and its rollback joined both listings
     by design; re-pinned (the CK0a precedent).
     IMPORT-1 write function: migrations/060_import1_write_records.sql and its rollback joined
-    both listings by design; re-pinned (the CK0a precedent)."""
+    both listings by design; re-pinned (the CK0a precedent).
+    KB-TITLE: migrations/062_kb_offers_shop_title.sql and its rollback joined both listings by
+    design; both listing pins re-recorded."""
     def lf(path):
         return _b64sha(path.read_bytes().replace(b"\r\n", b"\n"))
 

@@ -24,6 +24,7 @@ from app.utils.prompt_sanitizer import (
     check_injection_patterns,
     neutralize_prompt_tags,
 )
+from app.utils.typed_text import typed_text_tag
 # W4-11 (R11/R19): module-top import OUTSIDE any try, so a TRUTH-derivation
 # RuntimeError fails this import (and the deploy) instead of being swallowed per call.
 from app.services import prompt_personalities as _pp
@@ -1545,7 +1546,7 @@ async def parse_product_query(query: str) -> Tuple[Dict[str, Any], Dict[str, int
         client = get_client()
         sanitized_query = sanitize_prompt_input(query, max_length=500)
         if check_injection_patterns(query):
-            logger.warning(f"Injection pattern detected in query: {query[:100]}")
+            logger.warning("Injection pattern detected in query: %s", typed_text_tag(query))
         response = await _llm_router.route("parse", _llm_breaker.guarded_llm_create, client,
             model=(_model := standard_model()),
             messages=[

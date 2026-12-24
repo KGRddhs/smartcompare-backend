@@ -91,11 +91,33 @@ MAX_RULES = 4_000
 
 _Group = Tuple[frozenset, List[Tuple[bool, str]]]
 
+#: A byte-order mark in front of a line: the one character; its three bytes read as
+#: Latin-1, windows-1256 or ISO 8859-6; or three bytes that nothing could read. It is no
+#: part of the line's key.
+_MARK = re.compile("(?:\ufeff|\u00ef\u00bb[\u00bf\u061f]|\u064f\u061b\u061f|\ufffd{3})++")
+
 
 def _clean_lines(txt: object) -> List[str]:
+    """The body's lines, each without a byte-order mark in front: behind one a
+    ``User-agent`` line is no known key, and the rules of its group are lost. The mark
+    stands on a later line where another text was put in front of a whole file."""
     if not isinstance(txt, str):
         return []
-    return txt[:MAX_ROBOTS_CHARS].splitlines()
+    lines = txt[:MAX_ROBOTS_CHARS].splitlines()
+    marks = map(_MARK.match, lines)
+    return [line[mark.end() :] if mark else line for line, mark in zip(lines, marks)]
+
+
+#: Our name as a word of its own. Letters, hyphens and underscores make up a name (RFC 9309
+#: sec 2.2.1), so ``QarenBot/1.0`` holds ours, and ``QarenBot-Image`` is another one.
+_OUR_NAME = re.compile("(?<![a-z_-])%s(?![a-z_-])" % NAMED_AGENT, re.IGNORECASE)
+
+
+def _agent_name(value: str) -> str:
+    """The name in a ``User-agent`` line, in lower case. A value that holds our name as a
+    word of its own, such as ``QarenBot/1.0`` or all that we send, means us and is read as
+    that name; every other one stays as written."""
+    return NAMED_AGENT.lower() if _OUR_NAME.search(value) else value.lower()
 
 
 def parse_groups(txt: object) -> List[_Group]:
@@ -121,7 +143,7 @@ def parse_groups(txt: object) -> List[_Group]:
                 groups.append((frozenset(agents), rules))
                 agents, rules = set(), []
             if value:
-                agents.add(value.lower())
+                agents.add(_agent_name(value))
         elif key in ("allow", "disallow"):
             if not agents:
                 continue  # a rule with no group above it is not addressed to anyone
@@ -137,16 +159,17 @@ def parse_groups(txt: object) -> List[_Group]:
 
 
 def sitemaps(txt: object) -> List[str]:
-    """Every ``Sitemap:`` URL, in file order. Group-independent (sec 2.2.4)."""
-    out: List[str] = []
+    """Every ``Sitemap:`` URL, in file order. Group-independent (sec 2.2.4). The key is
+    read like every other one: any case, blanks around it allowed (sec 2.2)."""
+    out: Dict[str, None] = {}
     for raw in _clean_lines(txt):
-        line = raw.split("#", 1)[0].strip()
-        if not line.lower().startswith("sitemap:"):
+        key, _, value = raw.split("#", 1)[0].partition(":")
+        if key.strip().lower() != "sitemap":
             continue
-        value = line.partition(":")[2].strip()
-        if value and value not in out:
-            out.append(value)
-    return out
+        value = value.strip()
+        if value:
+            out.setdefault(value)
+    return list(out)
 
 
 _RX_CACHE: Dict[str, "re.Pattern"] = {}

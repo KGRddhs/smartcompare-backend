@@ -41,7 +41,7 @@ has a named mutant inside the area):
   R09 the committed list's entry count (the items of its "hosts" list) equals the walker's
       ZID_LIST_ENTRIES;
   C01 the list switch unset or off in any spelling, the Zid reader unset, dry or apply: the selection
-      over the seed and a listed invented row is the seed's (27 hosts, FEED_HOSTS_SHA256) and the list's
+      over the seed and a listed invented row is the seed's (25 hosts, FEED_HOSTS_SHA256) and the list's
       loader is never called;
   C02 the committed list (read as empty while absent) names no host of the Salla list, of the Shopify
       side file, of a dead row or of NOT_IN_UNIT's row, and only hosts of ZID_ROWS;
@@ -112,10 +112,10 @@ LINE_WORD = "zid_list"
 ZID_ROWS = {375: "almashoq.com", 379: "dkhoonemirates.com", 391: "oudhoney.com"}
 #: the one other stored Zid row, a candidate: not in this unit
 NOT_IN_UNIT = (208,)
-#: hosts of the D09 seed picked with both Zid switches on and the committed list (D09 r03's 27: the seed
+#: hosts of the D09 seed picked with both Zid switches on and the committed list (D09 r03's 25: the seed
 #: holds the 3 rows as candidates, which select_hosts skips), and with those 3 seed rows promoted
-SEED_ZID = 27
-PROMOTED = 30
+SEED_ZID = 25
+PROMOTED = 28
 #: sha256 of the 3 rows' catalogue objects in index order, one canonical JSON line each (taken at base)
 ROWS_SHA = "c98fc3143e454fac03d214d56ec2ad8f4aabf7359035f8b2334b81e597b4fa82"
 ORIGINAL_PATTERNS = ["scripts/cron_feed_walker.py", "scripts/kb_seed_common.py", "railway.feedwalker.json"]

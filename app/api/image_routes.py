@@ -132,6 +132,37 @@ def camera_failure_envelope_enabled() -> bool:
     )
 
 
+def camera_reader_words_enabled() -> bool:
+    """PHOTO-2 (ENABLE_CAMERA_READER_WORDS, default OFF), the house idiom, read once per
+    request: the words the photo reader writes where it read nothing are not used."""
+    return os.getenv("ENABLE_CAMERA_READER_WORDS", "false").strip().lower() in (
+        "true", "1", "yes", "on",
+    )
+
+
+def _read_text(value) -> str:
+    """PHOTO-2: a text of the photo reader; "" for a placeholder word of the result gate and
+    for anything that is not a text."""
+    if not isinstance(value, str) or " ".join(value.split()).casefold() in _rg.PLACEHOLDERS:
+        return ""
+    return value
+
+
+def _read_products(items) -> list:
+    """PHOTO-2: the items of a photo whose name was read, each with the house that was read
+    or "", and without a size that is not a text."""
+    kept = []
+    for item in items:
+        name = _read_text(item.get("name"))
+        if not name:
+            continue
+        item = {**item, "brand": _read_text(item.get("brand")), "name": name}
+        if not isinstance(item.get("size_or_count"), str):
+            item["size_or_count"] = None
+        kept.append(item)
+    return kept
+
+
 def _camera_failure_envelope(result: Dict, request: Request, products: list,
                              vision_cost) -> Dict:
     """The body an UNSUCCESSFUL comparison gets under
@@ -508,6 +539,12 @@ async def identify_and_compare(
     products = vision_result.get("products", [])
     vision_cost = vision_result.get("cost", 0)
 
+    # PHOTO-2 (ENABLE_CAMERA_READER_WORDS, ONE read per request): before anything below
+    # counts, names or compares the products. OFF: one env read, nothing else.
+    _words_on = camera_reader_words_enabled()
+    if _words_on:
+        products = _read_products(products)
+
     # S81-20 (ENABLE_RESULT_GATE, ONE read per request, before the size enrichment
     # below rewrites the names in place): the vision identities the placeholder rule
     # reads (R-S20-2, R-S20-24). OFF: one env read, nothing else.
@@ -523,6 +560,8 @@ async def identify_and_compare(
             p["name"] = f"{p['name']} {size_or_count}".strip()
 
     product_names = [f"{p.get('brand', '')} {p.get('name', '')}" for p in products]
+    if _words_on:  # PHOTO-2: no blank stands for a house that was not read
+        product_names = [text.strip() for text in product_names]
     logger.info(f"[IMAGE] Identified {len(products)} product(s): {product_names}")
 
     # --- 0 products ---
@@ -539,7 +578,6 @@ async def identify_and_compare(
 
     # --- 1 product ---
     if len(products) == 1:
-        product = products[0]
         # S81-10 (R-S10-13): under the flag a rule-1 product answers CATEGORY_NOT_LIVE
         # (refunded; the paid vision call is counted on the budget), never the
         # take-another-photo invitation.
@@ -559,7 +597,7 @@ async def identify_and_compare(
             "success": True,
             "action": "need_second_product",
             "products": public_vision_products(products),
-            "message": f"Identified: {product['brand']} {product['name']}. "
+            "message": f"Identified: {product_names[0]}. "
                        f"Take another photo or type a product to compare with.",
             "vision_cost": vision_cost,
         }
@@ -567,7 +605,7 @@ async def identify_and_compare(
     # --- 2+ products: auto-compare ---
     p1 = products[0]
     p2 = products[1]
-    query = f"{p1['brand']} {p1['name']} vs {p2['brand']} {p2['name']}"
+    query = f"{product_names[0]} vs {product_names[1]}"
     # S81-10: the rules on the two identified names BEFORE any compare work (and before
     # the VISION_IDENTITY_V2 preferences read); a rule-1 pair is refunded and counted.
     _gate_decision = None
