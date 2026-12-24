@@ -88,12 +88,12 @@
   },
   "native": {
     "en": {
-      "NSCameraUsageDescription": "MYEZ uses the camera to photograph the two products you want to compare. The photos are uploaded to MYEZ's servers and sent to OpenAI to identify the products.",
-      "NSPhotoLibraryUsageDescription": "MYEZ opens your photo library only for the photos you pick. Those photos are uploaded to MYEZ's servers and sent to OpenAI to identify the products."
+      "NSCameraUsageDescription": "MYEZ uses the camera to photograph the two products you want to compare. The photos are uploaded to MYEZ's servers and sent to Anthropic to identify the products.",
+      "NSPhotoLibraryUsageDescription": "MYEZ opens your photo library only for the photos you pick. Those photos are uploaded to MYEZ's servers and sent to Anthropic to identify the products."
     },
     "ar": {
-      "NSCameraUsageDescription": "يستخدم ميّز الكاميرا لتصوير المنتجين اللذين تريد المقارنة بينهما. ترفع الصور إلى خوادم ميّز وترسل إلى أوبن إيه آي للتعرف على المنتجات.",
-      "NSPhotoLibraryUsageDescription": "يفتح ميّز مكتبة الصور فقط للصور التي تختارها. ترفع هذه الصور إلى خوادم ميّز وترسل إلى أوبن إيه آي للتعرف على المنتجات."
+      "NSCameraUsageDescription": "يستخدم ميّز الكاميرا لتصوير المنتجين اللذين تريد المقارنة بينهما. ترفع الصور إلى خوادم ميّز وترسل إلى أنثروبيك للتعرف على المنتجات.",
+      "NSPhotoLibraryUsageDescription": "يفتح ميّز مكتبة الصور فقط للصور التي تختارها. ترفع هذه الصور إلى خوادم ميّز وترسل إلى أنثروبيك للتعرف على المنتجات."
     }
   }
 }
