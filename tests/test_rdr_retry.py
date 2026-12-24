@@ -8,11 +8,12 @@ Each RED row names the walker mutant that turns it red again after the build.
        report entry and its writes are those of a night without the refusal; one line per wait (M1, M2).
   R02  refused a second time: two requests, one wait, the reason as before; the next shop is walked (M3).
   R03  dry: every request, wait, write and report entry of the unset run, whatever the stop's switch; one would_wait
-       line per shop and the totals (M4, M5).
-  R04  the stop after three refusals: a shop that answers its second ask does not count; three shops refused twice
-       still trip it (M6).
+       line per shop, one no_wait line for a refusal that names no time, and the totals (M4, M5).
+  R04  the stop after three refusals: a shop whose first page is read after its second ask does not count; three shops
+       refused twice still trip it (M6).
   R05  the named times that are waited for, both ends (1 and 120 seconds) (M7).
-  R06  the waits of a run add up to at most 900 seconds; a shorter wait that still fits is made (M8, M9).
+  R06  the waits of a run add up to at most 900 seconds; a shorter wait that still fits is made; a refusal past the
+       bound still has its line (M8, M9, M48).
   R07  a refusal at page 2: the walk goes on from page 2 and nothing is read twice (M2).
   R08  one second ask per shop and run (M10).
   R09  the Woo, Salla and Zid readers ask through the same fetcher (M2).
@@ -20,11 +21,15 @@ Each RED row names the walker mutant that turns it red again after the build.
   R11  the start line and the totals line (the run's last one) in dry and apply (M12, M29).
   R12  a currency probe refused with a named time is as before: no wait, no second ask, and the shop's one second ask
        is left for a page (M19).
-  R13  a second ask that is not answered counts toward the stop as the first refusal did, whatever its reason; an
-       answer that cannot be read does not, nor a shop refused after its first page; the mark is one shop's (M20,
-       M21, M31, M32, M33).
-  R14  after a trip the sampled shop lifts the stop when it answers its second ask, and only then (M20).
-  R15  an ordinary body of a 429 (a page, JSON, text) is no challenge: the second ask is made (M22).
+  R13  a shop that got a second ask counts toward the stop until its first page is read: a second ask that is not
+       answered, whatever its reason, an answer that is no feed, and, strict, whatever refuses page 1 after /meta.json
+       answered its second ask, or an unusable /meta.json; a shop with an empty feed does not, nor one refused after
+       its first page, nor, strict, one whose first page is read; the mark is one shop's (M20, M21, M26, M31, M32, M33,
+       M50 to M54).
+  R14  after a trip the sampled shop lifts the stop when its first page is read after its second ask, and only then
+       (M20, M49).
+  R15  a 429 in a few plain words (JSON, text, also when it is labelled as a page) is no challenge: the second ask is
+       made and its line says plain; a word that only begins like a page's tag is no page (M22, M35, M37i).
   R16  the second ask has every argument of the first: the timeout, the pause, the reader's own test (M11, M23).
   R17  two rows of one address share the one second ask, whatever became of it (M24, M25).
   R18  a wait or a second request that fails ends that shop only, and counts as refused (M27).
@@ -32,9 +37,14 @@ Each RED row names the walker mutant that turns it red again after the build.
   R20  the Salla and Zid readers: refused twice ends the shop, a dead page is passed over as before, and the second
        ask is one request on top of the reader's own budget (M2).
   R21  the switch is read once per run (M28).
+  R22  a 429 whose body is a page, or holds one of the six tags of a page, gets no second ask in any of the four
+       readers: the unset run's requests, waits, writes and report, in dry and apply, and one no_wait line that says
+       html (M34, M36, M37 to M37h).
+  R23  a 429 leaves one line that names the kind of its body (plain, html, empty) and never a word of it: waited for
+       or not, a second one, one after a redirect, a currency probe's; a 503 and an answer leave none (M38 to M43).
   C01  the switch at every OFF spelling and "dry" = the variable deleted; no new line.
-  C02  apply, answers that get no second ask: requests, waits, writes and report of the unset run, and nothing in
-       the totals (M7b, M13, M14, M15, M16, M17).
+  C02  apply, answers that get no second ask: requests, waits, writes and report of the unset run, one no_wait line
+       for a 429 and none for any other answer, and nothing in the totals (M7b, M13 to M17, M44 to M47).
   C03  a clean night at apply: requests, waits, writes and report of the unset run.
   C04  the switch unset over named refusals: the request list and the waits as literals.
   C05  log hygiene of every walker logger call whose format holds " retry" (AST).
@@ -107,11 +117,11 @@ def _woo_page(label):
     return _origin(label) + "/wp-json/wc/store/products?per_page=100&page=1"
 
 
-def _no(value, status=429, **headers):
+def _no(value, status=429, body="", **headers):
     """A refusal that names ``value`` as its waiting time (None: names nothing)."""
     head = {} if value is None else {"Retry-After": str(value)}
     head.update({k.replace("_", "-"): v for k, v in headers.items()})
-    return status, head, ""
+    return status, head, body
 
 
 def _then(first, after):
@@ -227,12 +237,18 @@ def _named(run):
     return [s for s in run.rig.sleeps if s != PAUSE]
 
 
-def _waited(label, seconds, outcome="answered", status=200):
-    return "retry host=%s seconds=%d outcome=%s status=%d" % (_h(label), seconds, outcome, status)
+def _waited(label, seconds, outcome="answered", status=200, body="empty"):
+    """The line of a wait; ``body``: the kind of the first refusal's body (_no's is empty)."""
+    return "retry host=%s seconds=%d body=%s outcome=%s status=%d" % (_h(label), seconds, body, outcome, status)
 
 
-def _would(label, seconds):
-    return "retry would_wait host=%s seconds=%d" % (_h(label), seconds)
+def _would(label, seconds, body="empty"):
+    return "retry would_wait host=%s seconds=%d body=%s" % (_h(label), seconds, body)
+
+
+def _unwaited(label, named, body="empty"):
+    """The line of a 429 that is not waited for; ``named``: its Retry-After as the throttle line writes it."""
+    return "retry no_wait host=%s retry_after=%s body=%s" % (_h(label), named, body)
 
 
 def _start(word):
@@ -283,8 +299,8 @@ def test_rdr_retry_r03_dry_only_logs(monkeypatch, tmp_path, caplog):
     unset = _go(monkeypatch, tmp_path, caplog, world, None, main=APPLY)
     run = _go(monkeypatch, tmp_path, caplog, world, DRY, main=APPLY)
     assert _snap(run, records=False) == _snap(unset, records=False), "r03: dry did more than log"
-    want = [_start("dry"), _would("S1", 60), _would("W1", 30), _totals(2, 90, 0, 0)]
-    assert run.new_lines() == want, "r03: the unit's lines are not the four expected (%d)" % len(run.new_lines())
+    want = [_start("dry"), _would("S1", 60), _would("W1", 30), _unwaited("S3", "none"), _totals(2, 90, 0, 0)]
+    assert run.new_lines() == want, "r03: the unit's lines are not the five expected (%d)" % len(run.new_lines())
     assert run.other_lines() == unset.msgs, "r03: dry changed another line"
     # three refusals in a row trip the stop; the eighth shop is its sample
     world = [("S%d" % i, [_no(60)] if i in (1, 2, 3, 8) else []) for i in range(1, 11)]
@@ -301,8 +317,8 @@ def test_rdr_retry_r04_the_stop_after_three(monkeypatch, tmp_path, caplog):
     once = [(label, [_no(60)]) for label in labels[:4]] + [("S5", [])]
     run = _go(monkeypatch, tmp_path, caplog, once, APPLY, stop=APPLY)
     reasons = [run.reason(label, "r04") for label in labels]
-    assert reasons == ["ok"] * 5, "r04: a shop that answered its second ask did not end ok"
-    assert not [m for m in run.msgs if "throttle_stop tripped" in m], "r04: answering shops tripped the stop"
+    assert reasons == ["ok"] * 5, "r04: a shop whose second ask brought its first page did not end ok"
+    assert not [m for m in run.msgs if "throttle_stop tripped" in m], "r04: shops whose first page was read tripped the stop"
     twice = [(label, [_no(60)] * 2) for label in labels[:3]] + [("S4", []), ("S5", [])]
     run = _go(monkeypatch, tmp_path, caplog, twice, APPLY, stop=APPLY)
     reasons = [run.reason(label, "r04") for label in labels]
@@ -327,13 +343,15 @@ def test_rdr_retry_r05_the_named_times(monkeypatch, tmp_path, caplog):
 
 def test_rdr_retry_r06_the_bound_of_a_run(monkeypatch, tmp_path, caplog):
     named = [120] * 7 + [120, 60, 1]
+    past = (8, 10)  # the shops whose wait would take the run past 900 seconds
     world = [("S%d" % i, [_no(seconds)]) for i, seconds in enumerate(named, 1)] + [("S11", [])]
     made = [120] * 7 + [60]
-    for mode, waits, answered in ((APPLY, made, 8), (DRY, [], 0)):
+    for mode, word, line, waits, answered in ((APPLY, "apply", _waited, made, 8), (DRY, "dry", _would, [], 0)):
         run = _go(monkeypatch, tmp_path, caplog, world, mode)
-        assert _named(run) == waits, "r06 %s: the waits are not the ones that fit in 900 seconds" % mode
-        last = run.new_lines()[-1]
-        assert last == _totals(8, 900, answered, 2), "r06 %s: the totals line is not the expected one" % mode
+        assert _named(run) == waits, "r06 %s: the waits are not the ones that fit in 900 seconds" % word
+        lines = [(_unwaited if i in past else line)("S%d" % i, seconds) for i, seconds in enumerate(named, 1)]
+        want = [_start(word)] + lines + [_totals(8, 900, answered, 2)]
+        assert run.new_lines() == want, "r06 %s: the lines are not one for each refusal and the totals" % word
     run = _go(monkeypatch, tmp_path, caplog, world, APPLY)
     asked = [len(run.urls_of("S%d" % i)) for i in range(1, 12)]
     assert asked == [3] * 7 + [1, 3, 1, 2], "r06: a shop past the bound was asked again"
@@ -379,7 +397,8 @@ def test_rdr_retry_r08_one_second_ask_a_shop(monkeypatch, tmp_path, caplog):
     assert run.rig.urls() == want, "r08: the shop was asked again a second time (%d requests)" % len(run.rig.urls())
     assert _named(run) == [60], "r08: more than one named wait for one shop"
     assert run.reason("S1", "r08") == "throttled", "r08: the shop did not end as before"
-    assert run.new_lines()[1:] == [_waited("S1", 60), _totals(1, 60, 1, 0)], "r08: the lines are not one wait's"
+    want = [_waited("S1", 60), _unwaited("S1", 20), _totals(1, 60, 1, 0)]
+    assert run.new_lines()[1:] == want, "r08: the lines are not one wait's and one refusal's"
 
 
 #: (reader, its switch, its test module's row)
@@ -470,6 +489,8 @@ def test_rdr_retry_r12_a_refused_probe_is_as_before(monkeypatch, tmp_path, caplo
 NOT_ANSWERED = (("403", (403, {}, "")), ("a challenge", (403, {"cf-mitigated": "challenge"}, "")),
                 ("404", (404, {}, "")), ("430", (430, {}, "")), ("500", (500, {}, "")), ("503", (503, {}, "")),
                 ("a failed request", _fail))
+#: an answer, but no list of products
+NO_FEED = ("no feed", (200, {}, "no feed"))
 
 
 def test_rdr_retry_r13_every_second_refusal_counts(monkeypatch, tmp_path, caplog):
@@ -482,17 +503,29 @@ def test_rdr_retry_r13_every_second_refusal_counts(monkeypatch, tmp_path, caplog
         assert asked == [2, 2, 2, 0, 0], "r13 %s: three shops refused twice did not trip the stop" % case
         reasons = [run.reason(label, "r13") for label in labels[3:]]
         assert reasons == ["throttle_stop"] * 2, "r13 %s: a shop after the trip did not end as skipped" % case
-    # strict: /meta.json is the first request, and a shop refused again before its first page counts too
-    for case, meta, page, n in (("meta 403", [_no(60), (403, {}, "")], [], 2), ("page 1", [_no(60)], [_no(60)], 3)):
+    # strict: /meta.json is the first request, and a shop refused again before its first page is read counts too
+    strict = [("meta 403", [_no(60), (403, {}, "")], [], 2), ("page 1 429", [_no(60)], [_no(60)], 3)]
+    strict += [("page 1 " + case, [_no(60)], [answer], 3) for case, answer in NOT_ANSWERED + (NO_FEED,)]
+    strict += [("meta unreadable", [_no(60), (200, {}, "no meta")], [], 2),
+               ("another currency", [_no(60), _hra()._meta("SAR")], [], 2)]
+    for case, meta, page, n in strict:
         spec = [(label, meta, page) for label in labels[:3]] + [(label, [], []) for label in labels[3:]]
         run = _go(monkeypatch, tmp_path, caplog, _strict_world(spec), APPLY, stop=APPLY, strict=DRY)
         asked = [len(run.urls_of(label)) for label in labels]
         assert asked == [n] * 3 + [0, 0], "r13 strict, %s: three refusing shops did not trip the stop" % case
-    # an answer that cannot be read is still an answer
-    world = [(label, [_no(60), (200, {}, "no feed")]) for label in labels[:3]] + clean
-    run = _go(monkeypatch, tmp_path, caplog, world, APPLY, stop=APPLY)
-    reasons = [run.reason(label, "r13") for label in labels]
-    assert reasons == ["bad_feed"] * 3 + ["ok"] * 2, "r13: three shops that answered their second ask tripped the stop"
+    # strict, the usual good case: /meta.json answers its second ask and page 1 is read
+    spec = [(label, [_no(60)], []) for label in labels[:3]] + [(label, [], []) for label in labels[3:]]
+    run = _go(monkeypatch, tmp_path, caplog, _strict_world(spec), APPLY, stop=APPLY, strict=DRY)
+    asked = [len(run.urls_of(label)) for label in labels]
+    assert asked == [3, 3, 3, 2, 2], "r13 strict: three shops whose first page was read tripped the stop"
+    # an answer that is no feed does not take the shop out of the count, a feed without a product does
+    for case, second, last in (("no feed", NO_FEED[1], "throttle_stop"), ("empty", _d09()._shop_page([]), "ok")):
+        world = [(label, [_no(60), second]) for label in labels[:3]] + clean
+        run = _go(monkeypatch, tmp_path, caplog, world, APPLY, stop=APPLY)
+        asked = [len(run.urls_of(label)) for label in labels[:3]]
+        assert asked == [2] * 3, "r13 %s: the three shops were not asked twice each" % case
+        reasons = [run.reason(label, "r13") for label in labels[3:]]
+        assert reasons == [last] * 2, "r13 %s: the shops after the three did not end %s" % (case, last)
     # the mark is one shop's: after one refused second ask, two shops that end otherwise are no refusals
     world = [("S1", [_no(60), (403, {}, "")]), ("S2", [(403, {}, "")]), ("S3", [(403, {}, "")])] + clean
     run = _go(monkeypatch, tmp_path, caplog, world, APPLY, stop=APPLY)
@@ -507,7 +540,8 @@ def test_rdr_retry_r13_every_second_refusal_counts(monkeypatch, tmp_path, caplog
 
 
 def test_rdr_retry_r14_the_sampled_shop(monkeypatch, tmp_path, caplog):
-    for case, second, lifts in (("answers", [], True), ("429", [_no(60)], False), ("403", [(403, {}, "")], False)):
+    for case, second, lifts in (("answers", [], True), ("429", [_no(60)], False), ("403", [(403, {}, "")], False),
+                                ("no feed", [NO_FEED[1]], False)):
         world = [("S%d" % i, [_no(None)]) for i in (1, 2, 3)] + [("S%d" % i, []) for i in (4, 5, 6, 7)]
         world += [("S8", [_no(60)] + second), ("S9", [])]
         run = _go(monkeypatch, tmp_path, caplog, world, APPLY, stop=APPLY)
@@ -519,11 +553,11 @@ def test_rdr_retry_r14_the_sampled_shop(monkeypatch, tmp_path, caplog):
         assert run.reason("S9", "r14") == want, "r14 %s: the shop after the sample did not end %s" % (case, want)
 
 
-#: (case, content type, body): ordinary refusals, none of them a challenge
-ORDINARY = (("a page", "text/html; charset=utf-8", "<!doctype html><html><head><title>Too many requests</title></head>"
-             "<body><h1>429</h1><p>Too many requests. Please try again in a minute.</p></body></html>"),
-            ("JSON", "application/json", "{\"errors\": \"Too many requests\"}"),
-            ("text", "text/plain", "Too many requests"))
+#: (case, content type, body): refusals in a few plain words, none of them a challenge
+ORDINARY = (("JSON", "application/json", "{\"errors\": \"Too many requests\"}"),
+            ("text", "text/plain", "Too many requests"),
+            ("text labelled as a page", "text/html; charset=utf-8", "Too many requests"),
+            ("text with a word like a tag", "text/plain", "Too many requests, see <header>"))
 
 
 def test_rdr_retry_r15_ordinary_bodies(monkeypatch, tmp_path, caplog):
@@ -532,6 +566,7 @@ def test_rdr_retry_r15_ordinary_bodies(monkeypatch, tmp_path, caplog):
         run = _go(monkeypatch, tmp_path, caplog, world, APPLY)
         assert _named(run) == [60], "r15 %s: the named time was not waited for" % case
         assert run.reason("S1", "r15") == "ok", "r15 %s: the shop did not end ok" % case
+        assert len(run.index(_waited("S1", 60, body="plain"))) == 1, "r15 %s: no line that says plain" % case
 
 
 def test_rdr_retry_r16_the_same_arguments(monkeypatch, tmp_path, caplog):
@@ -659,6 +694,77 @@ def test_rdr_retry_r21_read_once(monkeypatch, tmp_path, caplog):
     assert not _named(run) and not run.new_lines(), "r21: a run that began with the switch off used it"
 
 
+#: (case, body): a 429 that is a page, or holds a page's tag, whatever it is labelled as
+PAGES = (("a page", "<!doctype html><html><head><title>Too many requests</title></head><body><h1>429</h1>"
+                    "<p>Too many requests. Please try again in a minute.</p></body></html>"),
+         ("a page in capitals after blank lines", " \r\n\r\n<HTML><BODY>One moment, please</BODY></HTML>"),
+         ("a piece of a page", "<h1>Too many requests</h1>"),
+         ("words, then a page", "One moment, please <HTML lang=\"en\"><p>Too many requests</p>"),
+         ("words, then a script", "One moment, please <script src=\"/one-moment.js\"></script>"),
+         ("words, then a document type", "One moment, please <!DOCTYPE html>"),
+         ("words, then a head", "One moment, please <head><meta charset=\"utf-8\">"),
+         ("words, then a title", "One moment, please <title>Verifying</title>"),
+         ("words, then a body", "One moment, please <body class=\"wait\"><p>Too many requests</p>"))
+
+
+def test_rdr_retry_r22_a_page_gets_no_second_ask(monkeypatch, tmp_path, caplog):
+    for case, body in PAGES:
+        world = [("S1", [_no(60, body=body, content_type="text/plain")]), ("S2", [])]
+        unset = _go(monkeypatch, tmp_path, caplog, world, None, main=APPLY)
+        for mode, word in ((APPLY, "apply"), (DRY, "dry")):
+            run = _go(monkeypatch, tmp_path, caplog, world, mode, main=APPLY)
+            same = _snap(run, records=False) == _snap(unset, records=False)
+            assert same, "r22 %s, %s: the run is not that of the switch unset" % (case, word)
+            want = [_start(word), _unwaited("S1", 60, "html"), _totals(0, 0, 0, 0)]
+            assert run.new_lines() == want, "r22 %s, %s: not one line that says html" % (case, word)
+    refusal = [_no(75, body=PAGES[0][1])]
+    worlds = [("woo", [("W1", refusal)], (), [_woo_page("W1")])]
+    for name, flag, row in READERS:
+        mod = _reader_mod(name)
+        first = mod.EXPECTED_URLS[:1]
+        worlds.append((name, _reader_world(mod, row, {first[0]: refusal}), ((flag, DRY),), first))
+    for name, world, extra, urls in worlds:
+        unset = _go(monkeypatch, tmp_path, caplog, world, None, extra=extra)
+        for mode in (APPLY, DRY):
+            run = _go(monkeypatch, tmp_path, caplog, world, mode, extra=extra)
+            assert run.rig.urls() == urls, "r22 %s, %s: a page was asked again, or asked on" % (name, mode)
+            same = _snap(run, records=False) == _snap(unset, records=False)
+            assert same, "r22 %s, %s: the run is not that of the switch unset" % (name, mode)
+            lines = run.new_lines()[1:-1]
+            n = len(lines)
+            assert n == 1 and lines[0].startswith("retry no_wait "), "r22 %s, %s: %d lines, want 1" % (name, mode, n)
+            assert lines[0].endswith(" retry_after=75 body=html"), "r22 %s, %s: the line is not html's" % (name, mode)
+
+
+def test_rdr_retry_r23_every_refusal_names_its_body(monkeypatch, tmp_path, caplog):
+    said = "invented words of the answer"
+    page = "<p>%s</p>" % said
+    # a wait, then a page; no time; too long, blank; a wait, then an answer; no 429 at all; a clean shop
+    world = [("S1", [_no(60, body=said), _no(45, body=page)]), ("S2", [_no(None, body=said)]),
+             ("S3", [_no(3600, body=" \r\n")]), ("W1", [_no(30)]), ("S4", [_no(60, 503, body=said)]), ("S5", [])]
+    rest = [_unwaited("S2", "none", "plain"), _unwaited("S3", "3600")]
+    wants = {DRY: [_would("S1", 60, "plain")] + rest + [_would("W1", 30)],
+             APPLY: [_waited("S1", 60, "throttled", 429, "plain"), _unwaited("S1", 45, "html")] + rest
+             + [_waited("W1", 30)]}
+    for mode, want in wants.items():
+        run = _go(monkeypatch, tmp_path, caplog, world, mode)
+        lines = run.new_lines()[1:-1]
+        assert lines == want, "r23 %s: not one line for each of the refusals (%d)" % (mode, len(lines))
+        assert not [m for m in run.msgs if said in m], "r23 %s: a line holds words of an answer" % mode
+        after = _go(monkeypatch, tmp_path, caplog, _redirect_world, mode).new_lines()[1:-1]
+        assert after == [_unwaited("S1", 60)], "r23 %s: a refusal after a redirect has no line of its own" % mode
+
+    def probes():
+        merchants, routes = _two_pages([], [])()
+        return merchants, dict(routes, **{_probe("S1"): _always(_no(60, body=page))})
+
+    unset = _go(monkeypatch, tmp_path, caplog, probes, None, main=APPLY)
+    for mode in (DRY, APPLY):
+        run = _go(monkeypatch, tmp_path, caplog, probes, mode, main=APPLY)
+        assert run.new_lines()[1:-1] == [_unwaited("S1", 60, "html")] * 3, "r23 %s: a probe has no line" % mode
+        assert _snap(run, records=False) == _snap(unset, records=False), "r23 %s: the probes are not as before" % mode
+
+
 # ------------------------------------------------------------------------------------------------------------------
 # CONTROL rows (green at base and after the build)
 # ------------------------------------------------------------------------------------------------------------------
@@ -702,22 +808,28 @@ WALL = ("<!doctype html><html><head><title>Just a moment...</title></head><body>
         "Checking your browser before accessing the shop. Enable JavaScript and cookies to continue"
         "<script src=\"/cdn-cgi/challenge-platform/h/b/orchestrate/chl_page/v1\"></script></div></body></html>")
 
-#: (case, the shop's first answers): none of them gets a second ask
+#: (case, the shop's first answers, the line of its 429: Retry-After as a word and the kind of the body when it is
+#: not empty; None: no 429, no line): none of them gets a second ask
 AS_BEFORE = (
-    ("no time", [_no(None)]), ("zero", [_no(0)]), ("121 seconds", [_no(121)]), ("one hour", [_no(3600)]),
-    ("a day and a second", [_no(86401)]), ("a date", [_no("Wed, 23 Dec 2026 23:59:00 GMT")]), ("text", [_no("soon")]),
-    ("negative", [_no(-5)]), ("a fraction", [_no("5.5")]), ("empty", [_no("")]), ("503", [_no(60, 503)]),
-    ("403", [_no(60, 403)]), ("200", [_no(60, 200)]), ("404", [_no(60, 404)]), ("500", [_no(60, 500)]),
-    ("a marked challenge", [_no(60, cf_mitigated="challenge")]),
-    ("a challenge page", [(429, {"Retry-After": "60", "Content-Type": "text/html"}, WALL)]),
+    ("no time", [_no(None)], ("none",)), ("zero", [_no(0)], ("0",)), ("121 seconds", [_no(121)], ("121",)),
+    ("one hour", [_no(3600)], ("3600",)), ("a day and a second", [_no(86401)], ("over",)),
+    ("a date", [_no("Wed, 23 Dec 2026 23:59:00 GMT")], ("date",)), ("text", [_no("soon")], ("other",)),
+    ("negative", [_no(-5)], ("other",)), ("a fraction", [_no("5.5")], ("other",)), ("empty", [_no("")], ("none",)),
+    ("503", [_no(60, 503)], None), ("403", [_no(60, 403)], None), ("200", [_no(60, 200)], None),
+    ("404", [_no(60, 404)], None), ("500", [_no(60, 500)], None),
+    ("a marked challenge", [_no(60, cf_mitigated="challenge")], ("60",)),
+    ("a challenge page", [(429, {"Retry-After": "60", "Content-Type": "text/html"}, WALL)], ("60", "html")),
+    ("a challenge in plain words", [(429, {"Retry-After": "60", "Content-Type": "text/html"},
+                                     "Please verify you are a human")], ("60", "plain")),
 )
 
 
 def test_rdr_retry_c02_no_second_ask(monkeypatch, tmp_path, caplog):
-    worlds = [(case, [("S1", first), ("S2", [])]) for case, first in AS_BEFORE]
-    worlds += [("a redirect", _redirect_world), ("gates", _gated_world), ("a failed request", _broken_world),
-               ("an answer that cannot be judged", [("S1", [_no(60)]), ("S2", [])])]
-    for case, world in worlds:
+    worlds = [(case, [("S1", first), ("S2", [])], line) for case, first, line in AS_BEFORE]
+    worlds += [("a redirect", _redirect_world, ("60",)), ("gates", _gated_world, None),
+               ("a failed request", _broken_world, None),
+               ("an answer that cannot be judged", [("S1", [_no(60)]), ("S2", [])], ("60",))]
+    for case, world, line in worlds:
         if case == "an answer that cannot be judged":
             rr = importlib.import_module("app.services.robots_registry")
             judge = rr._challenge
@@ -728,15 +840,14 @@ def test_rdr_retry_c02_no_second_ask(monkeypatch, tmp_path, caplog):
                 return judge(status, headers, body)
 
             monkeypatch.setattr(rr, "_challenge", fault)
+        want = [_start("apply")] + ([_unwaited("S1", *line)] if line else []) + [_totals(0, 0, 0, 0)]
         for stop in (None, APPLY):
             unset = _go(monkeypatch, tmp_path, caplog, world, None, stop=stop, main=APPLY)
             run = _go(monkeypatch, tmp_path, caplog, world, APPLY, stop=stop, main=APPLY)
             same = _snap(run, records=False) == _snap(unset, records=False)
             assert same, "c02 %s: the run is not that of the switch unset" % case
-            n = sum(1 for m in run.msgs if " retry host=" in m or " retry would_wait" in m)
-            assert n == 0, "c02 %s: %d lines of a wait" % (case, n)
-            tail = run.new_lines()[1:]
-            assert tail in ([], [_totals(0, 0, 0, 0)]), "c02 %s: the totals count a wait that was not made" % case
+            lines = run.new_lines()  # none at all at base
+            assert lines in ([], want), "c02 %s: not the expected lines (%d of them)" % (case, len(lines))
 
 
 def test_rdr_retry_c03_clean_night(monkeypatch, tmp_path, caplog):
