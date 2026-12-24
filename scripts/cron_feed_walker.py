@@ -852,7 +852,7 @@ def _cut_short(walk: HostWalk, res: Any, url: str) -> str:
     """RDR-KEEP: how this unusable answer to ``url`` cut a reading that had a page already: "wait" (429, 503), "error"
     (another 5xx) or "silent" (no answer at all: a time-out, a closed line). A 429 or 5xx that asks for a proof is
     "check" and one that says no is "denied": both keep nothing. "" for every other end, which keeps nothing and says
-    nothing: a 4xx, a redirect, a word of a gate, of the address check or of our own name look-up."""
+    nothing: a 4xx, a redirect that is answered, a word of a gate, of the address check or of our own name look-up."""
     from app.services import robots_registry as rr
 
     if walk.pages < 1 or res.refused is not None:
@@ -2220,10 +2220,11 @@ def _write_host(writer: Any, walk: HostWalk) -> None:
         logger.warning("%s host=%s write failed (%s)", PREFIX, walk.host, type(exc).__name__)
 
 
-def _shown(rows: List[Dict[str, Any]]) -> int:
-    """RDR-KEEP: how many sizes the stored price step can show from one shop's reading, by that step's own price test:
-    one price over all rows of a size, and one over those in stock. It is never asked for a size without
-    millilitres or strength ("|-" in the id). Of a price that comes twice in a reading the later row counts."""
+def _shown(rows: List[Dict[str, Any]]) -> Tuple[set, set]:
+    """RDR-KEEP: the sizes that the stored price step can show from one shop's reading, by that step's own price test
+    (one price over all rows of a size, and one over those in stock), and the sizes that it refuses because the reading
+    holds them at two prices. It is never asked for a size without millilitres or strength ("|-" in the id). Of a price
+    that comes twice in a reading the later row counts."""
     from app.services import stored_price_fallback as spf
 
     sizes: Dict[str, Dict[Tuple[str, float], Dict[str, Any]]] = {}
@@ -2231,18 +2232,22 @@ def _shown(rows: List[Dict[str, Any]]) -> int:
         offer = spf._parse_offer({**row, "amount": float(row["amount"])})  # tonight's rows hold it as text
         if offer["amount"] is not None and "|-" not in offer["variant_id"]:
             sizes.setdefault(offer["variant_id"], {})[offer["lvs"], offer["amount"]] = offer
-    shown = 0
-    for size in sizes.values():
+    shown, doubled = set(), set()
+    for name, size in sizes.items():
         whole = spf._collision(list(size.values()))[0]
         price = spf._collision([offer for offer in size.values() if offer["in_stock"] is True])[0]
-        shown += whole is not None and price is not None
-    return shown
+        if whole is not None and price is not None:
+            shown.add(name)
+        if whole is None and len({offer["amount"] for offer in size.values()}) > 1:
+            doubled.add(name)
+    return shown, doubled
 
 
-def _standing(client: Any, walk: HostWalk) -> int:
-    """RDR-KEEP: how many sizes of this shop the app can still show if tonight writes nothing: of the shop's newest
-    reading, the only one that the stored price step looks at, without what runs out within KEEP_SOON. Counts in
-    walk.asks what it asks the store, and raises when the store does not answer as asked."""
+def _standing(client: Any, walk: HostWalk) -> Tuple[set, set]:
+    """RDR-KEEP: the sizes of this shop that the app can still show if tonight writes nothing, and those that stand at
+    two prices (_shown): of the shop's newest reading, the only one that the stored price step looks at, without what
+    runs out within KEEP_SOON. Counts in walk.asks what it asks the store, and raises when the store does not answer
+    as asked."""
     from app.services import stored_price_fallback as spf
 
     def offers(columns: str) -> Any:
@@ -2251,7 +2256,7 @@ def _standing(client: Any, walk: HostWalk) -> int:
 
     newest = offers("last_seen").order("last_seen", desc=True).limit(1).execute().data
     if newest == []:
-        return 0
+        return set(), set()
     start = max(common.seen_at(newest[0]["last_seen"]) - timedelta(seconds=spf.SV0_WALK_WINDOW_SECONDS),
                 common._now() + KEEP_SOON - timedelta(seconds=spf.SV0_MAX_AGE_SECONDS))
     rows: List[Dict[str, Any]] = []
@@ -2268,17 +2273,23 @@ def _keep_cut(client: Any, walk: HostWalk, mode: str, totals: Dict[str, int]) ->
     """RDR-KEEP: whether tonight's pages of a cut shop are written: at apply, when the app can show more sizes from
     them than it still can without them. It shows a shop's newest reading only, so fewer would hide the rest. One line
     per cut shop, dry too: rows are the prices on its pages, holds the sizes that can be shown from them, asks the
-    questions to the store; standing=-1: not asked (a proof, a no) or not answered."""
+    questions to the store; standing=-1: not asked (a proof, a no) or not answered. twice: the sizes left out of holds
+    because they stand at two prices. The app shows none of those, so a first page with one of the two prices would
+    otherwise win over a good whole list."""
     holds = standing = -1
+    twice = 0
     try:
-        holds = _shown(walk.offer_rows)
+        tonight = _shown(walk.offer_rows)[0]
+        holds = len(tonight)
         if walk.cut not in ("check", "denied"):
-            standing = _standing(client, walk)
+            still, doubled = _standing(client, walk)
+            standing, twice = len(still), len(tonight & doubled)
+            holds -= twice
     except Exception as exc:  # noqa: BLE001 - what cannot be counted leaves the night as it was
         logger.warning("%s keep_cut_unread host=%s (%s)", PREFIX, walk.host, type(exc).__name__)
     gain = 0 <= standing < holds
-    logger.info("%s keep_cut host=%s end=%s pages=%d rows=%d holds=%d standing=%d gain=%d asks=%d", PREFIX, walk.host,
-                walk.cut, walk.pages, len(walk.offer_rows), holds, standing, gain, walk.asks)
+    logger.info("%s keep_cut host=%s end=%s pages=%d rows=%d holds=%d twice=%d standing=%d gain=%d asks=%d", PREFIX,
+                walk.host, walk.cut, walk.pages, len(walk.offer_rows), holds, twice, standing, gain, walk.asks)
     common.bump(totals, "hosts")
     common.bump(totals, "gain", int(gain))
     common.bump(totals, "holds", holds if gain else 0)

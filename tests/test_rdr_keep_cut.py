@@ -190,12 +190,11 @@ def _others(run, totals=True):
     return [m for m in lines if totals or " totals " not in m]
 
 
-def _held(label, end="wait", pages=2, holds=4, standing=0, gain=1, asks=1, rows=None):
-    said = (
-        "keep_cut host=%s end=%s pages=%d rows=%d holds=%d standing=%d gain=%d asks=%d"
-    )
-    rows = holds if rows is None else rows
-    return said % (rty._h(label), end, pages, rows, holds, standing, gain, asks)
+def _held(label, end="wait", pages=2, holds=4, standing=0, gain=1, asks=1, **more):
+    rows, twice = more.get("rows", holds), more.get("twice", 0)
+    said = "keep_cut host=%s end=%s pages=%d " % (rty._h(label), end, pages)
+    said += "rows=%d holds=%d twice=%d " % (rows, holds, twice)
+    return said + "standing=%d gain=%d asks=%d" % (standing, gain, asks)
 
 
 def _total(hosts, gain, holds):
@@ -393,6 +392,89 @@ def test_k05d_single_prices_give_way_to_more_others(go, monkeypatch):
     before = _step_shows(monkeypatch, rows)
     after = _step_shows(monkeypatch, rows + _new_prices(run))
     assert (len(before), len(after), before & after) == (3, 4, set())
+
+
+def _sale(rows):
+    """A second listing of each: on sale, beside its old price."""
+    old = [{**row, "list_vs_sale": "list"} for row in rows]
+    low = [{**row, "list_vs_sale": "sale", "amount": row["amount"] - 1} for row in rows]
+    return low + old
+
+
+def _twice(rows):
+    return rows + _sale(rows)
+
+
+def _twice_one_sold_out(rows):
+    return rows + [{**row, "in_stock": False} for row in _sale(rows)]
+
+
+def _tonights(go, age=DAY, **more):
+    """The four prices of the cut shop's two pages, as an earlier night stored them."""
+    seen = (rty._d09().NOW - age).isoformat()
+    rows = _new_prices(go(CUT, "apply"))
+    return [{**row, "last_seen": seen, **more} for row in rows]
+
+
+@pytest.mark.parametrize(
+    "doubled, others", [(4, 3), (4, 0), (3, 1), (3, 0), (2, 1), (1, 3)]
+)
+def test_k05f_a_size_that_stands_at_two_prices_is_no_gain(
+    go, monkeypatch, doubled, others
+):
+    four = _tonights(go)[:doubled]
+    rows = _twice(four) + _aged(*[DAY] * others)
+    assert len(_step_shows(monkeypatch, rows)) == others
+    run = go(CUT, "apply", store=Store(rows))
+    holds, gain = 4 - doubled, int(others < 4 - doubled)
+    held = _held(
+        "S1", holds=holds, standing=others, gain=gain, asks=2, rows=4, twice=doubled
+    )
+    assert _lines(run)[1:] == [held, _total(1, gain, gain * holds)]
+    assert _written(run) == 4 * gain
+
+
+@pytest.mark.parametrize(
+    "more, make, standing, twice",
+    [
+        # one price: crossed out, beside its sale, or sold out
+        ({"list_vs_sale": "list"}, list, 0, 0),
+        ({}, _sale, 4, 0),
+        ({"in_stock": False}, list, 0, 0),
+        # two prices: one of them or both sold out, or out of their seven days
+        ({}, _twice_one_sold_out, 0, 4),
+        ({"in_stock": False}, _twice, 0, 4),
+        ({"age": GONE}, _twice, 0, 0),
+    ],
+)
+def test_k05g_only_two_prices_that_stand_are_left_out(go, more, make, standing, twice):
+    run = go(CUT, "true", store=Store(make(_tonights(go, **more))))
+    holds = 4 - twice
+    gain = int(standing < holds)
+    held = _held(
+        "S1", holds=holds, standing=standing, gain=gain, asks=2, rows=4, twice=twice
+    )
+    assert _lines(run)[1:] == [held, _total(1, gain, gain * holds)]
+
+
+def test_k05h_a_first_page_does_not_win_over_the_whole_list(go, monkeypatch):
+    """Two nights of a shop that lists two bottles twice: on its first page at the full
+    price, on its second page on sale. The second night is cut behind the first page."""
+    d09 = rty._d09()
+    made = [d09._shop_product(n) for n in (1, 2, 1, 2, 3)]
+    for product in made[2:4]:
+        variant = product["variants"][0]
+        product["handle"] += "-sale"
+        variant.update(compare_at_price=variant["price"], price="19.000")
+    pages = {1: made[:2], 2: made[2:4], 3: made[4:], 4: []}
+    pages = {number: d09._shop_page(page) for number, page in pages.items()}
+    rows = _new_prices(go(_shops(("S1", pages)), "apply"))
+    rows = [{**row, "last_seen": (d09.NOW - DAY).isoformat()} for row in rows]
+    assert len(rows) == 7 and len(_step_shows(monkeypatch, rows)) == 1
+    cut = _shops(("S1", {**pages, 2: rty._no(None)}))
+    run = go(cut, "apply", store=Store(rows))
+    held = _held("S1", pages=1, holds=0, standing=1, gain=0, asks=2, rows=2, twice=2)
+    assert _lines(run)[1:] == [held, _total(1, 0, 0)] and _written(run) == 0
 
 
 def test_k05e_what_was_not_read_is_not_touched(go):
