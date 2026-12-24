@@ -211,10 +211,12 @@ DROP_LOG_KEYS = ("no_jsonld", "multi_offer", "non_fragrance", "counterfeit", "ac
 THROTTLE_STOP_FLAG = "ENABLE_FEED_WALKER_THROTTLE_STOP"
 #: RDR-THROTTLE: Shopify hosts in a row that asked and ended throttled at pages=0 trip the stop (hosts of other
 #: readers and Shopify hosts that asked nothing neither count nor break the row; any other answer resets it).
+#: RDR-RETRY adds one case, a host that got a second ask: see ThrottleStop.
 THROTTLE_STOP_AFTER = 3
 #: RDR-THROTTLE: after a trip the Shopify hosts about to make their first request are numbered 1, 2, 3, ...; a
 #: number that is a multiple of this one is a sample, walked as without the stop; every other numbered host is
-#: skipped. A sample that ends any way but throttled at pages=0 lifts the stop for the hosts after it.
+#: skipped. A sample that ends any way but throttled at pages=0 lifts the stop for the hosts after it (RDR-RETRY:
+#: for one that got a second ask see ThrottleStop).
 THROTTLE_STOP_SAMPLE_EVERY = 5
 #: RDR-THROTTLE: the reason word of a Shopify host the stop skipped.
 THROTTLE_STOP_REASON = "throttle_stop"
@@ -229,6 +231,8 @@ RETRY_ONCE_FLAG = "ENABLE_FEED_WALKER_RETRY_AFTER"
 RETRY_WAIT_MAX = 120
 #: RDR-RETRY: the named waits of one run add up to at most this many seconds; a wait that would pass it is not made.
 RETRY_RUN_MAX = 900
+#: RDR-RETRY: a page's tag anywhere in a 429's body makes it a page (it may be a check, not a waiting time).
+_PAGE_TAG = re.compile(r"<(?:!doctype|html|head|title|body|script)\b", re.IGNORECASE)
 #: the Arabic-script blocks: Arabic, Arabic Supplement, Arabic Extended-A and the two presentation-form blocks
 _ARABIC_BLOCKS = ((0x0600, 0x06FF), (0x0750, 0x077F), (0x08A0, 0x08FF), (0xFB50, 0xFDFF), (0xFE70, 0xFEFF))
 _FOLD_RUN = re.compile(r"[\W_]+")
@@ -857,7 +861,7 @@ class HostWalk:
         self.throttle_at = ""
         self.throttle_stop: Any = None
         self.throttle_decision = ""
-        # RDR-RETRY, set by _run for the throttle stop only: the shop's one second ask was made and not answered.
+        # RDR-RETRY, set by _run for the throttle stop only: the shop was refused and got its one second ask.
         self.retry_refused = False
         self.product_rows: Dict[str, Dict[str, Any]] = {}
         self.variant_rows: Dict[str, Dict[str, Any]] = {}
@@ -1771,7 +1775,11 @@ async def _probe_currency(walk: HostWalk, fetcher: Any, origin: str, handles: Li
     from app.services import price_service as ps
 
     for handle in handles[:currency_probes()]:
-        res = await fetcher.get(origin + "/products/" + handle + ".json", walk.row, now, timeout=FEED_TIMEOUT)
+        url = origin + "/products/" + handle + ".json"
+        if isinstance(fetcher, RetryOnce):  # RDR-RETRY: a probe is never asked again
+            res = await fetcher.once(url, walk.row, now, timeout=FEED_TIMEOUT)
+        else:
+            res = await fetcher.get(url, walk.row, now, timeout=FEED_TIMEOUT)
         data = _json(res.body) if (res.gate is None and common.ok_status(res.status)) else None
         variants = ((data or {}).get("product") or {}).get("variants") if isinstance(data, dict) else None
         if not isinstance(variants, list):
@@ -1811,6 +1819,15 @@ def _retry_after_word(headers: Any) -> str:
     return "date" if when is not None else "other"
 
 
+def _body_word(body: Any) -> str:
+    """RDR-RETRY: the kind of a 429's body as a log value, never its text: "empty", "html" when it opens with a tag or
+    holds a page's, else "plain". The body decides, not its content type (plain words are often labelled a page)."""
+    text = body.strip() if isinstance(body, str) else ""
+    if not text:
+        return "empty"
+    return "html" if text.startswith("<") or _PAGE_TAG.search(text) else "plain"
+
+
 def _note_throttle(walk: HostWalk, res: Any, at: str) -> None:
     """RDR-THROTTLE: keep a throttled answer's status and Retry-After word on the walk (called only while
     walk.throttle_on); never a request, never header text, never raises."""
@@ -1828,10 +1845,10 @@ class ThrottleStop:
     """RDR-THROTTLE: one run's throttle stop over the run's one host order, the relay's sampled stop. It is asked only
     at a Shopify host's first request (ask), so a host of another reader and a Shopify host that a gate of its own
     ends before any request are never seen: never numbered, never counted, never a reset. After each host's host
-    and throttle lines, after() counts the row of THROTTLE_STOP_AFTER refusals at pages=0 (RDR-RETRY: a second ask
-    that was not answered is one, whatever its reason), trips the stop, or lifts it on a sample that answered. Dry (a
-    truthy switch) decides exactly as apply and walks every host; a host apply would skip then changes nothing by its
-    own outcome."""
+    and throttle lines, after() counts the row of THROTTLE_STOP_AFTER refusals at pages=0 (RDR-RETRY: a host that
+    got a second ask is one until its first page is read, whatever ended it), trips the stop, or lifts it on a sample
+    that is no such refusal. Dry (a truthy switch) decides exactly as apply and walks every host; a host apply would
+    skip then changes nothing by its own outcome."""
 
     def __init__(self, mode: str) -> None:
         self.mode = mode
@@ -1915,19 +1932,20 @@ def _throttle_after(stop: ThrottleStop, walk: HostWalk, asked: bool) -> None:
 
 class RetryOnce:
     """RDR-RETRY: the run's one fetcher, with one polite second ask per shop. _run builds it only while the unit's
-    switch is not off, and every reader of the run then asks through it (only a currency probe keeps the plain one).
+    switch is not off, and every reader of the run then asks through it (a currency probe through once).
     When a shop answers 429 and names 1 to RETRY_WAIT_MAX seconds, that time is waited, the same request (address,
     gates, headers, usual pause, hops) is made once more, and its answer is the one the reader gets; a reader's own
-    request budget does not count it. Every other answer is handed on untouched: a 429 that names no such time, that
-    is a challenge or that came after a redirect, any other status, a gate's or the validator's word, a second
-    refusal of a shop in the run, and a wait that would take the run's waits past RETRY_RUN_MAX. Dry (a truthy
-    switch) waits for nothing and asks nothing more."""
+    request budget does not count it. Every other answer is handed on untouched: a 429 that names no such time, whose
+    body is a page, that is a challenge or that came after a redirect, any other status, a gate's or the validator's
+    word, a second refusal of a shop in the run, and a wait that would take the run's waits past RETRY_RUN_MAX. Every
+    429 leaves one line with the kind of its body (one that is waited for: after its second ask, so none when the run
+    is stopped in between). Dry (a truthy switch) waits for nothing and asks nothing more."""
 
     def __init__(self, inner: Any, mode: str) -> None:
         self.inner = inner
         self.mode = mode
         self.shops: set = set()  # the address roots whose one second ask is used (dry: would be)
-        self.refused: set = set()  # the row hosts whose second ask was not answered, for the throttle stop
+        self.refused: set = set()  # the row hosts that got a second ask, for the throttle stop
         self.waits = self.seconds = self.answered = self.run_full = 0
 
     @property
@@ -1947,7 +1965,9 @@ class RetryOnce:
             return 0
         word = _retry_after_word(res.headers)
         seconds = int(word) if word.isdigit() else 0
-        if not 1 <= seconds <= RETRY_WAIT_MAX or rr._challenge(res.status, res.headers, res.body):
+        if not 1 <= seconds <= RETRY_WAIT_MAX or _body_word(res.body) == "html":
+            return 0
+        if rr._challenge(res.status, res.headers, res.body):
             return 0
         if self.seconds + seconds > RETRY_RUN_MAX:
             self.run_full += 1
@@ -1956,6 +1976,22 @@ class RetryOnce:
         self.waits += 1
         self.seconds += seconds
         return seconds
+
+    @staticmethod
+    def _unwaited(row: Any, res: Any) -> None:
+        """One line for a 429 that is not waited for: its Retry-After word and the kind of its body, never a text."""
+        if res.status != 429:
+            return
+        host = row.get("host") if isinstance(row, dict) else None
+        named, body = _retry_after_word(res.headers), _body_word(res.body)
+        logger.info("%s retry no_wait host=%s retry_after=%s body=%s", PREFIX, host, named, body)
+
+    async def once(self, url: str, row: Any = None, now: Any = None, **kwargs: Any) -> Any:
+        """A currency probe's request: never asked again, so a refused probe is passed over as before and leaves the
+        shop's one second ask to a page."""
+        res = await self.inner.get(url, row, now, **kwargs)
+        self._unwaited(row, res)
+        return res
 
     async def get(self, url: str, row: Any = None, now: Any = None, **kwargs: Any) -> Any:
         from app.services import robots_registry as rr
@@ -1967,11 +2003,13 @@ class RetryOnce:
         except Exception:  # noqa: BLE001 - an answer that cannot be judged stands as it is
             seconds = 0
         if not seconds:
+            self._unwaited(row, res)
             return res
+        body = _body_word(res.body)
         if self.mode != common.MODE_APPLY:
-            logger.info("%s retry would_wait host=%s seconds=%d", PREFIX, host, seconds)
+            logger.info("%s retry would_wait host=%s seconds=%d body=%s", PREFIX, host, seconds, body)
             return res
-        # refused until it answers: a wait or a request that fails leaves the shop counted as its first answer was
+        # never taken back: for the stop this shop stays refused, as its first answer was, until a page of it is read
         self.refused.add(host)
         # the fetcher's own injected sleep (asyncio.sleep in production), as seed_kb_brands_wikidata._pause waits
         await rr._maybe_await(self.inner._polite._sleep(seconds))
@@ -1979,9 +2017,9 @@ class RetryOnce:
         outcome = _end_reason(res) or "answered"
         if outcome == "answered":
             self.answered += 1
-            self.refused.discard(host)
-        logger.info("%s retry host=%s seconds=%d outcome=%s status=%d", PREFIX, host, seconds, outcome,
+        logger.info("%s retry host=%s seconds=%d body=%s outcome=%s status=%d", PREFIX, host, seconds, body, outcome,
                     res.status if isinstance(res.status, int) else 0)
+        self._unwaited(row, res)
         return res
 
 
@@ -2101,10 +2139,7 @@ async def walk_host(walk: HostWalk, fetcher: Any, now: Any) -> None:
         if not probed:
             probed = True
             handles = [p.get("handle") for p in items if isinstance(p, dict) and isinstance(p.get("handle"), str)]
-            # RDR-RETRY: a probe keeps the plain fetcher, so a refused one is passed over as before and leaves the
-            # shop's one second ask to a page
-            plain = fetcher.inner if isinstance(fetcher, RetryOnce) else fetcher
-            if not await _probe_currency(walk, plain, origin, handles, row_cur, now):
+            if not await _probe_currency(walk, fetcher, origin, handles, row_cur, now):
                 walk.reason = "currency_disagrees"
                 walk.drop_rows()
                 return
