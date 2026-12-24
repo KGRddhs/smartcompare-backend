@@ -764,6 +764,8 @@
   "home.cta.openCamera": "فتح الكاميرا",
   "home.compare.paste_split_caption": "تم التقسيم إلى منتجين — عدّل عند الحاجة",
   "home.compare.mode_switch_caption": "تم اكتشاف رابط — تم التبديل إلى وضع الرابط",
+  "home.compare.link_kept_caption": "احتفظنا بالرابط وحذفنا بقية النص",
+  "home.compare.link_box_caption": "لمقارنة رابط، الصقه في وضع الرابط",
   "home.compare.paywall_banner_title": "استخدمت مقارناتك المجانية",
   "home.compare.paywall_banner_body": "تتجدد المقارنات المجانية كل يوم وفي بداية كل شهر.",
   "home.compare.paywall_banner_cta": "عرض التفاصيل",
