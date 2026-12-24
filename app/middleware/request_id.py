@@ -6,6 +6,8 @@ import uuid
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 
+from app.utils import typed_text
+
 logger = logging.getLogger(__name__)
 
 # S81-24 MS4 HOP-PROBE: a dark echo line (ENABLE_HOP_PROBE_LOG, default OFF,
@@ -77,6 +79,9 @@ class RequestIDMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next):
         request_id = request.headers.get("X-Request-ID", str(uuid.uuid4()))
         request.state.request_id = request_id
+        # LOG-RED-2: one box per request, bound outside everything else and never reset (a
+        # stream and the error handler still write after the route has returned).
+        typed_text.open_box()
         if hop_probe_log_enabled() and request.method == "GET" and request.url.path in HOP_PROBE_PATHS:
             _log_hop_probe(request)
         response = await call_next(request)

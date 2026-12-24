@@ -62,6 +62,7 @@ from app.utils.db_offload import run_db  # M13-05 / #115 ENABLE_SYNC_DB_OFFLOAD
 from app.utils.redis_offloop import run_redis_offloop  # S77 ENABLE_PRICE_PATH_REDIS_OFFLOOP
 from app.utils.prompt_sanitizer import sanitize_prompt_input  # FANOUT-STARVE FY9 (no cycle)
 from app.utils.db_guard import note_if_guard_refusal  # INC-T1d: a 054 / 055 guard refusal made visible
+from app.utils import typed_text
 from app.utils.typed_text import typed_text_tag
 from app.services.scoring_service import get_scoring_service, MISSING_SCORE
 from app.services.scoring_service import (  # W4-7 Part B / Part C readers
@@ -4488,6 +4489,7 @@ class StructuredComparisonService:
                 )
                 return refusal, False
             _both = _product_resolver.apply_resolution(products, resolution) is True
+            typed_text.note_typed_houses(products, resolution)  # LOG-RED-2
             # INC-I2b (I-8): a rewritten dict keeps the typed name for the words guard
             # (its typed concentration); W OFF (or the guard OFF): no key.
             if _image_relevance.guard_enabled() and _image_relevance.guard_words_enabled():
@@ -4837,6 +4839,7 @@ class StructuredComparisonService:
                 # letter off becomes the one stored product's word, in the Step-1 dict and the pair.
                 if _typo_correction.typo_correction_enabled():  # INC-TYPO1 sync hook
                     explicit_pair = await _typo_correction.correct_explicit_pair(products, explicit_pair)
+                typed_text.note_names(products)  # LOG-RED-2: before the resolver's names
                 # INC-R1 RESOLVE-OR-ASK (ENABLE_PRODUCT_RESOLVER, read FIRST): resolve both typed
                 # names once, before the pair category; an ask refusal returns here, before the
                 # fragrance gate, the profile task, the KB task and any fetch.
@@ -4868,6 +4871,7 @@ class StructuredComparisonService:
                     }
 
                 products = parsed["products"][:2]
+                typed_text.note_names(products)  # LOG-RED-2: the parsed names
 
             # A3 / FIX-1 — Determine the AUTHORITATIVE pair category. On the q=
             # parser path the LLM-emitted products[i]["category"] is the
@@ -5582,6 +5586,7 @@ class StructuredComparisonService:
                 # letter off becomes the one stored product's word, in the Step-1 dict and the pair.
                 if _typo_correction.typo_correction_enabled():  # INC-TYPO1 stream hook
                     explicit_pair = await _typo_correction.correct_explicit_pair(products, explicit_pair)
+                typed_text.note_names(products)  # LOG-RED-2: before the resolver's names
                 # INC-R1 RESOLVE-OR-ASK (ENABLE_PRODUCT_RESOLVER, read FIRST): the stream twin;
                 # an ask refusal is the terminal `error` event, before any fetch.
                 if _product_resolver.product_resolver_enabled():  # INC-R1 stream hook
@@ -5609,6 +5614,7 @@ class StructuredComparisonService:
                     return
 
                 products = parsed["products"][:2]
+                typed_text.note_names(products)  # LOG-RED-2: the parsed names
 
             # A4 / FIX-1 — Determine the AUTHORITATIVE pair category (mirror of the
             # sync path via the shared _resolve_pair_category helper; the stream path
@@ -9535,6 +9541,7 @@ class StructuredComparisonService:
                     '', iherb_query, flags=re.IGNORECASE
                 ).strip()
                 iherb_query = re.sub(r'\s+', ' ', iherb_query)
+                typed_text.note_shortened(search_query, iherb_query)  # LOG-RED-2
                 iherb_cc = region_info["code"]
 
                 # WS-2 (genuine-bh bundle) — reject-reason tracing, flag-gated
@@ -9834,6 +9841,7 @@ class StructuredComparisonService:
                 broader_name = stripped
 
             if broader_name != full_name and not is_supplement:
+                typed_text.note_shortened(full_name, broader_name)  # LOG-RED-2
                 broader_results = await search_product_prices(broader_name, region_info["code"])
                 self._track_serper_cost()
                 broader_shopping = broader_results.get("shopping", [])
