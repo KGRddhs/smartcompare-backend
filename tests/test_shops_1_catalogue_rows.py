@@ -16,16 +16,19 @@ after the build, each with a named mutation that turns it red):
        file keeps it a provider-test-candidate;
   R04  the seed builds each row as a stored candidate with one catalogue entry (a
        host on the one banned-host list as a stored blocked row, D03b);
-  R05  the seed's dry-run counts: 435 rows, 309 live, 116 candidate, 10 blocked,
+  R05  the seed's dry-run counts: 435 rows, 308 live, 115 candidate, 12 blocked,
        1 collision, 436 entries;
   R06  the seed plan inserts exactly the four new hosts and its updates write only
        seed-owned columns;
   R07  the robots probe plan of each row: the bare origin, the sample path and the
        Store API endpoint;
   R08  the promotion waits for the terms verdict (no fetch before it), a passing
-       gate set turns the row live, and the extractor is handed the row currency;
+       gate set turns the row live, and the extractor is handed the row currency
+       (the Bahrain row: refused and never written, also when it is stored
+       without a denial);
   R09  a promoted copy of each row is selected by the feed reader and walked only
-       on its own origin's Store API path (D09 rig, invented product);
+       on its own origin's Store API path (D09 rig, invented product); the
+       Bahrain row only without its host's entry of the banned-host list;
   R10  the BH-locale known-domain set grows by exactly the four hosts;
   C01  the live catalogue selection is unchanged (275 rows, digest) and holds no
        new host; with the flag off it is empty;
@@ -38,7 +41,8 @@ after the build, each with a named mutation that turns it red):
   C06  a stored candidate is never fetched (per-URL gates answer "not_live");
   C07  the literal row of the electronics chain is unchanged and not read;
   C08  the stored-offer serve refuses the three gcc rows' markets and currencies
-       and serves the Bahrain row's;
+       and serves the Bahrain row's once its host's entry of the banned-host list
+       is gone, not before;
   C09  in the generated file no row other than the four new ones changes by one
        byte, the live rows keep their order, each new host stands at most once,
        and the file is the generator's own dump (the four rows' presence and
@@ -125,7 +129,7 @@ DESCRIPTORS_SHA = "cec5f6f97c483ad8efa2c133c49567e1d4d99cbe65035286c155ba439d32e
 #: dumps them (389 rows since SHOPS-7; the same computation over main's 368 gave 1d93fd7c).
 BASE_CATALOGUE_SHA = "bbc3c62eed59eeb3e64c0b125ed87596cfecb66d6ebbb4f10aa3760239bc81a3"
 BASE_CATALOGUE_ROWS = 389
-SEED_COUNTS = {"rows": 435, "live": 309, "candidate": 116, "blocked": 10, "collisions": 1, "entries": 436}
+SEED_COUNTS = {"rows": 435, "live": 308, "candidate": 115, "blocked": 12, "collisions": 1, "entries": 436}
 SHARAF_HOST = "bahrain.sharafdg.com"
 GCC_HOSTS = ("stardustperfume.com", "mawazperfume.com", "azaherelteeb.com")
 ALLOW_BODY = "User-agent: *\nAllow: /\n"
@@ -264,11 +268,21 @@ def _check_r03(path):
             host, merged[host]["status"])
 
 
+#: The one of the four that the banned-host list holds: its row is stored blocked and never read.
+CLOSED_NEW = ("glow.bh",)
+
+
 def _is_closed(host):
-    """The one banned-host list holds the host: its row is stored blocked and never read (D03b)."""
+    return host in CLOSED_NEW
+
+
+def _off_the_list(monkeypatch, host):
+    """The banned-host list without this one entry."""
     from app.services import deny_hosts
 
-    return deny_hosts.is_denied_host(host)
+    rest = tuple(h for h in deny_hosts.CLOSED_HOSTS if h != host)
+    assert len(rest) == len(deny_hosts.CLOSED_HOSTS) - 1, "%s is not on the list" % host
+    monkeypatch.setattr(deny_hosts, "CLOSED_HOSTS", rest)
 
 
 def _check_r04(rows):
@@ -337,8 +351,9 @@ def _check_r08(rows):
         verdict = rr.decide_robots(200, {}, ALLOW_BODY, plan.probe_urls)
         assert verdict.state == "allow", (host, verdict.state)
         if _is_closed(host):  # the job never reads it and never writes its row
-            assert rr.entry_refusal(row) == rr.DENY_REFUSAL, host
-            assert rr.next_row_update(row, verdict, d09.NOW) is None, host
+            for stored in (row, dict(row, deny=False, status="candidate", blocked_reason=None)):
+                assert rr.entry_refusal(stored) == rr.DENY_REFUSAL, host
+                assert rr.next_row_update(stored, verdict, d09.NOW) is None, host
             continue
         fetched, slept = [], []
 
@@ -373,10 +388,13 @@ def _check_r09(monkeypatch, tmp_path, rows):
     common, fw = d09._mods()
     for host in NEW_HOSTS:
         stored = _stored_live(_seed_row(rows, host))
-        picked = d09._attr(fw, "select_hosts")([stored])
+        select = d09._attr(fw, "select_hosts")
         if _is_closed(host):
-            assert picked == [], "%s selected" % host
-            continue
+            assert select([stored]) == [], "%s selected" % host
+            stored = dict(stored, deny=False, blocked_reason=None)
+            assert select([stored]) == [], "%s selected when stored without a denial" % host
+            _off_the_list(monkeypatch, host)
+        picked = select([stored])
         assert [r["host"] for r, _ in picked] == [host], "%s not selected" % host
         assert picked[0][1].get("mechanism") == "woo_store_json", (host, picked[0][1].get("mechanism"))
         origin = "https://" + host
@@ -573,11 +591,13 @@ def _check_c08(monkeypatch, gcc_hosts):
         return s18._offer(pid, "https://" + host + "/product/invented-item/", host,
                           market=_COUNTRY[host], currency=_CURRENCY[host])
 
-    for host in gcc_hosts:
+    closed = [host for host in NEW_HOSTS if _is_closed(host)]
+    for host in list(gcc_hosts) + closed:
         out = s18._classify(s18._card(s18.P0, offers=[offer(host)]))
         assert out["price"] is None, (host, "price")
         assert out["price_state"] == "none", (host, "price_state", out["price_state"])
         assert out["candidates"] == [], (host, "candidates", len(out["candidates"]))
+    _off_the_list(monkeypatch, "glow.bh")
     out = s18._classify(s18._card(s18.P0, offers=[offer(h) for h in gcc_hosts] + [offer("glow.bh")]))
     assert out["price_state"] == "fresh", ("glow.bh", "price_state", out["price_state"])
     assert out["price"]["retailer"] == "glow.bh", ("glow.bh", "retailer", out["price"]["retailer"])
