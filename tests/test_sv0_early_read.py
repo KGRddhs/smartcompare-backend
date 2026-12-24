@@ -1094,7 +1094,8 @@ def _raise(kind):
 
 
 def rule_e24(mp, caplog, mod):
-    # the start never raises: one warning, no handle, its places given back
+    # the start never raises: one warning, no handle, its places given back; the same where the
+    # warning itself raises
     _switches(mp)
     mp.setattr(mod, "_early_client", _raise(AssertionError))
     caplog.set_level(logging.INFO)
@@ -1106,14 +1107,17 @@ def rule_e24(mp, caplog, mod):
         ("_monotonic", _raise(OSError), "OSError"),
     )
     for name, fault, word in cases:
-        caplog.clear()
-        with mp.context() as m:
-            m.setattr(mod, name, fault)
-            assert _start(mod) is None, name
-        assert [r.getMessage() for r in caplog.records] == [
-            "[SV0E] not started: " + word
-        ], name
-        assert mod._EARLY_INFLIGHT == {"n": 0}, name
+        for no_line in (False, True):
+            caplog.clear()
+            with mp.context() as m:
+                m.setattr(mod, name, fault)
+                if no_line:
+                    m.setattr(mod.logger, "warning", _raise(ValueError))
+                assert _start(mod) is None, (name, no_line)
+            assert [r.getMessage() for r in caplog.records] == (
+                [] if no_line else ["[SV0E] not started: " + word]
+            ), (name, no_line)
+            assert mod._EARLY_INFLIGHT == {"n": 0}, (name, no_line)
 
     async def _no_thread():
         loop = asyncio.get_running_loop()
@@ -1129,18 +1133,27 @@ def rule_e24(mp, caplog, mod):
         finally:
             del loop.run_in_executor
 
-    caplog.clear()
-    assert asyncio.run(_no_thread()) is None and mod._EARLY_INFLIGHT == {"n": 0}
     lost = "[SV0E] not started: RuntimeError"
-    assert [r.getMessage() for r in caplog.records] == [lost, lost]
+    for no_line in (False, True):
+        caplog.clear()
+        with mp.context() as m:
+            if no_line:
+                m.setattr(mod.logger, "warning", _raise(ValueError))
+            assert asyncio.run(_no_thread()) is None, no_line
+        assert mod._EARLY_INFLIGHT == {"n": 0}, no_line
+        assert [r.getMessage() for r in caplog.records] == (
+            [] if no_line else [lost, lost]
+        )
 
 
 def rule_e24b(mp, caplog, mod):
     # one start fails, before or after its work was queued: the other product's read goes on, the
-    # lost one's place is given back once, and its work reads nothing
+    # lost one's place is given back once, and its work reads nothing; the same where the warning
+    # itself raises
     reads = []
     mp.setattr(mod, "SV0_MAX_EARLY_INFLIGHT", 5)
-    for queued, lost in ((False, 0), (False, 1), (True, 0), (True, 1)):
+    starts = ((False, 0), (False, 1), (True, 0), (True, 1))
+    for queued, lost, no_line in [s + (n,) for n in (False, True) for s in starts]:
         places = {"n": 3}  # three of other comparisons
         mp.setattr(mod, "_EARLY_INFLIGHT", places)
         turn = []
@@ -1171,11 +1184,15 @@ def rule_e24b(mp, caplog, mod):
             finally:
                 del loop.run_in_executor
 
-        out = _flow(mp, caplog, mod, begin=_begun, between=_hook)
+        with mp.context() as m:
+            if no_line:
+                m.setattr(mod.logger, "warning", _raise(ValueError))
+            out = _flow(mp, caplog, mod, begin=_begun, between=_hook)
         assert out.reasons == ("served", "served") and out.early == [(1 - lost,)]
         assert out.step == [(lost,)] and out.count == "1 1 0 0 0 0 0"
-        assert out.warnings == ["[SV0E] not started: RuntimeError"], out.warnings
-    assert reads == [{"n": 3}] * 8, reads
+        line = [] if no_line else ["[SV0E] not started: RuntimeError"]
+        assert out.warnings == line, out.warnings
+    assert reads == [{"n": 3}] * 16, reads
 
 
 def rule_e25(mp, caplog, mod):
