@@ -91,11 +91,20 @@ MAX_RULES = 4_000
 
 _Group = Tuple[frozenset, List[Tuple[bool, str]]]
 
+#: A byte-order mark at the start of a file: the one character; its three bytes read as
+#: Latin-1, windows-1256 or ISO 8859-6; or three bytes that nothing could read. It is no
+#: part of the first line's key.
+_MARK = re.compile("(?:\ufeff|\u00ef\u00bb[\u00bf\u061f]|\u064f\u061b\u061f|\ufffd{3})++")
+
 
 def _clean_lines(txt: object) -> List[str]:
+    """The body's lines. A byte-order mark in front of the first one is dropped: behind
+    it the ``User-agent`` line is no known key, and the rules of its group are lost."""
     if not isinstance(txt, str):
         return []
-    return txt[:MAX_ROBOTS_CHARS].splitlines()
+    txt = txt[:MAX_ROBOTS_CHARS]
+    mark = _MARK.match(txt)
+    return (txt[mark.end() :] if mark else txt).splitlines()
 
 
 def parse_groups(txt: object) -> List[_Group]:
@@ -137,16 +146,17 @@ def parse_groups(txt: object) -> List[_Group]:
 
 
 def sitemaps(txt: object) -> List[str]:
-    """Every ``Sitemap:`` URL, in file order. Group-independent (sec 2.2.4)."""
-    out: List[str] = []
+    """Every ``Sitemap:`` URL, in file order. Group-independent (sec 2.2.4). The key is
+    read like every other one: any case, blanks around it allowed (sec 2.2)."""
+    out: Dict[str, None] = {}
     for raw in _clean_lines(txt):
-        line = raw.split("#", 1)[0].strip()
-        if not line.lower().startswith("sitemap:"):
+        key, _, value = raw.split("#", 1)[0].partition(":")
+        if key.strip().lower() != "sitemap":
             continue
-        value = line.partition(":")[2].strip()
-        if value and value not in out:
-            out.append(value)
-    return out
+        value = value.strip()
+        if value:
+            out.setdefault(value)
+    return list(out)
 
 
 _RX_CACHE: Dict[str, "re.Pattern"] = {}

@@ -333,8 +333,7 @@ def _delay_groups(body: Any) -> List[Tuple[frozenset, List[float]]]:
     agents: set = set()
     delays: List[float] = []
     has_rule = False
-    text = body[: robots_eval.MAX_ROBOTS_CHARS] if isinstance(body, str) else ""
-    for raw in text.splitlines():
+    for raw in robots_eval._clean_lines(body):
         line = raw.split("#", 1)[0].strip()
         if not line or ":" not in line:
             continue
