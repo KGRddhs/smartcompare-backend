@@ -15,6 +15,7 @@ import tests.test_inc_u1_link_result as u1  # noqa: I001  -- first: it imports t
 
 import asyncio
 import hashlib
+import importlib
 import json
 from itertools import product
 from pathlib import Path
@@ -298,7 +299,7 @@ BACKSLASH = chr(92)
 
 
 def _further(number):
-    assert len(FURTHER) == 16
+    assert len(FURTHER) == 19
     return FURTHER[number]
 
 
@@ -307,22 +308,41 @@ def test_the_further_hosts_are_pinned():
     together with this row."""
     seen = hashlib.sha256(chr(10).join(FURTHER).encode("ascii")).hexdigest()
     assert (len(FURTHER), seen) == (
-        16,
-        "454311307e2b784d0404ac811487c187c67fea39cddcf5b82e3ebe38bca9f4ec",
+        19,
+        "ae64a82dddd70a1ecfa6a4455025570f2bcb9a586df7b96609f83d7ba13775a3",
     )
     assert [host for host in FURTHER if host != deny_hosts.normalize_host(host)] == []
-    assert len(set(FURTHER) - set(deny_hosts.DENY_HOSTS)) == 16
+    assert len(set(FURTHER) - set(deny_hosts.DENY_HOSTS)) == 19
 
 
-@pytest.mark.parametrize("job", ["robots", "feedwalker", "pdpdiscovery"])
-def test_a_job_that_asks_the_list_every_night_is_rebuilt_with_it(job):
+@pytest.mark.parametrize("job", ["robots", "feedwalker", "pdpdiscovery", "kbenrich"])
+def test_the_deploy_file_of_the_job_names_the_list(job):
     root = Path(deny_hosts.__file__).resolve().parents[2]
     deploy = json.loads((root / ("railway.%s.json" % job)).read_text(encoding="utf-8"))
     watched = deploy["build"]["watchPatterns"]
     assert watched.count("app/services/deny_hosts.py") == 1
 
 
-@pytest.mark.parametrize("number", range(16))
+@pytest.mark.parametrize("number", range(19))
+@pytest.mark.parametrize("job", ["d09_feed_walker", "d11_pdp_discovery"])
+def test_a_job_leaves_a_further_host_out_by_the_list_itself(job, number):
+    """The stored row is live and holds no denial; the shop beside it is read as before."""
+    rig = importlib.import_module("tests.test_s81_" + job)
+    common, reader = rig._mods()
+    hosts = [_further(number), "shop-a.example"]
+    rows = [rig._merchant(host) for host in hosts]
+    assert [(row["status"], row["deny"]) for row in rows] == [("live", False)] * 2
+    picked = reader.select_hosts(rows)
+    picked = [found[0] if isinstance(found, tuple) else found for found in picked]
+    assert [row["host"] for row in picked] == hosts[1:]
+    gates = [
+        common.url_gate(row, "https://%s/p/item-1.html" % row["host"], rig.NOW)
+        for row in rows
+    ]
+    assert gates == ["denied", None]
+
+
+@pytest.mark.parametrize("number", range(19))
 def test_a_further_host_is_refused_first(monkeypatch, client, number):  # noqa: F811
     address = "https://www.%s/p/item-1.html" % _further(number)
     h = _full(monkeypatch, default=u1.ok(u1.PAGE_A))
@@ -332,7 +352,7 @@ def test_a_further_host_is_refused_first(monkeypatch, client, number):  # noqa: 
     assert clean, seen
 
 
-@pytest.mark.parametrize("number", range(16))
+@pytest.mark.parametrize("number", range(19))
 def test_a_further_host_is_one_host_in_every_form(number):
     host = _further(number)
     forms = [host, "www." + host, "m." + host, host.upper(), host + ".", host + ":443"]
@@ -370,7 +390,7 @@ def test_only_the_further_host_itself_is_on_the_list():
     assert [text for text in open_texts if deny_hosts.is_denied_source(text)] == []
 
 
-@pytest.mark.parametrize("number", [0, 15])
+@pytest.mark.parametrize("number", [0, 18])
 def test_the_loops_and_the_picture_ask_the_further_hosts_too(monkeypatch, number):
     address = "https://%s/x/1.jpg" % _further(number)
     h = _loops(monkeypatch, {START: u1.redirect(address)})

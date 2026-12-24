@@ -123,6 +123,7 @@ import re
 import sys
 import unicodedata
 from dataclasses import dataclass
+from datetime import timedelta
 from typing import Any, Dict, FrozenSet, List, Optional, Tuple
 from urllib.parse import urlsplit
 
@@ -223,6 +224,20 @@ THROTTLE_STOP_REASON = "throttle_stop"
 #: RDR-THROTTLE: a Retry-After of 0..RETRY_AFTER_MAX seconds is logged as its integer, else as a fixed word.
 RETRY_AFTER_MAX = 86400
 _RETRY_DIGITS = re.compile(r"[0-9]+")
+#: RDR-KEEP: the kept cut's switch (common.run_mode: unset / blank / garbage / "dry" OFF, a shop whose reading does not
+#: end ok writes nothing; a truthy word DRY logs what each cut reading holds and whether it would be written; apply also
+#: writes it), read once per run at the top of _run. What a cut is: _cut_short; when it is written: _keep_cut.
+KEEP_CUT_FLAG = "ENABLE_FEED_WALKER_KEEP_CUT"
+#: RDR-KEEP: a stored price that runs out within this time counts as gone: a shop's turn moves by minutes from night to
+#: night, so it would be gone before the next one.
+KEEP_SOON = timedelta(hours=1)
+#: RDR-KEEP: words of a 429 or 5xx that asks the visitor for a proof, and of one that says no in plain words. Wider than
+#: the challenge test: a false hit only leaves the night as it was. A page that merely loads the platform's own script,
+#: or carries a rule for robots, asks for none.
+_ASKS_PROOF = re.compile(r"captcha|turnstile|robot(?!s)|human|verify (?:that )?you|verifying|(?:to be|being) verified"
+                         r"|checking your browser|challenge(?!-platform)", re.I)
+_SAYS_NO = re.compile(r"blocked|denied|forbidden|automated", re.I)
+
 #: RDR-RETRY: the one second ask's switch (common.run_mode: unset / blank / garbage / "dry" OFF, nothing below runs;
 #: a truthy word DRY logs and counts the waits it would have made and makes none; apply waits and asks again), read
 #: once per run at the top of _run.
@@ -415,6 +430,12 @@ def retry_once_mode() -> str:
     """ENABLE_FEED_WALKER_RETRY_AFTER with common.run_mode, read once per run at the top of _run (RDR-RETRY: dry logs
     the waits it would make, apply makes them and asks once more)."""
     return common.run_mode(RETRY_ONCE_FLAG)
+
+
+def keep_cut_mode() -> str:
+    """ENABLE_FEED_WALKER_KEEP_CUT with common.run_mode, read once per run at the top of _run (RDR-KEEP: dry logs what
+    a cut reading holds, apply also writes it where it brings more than it hides)."""
+    return common.run_mode(KEEP_CUT_FLAG)
 
 
 def category_count_enabled() -> bool:
@@ -827,6 +848,26 @@ def _end_reason(res: Any) -> Optional[str]:
     return None
 
 
+def _cut_short(walk: HostWalk, res: Any, url: str) -> str:
+    """RDR-KEEP: how this unusable answer to ``url`` cut a reading that had a page already: "wait" (429, 503), "error"
+    (another 5xx) or "silent" (no answer at all: a time-out, a closed line). A 429 or 5xx that asks for a proof is
+    "check" and one that says no is "denied": both keep nothing. "" for every other end, which keeps nothing and says
+    nothing: a 4xx, a redirect that is answered, a word of a gate, of the address check or of our own name look-up."""
+    from app.services import robots_registry as rr
+
+    if walk.pages < 1 or res.refused is not None:
+        return ""
+    if res.status is None:
+        return "silent"
+    if res.url != url or not (res.status == 429 or 500 <= res.status < 600):
+        return ""
+    if rr._challenge(res.status, res.headers, res.body) or _ASKS_PROOF.search(res.body):
+        return "check"
+    if _SAYS_NO.search(res.body):
+        return "denied"
+    return "wait" if res.status in (429, 503) else "error"
+
+
 def _ml(value: Any) -> Optional[int]:
     return value if isinstance(value, int) and ML_MIN <= value <= ML_MAX else None
 
@@ -863,6 +904,12 @@ class HostWalk:
         self.throttle_decision = ""
         # RDR-RETRY, set by _run for the throttle stop only: the shop was refused and got its one second ask.
         self.retry_refused = False
+        # RDR-KEEP, set by _run only while the kept cut's switch is not off (else it stays as here and no hook of the
+        # unit runs): keep_on for the page loop, which then says in cut how the reading was cut, see _cut_short; asks
+        # counts what _standing asks the store.
+        self.keep_on = False
+        self.cut = ""
+        self.asks = 0
         self.product_rows: Dict[str, Dict[str, Any]] = {}
         self.variant_rows: Dict[str, Dict[str, Any]] = {}
         self.offer_rows: List[Dict[str, Any]] = []
@@ -2128,6 +2175,8 @@ async def walk_host(walk: HostWalk, fetcher: Any, now: Any) -> None:
             _note_throttle(walk, res, "feed")
         if reason is not None:
             walk.reason = reason
+            if walk.keep_on:
+                walk.cut = _cut_short(walk, res, _feed_url(mech, origin, page))
             return
         data = _json(res.body)
         items = data.get("products") if (mech == "shopify" and isinstance(data, dict)) else data
@@ -2169,6 +2218,82 @@ def _write_host(writer: Any, walk: HostWalk) -> None:
         writer.offers(walk.offer_rows)
     except Exception as exc:  # noqa: BLE001 - one host's write never ends the run
         logger.warning("%s host=%s write failed (%s)", PREFIX, walk.host, type(exc).__name__)
+
+
+def _shown(rows: List[Dict[str, Any]]) -> Tuple[set, set]:
+    """RDR-KEEP: the sizes that the stored price step can show from one shop's reading, by that step's own price test
+    (one price over all rows of a size, and one over those in stock), and the sizes that it refuses because the reading
+    holds them at two prices. It is never asked for a size without millilitres or strength ("|-" in the id). Of a price
+    that comes twice in a reading the later row counts."""
+    from app.services import stored_price_fallback as spf
+
+    sizes: Dict[str, Dict[Tuple[str, float], Dict[str, Any]]] = {}
+    for row in rows:
+        offer = spf._parse_offer({**row, "amount": float(row["amount"])})  # tonight's rows hold it as text
+        if offer["amount"] is not None and "|-" not in offer["variant_id"]:
+            sizes.setdefault(offer["variant_id"], {})[offer["lvs"], offer["amount"]] = offer
+    shown, doubled = set(), set()
+    for name, size in sizes.items():
+        whole = spf._collision(list(size.values()))[0]
+        price = spf._collision([offer for offer in size.values() if offer["in_stock"] is True])[0]
+        if whole is not None and price is not None:
+            shown.add(name)
+        if whole is None and len({offer["amount"] for offer in size.values()}) > 1:
+            doubled.add(name)
+    return shown, doubled
+
+
+def _standing(client: Any, walk: HostWalk) -> Tuple[set, set]:
+    """RDR-KEEP: the sizes of this shop that the app can still show if tonight writes nothing, and those that stand at
+    two prices (_shown): of the shop's newest reading, the only one that the stored price step looks at, without what
+    runs out within KEEP_SOON. Counts in walk.asks what it asks the store, and raises when the store does not answer
+    as asked."""
+    from app.services import stored_price_fallback as spf
+
+    def offers(columns: str) -> Any:
+        walk.asks += 1
+        return client.table(common.KB_OFFERS_TABLE).select(columns).eq("merchant_id", walk.host)
+
+    newest = offers("last_seen").order("last_seen", desc=True).limit(1).execute().data
+    if newest == []:
+        return set(), set()
+    start = max(common.seen_at(newest[0]["last_seen"]) - timedelta(seconds=spf.SV0_WALK_WINDOW_SECONDS),
+                common._now() + KEEP_SOON - timedelta(seconds=spf.SV0_MAX_AGE_SECONDS))
+    rows: List[Dict[str, Any]] = []
+    for _ in range(common.MAX_PAGES):
+        page = (offers(spf.SV0_OFFER_COLUMNS).gte("last_seen", common.seen_utc(start)).order("id")
+                .range(len(rows), len(rows) + common.PAGE_SIZE - 1).execute()).data
+        rows.extend(page)
+        if len(page) < common.PAGE_SIZE:
+            break
+    return _shown(rows)
+
+
+def _keep_cut(client: Any, walk: HostWalk, mode: str, totals: Dict[str, int]) -> bool:
+    """RDR-KEEP: whether tonight's pages of a cut shop are written: at apply, when the app can show more sizes from
+    them than it still can without them. It shows a shop's newest reading only, so fewer would hide the rest. One line
+    per cut shop, dry too: rows are the prices on its pages, holds the sizes that can be shown from them, asks the
+    questions to the store; standing=-1: not asked (a proof, a no) or not answered. twice: the sizes left out of holds
+    because they stand at two prices. The app shows none of those, so a first page with one of the two prices would
+    otherwise win over a good whole list."""
+    holds = standing = -1
+    twice = 0
+    try:
+        tonight = _shown(walk.offer_rows)[0]
+        holds = len(tonight)
+        if walk.cut not in ("check", "denied"):
+            still, doubled = _standing(client, walk)
+            standing, twice = len(still), len(tonight & doubled)
+            holds -= twice
+    except Exception as exc:  # noqa: BLE001 - what cannot be counted leaves the night as it was
+        logger.warning("%s keep_cut_unread host=%s (%s)", PREFIX, walk.host, type(exc).__name__)
+    gain = 0 <= standing < holds
+    logger.info("%s keep_cut host=%s end=%s pages=%d rows=%d holds=%d twice=%d standing=%d gain=%d asks=%d", PREFIX,
+                walk.host, walk.cut, walk.pages, len(walk.offer_rows), holds, twice, standing, gain, walk.asks)
+    common.bump(totals, "hosts")
+    common.bump(totals, "gain", int(gain))
+    common.bump(totals, "holds", holds if gain else 0)
+    return gain and mode == common.MODE_APPLY
 
 
 def _drop_counts(walk: HostWalk) -> List[int]:
@@ -2215,6 +2340,12 @@ async def _run(args: argparse.Namespace, mode: str, client: Any) -> int:
     if retry is not None:
         fetcher = retry
         logger.info("%s retry mode=%s wait_max=%d run_max=%d", PREFIX, retry_mode, RETRY_WAIT_MAX, RETRY_RUN_MAX)
+    # RDR-KEEP: the kept cut's switch, read once per run; while it is off no hook of the unit runs and no line of
+    # it is logged. The run's totals: the cut shops, those whose pages bring more than they hide, and their sizes.
+    keep_mode = keep_cut_mode()
+    keep_totals = {"hosts": 0, "gain": 0, "holds": 0}
+    if keep_mode != common.MODE_OFF:
+        logger.info("%s keep_cut mode=%s", PREFIX, keep_mode)
     # CAT-1: the category counts' switch, read once per run; while it is off no hook of the unit runs and no line of
     # it is logged. The run's tables: each field summed over the hosts, and fold -> [drops, hosts].
     cat_on = category_count_enabled()
@@ -2260,6 +2391,8 @@ async def _run(args: argparse.Namespace, mode: str, client: Any) -> int:
         if neg_mode != common.MODE_OFF:
             walk.neg_mode = neg_mode
             walk.neg_rules = neg_rules
+        if keep_mode != common.MODE_OFF:
+            walk.keep_on = True
         if stop is not None:
             walk.throttle_on = True
             walk.throttle_stop = stop
@@ -2269,9 +2402,11 @@ async def _run(args: argparse.Namespace, mode: str, client: Any) -> int:
         except Exception as exc:  # noqa: BLE001 - one host never ends the run
             walk.reason = "error_" + type(exc).__name__
         ok = walk.reason == "ok"
-        if mode == common.MODE_APPLY and ok:
+        # RDR-KEEP: at apply the pages of a cut shop may stand like those of a shop that was read to its end.
+        stands = ok or (walk.cut != "" and _keep_cut(client, walk, keep_mode, keep_totals))
+        if mode == common.MODE_APPLY and stands:
             _write_host(writer, walk)
-        for pid in walk.pids if ok else ():
+        for pid in walk.pids if stands else ():
             carriers.setdefault(pid, set()).add(walk.host)
         logger.info("%s host=%s reason=%s pages=%d products=%d kept=%d offers=%d no_brand=%d no_jsonld=%d "
                     "multi_offer=%d non_fragrance=%d counterfeit=%d accessory=%d variable_spread=%d "
@@ -2387,6 +2522,8 @@ async def _run(args: argparse.Namespace, mode: str, client: Any) -> int:
             _log_perf(perf_totals)
         except Exception as exc:  # noqa: BLE001 - the perf lines never end the run
             logger.warning("%s perf_lines_skipped (%s)", PREFIX, type(exc).__name__)
+    if keep_mode != common.MODE_OFF:
+        logger.info("%s keep_cut_total hosts=%d gain=%d holds=%d", PREFIX, *keep_totals.values())
     if retry is not None:
         logger.info("%s retry_total waits=%d seconds=%d answered=%d run_full=%d", PREFIX, retry.waits, retry.seconds,
                     retry.answered, retry.run_full)
