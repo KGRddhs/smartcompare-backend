@@ -1270,6 +1270,12 @@ def _early_work(slot: Dict[str, Any], now: datetime, place: Dict[str, bool]) -> 
         _early_done(place)
 
 
+def _not_started(exc: BaseException) -> None:
+    """The one line of a start that failed; where that line fails too, nothing leaves the start."""
+    with contextlib.suppress(Exception):
+        logger.warning("[SV0E] not started: %s", type(exc).__name__)
+
+
 def begin_early_read(products: Any, *, query: Any, explicit_pair: Any, region: Any, category: Any) -> Any:
     """SV0-EARLY: start the store read of each typed slot beside the live search. Returns the
     handle ``fill_missing_prices`` takes as ``early``, or None when no slot wanted one. Never
@@ -1279,7 +1285,7 @@ def begin_early_read(products: Any, *, query: Any, explicit_pair: Any, region: A
     try:
         return _start_early(products, query=query, explicit_pair=explicit_pair, region=region, category=category)
     except Exception as exc:  # noqa: BLE001 - the step then reads as before
-        logger.warning("[SV0E] not started: %s", type(exc).__name__)
+        _not_started(exc)
         return None
 
 
@@ -1309,7 +1315,7 @@ def _start_early(products: Any, *, query: Any, explicit_pair: Any, region: Any, 
             _early_done(place)
             if not isinstance(exc, Exception):
                 raise
-            logger.warning("[SV0E] not started: %s", type(exc).__name__)  # the other slot goes on
+            _not_started(exc)  # the other slot goes on
             continue
         early["jobs"][slot["i"]] = {"slot": slot, "future": future, "state": "unused"}
     return early if early["jobs"] or early["full"] else None
