@@ -1,9 +1,9 @@
 """LINK-STORE: one short form of a web address.
 
 The scheme, the host, an explicit port and the path: that is what the saved row of a link
-comparison and its run record, its shared view and its invite views hold of the two
-addresses. The answer to the one who asked keeps them as they were given, and a comparison
-without an address stays as it is.
+comparison and its run record, its shared view, its invite views and the verdict's prompt
+hold of the two addresses. The answer to the one who asked keeps them as they were given, and
+a comparison without an address stays as it is.
 
 Invented hosts and names. The link rig is the link result file's
 (tests/test_inc_u1_link_result.py), imported by name. No network, no database.
@@ -19,12 +19,13 @@ import json
 import re
 from collections import namedtuple
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 from urllib.parse import urlsplit
 
 import pytest
 
 from app.api import url_routes
+from app.services import extraction_service
 from tests.test_inc_u1_link_result import _u1_env, client  # noqa: F401  -- the fixtures
 
 APP = Path(url_routes.__file__).resolve().parents[1]
@@ -574,3 +575,50 @@ def test_only_a_link_answer_is_changed():
     wanted = _link_answer(SHORT)
     wanted.pop("source_urls")
     assert _need("short_link_answer")(link) == wanted
+
+
+# ---- the verdict's prompt ------------------------------------------------------------------------
+
+
+def _prompt(first, second):
+    message = MagicMock(content='{"winner_index": 0}')
+    answer = MagicMock(choices=[MagicMock(message=message)])
+    answer.usage = MagicMock(total_tokens=3, prompt_tokens=2, completion_tokens=1)
+    model = AsyncMock()
+    model.chat.completions.create = AsyncMock(return_value=answer)
+    with patch.object(extraction_service, "get_client", return_value=model):
+        asyncio.run(
+            extraction_service.generate_comparison(
+                first, second, "bahrain", category="fragrances"
+            )
+        )
+    (call,) = model.chat.completions.create.call_args_list
+    return [part["content"] for part in call.kwargs["messages"]]
+
+
+@pytest.mark.parametrize("name", sorted(PAIRS))
+def test_the_verdict_reads_the_short_form(name):
+    given, short = PAIRS[name]
+    products = _link_answer(given)["products"]
+    kept = copy.deepcopy(products)
+    asked = _prompt(*products)
+    assert "xtail" not in "".join(asked).lower()
+    assert asked == _prompt(*_link_answer(short)["products"])
+    assert products == kept
+
+
+@pytest.mark.parametrize("make", [_text_answer, lambda: _link_answer(SHORT)])
+def test_any_other_product_is_read_as_it_is(make):
+    """CONTROL: the prompt holds each product's own text."""
+    products = make()["products"]
+    asked = _prompt(*products)[1]
+    for product in products:
+        safe = extraction_service._verdict_safe_product(product, "fragrances")
+        assert json.dumps(safe, indent=2) in asked
+
+
+@pytest.mark.parametrize(
+    "value", [None, 7, "x", [], {}, {"products": 7}, {"products": [None, "x", {}]}]
+)
+def test_what_is_no_link_product_is_the_same_object(value):
+    assert _need("short_link_product")(value) is value

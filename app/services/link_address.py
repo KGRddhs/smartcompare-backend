@@ -1,8 +1,8 @@
 """One short form of a web address: the scheme, the host, an explicit port and the path.
 
 A link comparison works with the two addresses as they were given, and its answer holds them.
-What is kept of that answer, and what a view of a saved one shows of it, holds each address
-in the short form. No switch, no store and no network here.
+What is kept of that answer, and what a view of a saved one and a prompt show of it, holds
+each address in the short form. No switch, no store and no network here.
 """
 
 from __future__ import annotations
@@ -108,3 +108,10 @@ def short_link_answer(answer: Any) -> Any:
         if isinstance(product, dict):
             found.append(product.get("source_url"))
     return with_short_addresses(answer, found)
+
+
+def short_link_product(product: Any) -> Any:
+    """One product of a link comparison, the same way; any other product as it came."""
+    if not isinstance(product, dict):
+        return product
+    return with_short_addresses(product, (product.get("source_url"),))
