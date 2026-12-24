@@ -1,8 +1,8 @@
 """One short form of a web address: the scheme, the host, an explicit port and the path.
 
 A link comparison works with the two addresses as they were given, and its answer holds them.
-What is kept of that answer holds each address in the short form. No switch, no store and no
-network here.
+What is kept of that answer, and what a view of a saved one shows of it, holds each address
+in the short form. No switch, no store and no network here.
 """
 
 from __future__ import annotations
@@ -11,6 +11,7 @@ import re
 from typing import Any, Callable, Iterable, List, Optional, Tuple
 from urllib.parse import urlsplit
 
+_BETWEEN = " vs "
 # Behind an address in a text: one that goes on is another, longer address and stays.
 _NO_MORE = r"(?![.,;:!?]*[\w%&=+/~#@$*-])"
 # Behind a query string: more of it or a place on the page, without the end of a sentence.
@@ -30,6 +31,14 @@ def short_address(address: Any) -> str:
     if not parts.scheme or not parts.hostname:
         return ""
     return f"{parts.scheme}://{parts.netloc.rpartition('@')[2]}{parts.path}"
+
+
+def short_pair(query: Any) -> Any:
+    """The query text of a saved link comparison, "<address> vs <address>", with each address
+    in the short form; what is no address stays as it came."""
+    if not isinstance(query, str):
+        return query
+    return _BETWEEN.join(short_address(part) or part for part in query.split(_BETWEEN))
 
 
 def _shortener(addresses: Iterable[Any]) -> Optional[Callable[[str], str]]:
@@ -85,3 +94,17 @@ def with_short_addresses(value: Any, addresses: Iterable[Any]) -> Any:
     shorten is handed back itself."""
     shorten = _shortener(addresses)
     return _changed(value, shorten) if shorten else value
+
+
+def short_link_answer(answer: Any) -> Any:
+    """The answer of a link comparison with its two addresses in the short form. The answer of
+    any other comparison names no such address and is handed back itself."""
+    if not isinstance(answer, dict):
+        return answer
+    addresses = answer.get("source_urls")
+    products = answer.get("products")
+    found = list(addresses) if isinstance(addresses, list) else []
+    for product in products if isinstance(products, list) else []:
+        if isinstance(product, dict):
+            found.append(product.get("source_url"))
+    return with_short_addresses(answer, found)

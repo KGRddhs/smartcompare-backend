@@ -23,6 +23,7 @@ from app.services.database_service import (
     get_user_supabase_client,
 )
 from app.services.feedback_service import feedback_v2_enabled
+from app.services.link_address import short_link_answer
 from app.utils.db_offload import run_db  # M13-05 / #115 ENABLE_SYNC_DB_OFFLOAD
 from app.utils.db_guard import note_if_guard_refusal  # INC-T1c: a guard refusal made visible
 
@@ -181,7 +182,8 @@ def _strip_personalization(comparison: dict[str, Any]) -> dict[str, Any]:
     # they're nested — the entire personalization block is referrer-specific
     # context that has no value to the invitee.
     cleaned.pop("personalization", None)
-    return cleaned
+    # LINK-STORE: the view of a link comparison shows each address in its short form.
+    return short_link_answer(cleaned)
 
 
 # Keys that fall out of the invitee view when the referrer toggles

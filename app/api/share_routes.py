@@ -8,6 +8,7 @@ from starlette.requests import Request
 
 from app.api.auth_routes import get_current_user
 from app.services.database_service import create_share_token, get_shared_comparison, ShareTokenError
+from app.services.link_address import short_link_answer, short_pair
 from app.middleware.rate_limiter import limiter
 
 logger = logging.getLogger(__name__)
@@ -77,11 +78,16 @@ async def view_shared_comparison(
             **full_response,
             "metadata": {k: v for k, v in full_response["metadata"].items() if k not in ("openai", "llm")},
         }
+    # LINK-STORE: the view of a link comparison shows each address in its short form.
+    full_response = short_link_answer(full_response)
+    query = comparison.get("query")
+    if comparison.get("input_type") == "url":
+        query = short_pair(query)
 
     return {
         "success": True,
         "comparison": {
-            "query": comparison.get("query"),
+            "query": query,
             "product_names": comparison.get("product_names", []),
             "input_type": comparison.get("input_type", "text"),
             "full_response": full_response,

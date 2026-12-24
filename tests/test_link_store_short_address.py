@@ -1,8 +1,9 @@
 """LINK-STORE: one short form of a web address.
 
 The scheme, the host, an explicit port and the path: that is what the saved row of a link
-comparison and its run record hold of the two addresses. The answer to the one who asked keeps
-them as they were given, and a comparison without an address stays as it is.
+comparison and its run record, its shared view and its invite views hold of the two
+addresses. The answer to the one who asked keeps them as they were given, and a comparison
+without an address stays as it is.
 
 Invented hosts and names. The link rig is the link result file's
 (tests/test_inc_u1_link_result.py), imported by name. No network, no database.
@@ -12,9 +13,13 @@ from __future__ import annotations
 
 import tests.test_inc_u1_link_result as u1  # noqa: I001  -- first: it imports the app first
 
+import asyncio
 import copy
 import json
+import re
 from collections import namedtuple
+from pathlib import Path
+from unittest.mock import MagicMock, patch
 from urllib.parse import urlsplit
 
 import pytest
@@ -22,6 +27,8 @@ import pytest
 from app.api import url_routes
 from tests.test_inc_u1_link_result import _u1_env, client  # noqa: F401  -- the fixtures
 
+APP = Path(url_routes.__file__).resolve().parents[1]
+TOKEN = "abcdefghijklmnopqrstuv"
 # (link result, link mode 2)
 STATES = {
     "base": (None, None),
@@ -401,3 +408,169 @@ def test_what_holds_none_of_them_is_the_same_object(addresses):
     """CONTROL: also a value that is no address changes nothing."""
     for value in (_link_answer(SHORT), _text_answer(), "a b", None, 7, [], {}):
         assert _need("with_short_addresses")(value, addresses) is value
+
+
+# ---- the views of a saved row ------------------------------------------------------------------
+
+
+def _shared(monkeypatch, client, row):  # noqa: F811
+    async def stored(_token):
+        return row
+
+    monkeypatch.setattr("app.api.share_routes.get_shared_comparison", stored)
+    response = client.get("/api/v1/share/" + TOKEN)
+    assert response.status_code == 200, response.text[:300]
+    return response.json()["comparison"]
+
+
+def _row(answer, query, input_type="url"):
+    return {
+        "id": "cmp-1",
+        "query": query,
+        "product_names": ["Velgora Night", "Velgora Day"],
+        "input_type": input_type,
+        "full_response": answer,
+        "created_at": "2026-12-01T10:00:00Z",
+    }
+
+
+@pytest.mark.parametrize("name", sorted(PAIRS))
+def test_a_shared_view_shows_the_short_form(monkeypatch, client, name):  # noqa: F811
+    given, short = PAIRS[name]
+    row = _row(_link_answer(given), "%s vs %s" % given)
+    kept = copy.deepcopy(row)
+    view = _shared(monkeypatch, client, row)
+    assert "xtail" not in _text(view)
+    assert view["query"] == "%s vs %s" % short
+    assert view["full_response"] == _link_answer(short)
+    assert row == kept
+
+
+@pytest.mark.parametrize("answer", [None, {}, {"products": None}, {"source_urls": 7}])
+def test_a_shared_view_needs_no_address_in_the_answer(
+    monkeypatch, client, answer  # noqa: F811
+):
+    given, short = PAIRS["every_part"]
+    view = _shared(monkeypatch, client, _row(answer, "%s vs %s" % given))
+    assert (view["query"], view["full_response"]) == ("%s vs %s" % short, answer)
+
+
+def _kept_rows():
+    text = "Velgora Night vs %s?x=1" % SHORT[1]
+    return {
+        "short_addresses": _row(_link_answer(SHORT), "%s vs %s" % SHORT),
+        "words": _row(_text_answer(), text, "text"),
+        "photos": _row(_text_answer(), text, "camera"),
+        "no_answer": _row(None, text, "text"),
+        "no_query": _row(_text_answer(), None, "text"),
+        "a_link_without_a_query": _row(_link_answer(SHORT), None),
+        "a_link_with_names": _row(_link_answer(SHORT), "Velgora Night vs Velgora Day"),
+    }
+
+
+@pytest.mark.parametrize("name", sorted(_kept_rows()))
+def test_any_other_shared_view_is_the_row(monkeypatch, client, name):  # noqa: F811
+    """CONTROL: byte for byte."""
+    row = _kept_rows()[name]
+    wanted = {key: value for key, value in row.items() if key != "id"}
+    assert json.dumps(_shared(monkeypatch, client, row)) == json.dumps(wanted)
+
+
+def _service(answer):
+    """The invite service over one stored comparison, no invite row beside it."""
+    from app.services.referral_service import ReferralService
+
+    store = MagicMock()
+    store.rpc.return_value.execute.return_value = MagicMock(
+        data=[{"referrer_user_id": "ref-1", "display_name": "Sam"}]
+    )
+    chosen = store.table.return_value.select.return_value.eq.return_value
+    chosen.single.return_value.execute.return_value = MagicMock(
+        data={"id": "cmp-1", "user_id": "ref-1", "full_response": answer}
+    )
+    invites = chosen.eq.return_value.order.return_value.limit.return_value
+    invites.execute.return_value = MagicMock(data=[])
+    with patch(
+        "app.services.referral_service.get_admin_supabase_client", return_value=store
+    ):
+        return ReferralService()
+
+
+def _invite(answer):
+    found = asyncio.run(
+        _service(answer).resolve_invite(share_token=TOKEN, ref_code="QR-SAMPL1")
+    )
+    return found["comparison"]
+
+
+def _quiz(answer):
+    return asyncio.run(
+        _service(answer).run_invitee_quiz(
+            share_token=TOKEN, priority="quality", budget="mid", brand_attitude="open"
+        )
+    )
+
+
+VIEWS = {"invite": _invite, "quiz": _quiz}
+
+
+@pytest.mark.parametrize("view", sorted(VIEWS))
+@pytest.mark.parametrize("name", sorted(PAIRS))
+def test_an_invite_view_shows_the_short_form(name, view):
+    given, short = PAIRS[name]
+    stored = _link_answer(given)
+    kept = copy.deepcopy(stored)
+    shown = VIEWS[view](stored)
+    assert "xtail" not in _text(shown)
+    assert shown == VIEWS[view](_link_answer(short))
+    assert shown["source_urls"] == list(short)
+    assert stored == kept
+
+
+@pytest.mark.parametrize("view", sorted(VIEWS))
+@pytest.mark.parametrize("make", [_text_answer, lambda: _link_answer(SHORT)])
+def test_any_other_invite_view_holds_what_the_row_holds(make, view):
+    """CONTROL: every part of the stored answer, byte for byte."""
+    shown = VIEWS[view](make())
+    assert json.dumps({key: shown[key] for key in make()}) == json.dumps(make())
+
+
+def test_every_reader_by_share_token_is_known():
+    """The stored answer is given out by its share token in three places. A fourth one comes
+    together with this row and with a row that shows the short form."""
+    found = {}
+    for path in APP.rglob("*.py"):
+        count = len(
+            re.findall(r"\.eq\(\s*[\"']share_token[\"']", path.read_text("utf-8"))
+        )
+        if count:
+            found[path.name] = count
+    assert found == {"database_service.py": 1, "referral_service.py": 2}
+
+
+@pytest.mark.parametrize(
+    "value", [None, 7, "x", [], {}, {"products": 7}, {"products": [None, "x", {}]}]
+)
+def test_what_is_no_link_answer_is_the_same_object(value):
+    assert _need("short_link_answer")(value) is value
+
+
+@pytest.mark.parametrize("products", [None, [], [None, {"name": "Velgora Night"}]])
+def test_the_addresses_of_the_answer_are_enough(products):
+    given = PAIRS["query"][0]
+    answer = {"source_urls": list(given), "products": products, "note": given[1]}
+    assert _need("short_link_answer")(answer) == {
+        "source_urls": list(SHORT),
+        "products": products,
+        "note": SHORT[1],
+    }
+
+
+def test_only_a_link_answer_is_changed():
+    text, link = _text_answer(), _link_answer(PAIRS["query"][0])
+    assert _need("short_link_answer")(text) is text
+    assert _need("short_link_answer")(link) == _link_answer(SHORT)
+    link.pop("source_urls")
+    wanted = _link_answer(SHORT)
+    wanted.pop("source_urls")
+    assert _need("short_link_answer")(link) == wanted
