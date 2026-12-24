@@ -1,4 +1,4 @@
--- Migration 058 (CK2b-P2 STORE KEY): the k2 store key beside today's ids.
+-- Migration 058 (CK2b-P2 STORE KEY): the store key beside today's ids.
 --
 -- WHAT IT DOES (no row is written, moved or deleted):
 --   S1  public.kb_product_keys: one row per (product id, key version): the
@@ -15,7 +15,8 @@
 -- column.
 --
 -- MERGING THIS CHANGES NOTHING IN PRODUCTION: the file is written, not
--- applied, and no code reads or writes the new table.
+-- applied, and the only code that names the new table is the hand-run key
+-- backfill (scripts/kb_key_backfill.py), off by default.
 -- APPLY: by the owner in his own browser sign-in, in one sitting with the
 -- relay, after migration 056's sitting; before it, the relay's helper runs
 -- this file and its rollback on a real PostgreSQL with invented rows. Never
@@ -86,7 +87,7 @@ REVOKE ALL ON TABLE public.kb_product_keys FROM PUBLIC, anon, authenticated, ser
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.kb_product_keys TO service_role;
 
 COMMENT ON TABLE public.kb_product_keys IS
-'CK2b-P2: the k2 store key of each kb_products row, a lookup beside the id. Derived rows only. Service role only.';
+'CK2b-P2: the store key of each kb_products row, one row per key version, a lookup beside the id. Derived rows only. Service role only.';
 
 DO $assert$
 BEGIN
