@@ -90,3 +90,4 @@ tests/test_import1_job.py
 tests/test_import1_write_function.py
 scripts/kb_match_sample.py
 tests/test_match_sample.py
+tests/test_inc_px1d_bounds.py
