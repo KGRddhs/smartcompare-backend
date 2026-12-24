@@ -2,10 +2,10 @@
 
 A byte-order mark in front of a line is no part of its key: a file saved with one keeps
 all its rules, its wait and its sitemap, also where another text stands in front of it. A
-``User-agent`` line that holds our whole name means us. The ``Sitemap`` key is read like every
-other key, with blanks around it. Every reader of the file sits on the same lines:
-the evaluator, the robots registry's rules, wait and stored record, and the two page
-readers. Pure rows: no request, no clock, no database; every host is invented, under
+``User-agent`` line that holds our name as a word of its own means us. The ``Sitemap``
+key is read like every other key, with blanks around it. Every reader of the file sits on
+the same lines: the evaluator, the robots registry's rules, wait and stored record, and
+the two page readers. Pure rows: no request, no clock, no database; every host is invented, under
 the reserved name ``example.test``.
 """
 
@@ -191,6 +191,7 @@ OURS = {
     "all that we send": re_.QARENBOT_UA,
     "in brackets": "Mozilla/5.0 (compatible; QARENBOT/1.0; +https://bot.example.test)",
     "beside another": "OtherBot, QarenBot",
+    "beside numbers": "1QarenBot2",
     "the name alone": "QarenBot",
 }
 
@@ -213,13 +214,44 @@ def test_r19_a_line_that_holds_our_name_means_us(name):
         assert _reader("zid").fresh_rules(body)["qarenbot"] == [["disallow", "/"]]
 
 
+OTHERS = [
+    "NotQarenBot",
+    "My-QarenBot",
+    "our_qarenbot/1.0",
+    "QarenBots",
+    "QarenBot-Image",
+    "QarenBot_x/2",
+]
+
+
+@pytest.mark.parametrize("name", OTHERS)
+def test_r21_a_name_that_ours_is_a_part_of_is_not_ours(name):
+    """What such a line allows or refuses is said to that name only."""
+    ours, rest = "User-agent: %s\nCrawl-delay: 30\n%s: /\n", "User-agent: *\n%s: /\n"
+    for own, every, answer in (
+        ("Allow", "Disallow", False),
+        ("Disallow", "Allow", True),
+    ):
+        for body in (
+            ours % (name, own) + "\n" + rest % every,
+            rest % every + "\n" + ours % (name, own),
+        ):
+            assert frozenset({name.lower()}) in [g[0] for g in re_.parse_groups(body)]
+            assert re_.can_fetch(body, AGENT, SITE + "/products/x") is answer
+            assert re_.can_fetch(body, re_.QARENBOT_UA, SITE + "/products/x") is answer
+            assert re_.can_fetch(body, name, SITE + "/products/x") is not answer
+            assert rr.parse_crawl_delay(body, AGENT) is None
+            assert rr.parse_crawl_delay(body, name) == 30.0
+
+
 def test_r20_our_groups_are_read_together():
     body = (
         "User-agent: QarenBot\nDisallow: /a\n\nUser-agent: QarenBot/1.0\nDisallow: /b\n"
     )
-    assert re_.can_fetch(body, AGENT, SITE + "/a") is False
-    assert re_.can_fetch(body, AGENT, SITE + "/b") is False
-    assert re_.can_fetch(body, AGENT, SITE + "/c") is True
+    for agent in (AGENT, re_.QARENBOT_UA):
+        assert re_.can_fetch(body, agent, SITE + "/a") is False
+        assert re_.can_fetch(body, agent, SITE + "/b") is False
+        assert re_.can_fetch(body, agent, SITE + "/c") is True
 
 
 KEYS = ["Sitemap :", "Sitemap\t:", "SITEMAP   :", "  sitemap : ", " \tSiteMap\t :\t"]

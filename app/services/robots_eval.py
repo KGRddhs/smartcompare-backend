@@ -108,11 +108,16 @@ def _clean_lines(txt: object) -> List[str]:
     return [line[mark.end() :] if mark else line for line, mark in zip(lines, marks)]
 
 
+#: Our name as a word of its own. Letters, hyphens and underscores make up a name (RFC 9309
+#: sec 2.2.1), so ``QarenBot/1.0`` holds ours, and ``QarenBot-Image`` is another one.
+_OUR_NAME = re.compile("(?<![a-z_-])%s(?![a-z_-])" % NAMED_AGENT, re.IGNORECASE)
+
+
 def _agent_name(value: str) -> str:
-    """The name in a ``User-agent`` line, in lower case. A value that holds our whole name,
-    such as ``QarenBot/1.0`` or all that we send, means us and is read as that name."""
-    own, said = NAMED_AGENT.lower(), value.lower()
-    return own if own in said else said
+    """The name in a ``User-agent`` line, in lower case. A value that holds our name as a
+    word of its own, such as ``QarenBot/1.0`` or all that we send, means us and is read as
+    that name; every other one stays as written."""
+    return NAMED_AGENT.lower() if _OUR_NAME.search(value) else value.lower()
 
 
 def parse_groups(txt: object) -> List[_Group]:
