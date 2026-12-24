@@ -86,3 +86,5 @@ tests/test_import1_plan.py
 scripts/cron_kb_import.py
 tests/test_import1_job.py
 tests/test_import1_write_function.py
+app/services/kb_store_key.py
+tests/test_ck2b_k3_key.py
