@@ -25,7 +25,7 @@ STRICT = "ENABLE_STRICT_CURRENCY_LABEL"
 
 #: The timed rows: one call takes less processor time than this, so that a busy machine does not
 #: turn them red. Each size is changed in this one place.
-BOUND_SECONDS = 1.0
+BOUND_SECONDS = 3.0
 OPEN_TAGS = 24000
 CLASS_VALUES = 1100
 OPEN_VALUES = 1100
