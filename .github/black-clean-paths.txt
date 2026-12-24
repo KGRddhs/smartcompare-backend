@@ -98,3 +98,4 @@ tests/test_log_red_typed_text.py
 tests/test_inc_rob1_robots_read.py
 app/services/kb_store_key.py
 tests/test_ck2b_k3_key.py
+tests/test_kb_title_migration.py
