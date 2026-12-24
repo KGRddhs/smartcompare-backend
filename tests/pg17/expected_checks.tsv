@@ -1,0 +1,865 @@
+056	after	K01 kb_foreign_keys	kb_feedback_product_id_fkey	child=kb_feedback parent=kb_products	delete_rule=r update_rule=a deferrable=false validated=true
+056	after	K01 kb_foreign_keys	kb_images_product_id_fkey	child=kb_images parent=kb_products	delete_rule=r update_rule=a deferrable=false validated=true
+056	after	K01 kb_foreign_keys	kb_images_variant_id_fkey	child=kb_images parent=kb_variants	delete_rule=r update_rule=a deferrable=false validated=true
+056	after	K01 kb_foreign_keys	kb_merge_log_loser_fkey	child=kb_merge_log parent=kb_products	delete_rule=r update_rule=a deferrable=false validated=true
+056	after	K01 kb_foreign_keys	kb_merge_log_undoes_fkey	child=kb_merge_log parent=kb_merge_log	delete_rule=r update_rule=a deferrable=false validated=true
+056	after	K01 kb_foreign_keys	kb_merge_log_winner_fkey	child=kb_merge_log parent=kb_products	delete_rule=r update_rule=a deferrable=false validated=true
+056	after	K01 kb_foreign_keys	kb_offers_merchant_id_fkey	child=kb_offers parent=kb_merchants	delete_rule=r update_rule=a deferrable=false validated=true
+056	after	K01 kb_foreign_keys	kb_offers_variant_id_fkey	child=kb_offers parent=kb_variants	delete_rule=r update_rule=a deferrable=false validated=true
+056	after	K01 kb_foreign_keys	kb_product_redirects_from_fkey	child=kb_product_redirects parent=kb_products	delete_rule=r update_rule=a deferrable=false validated=true
+056	after	K01 kb_foreign_keys	kb_product_redirects_merge_fkey	child=kb_product_redirects parent=kb_merge_log	delete_rule=r update_rule=a deferrable=false validated=true
+056	after	K01 kb_foreign_keys	kb_product_redirects_to_fkey	child=kb_product_redirects parent=kb_products	delete_rule=r update_rule=a deferrable=false validated=true
+056	after	K01 kb_foreign_keys	kb_reviews_product_id_fkey	child=kb_reviews parent=kb_products	delete_rule=r update_rule=a deferrable=false validated=true
+056	after	K01 kb_foreign_keys	kb_specs_product_id_fkey	child=kb_specs parent=kb_products	delete_rule=r update_rule=a deferrable=false validated=true
+056	after	K01 kb_foreign_keys	kb_variants_product_id_fkey	child=kb_variants parent=kb_products	delete_rule=r update_rule=a deferrable=false validated=true
+056	after	K02 ck0a_tables	kb_before_values	row_security=true	policies=0
+056	after	K02 ck0a_tables	kb_merge_log	row_security=true	policies=0
+056	after	K02 ck0a_tables	kb_product_redirects	row_security=true	policies=0
+056	after	K03 ck0a_privileges	kb_before_values	app_roles_refused	anon=false authenticated=false
+056	after	K03 ck0a_privileges	kb_before_values	service_role_held	INSERT,SELECT
+056	after	K03 ck0a_privileges	kb_merge_log	app_roles_refused	anon=false authenticated=false
+056	after	K03 ck0a_privileges	kb_merge_log	service_role_held	INSERT,SELECT
+056	after	K03 ck0a_privileges	kb_product_redirects	app_roles_refused	anon=false authenticated=false
+056	after	K03 ck0a_privileges	kb_product_redirects	service_role_held	DELETE,INSERT,SELECT,UPDATE
+056	after	K04 kb_row_counts	kb_before_values	count	0
+056	after	K04 kb_row_counts	kb_brands	count	0
+056	after	K04 kb_row_counts	kb_coverage_daily	count	0
+056	after	K04 kb_row_counts	kb_feedback	count	0
+056	after	K04 kb_row_counts	kb_gaps	count	0
+056	after	K04 kb_row_counts	kb_images	count	0
+056	after	K04 kb_row_counts	kb_merchants	count	1
+056	after	K04 kb_row_counts	kb_merge_log	count	0
+056	after	K04 kb_row_counts	kb_offers	count	0
+056	after	K04 kb_row_counts	kb_product_redirects	count	0
+056	after	K04 kb_row_counts	kb_products	count	1
+056	after	K04 kb_row_counts	kb_reviews	count	0
+056	after	K04 kb_row_counts	kb_specs	count	0
+056	after	K04 kb_row_counts	kb_variants	count	1
+056	after	K06 redirect_chains	kb_product_redirects	chains	0
+056	after	K07 server_version_num	server	version_num	170006
+056	before	K01 kb_foreign_keys	kb_feedback_product_id_fkey	child=kb_feedback parent=kb_products	delete_rule=c update_rule=a deferrable=false validated=true
+056	before	K01 kb_foreign_keys	kb_images_product_id_fkey	child=kb_images parent=kb_products	delete_rule=c update_rule=a deferrable=false validated=true
+056	before	K01 kb_foreign_keys	kb_images_variant_id_fkey	child=kb_images parent=kb_variants	delete_rule=c update_rule=a deferrable=false validated=true
+056	before	K01 kb_foreign_keys	kb_offers_merchant_id_fkey	child=kb_offers parent=kb_merchants	delete_rule=c update_rule=a deferrable=false validated=true
+056	before	K01 kb_foreign_keys	kb_offers_variant_id_fkey	child=kb_offers parent=kb_variants	delete_rule=c update_rule=a deferrable=false validated=true
+056	before	K01 kb_foreign_keys	kb_reviews_product_id_fkey	child=kb_reviews parent=kb_products	delete_rule=c update_rule=a deferrable=false validated=true
+056	before	K01 kb_foreign_keys	kb_specs_product_id_fkey	child=kb_specs parent=kb_products	delete_rule=c update_rule=a deferrable=false validated=true
+056	before	K01 kb_foreign_keys	kb_variants_product_id_fkey	child=kb_variants parent=kb_products	delete_rule=c update_rule=a deferrable=false validated=true
+056	before	K04 kb_row_counts	kb_brands	count	0
+056	before	K04 kb_row_counts	kb_coverage_daily	count	0
+056	before	K04 kb_row_counts	kb_feedback	count	0
+056	before	K04 kb_row_counts	kb_gaps	count	0
+056	before	K04 kb_row_counts	kb_images	count	0
+056	before	K04 kb_row_counts	kb_merchants	count	1
+056	before	K04 kb_row_counts	kb_offers	count	0
+056	before	K04 kb_row_counts	kb_products	count	1
+056	before	K04 kb_row_counts	kb_reviews	count	0
+056	before	K04 kb_row_counts	kb_specs	count	0
+056	before	K04 kb_row_counts	kb_variants	count	1
+056	before	K07 server_version_num	server	version_num	170006
+056	gone	constraint	kb_feedback	kb_feedback_product_id_fkey	t FOREIGN KEY (product_id) REFERENCES kb_products(id) ON DELETE CASCADE
+056	gone	constraint	kb_images	kb_images_product_id_fkey	t FOREIGN KEY (product_id) REFERENCES kb_products(id) ON DELETE CASCADE
+056	gone	constraint	kb_images	kb_images_variant_id_fkey	t FOREIGN KEY (variant_id) REFERENCES kb_variants(id) ON DELETE CASCADE
+056	gone	constraint	kb_offers	kb_offers_merchant_id_fkey	t FOREIGN KEY (merchant_id) REFERENCES kb_merchants(host) ON DELETE CASCADE
+056	gone	constraint	kb_offers	kb_offers_variant_id_fkey	t FOREIGN KEY (variant_id) REFERENCES kb_variants(id) ON DELETE CASCADE
+056	gone	constraint	kb_reviews	kb_reviews_product_id_fkey	t FOREIGN KEY (product_id) REFERENCES kb_products(id) ON DELETE CASCADE
+056	gone	constraint	kb_specs	kb_specs_product_id_fkey	t FOREIGN KEY (product_id) REFERENCES kb_products(id) ON DELETE CASCADE
+056	gone	constraint	kb_variants	kb_variants_product_id_fkey	t FOREIGN KEY (product_id) REFERENCES kb_products(id) ON DELETE CASCADE
+056	new	column	kb_before_values	captured_at	timestamp with time zone t now()
+056	new	column	kb_before_values	column_name	text t
+056	new	column	kb_before_values	id	uuid t gen_random_uuid()
+056	new	column	kb_before_values	old_value	jsonb t
+056	new	column	kb_before_values	row_key	text t
+056	new	column	kb_before_values	run_label	text t
+056	new	column	kb_before_values	table_name	text t
+056	new	column	kb_merge_log	created_at	timestamp with time zone t now()
+056	new	column	kb_merge_log	id	uuid t gen_random_uuid()
+056	new	column	kb_merge_log	kind	text t
+056	new	column	kb_merge_log	loser_product_id	text t
+056	new	column	kb_merge_log	merge_rule	text t
+056	new	column	kb_merge_log	undoes	uuid f
+056	new	column	kb_merge_log	winner_product_id	text t
+056	new	column	kb_product_redirects	created_at	timestamp with time zone t now()
+056	new	column	kb_product_redirects	from_product_id	text t
+056	new	column	kb_product_redirects	merge_id	uuid t
+056	new	column	kb_product_redirects	to_product_id	text t
+056	new	constraint	kb_before_values	kb_before_values_column_name_check	t CHECK ((column_name ~ '^[a-z][a-z0-9_]{0,62}$'::text))
+056	new	constraint	kb_before_values	kb_before_values_one_field	t UNIQUE (run_label, table_name, row_key, column_name)
+056	new	constraint	kb_before_values	kb_before_values_pkey	t PRIMARY KEY (id)
+056	new	constraint	kb_before_values	kb_before_values_row_key_check	t CHECK (((char_length(row_key) >= 1) AND (char_length(row_key) <= 600)))
+056	new	constraint	kb_before_values	kb_before_values_run_label_check	t CHECK ((run_label ~ '^[a-z0-9][a-z0-9_.:-]{0,63}$'::text))
+056	new	constraint	kb_before_values	kb_before_values_table_name_check	t CHECK (((table_name ~ '^kb_[a-z][a-z0-9_]{0,59}$'::text) AND (table_name <> 'kb_feedback'::text)))
+056	new	constraint	kb_feedback	kb_feedback_product_id_fkey	t FOREIGN KEY (product_id) REFERENCES kb_products(id) ON DELETE RESTRICT
+056	new	constraint	kb_images	kb_images_product_id_fkey	t FOREIGN KEY (product_id) REFERENCES kb_products(id) ON DELETE RESTRICT
+056	new	constraint	kb_images	kb_images_variant_id_fkey	t FOREIGN KEY (variant_id) REFERENCES kb_variants(id) ON DELETE RESTRICT
+056	new	constraint	kb_merge_log	kb_merge_log_id_pair	t UNIQUE (id, winner_product_id, loser_product_id)
+056	new	constraint	kb_merge_log	kb_merge_log_kind_check	t CHECK ((kind = ANY (ARRAY['merge'::text, 'undo'::text])))
+056	new	constraint	kb_merge_log	kb_merge_log_loser_fkey	t FOREIGN KEY (loser_product_id) REFERENCES kb_products(id) ON DELETE RESTRICT
+056	new	constraint	kb_merge_log	kb_merge_log_merge_rule_check	t CHECK ((merge_rule ~ '^[a-z][a-z0-9_]{0,63}$'::text))
+056	new	constraint	kb_merge_log	kb_merge_log_pkey	t PRIMARY KEY (id)
+056	new	constraint	kb_merge_log	kb_merge_log_two_products	t CHECK ((winner_product_id <> loser_product_id))
+056	new	constraint	kb_merge_log	kb_merge_log_undo_names_merge	t CHECK (((kind = 'undo'::text) = (undoes IS NOT NULL)))
+056	new	constraint	kb_merge_log	kb_merge_log_undo_once	t UNIQUE (undoes)
+056	new	constraint	kb_merge_log	kb_merge_log_undoes_fkey	t FOREIGN KEY (undoes) REFERENCES kb_merge_log(id) ON DELETE RESTRICT
+056	new	constraint	kb_merge_log	kb_merge_log_winner_fkey	t FOREIGN KEY (winner_product_id) REFERENCES kb_products(id) ON DELETE RESTRICT
+056	new	constraint	kb_offers	kb_offers_merchant_id_fkey	t FOREIGN KEY (merchant_id) REFERENCES kb_merchants(host) ON DELETE RESTRICT
+056	new	constraint	kb_offers	kb_offers_variant_id_fkey	t FOREIGN KEY (variant_id) REFERENCES kb_variants(id) ON DELETE RESTRICT
+056	new	constraint	kb_product_redirects	kb_product_redirects_from_fkey	t FOREIGN KEY (from_product_id) REFERENCES kb_products(id) ON DELETE RESTRICT
+056	new	constraint	kb_product_redirects	kb_product_redirects_merge_fkey	t FOREIGN KEY (merge_id, to_product_id, from_product_id) REFERENCES kb_merge_log(id, winner_product_id, loser_product_id) ON DELETE RESTRICT
+056	new	constraint	kb_product_redirects	kb_product_redirects_not_self	t CHECK ((from_product_id <> to_product_id))
+056	new	constraint	kb_product_redirects	kb_product_redirects_one_merge	t UNIQUE (merge_id)
+056	new	constraint	kb_product_redirects	kb_product_redirects_pkey	t PRIMARY KEY (from_product_id)
+056	new	constraint	kb_product_redirects	kb_product_redirects_to_fkey	t FOREIGN KEY (to_product_id) REFERENCES kb_products(id) ON DELETE RESTRICT
+056	new	constraint	kb_reviews	kb_reviews_product_id_fkey	t FOREIGN KEY (product_id) REFERENCES kb_products(id) ON DELETE RESTRICT
+056	new	constraint	kb_specs	kb_specs_product_id_fkey	t FOREIGN KEY (product_id) REFERENCES kb_products(id) ON DELETE RESTRICT
+056	new	constraint	kb_variants	kb_variants_product_id_fkey	t FOREIGN KEY (product_id) REFERENCES kb_products(id) ON DELETE RESTRICT
+056	new	index	idx_kb_merge_log_loser	definition	CREATE INDEX idx_kb_merge_log_loser ON public.kb_merge_log USING btree (loser_product_id)
+056	new	index	idx_kb_merge_log_winner	definition	CREATE INDEX idx_kb_merge_log_winner ON public.kb_merge_log USING btree (winner_product_id)
+056	new	index	idx_kb_product_redirects_to	definition	CREATE INDEX idx_kb_product_redirects_to ON public.kb_product_redirects USING btree (to_product_id)
+056	new	index	kb_before_values_one_field	definition	CREATE UNIQUE INDEX kb_before_values_one_field ON public.kb_before_values USING btree (run_label, table_name, row_key, column_name)
+056	new	index	kb_before_values_pkey	definition	CREATE UNIQUE INDEX kb_before_values_pkey ON public.kb_before_values USING btree (id)
+056	new	index	kb_merge_log_id_pair	definition	CREATE UNIQUE INDEX kb_merge_log_id_pair ON public.kb_merge_log USING btree (id, winner_product_id, loser_product_id)
+056	new	index	kb_merge_log_pkey	definition	CREATE UNIQUE INDEX kb_merge_log_pkey ON public.kb_merge_log USING btree (id)
+056	new	index	kb_merge_log_undo_once	definition	CREATE UNIQUE INDEX kb_merge_log_undo_once ON public.kb_merge_log USING btree (undoes)
+056	new	index	kb_product_redirects_one_merge	definition	CREATE UNIQUE INDEX kb_product_redirects_one_merge ON public.kb_product_redirects USING btree (merge_id)
+056	new	index	kb_product_redirects_pkey	definition	CREATE UNIQUE INDEX kb_product_redirects_pkey ON public.kb_product_redirects USING btree (from_product_id)
+056	new	relation	idx_kb_merge_log_loser	kind, row security, forced, options, owner	i f f postgres
+056	new	relation	idx_kb_merge_log_winner	kind, row security, forced, options, owner	i f f postgres
+056	new	relation	idx_kb_product_redirects_to	kind, row security, forced, options, owner	i f f postgres
+056	new	relation	kb_before_values	kind, row security, forced, options, owner	r t f postgres
+056	new	relation	kb_before_values_one_field	kind, row security, forced, options, owner	i f f postgres
+056	new	relation	kb_before_values_pkey	kind, row security, forced, options, owner	i f f postgres
+056	new	relation	kb_merge_log	kind, row security, forced, options, owner	r t f postgres
+056	new	relation	kb_merge_log_id_pair	kind, row security, forced, options, owner	i f f postgres
+056	new	relation	kb_merge_log_pkey	kind, row security, forced, options, owner	i f f postgres
+056	new	relation	kb_merge_log_undo_once	kind, row security, forced, options, owner	i f f postgres
+056	new	relation	kb_product_redirects	kind, row security, forced, options, owner	r t f postgres
+056	new	relation	kb_product_redirects_one_merge	kind, row security, forced, options, owner	i f f postgres
+056	new	relation	kb_product_redirects_pkey	kind, row security, forced, options, owner	i f f postgres
+056	new	right	kb_before_values	postgres	DELETE
+056	new	right	kb_before_values	postgres	INSERT
+056	new	right	kb_before_values	postgres	MAINTAIN
+056	new	right	kb_before_values	postgres	REFERENCES
+056	new	right	kb_before_values	postgres	SELECT
+056	new	right	kb_before_values	postgres	TRIGGER
+056	new	right	kb_before_values	postgres	TRUNCATE
+056	new	right	kb_before_values	postgres	UPDATE
+056	new	right	kb_before_values	service_role	INSERT
+056	new	right	kb_before_values	service_role	SELECT
+056	new	right	kb_merge_log	postgres	DELETE
+056	new	right	kb_merge_log	postgres	INSERT
+056	new	right	kb_merge_log	postgres	MAINTAIN
+056	new	right	kb_merge_log	postgres	REFERENCES
+056	new	right	kb_merge_log	postgres	SELECT
+056	new	right	kb_merge_log	postgres	TRIGGER
+056	new	right	kb_merge_log	postgres	TRUNCATE
+056	new	right	kb_merge_log	postgres	UPDATE
+056	new	right	kb_merge_log	service_role	INSERT
+056	new	right	kb_merge_log	service_role	SELECT
+056	new	right	kb_product_redirects	postgres	DELETE
+056	new	right	kb_product_redirects	postgres	INSERT
+056	new	right	kb_product_redirects	postgres	MAINTAIN
+056	new	right	kb_product_redirects	postgres	REFERENCES
+056	new	right	kb_product_redirects	postgres	SELECT
+056	new	right	kb_product_redirects	postgres	TRIGGER
+056	new	right	kb_product_redirects	postgres	TRUNCATE
+056	new	right	kb_product_redirects	postgres	UPDATE
+056	new	right	kb_product_redirects	service_role	DELETE
+056	new	right	kb_product_redirects	service_role	INSERT
+056	new	right	kb_product_redirects	service_role	SELECT
+056	new	right	kb_product_redirects	service_role	UPDATE
+056	twice	second run	056_ck0a_safe_ground.sql	without a rollback	passes
+057	new	function	home_savings_aggregate(uuid)	arguments	p_user_id uuid
+057	new	function	home_savings_aggregate(uuid)	language, definer, strict, volatility, parallel, settings, owner	sql t f s u {search_path=public} postgres
+057	new	function	home_savings_aggregate(uuid)	md5 of the body	6c6b2c6bb00b9c50d0ab803814f4c8f7
+057	new	function	home_savings_aggregate(uuid)	returns	TABLE(savings_bhd numeric, decisions_count integer)
+057	new	right	home_savings_aggregate(uuid)	authenticated	EXECUTE
+057	new	right	home_savings_aggregate(uuid)	postgres	EXECUTE
+057	new	right	home_savings_aggregate(uuid)	service_role	EXECUTE
+057	twice	second run	057_home_savings_size_basis.sql	without a rollback	passes
+058	after	K01 server	server	version_at_least_150000	true
+058	after	K02 ck0a_applied	kb_product_redirects	present	true
+058	after	K03 key_table	kb_product_keys	policies	0
+058	after	K03 key_table	kb_product_keys	present	true
+058	after	K03 key_table	kb_product_keys	row_security	true
+058	after	K03 key_table	kb_product_keys	rows	0
+058	after	K04 app_roles	kb_product_keys	anon_holds_any	false
+058	after	K04 app_roles	kb_product_keys	authenticated_holds_any	false
+058	after	K05 service_role	kb_product_keys	holds_delete	true
+058	after	K05 service_role	kb_product_keys	holds_insert	true
+058	after	K05 service_role	kb_product_keys	holds_references	false
+058	after	K05 service_role	kb_product_keys	holds_select	true
+058	after	K05 service_role	kb_product_keys	holds_trigger	false
+058	after	K05 service_role	kb_product_keys	holds_truncate	false
+058	after	K05 service_role	kb_product_keys	holds_update	true
+058	after	K06 constraints	kb_product_keys	kind_c	8
+058	after	K06 constraints	kb_product_keys	kind_f	0
+058	after	K06 constraints	kb_product_keys	kind_p	1
+058	after	K06 constraints	kb_product_keys	kind_u	0
+058	after	K06 constraints	kb_product_keys_keyed	present	true
+058	after	K06 constraints	kb_product_keys_pkey	present	true
+058	after	K06 constraints	kb_product_keys_prefix_of_key	present	true
+058	after	K06 constraints	kb_product_keys_prefix_only_keyed	present	true
+058	after	K07 indexes	idx_kb_product_keys_prefix	present_and_partial	true
+058	after	K07 indexes	idx_kb_product_keys_store_key	present_and_partial	true
+058	after	K08 trigger	kb_product_keys_set_updated_at	present	true
+058	after	K09 kb_foreign_keys	all	count	14
+058	before	K01 server	server	version_at_least_150000	true
+058	before	K02 ck0a_applied	kb_product_redirects	present	true
+058	before	K03 key_table	kb_product_keys	present	false
+058	before	K09 kb_foreign_keys	all	count	14
+058	new	column	kb_product_keys	created_at	timestamp with time zone t now()
+058	new	column	kb_product_keys	key_prefix	text f
+058	new	column	kb_product_keys	key_version	text t
+058	new	column	kb_product_keys	outcome	text t
+058	new	column	kb_product_keys	product_id	text t
+058	new	column	kb_product_keys	store_key	text f
+058	new	column	kb_product_keys	updated_at	timestamp with time zone t now()
+058	new	constraint	kb_product_keys	kb_product_keys_key_prefix_check	t CHECK (((key_prefix IS NULL) OR (((char_length(key_prefix) >= 14) AND (char_length(key_prefix) <= 512)) AND ("left"(key_prefix, 11) = 'fragrances|'::text))))
+058	new	constraint	kb_product_keys	kb_product_keys_key_version_check	t CHECK ((key_version ~ '^k[0-9]{1,3}$'::text))
+058	new	constraint	kb_product_keys	kb_product_keys_keyed	t CHECK (((outcome = 'keyed'::text) = (store_key IS NOT NULL)))
+058	new	constraint	kb_product_keys	kb_product_keys_outcome_check	t CHECK ((outcome = ANY (ARRAY['keyed'::text, 'copy_waits'::text, 'too_long'::text, 'not_text'::text, 'placeholder'::text, 'non_latin_title'::text, 'no_house'::text, 'no_core'::text, 'fault'::text])))
+058	new	constraint	kb_product_keys	kb_product_keys_pkey	t PRIMARY KEY (product_id, key_version)
+058	new	constraint	kb_product_keys	kb_product_keys_prefix_of_key	t CHECK (((store_key IS NULL) OR ((key_prefix IS NOT NULL) AND ("left"(store_key, (char_length(key_prefix) + 1)) = (key_prefix || '|'::text)))))
+058	new	constraint	kb_product_keys	kb_product_keys_prefix_only_keyed	t CHECK (((outcome = 'keyed'::text) = (key_prefix IS NOT NULL)))
+058	new	constraint	kb_product_keys	kb_product_keys_product_id_check	t CHECK ((((char_length(product_id) >= 14) AND (char_length(product_id) <= 512)) AND ("left"(product_id, 11) = 'fragrances|'::text)))
+058	new	constraint	kb_product_keys	kb_product_keys_store_key_check	t CHECK (((store_key IS NULL) OR (((char_length(store_key) >= 14) AND (char_length(store_key) <= 512)) AND ("left"(store_key, 11) = 'fragrances|'::text))))
+058	new	index	idx_kb_product_keys_prefix	definition	CREATE INDEX idx_kb_product_keys_prefix ON public.kb_product_keys USING btree (key_version, key_prefix) WHERE (key_prefix IS NOT NULL)
+058	new	index	idx_kb_product_keys_store_key	definition	CREATE INDEX idx_kb_product_keys_store_key ON public.kb_product_keys USING btree (key_version, store_key) WHERE (store_key IS NOT NULL)
+058	new	index	kb_product_keys_pkey	definition	CREATE UNIQUE INDEX kb_product_keys_pkey ON public.kb_product_keys USING btree (product_id, key_version)
+058	new	relation	idx_kb_product_keys_prefix	kind, row security, forced, options, owner	i f f postgres
+058	new	relation	idx_kb_product_keys_store_key	kind, row security, forced, options, owner	i f f postgres
+058	new	relation	kb_product_keys	kind, row security, forced, options, owner	r t f postgres
+058	new	relation	kb_product_keys_pkey	kind, row security, forced, options, owner	i f f postgres
+058	new	right	kb_product_keys	postgres	DELETE
+058	new	right	kb_product_keys	postgres	INSERT
+058	new	right	kb_product_keys	postgres	MAINTAIN
+058	new	right	kb_product_keys	postgres	REFERENCES
+058	new	right	kb_product_keys	postgres	SELECT
+058	new	right	kb_product_keys	postgres	TRIGGER
+058	new	right	kb_product_keys	postgres	TRUNCATE
+058	new	right	kb_product_keys	postgres	UPDATE
+058	new	right	kb_product_keys	service_role	DELETE
+058	new	right	kb_product_keys	service_role	INSERT
+058	new	right	kb_product_keys	service_role	SELECT
+058	new	right	kb_product_keys	service_role	UPDATE
+058	new	trigger	kb_product_keys	kb_product_keys_set_updated_at	O CREATE TRIGGER kb_product_keys_set_updated_at BEFORE UPDATE ON public.kb_product_keys FOR EACH ROW EXECUTE FUNCTION kb_set_updated_at()
+058	twice	second run	058_ck2b_store_key.sql	without a rollback	passes
+059	after	K01 server	server	version_at_least_150000	true
+059	after	K02 core	kb_offers	present	true
+059	after	K02 core	kb_products	present	true
+059	after	K03 objects	kb_import_bodies	policies	0
+059	after	K03 objects	kb_import_bodies	present	true
+059	after	K03 objects	kb_import_bodies	row_security	true
+059	after	K03 objects	kb_import_host_closings	policies	0
+059	after	K03 objects	kb_import_host_closings	present	true
+059	after	K03 objects	kb_import_host_closings	row_security	true
+059	after	K03 objects	kb_import_lease	policies	0
+059	after	K03 objects	kb_import_lease	present	true
+059	after	K03 objects	kb_import_lease	row_security	true
+059	after	K03 objects	kb_import_records	policies	0
+059	after	K03 objects	kb_import_records	present	true
+059	after	K03 objects	kb_import_records	row_security	true
+059	after	K03 objects	kb_import_throttles	policies	0
+059	after	K03 objects	kb_import_throttles	present	true
+059	after	K03 objects	kb_import_throttles	row_security	true
+059	after	K04 rows	kb_import_bodies	rows	0
+059	after	K04 rows	kb_import_host_closings	rows	0
+059	after	K04 rows	kb_import_lease	rows	0
+059	after	K04 rows	kb_import_records	rows	0
+059	after	K04 rows	kb_import_throttles	rows	0
+059	after	K05 functions	kb_import_	count	6
+059	after	K05 functions	kb_import_clear_host	body_names_execute	false
+059	after	K05 functions	kb_import_clear_host	body_unqualified	0
+059	after	K05 functions	kb_import_clear_host	present	true
+059	after	K05 functions	kb_import_clear_host	row_security_off	false
+059	after	K05 functions	kb_import_clear_host	search_path_set	true
+059	after	K05 functions	kb_import_clear_host	security_definer	true
+059	after	K05 functions	kb_import_lease_give	body_names_execute	false
+059	after	K05 functions	kb_import_lease_give	body_unqualified	0
+059	after	K05 functions	kb_import_lease_give	present	true
+059	after	K05 functions	kb_import_lease_give	row_security_off	false
+059	after	K05 functions	kb_import_lease_give	search_path_set	true
+059	after	K05 functions	kb_import_lease_give	security_definer	true
+059	after	K05 functions	kb_import_lease_renew	body_names_execute	false
+059	after	K05 functions	kb_import_lease_renew	body_unqualified	0
+059	after	K05 functions	kb_import_lease_renew	present	true
+059	after	K05 functions	kb_import_lease_renew	row_security_off	false
+059	after	K05 functions	kb_import_lease_renew	search_path_set	true
+059	after	K05 functions	kb_import_lease_renew	security_definer	true
+059	after	K05 functions	kb_import_lease_take	body_names_execute	false
+059	after	K05 functions	kb_import_lease_take	body_unqualified	0
+059	after	K05 functions	kb_import_lease_take	present	true
+059	after	K05 functions	kb_import_lease_take	row_security_off	false
+059	after	K05 functions	kb_import_lease_take	search_path_set	true
+059	after	K05 functions	kb_import_lease_take	security_definer	true
+059	after	K05 functions	kb_import_prune	body_names_execute	false
+059	after	K05 functions	kb_import_prune	body_unqualified	0
+059	after	K05 functions	kb_import_prune	present	true
+059	after	K05 functions	kb_import_prune	row_security_off	true
+059	after	K05 functions	kb_import_prune	search_path_set	true
+059	after	K05 functions	kb_import_prune	security_definer	true
+059	after	K05 functions	kb_import_staging_size	body_names_execute	false
+059	after	K05 functions	kb_import_staging_size	body_unqualified	0
+059	after	K05 functions	kb_import_staging_size	present	true
+059	after	K05 functions	kb_import_staging_size	row_security_off	false
+059	after	K05 functions	kb_import_staging_size	search_path_set	true
+059	after	K05 functions	kb_import_staging_size	security_definer	false
+059	after	K06 grantees	all	other_grantees	0
+059	after	K06 grantees	all	service_role_differences	0
+059	after	K06 grantees	kb_import_bodies	service_role	SELECT
+059	after	K06 grantees	kb_import_bodies.record	service_role	INSERT
+059	after	K06 grantees	kb_import_bodies.record_sha256	service_role	INSERT
+059	after	K06 grantees	kb_import_bodies.record_version	service_role	INSERT
+059	after	K06 grantees	kb_import_clear_host	service_role	EXECUTE
+059	after	K06 grantees	kb_import_host_closings	service_role	SELECT
+059	after	K06 grantees	kb_import_host_closings.collector_name	service_role	INSERT
+059	after	K06 grantees	kb_import_host_closings.file_sha256	service_role	INSERT
+059	after	K06 grantees	kb_import_host_closings.first_answer	service_role	INSERT
+059	after	K06 grantees	kb_import_host_closings.host	service_role	INSERT
+059	after	K06 grantees	kb_import_host_closings.host_form	service_role	INSERT
+059	after	K06 grantees	kb_import_host_closings.line_no	service_role	INSERT
+059	after	K06 grantees	kb_import_host_closings.opened_at	service_role	INSERT
+059	after	K06 grantees	kb_import_host_closings.opened_by	service_role	INSERT
+059	after	K06 grantees	kb_import_host_closings.opened_sha256	service_role	INSERT
+059	after	K06 grantees	kb_import_host_closings.run_id	service_role	INSERT
+059	after	K06 grantees	kb_import_lease	service_role	SELECT
+059	after	K06 grantees	kb_import_lease_give	service_role	EXECUTE
+059	after	K06 grantees	kb_import_lease_renew	service_role	EXECUTE
+059	after	K06 grantees	kb_import_lease_take	service_role	EXECUTE
+059	after	K06 grantees	kb_import_prune	service_role	EXECUTE
+059	after	K06 grantees	kb_import_records	service_role	SELECT
+059	after	K06 grantees	kb_import_records.category	service_role	INSERT
+059	after	K06 grantees	kb_import_records.collector_name	service_role	INSERT
+059	after	K06 grantees	kb_import_records.confidence	service_role	INSERT
+059	after	K06 grantees	kb_import_records.confidence	service_role	UPDATE
+059	after	K06 grantees	kb_import_records.file_sha256	service_role	INSERT
+059	after	K06 grantees	kb_import_records.group_at	service_role	INSERT
+059	after	K06 grantees	kb_import_records.group_at	service_role	UPDATE
+059	after	K06 grantees	kb_import_records.group_holds	service_role	INSERT
+059	after	K06 grantees	kb_import_records.group_holds	service_role	UPDATE
+059	after	K06 grantees	kb_import_records.host	service_role	INSERT
+059	after	K06 grantees	kb_import_records.judge_version	service_role	INSERT
+059	after	K06 grantees	kb_import_records.judge_version	service_role	UPDATE
+059	after	K06 grantees	kb_import_records.judged_at	service_role	INSERT
+059	after	K06 grantees	kb_import_records.judged_at	service_role	UPDATE
+059	after	K06 grantees	kb_import_records.level	service_role	INSERT
+059	after	K06 grantees	kb_import_records.level	service_role	UPDATE
+059	after	K06 grantees	kb_import_records.line_no	service_role	INSERT
+059	after	K06 grantees	kb_import_records.merchant_id	service_role	INSERT
+059	after	K06 grantees	kb_import_records.merchant_id	service_role	UPDATE
+059	after	K06 grantees	kb_import_records.method	service_role	INSERT
+059	after	K06 grantees	kb_import_records.observed_at	service_role	INSERT
+059	after	K06 grantees	kb_import_records.offer_id_a	service_role	INSERT
+059	after	K06 grantees	kb_import_records.offer_id_b	service_role	INSERT
+059	after	K06 grantees	kb_import_records.offer_stamp	service_role	INSERT
+059	after	K06 grantees	kb_import_records.offers_written	service_role	INSERT
+059	after	K06 grantees	kb_import_records.offers_written	service_role	UPDATE
+059	after	K06 grantees	kb_import_records.product_id	service_role	INSERT
+059	after	K06 grantees	kb_import_records.product_id	service_role	UPDATE
+059	after	K06 grantees	kb_import_records.reason	service_role	INSERT
+059	after	K06 grantees	kb_import_records.reason	service_role	UPDATE
+059	after	K06 grantees	kb_import_records.record_sha256	service_role	INSERT
+059	after	K06 grantees	kb_import_records.record_version	service_role	INSERT
+059	after	K06 grantees	kb_import_records.refusal	service_role	INSERT
+059	after	K06 grantees	kb_import_records.run_id	service_role	INSERT
+059	after	K06 grantees	kb_import_records.sighting	service_role	INSERT
+059	after	K06 grantees	kb_import_records.state	service_role	INSERT
+059	after	K06 grantees	kb_import_records.state	service_role	UPDATE
+059	after	K06 grantees	kb_import_records.stricter	service_role	INSERT
+059	after	K06 grantees	kb_import_records.stricter	service_role	UPDATE
+059	after	K06 grantees	kb_import_records.variant_id	service_role	INSERT
+059	after	K06 grantees	kb_import_records.variant_id	service_role	UPDATE
+059	after	K06 grantees	kb_import_records.withdrawn_at	service_role	UPDATE
+059	after	K06 grantees	kb_import_records.write_state	service_role	INSERT
+059	after	K06 grantees	kb_import_records.write_state	service_role	UPDATE
+059	after	K06 grantees	kb_import_staging_size	service_role	EXECUTE
+059	after	K06 grantees	kb_import_throttles	service_role	SELECT
+059	after	K06 grantees	kb_import_throttles.collector_name	service_role	INSERT
+059	after	K06 grantees	kb_import_throttles.file_sha256	service_role	INSERT
+059	after	K06 grantees	kb_import_throttles.first_answer	service_role	INSERT
+059	after	K06 grantees	kb_import_throttles.host	service_role	INSERT
+059	after	K06 grantees	kb_import_throttles.last_marked_at	service_role	INSERT
+059	after	K06 grantees	kb_import_throttles.line_no	service_role	INSERT
+059	after	K06 grantees	kb_import_throttles.marked_at	service_role	INSERT
+059	after	K06 grantees	kb_import_throttles.marked_by	service_role	INSERT
+059	after	K06 grantees	kb_import_throttles.marked_sha256	service_role	INSERT
+059	after	K06 grantees	kb_import_throttles.run_id	service_role	INSERT
+059	after	K07 constraints	kb_import_bodies	kind_c	4
+059	after	K07 constraints	kb_import_bodies	kind_f	0
+059	after	K07 constraints	kb_import_bodies	kind_p	1
+059	after	K07 constraints	kb_import_bodies	kind_u	0
+059	after	K07 constraints	kb_import_bodies_pkey	present	true
+059	after	K07 constraints	kb_import_bodies_version_in_record	present	true
+059	after	K07 constraints	kb_import_host_closings	kind_c	12
+059	after	K07 constraints	kb_import_host_closings	kind_f	0
+059	after	K07 constraints	kb_import_host_closings	kind_p	1
+059	after	K07 constraints	kb_import_host_closings	kind_u	1
+059	after	K07 constraints	kb_import_host_closings_cleared_after	present	true
+059	after	K07 constraints	kb_import_host_closings_cleared_together	present	true
+059	after	K07 constraints	kb_import_host_closings_one_per_file	present	true
+059	after	K07 constraints	kb_import_host_closings_pkey	present	true
+059	after	K07 constraints	kb_import_lease	kind_c	3
+059	after	K07 constraints	kb_import_lease	kind_f	0
+059	after	K07 constraints	kb_import_lease	kind_p	1
+059	after	K07 constraints	kb_import_lease	kind_u	0
+059	after	K07 constraints	kb_import_lease_pkey	present	true
+059	after	K07 constraints	kb_import_lease_span	present	true
+059	after	K07 constraints	kb_import_records	kind_c	36
+059	after	K07 constraints	kb_import_records	kind_f	0
+059	after	K07 constraints	kb_import_records	kind_p	1
+059	after	K07 constraints	kb_import_records	kind_u	0
+059	after	K07 constraints	kb_import_records_confidence_only_accepted	present	true
+059	after	K07 constraints	kb_import_records_group_only_unwritten	present	true
+059	after	K07 constraints	kb_import_records_group_time	present	true
+059	after	K07 constraints	kb_import_records_id_prefix	present	true
+059	after	K07 constraints	kb_import_records_ids_only_stored	present	true
+059	after	K07 constraints	kb_import_records_level_matches	present	true
+059	after	K07 constraints	kb_import_records_level_only_accepted	present	true
+059	after	K07 constraints	kb_import_records_offer_ids	present	true
+059	after	K07 constraints	kb_import_records_pkey	present	true
+059	after	K07 constraints	kb_import_records_refusal_never_accepted	present	true
+059	after	K07 constraints	kb_import_records_state_reason	present	true
+059	after	K07 constraints	kb_import_records_stricter_reason	present	true
+059	after	K07 constraints	kb_import_records_variant_extends_product	present	true
+059	after	K07 constraints	kb_import_records_withdrawn_time	present	true
+059	after	K07 constraints	kb_import_records_write_only_accepted	present	true
+059	after	K07 constraints	kb_import_throttles	kind_c	9
+059	after	K07 constraints	kb_import_throttles	kind_f	0
+059	after	K07 constraints	kb_import_throttles	kind_p	1
+059	after	K07 constraints	kb_import_throttles	kind_u	1
+059	after	K07 constraints	kb_import_throttles_marks_ordered	present	true
+059	after	K07 constraints	kb_import_throttles_one_per_span	present	true
+059	after	K07 constraints	kb_import_throttles_pkey	present	true
+059	after	K08 indexes	idx_kb_import_records_created	partial	false
+059	after	K08 indexes	idx_kb_import_records_created	present	true
+059	after	K08 indexes	idx_kb_import_records_down	partial	true
+059	after	K08 indexes	idx_kb_import_records_down	present	true
+059	after	K08 indexes	idx_kb_import_records_held	partial	true
+059	after	K08 indexes	idx_kb_import_records_held	present	true
+059	after	K08 indexes	idx_kb_import_records_host	present	false
+059	after	K08 indexes	idx_kb_import_records_merchant	partial	true
+059	after	K08 indexes	idx_kb_import_records_merchant	present	true
+059	after	K08 indexes	idx_kb_import_records_sighting	present	false
+059	after	K08 indexes	idx_kb_import_records_written	partial	true
+059	after	K08 indexes	idx_kb_import_records_written	present	true
+059	after	K09 kb_foreign_keys	all	count	14
+059	after	K10 bytes	kb_import_bodies	bytes	16384
+059	after	K10 bytes	kb_import_host_closings	bytes	24576
+059	after	K10 bytes	kb_import_lease	bytes	16384
+059	after	K10 bytes	kb_import_records	bytes	57344
+059	after	K10 bytes	kb_import_throttles	bytes	24576
+059	after	K11 open_closings	kb_import_host_closings	open_closings	0
+059	after	K12 lease	kb_import_lease	held_now	false
+059	after	K13 predictor	kb_products	other_grantees	0
+059	after	K15 import_offers_standing	kb_offers	import_offers_standing	0
+059	after	K16 offers_readable	postgres	bypassrls	true
+059	after	K16 offers_readable	postgres	force_row_security	false
+059	after	K16 offers_readable	postgres	member_of_owner	true
+059	after	K16 offers_readable	postgres	readable	true
+059	before	K01 server	server	version_at_least_150000	true
+059	before	K02 core	kb_offers	present	true
+059	before	K02 core	kb_products	present	true
+059	before	K03 objects	kb_import_bodies	present	false
+059	before	K03 objects	kb_import_host_closings	present	false
+059	before	K03 objects	kb_import_lease	present	false
+059	before	K03 objects	kb_import_records	present	false
+059	before	K03 objects	kb_import_throttles	present	false
+059	before	K05 functions	kb_import_	count	0
+059	before	K05 functions	kb_import_clear_host	present	false
+059	before	K05 functions	kb_import_lease_give	present	false
+059	before	K05 functions	kb_import_lease_renew	present	false
+059	before	K05 functions	kb_import_lease_take	present	false
+059	before	K05 functions	kb_import_prune	present	false
+059	before	K05 functions	kb_import_staging_size	present	false
+059	before	K06 grantees	all	other_grantees	0
+059	before	K06 grantees	all	service_role_differences	67
+059	before	K07 constraints	kb_import_bodies_pkey	present	false
+059	before	K07 constraints	kb_import_bodies_version_in_record	present	false
+059	before	K07 constraints	kb_import_host_closings_cleared_after	present	false
+059	before	K07 constraints	kb_import_host_closings_cleared_together	present	false
+059	before	K07 constraints	kb_import_host_closings_one_per_file	present	false
+059	before	K07 constraints	kb_import_host_closings_pkey	present	false
+059	before	K07 constraints	kb_import_lease_pkey	present	false
+059	before	K07 constraints	kb_import_lease_span	present	false
+059	before	K07 constraints	kb_import_records_confidence_only_accepted	present	false
+059	before	K07 constraints	kb_import_records_group_only_unwritten	present	false
+059	before	K07 constraints	kb_import_records_group_time	present	false
+059	before	K07 constraints	kb_import_records_id_prefix	present	false
+059	before	K07 constraints	kb_import_records_ids_only_stored	present	false
+059	before	K07 constraints	kb_import_records_level_matches	present	false
+059	before	K07 constraints	kb_import_records_level_only_accepted	present	false
+059	before	K07 constraints	kb_import_records_offer_ids	present	false
+059	before	K07 constraints	kb_import_records_pkey	present	false
+059	before	K07 constraints	kb_import_records_refusal_never_accepted	present	false
+059	before	K07 constraints	kb_import_records_state_reason	present	false
+059	before	K07 constraints	kb_import_records_stricter_reason	present	false
+059	before	K07 constraints	kb_import_records_variant_extends_product	present	false
+059	before	K07 constraints	kb_import_records_withdrawn_time	present	false
+059	before	K07 constraints	kb_import_records_write_only_accepted	present	false
+059	before	K07 constraints	kb_import_throttles_marks_ordered	present	false
+059	before	K07 constraints	kb_import_throttles_one_per_span	present	false
+059	before	K07 constraints	kb_import_throttles_pkey	present	false
+059	before	K08 indexes	idx_kb_import_records_created	partial	false
+059	before	K08 indexes	idx_kb_import_records_created	present	false
+059	before	K08 indexes	idx_kb_import_records_down	partial	false
+059	before	K08 indexes	idx_kb_import_records_down	present	false
+059	before	K08 indexes	idx_kb_import_records_held	partial	false
+059	before	K08 indexes	idx_kb_import_records_held	present	false
+059	before	K08 indexes	idx_kb_import_records_host	present	false
+059	before	K08 indexes	idx_kb_import_records_merchant	partial	false
+059	before	K08 indexes	idx_kb_import_records_merchant	present	false
+059	before	K08 indexes	idx_kb_import_records_sighting	present	false
+059	before	K08 indexes	idx_kb_import_records_written	partial	false
+059	before	K08 indexes	idx_kb_import_records_written	present	false
+059	before	K09 kb_foreign_keys	all	count	14
+059	before	K11 open_closings	kb_import_host_closings	open_closings	0
+059	before	K12 lease	kb_import_lease	held_now	false
+059	before	K13 predictor	kb_products	other_grantees	0
+059	before	K15 import_offers_standing	kb_offers	import_offers_standing	0
+059	before	K16 offers_readable	postgres	bypassrls	true
+059	before	K16 offers_readable	postgres	force_row_security	false
+059	before	K16 offers_readable	postgres	member_of_owner	true
+059	before	K16 offers_readable	postgres	readable	true
+059	new	column	kb_import_bodies	created_at	timestamp with time zone t now()
+059	new	column	kb_import_bodies	record	jsonb t {service_role=a/postgres}
+059	new	column	kb_import_bodies	record_sha256	text t {service_role=a/postgres}
+059	new	column	kb_import_bodies	record_version	smallint t {service_role=a/postgres}
+059	new	column	kb_import_host_closings	clear_ruling	text f
+059	new	column	kb_import_host_closings	cleared_at	timestamp with time zone f
+059	new	column	kb_import_host_closings	collector_name	text f {service_role=a/postgres}
+059	new	column	kb_import_host_closings	created_at	timestamp with time zone t now()
+059	new	column	kb_import_host_closings	file_sha256	text t {service_role=a/postgres}
+059	new	column	kb_import_host_closings	first_answer	text t {service_role=a/postgres}
+059	new	column	kb_import_host_closings	host	text t {service_role=a/postgres}
+059	new	column	kb_import_host_closings	host_form	text t {service_role=a/postgres}
+059	new	column	kb_import_host_closings	line_no	integer t {service_role=a/postgres}
+059	new	column	kb_import_host_closings	opened_at	timestamp with time zone f {service_role=a/postgres}
+059	new	column	kb_import_host_closings	opened_by	text t {service_role=a/postgres}
+059	new	column	kb_import_host_closings	opened_sha256	text t {service_role=a/postgres}
+059	new	column	kb_import_host_closings	run_id	text f {service_role=a/postgres}
+059	new	column	kb_import_lease	expires_at	timestamp with time zone t
+059	new	column	kb_import_lease	holder	text t
+059	new	column	kb_import_lease	lease	text t
+059	new	column	kb_import_lease	taken_at	timestamp with time zone t
+059	new	column	kb_import_records	category	text t {service_role=a/postgres}
+059	new	column	kb_import_records	collector_name	text f {service_role=a/postgres}
+059	new	column	kb_import_records	confidence	text f {service_role=aw/postgres}
+059	new	column	kb_import_records	created_at	timestamp with time zone t now()
+059	new	column	kb_import_records	file_sha256	text t {service_role=a/postgres}
+059	new	column	kb_import_records	group_at	timestamp with time zone f {service_role=aw/postgres}
+059	new	column	kb_import_records	group_holds	text f {service_role=aw/postgres}
+059	new	column	kb_import_records	host	text t {service_role=a/postgres}
+059	new	column	kb_import_records	judge_version	text t {service_role=aw/postgres}
+059	new	column	kb_import_records	judged_at	timestamp with time zone t {service_role=aw/postgres}
+059	new	column	kb_import_records	level	text f {service_role=aw/postgres}
+059	new	column	kb_import_records	line_no	integer t {service_role=a/postgres}
+059	new	column	kb_import_records	merchant_id	text f {service_role=aw/postgres}
+059	new	column	kb_import_records	method	text f {service_role=a/postgres}
+059	new	column	kb_import_records	observed_at	timestamp with time zone t {service_role=a/postgres}
+059	new	column	kb_import_records	offer_id_a	uuid f {service_role=a/postgres}
+059	new	column	kb_import_records	offer_id_b	uuid f {service_role=a/postgres}
+059	new	column	kb_import_records	offer_stamp	timestamp with time zone f {service_role=a/postgres}
+059	new	column	kb_import_records	offers_written	smallint f {service_role=aw/postgres}
+059	new	column	kb_import_records	product_id	text f {service_role=aw/postgres}
+059	new	column	kb_import_records	reason	text t {service_role=aw/postgres}
+059	new	column	kb_import_records	record_sha256	text t {service_role=a/postgres}
+059	new	column	kb_import_records	record_version	smallint t {service_role=a/postgres}
+059	new	column	kb_import_records	refusal	text f {service_role=a/postgres}
+059	new	column	kb_import_records	run_id	text f {service_role=a/postgres}
+059	new	column	kb_import_records	sighting	text t {service_role=a/postgres}
+059	new	column	kb_import_records	state	text t {service_role=aw/postgres}
+059	new	column	kb_import_records	stricter	boolean t false {service_role=aw/postgres}
+059	new	column	kb_import_records	variant_id	text f {service_role=aw/postgres}
+059	new	column	kb_import_records	withdrawn_at	timestamp with time zone f {service_role=w/postgres}
+059	new	column	kb_import_records	write_state	text f {service_role=aw/postgres}
+059	new	column	kb_import_throttles	collector_name	text f {service_role=a/postgres}
+059	new	column	kb_import_throttles	created_at	timestamp with time zone t now()
+059	new	column	kb_import_throttles	file_sha256	text t {service_role=a/postgres}
+059	new	column	kb_import_throttles	first_answer	text t {service_role=a/postgres}
+059	new	column	kb_import_throttles	host	text t {service_role=a/postgres}
+059	new	column	kb_import_throttles	last_marked_at	timestamp with time zone t {service_role=a/postgres}
+059	new	column	kb_import_throttles	line_no	integer t {service_role=a/postgres}
+059	new	column	kb_import_throttles	marked_at	timestamp with time zone t {service_role=a/postgres}
+059	new	column	kb_import_throttles	marked_by	text t {service_role=a/postgres}
+059	new	column	kb_import_throttles	marked_sha256	text t {service_role=a/postgres}
+059	new	column	kb_import_throttles	run_id	text f {service_role=a/postgres}
+059	new	constraint	kb_import_bodies	kb_import_bodies_pkey	t PRIMARY KEY (record_sha256)
+059	new	constraint	kb_import_bodies	kb_import_bodies_record_check	t CHECK ((jsonb_typeof(record) = 'object'::text))
+059	new	constraint	kb_import_bodies	kb_import_bodies_record_sha256_check	t CHECK ((record_sha256 ~ '^[a-f0-9]{64}$'::text))
+059	new	constraint	kb_import_bodies	kb_import_bodies_record_version_check	t CHECK (((record_version >= 1) AND (record_version <= 2)))
+059	new	constraint	kb_import_bodies	kb_import_bodies_version_in_record	t CHECK (COALESCE(((jsonb_typeof((record -> 'version'::text)) = 'number'::text) AND ((record ->> 'version'::text) = (record_version)::text)), false))
+059	new	constraint	kb_import_host_closings	kb_import_host_closings_clear_ruling_check	t CHECK (((clear_ruling IS NULL) OR (clear_ruling ~ '^[a-z0-9][a-z0-9_-]{0,31}$'::text)))
+059	new	constraint	kb_import_host_closings	kb_import_host_closings_cleared_after	t CHECK (((cleared_at IS NULL) OR (cleared_at >= created_at)))
+059	new	constraint	kb_import_host_closings	kb_import_host_closings_cleared_together	t CHECK (((cleared_at IS NULL) = (clear_ruling IS NULL)))
+059	new	constraint	kb_import_host_closings	kb_import_host_closings_collector_name_check	t CHECK (((collector_name IS NULL) OR ((char_length(collector_name) >= 1) AND (char_length(collector_name) <= 64))))
+059	new	constraint	kb_import_host_closings	kb_import_host_closings_file_sha256_check	t CHECK ((file_sha256 ~ '^[a-f0-9]{64}$'::text))
+059	new	constraint	kb_import_host_closings	kb_import_host_closings_first_answer_check	t CHECK ((first_answer ~ '^([1-5][0-9][0-9]|[a-z][a-z_]{0,31})$'::text))
+059	new	constraint	kb_import_host_closings	kb_import_host_closings_host_check	t CHECK ((((char_length(host) >= 3) AND (char_length(host) <= 253)) AND (host ~ '^[a-z0-9]([a-z0-9-]*[a-z0-9])?([.][a-z0-9]([a-z0-9-]*[a-z0-9])?)+$'::text)))
+059	new	constraint	kb_import_host_closings	kb_import_host_closings_host_form_check	t CHECK ((host_form = ANY (ARRAY['source'::text, 'row'::text, 'stop'::text])))
+059	new	constraint	kb_import_host_closings	kb_import_host_closings_line_no_check	t CHECK (((line_no >= 1) AND (line_no <= 3000000)))
+059	new	constraint	kb_import_host_closings	kb_import_host_closings_one_per_file	t UNIQUE (host, file_sha256)
+059	new	constraint	kb_import_host_closings	kb_import_host_closings_opened_by_check	t CHECK ((opened_by = ANY (ARRAY['record'::text, 'refusal_line'::text, 'bad_line'::text, 'overflow'::text, 'takedown'::text])))
+059	new	constraint	kb_import_host_closings	kb_import_host_closings_opened_sha256_check	t CHECK ((opened_sha256 ~ '^[a-f0-9]{64}$'::text))
+059	new	constraint	kb_import_host_closings	kb_import_host_closings_pkey	t PRIMARY KEY (host, opened_sha256)
+059	new	constraint	kb_import_host_closings	kb_import_host_closings_run_id_check	t CHECK (((run_id IS NULL) OR ((char_length(run_id) >= 1) AND (char_length(run_id) <= 64))))
+059	new	constraint	kb_import_lease	kb_import_lease_holder_check	t CHECK ((holder ~ '^[a-z0-9][a-z0-9-]{7,63}$'::text))
+059	new	constraint	kb_import_lease	kb_import_lease_lease_check	t CHECK ((lease = 'import'::text))
+059	new	constraint	kb_import_lease	kb_import_lease_pkey	t PRIMARY KEY (lease)
+059	new	constraint	kb_import_lease	kb_import_lease_span	t CHECK (((expires_at >= taken_at) AND (expires_at <= (taken_at + '24:00:00'::interval))))
+059	new	constraint	kb_import_records	kb_import_records_category_check	t CHECK ((category ~ '^[a-z][a-z_]{0,31}$'::text))
+059	new	constraint	kb_import_records	kb_import_records_collector_name_check	t CHECK (((collector_name IS NULL) OR ((char_length(collector_name) >= 1) AND (char_length(collector_name) <= 64))))
+059	new	constraint	kb_import_records	kb_import_records_confidence_check	t CHECK (((confidence IS NULL) OR (confidence = ANY (ARRAY['high'::text, 'medium'::text, 'low'::text]))))
+059	new	constraint	kb_import_records	kb_import_records_confidence_only_accepted	t CHECK (((state = 'accepted'::text) = (confidence IS NOT NULL)))
+059	new	constraint	kb_import_records	kb_import_records_file_sha256_check	t CHECK ((file_sha256 ~ '^[a-f0-9]{64}$'::text))
+059	new	constraint	kb_import_records	kb_import_records_group_holds_check	t CHECK (((group_holds IS NULL) OR (group_holds ~ '^[a-z][a-z_]{0,31}( [a-z][a-z_]{0,31}){0,7}$'::text)))
+059	new	constraint	kb_import_records	kb_import_records_group_only_unwritten	t CHECK (((group_holds IS NULL) OR ((state = 'accepted'::text) AND (write_state IS NULL))))
+059	new	constraint	kb_import_records	kb_import_records_group_time	t CHECK (((group_holds IS NULL) = (group_at IS NULL)))
+059	new	constraint	kb_import_records	kb_import_records_host_check	t CHECK (((char_length(host) >= 1) AND (char_length(host) <= 253)))
+059	new	constraint	kb_import_records	kb_import_records_id_prefix	t CHECK (((product_id IS NULL) OR (split_part(product_id, '|'::text, 1) ~ '^[a-z][a-z_]{0,31}$'::text)))
+059	new	constraint	kb_import_records	kb_import_records_ids_only_stored	t CHECK (((COALESCE((write_state = ANY (ARRAY['written'::text, 'withdrawn'::text, 'replaced'::text])), false) = (product_id IS NOT NULL)) AND ((product_id IS NULL) = (variant_id IS NULL)) AND ((product_id IS NULL) = (offers_written IS NULL)) AND ((product_id IS NULL) OR (merchant_id IS NOT NULL))))
+059	new	constraint	kb_import_records	kb_import_records_judge_version_check	t CHECK ((judge_version ~ '^j[0-9]{1,3}$'::text))
+059	new	constraint	kb_import_records	kb_import_records_level_check	t CHECK (((level IS NULL) OR (level = ANY (ARRAY['A'::text, 'B'::text, 'C'::text]))))
+059	new	constraint	kb_import_records	kb_import_records_level_matches	t CHECK (((level IS NULL) OR (reason = ('level_'::text || lower(level)))))
+059	new	constraint	kb_import_records	kb_import_records_level_only_accepted	t CHECK (((state = 'accepted'::text) = (level IS NOT NULL)))
+059	new	constraint	kb_import_records	kb_import_records_line_no_check	t CHECK (((line_no >= 1) AND (line_no <= 3000000)))
+059	new	constraint	kb_import_records	kb_import_records_merchant_id_check	t CHECK (((merchant_id IS NULL) OR (((char_length(merchant_id) >= 3) AND (char_length(merchant_id) <= 253)) AND (merchant_id ~ '^[a-z0-9]([a-z0-9-]*[a-z0-9])?([.][a-z0-9]([a-z0-9-]*[a-z0-9])?)+$'::text))))
+059	new	constraint	kb_import_records	kb_import_records_method_check	t CHECK (((method IS NULL) OR (method ~ '^[a-z][a-z_]{0,31}$'::text)))
+059	new	constraint	kb_import_records	kb_import_records_offer_ids	t CHECK ((((offer_id_a IS NULL) = (COALESCE((offers_written)::integer, 0) = 0)) AND ((offer_id_b IS NULL) = (COALESCE((offers_written)::integer, 0) < 2)) AND ((offer_stamp IS NULL) = (offer_id_a IS NULL)) AND ((offer_id_b IS NULL) OR (offer_id_b <> offer_id_a))))
+059	new	constraint	kb_import_records	kb_import_records_offers_written_check	t CHECK (((offers_written IS NULL) OR ((offers_written >= 0) AND (offers_written <= 2))))
+059	new	constraint	kb_import_records	kb_import_records_pkey	t PRIMARY KEY (record_sha256)
+059	new	constraint	kb_import_records	kb_import_records_product_id_check	t CHECK (((product_id IS NULL) OR (((char_length(product_id) >= 3) AND (char_length(product_id) <= 512)) AND (octet_length(product_id) <= 1024))))
+059	new	constraint	kb_import_records	kb_import_records_reason_check	t CHECK ((reason ~ '^[a-z][a-z_]{0,31}$'::text))
+059	new	constraint	kb_import_records	kb_import_records_record_sha256_check	t CHECK ((record_sha256 ~ '^[a-f0-9]{64}$'::text))
+059	new	constraint	kb_import_records	kb_import_records_record_version_check	t CHECK (((record_version >= 1) AND (record_version <= 2)))
+059	new	constraint	kb_import_records	kb_import_records_refusal_check	t CHECK (((refusal IS NULL) OR (refusal = ANY (ARRAY['closing'::text, 'throttle'::text]))))
+059	new	constraint	kb_import_records	kb_import_records_refusal_never_accepted	t CHECK (((refusal IS NULL) OR (state <> 'accepted'::text)))
+059	new	constraint	kb_import_records	kb_import_records_run_id_check	t CHECK (((run_id IS NULL) OR ((char_length(run_id) >= 1) AND (char_length(run_id) <= 64))))
+059	new	constraint	kb_import_records	kb_import_records_sighting_check	t CHECK ((sighting ~ '^[a-f0-9]{64}$'::text))
+059	new	constraint	kb_import_records	kb_import_records_state_check	t CHECK ((state = ANY (ARRAY['refused'::text, 'held'::text, 'skipped'::text, 'accepted'::text])))
+059	new	constraint	kb_import_records	kb_import_records_state_reason	t CHECK ((((state = 'accepted'::text) = (reason = ANY (ARRAY['level_a'::text, 'level_b'::text, 'level_c'::text]))) AND ((state = 'skipped'::text) = (reason = 'own_reader'::text)) AND ((state = 'refused'::text) = (reason = ANY (ARRAY['past_refusal'::text, 'disguised'::text, 'host_closed'::text, 'robots_disallow'::text, 'terms_forbid'::text])))))
+059	new	constraint	kb_import_records	kb_import_records_stricter_reason	t CHECK (((NOT stricter) OR (reason = ANY (ARRAY['robots_disallow'::text, 'terms_forbid'::text]))))
+059	new	constraint	kb_import_records	kb_import_records_variant_extends_product	t CHECK (((variant_id IS NULL) OR ((product_id IS NOT NULL) AND ("left"(variant_id, (char_length(product_id) + 1)) = (product_id || '|'::text)) AND ((char_length(variant_id) >= (char_length(product_id) + 2)) AND (char_length(variant_id) <= (char_length(product_id) + 257))))))
+059	new	constraint	kb_import_records	kb_import_records_variant_id_check	t CHECK (((variant_id IS NULL) OR (octet_length(variant_id) <= 1536)))
+059	new	constraint	kb_import_records	kb_import_records_withdrawn_time	t CHECK ((COALESCE((write_state = ANY (ARRAY['withdrawn'::text, 'replaced'::text])), false) = (withdrawn_at IS NOT NULL)))
+059	new	constraint	kb_import_records	kb_import_records_write_only_accepted	t CHECK (((write_state IS NULL) OR (state = 'accepted'::text)))
+059	new	constraint	kb_import_records	kb_import_records_write_state_check	t CHECK (((write_state IS NULL) OR (write_state = ANY (ARRAY['written'::text, 'builder_refused'::text, 'withdrawn'::text, 'replaced'::text]))))
+059	new	constraint	kb_import_throttles	kb_import_throttles_collector_name_check	t CHECK (((collector_name IS NULL) OR ((char_length(collector_name) >= 1) AND (char_length(collector_name) <= 64))))
+059	new	constraint	kb_import_throttles	kb_import_throttles_file_sha256_check	t CHECK ((file_sha256 ~ '^[a-f0-9]{64}$'::text))
+059	new	constraint	kb_import_throttles	kb_import_throttles_first_answer_check	t CHECK ((first_answer ~ '^[1-5][0-9][0-9]$'::text))
+059	new	constraint	kb_import_throttles	kb_import_throttles_host_check	t CHECK ((((char_length(host) >= 3) AND (char_length(host) <= 253)) AND (host ~ '^[a-z0-9]([a-z0-9-]*[a-z0-9])?([.][a-z0-9]([a-z0-9-]*[a-z0-9])?)+$'::text)))
+059	new	constraint	kb_import_throttles	kb_import_throttles_line_no_check	t CHECK (((line_no >= 1) AND (line_no <= 3000000)))
+059	new	constraint	kb_import_throttles	kb_import_throttles_marked_by_check	t CHECK ((marked_by = ANY (ARRAY['record'::text, 'refusal_line'::text])))
+059	new	constraint	kb_import_throttles	kb_import_throttles_marked_sha256_check	t CHECK ((marked_sha256 ~ '^[a-f0-9]{64}$'::text))
+059	new	constraint	kb_import_throttles	kb_import_throttles_marks_ordered	t CHECK ((last_marked_at >= marked_at))
+059	new	constraint	kb_import_throttles	kb_import_throttles_one_per_span	t UNIQUE NULLS NOT DISTINCT (host, collector_name, run_id, file_sha256, marked_at)
+059	new	constraint	kb_import_throttles	kb_import_throttles_pkey	t PRIMARY KEY (host, marked_sha256)
+059	new	constraint	kb_import_throttles	kb_import_throttles_run_id_check	t CHECK (((run_id IS NULL) OR ((char_length(run_id) >= 1) AND (char_length(run_id) <= 64))))
+059	new	function	kb_import_clear_host(text,text,text,timestamp with time zone,integer,boolean)	arguments	p_holder text, p_host text, p_ruling text, p_seen_before timestamp with time zone, p_expect integer, p_subdomains boolean
+059	new	function	kb_import_clear_host(text,text,text,timestamp with time zone,integer,boolean)	language, definer, strict, volatility, parallel, settings, owner	plpgsql t f v u {search_path=public} postgres
+059	new	function	kb_import_clear_host(text,text,text,timestamp with time zone,integer,boolean)	md5 of the body	f35b19935f9e6f574c00f58fbe9d65e3
+059	new	function	kb_import_clear_host(text,text,text,timestamp with time zone,integer,boolean)	returns	integer
+059	new	function	kb_import_lease_give(text)	arguments	p_holder text
+059	new	function	kb_import_lease_give(text)	language, definer, strict, volatility, parallel, settings, owner	plpgsql t f v u {search_path=public} postgres
+059	new	function	kb_import_lease_give(text)	md5 of the body	5fbf112320f2cfd8d1b057ccd1ce33b9
+059	new	function	kb_import_lease_give(text)	returns	boolean
+059	new	function	kb_import_lease_renew(text,integer)	arguments	p_holder text, p_seconds integer
+059	new	function	kb_import_lease_renew(text,integer)	language, definer, strict, volatility, parallel, settings, owner	plpgsql t f v u {search_path=public} postgres
+059	new	function	kb_import_lease_renew(text,integer)	md5 of the body	eca67a17ba4ce632b340c958bc470fb3
+059	new	function	kb_import_lease_renew(text,integer)	returns	boolean
+059	new	function	kb_import_lease_take(text,integer)	arguments	p_holder text, p_seconds integer
+059	new	function	kb_import_lease_take(text,integer)	language, definer, strict, volatility, parallel, settings, owner	plpgsql t f v u {search_path=public} postgres
+059	new	function	kb_import_lease_take(text,integer)	md5 of the body	756688139db3fb5bb2bccf27224b3db4
+059	new	function	kb_import_lease_take(text,integer)	returns	boolean
+059	new	function	kb_import_prune(text,integer,integer,integer)	arguments	p_holder text, p_unwritten_days integer, p_body_hours integer, p_limit integer
+059	new	function	kb_import_prune(text,integer,integer,integer)	language, definer, strict, volatility, parallel, settings, owner	plpgsql t f v u {search_path=public,row_security=off} postgres
+059	new	function	kb_import_prune(text,integer,integer,integer)	md5 of the body	2e6aa626994434f242011be99b7463c4
+059	new	function	kb_import_prune(text,integer,integer,integer)	returns	jsonb
+059	new	function	kb_import_staging_size()	arguments	
+059	new	function	kb_import_staging_size()	language, definer, strict, volatility, parallel, settings, owner	sql f f s u {search_path=public} postgres
+059	new	function	kb_import_staging_size()	md5 of the body	3326c894d9081673369189f4e1bc4143
+059	new	function	kb_import_staging_size()	returns	jsonb
+059	new	index	idx_kb_import_records_created	definition	CREATE INDEX idx_kb_import_records_created ON public.kb_import_records USING btree (created_at)
+059	new	index	idx_kb_import_records_down	definition	CREATE INDEX idx_kb_import_records_down ON public.kb_import_records USING btree (record_sha256) WHERE ((write_state = ANY (ARRAY['withdrawn'::text, 'replaced'::text])) AND (offers_written > 0))
+059	new	index	idx_kb_import_records_held	definition	CREATE INDEX idx_kb_import_records_held ON public.kb_import_records USING btree (reason, record_sha256) WHERE (state = 'held'::text)
+059	new	index	idx_kb_import_records_merchant	definition	CREATE INDEX idx_kb_import_records_merchant ON public.kb_import_records USING btree (merchant_id, observed_at DESC) WHERE (write_state = 'written'::text)
+059	new	index	idx_kb_import_records_written	definition	CREATE INDEX idx_kb_import_records_written ON public.kb_import_records USING btree (variant_id, merchant_id, observed_at DESC) WHERE (offers_written > 0)
+059	new	index	kb_import_bodies_pkey	definition	CREATE UNIQUE INDEX kb_import_bodies_pkey ON public.kb_import_bodies USING btree (record_sha256)
+059	new	index	kb_import_host_closings_one_per_file	definition	CREATE UNIQUE INDEX kb_import_host_closings_one_per_file ON public.kb_import_host_closings USING btree (host, file_sha256)
+059	new	index	kb_import_host_closings_pkey	definition	CREATE UNIQUE INDEX kb_import_host_closings_pkey ON public.kb_import_host_closings USING btree (host, opened_sha256)
+059	new	index	kb_import_lease_pkey	definition	CREATE UNIQUE INDEX kb_import_lease_pkey ON public.kb_import_lease USING btree (lease)
+059	new	index	kb_import_records_pkey	definition	CREATE UNIQUE INDEX kb_import_records_pkey ON public.kb_import_records USING btree (record_sha256)
+059	new	index	kb_import_throttles_one_per_span	definition	CREATE UNIQUE INDEX kb_import_throttles_one_per_span ON public.kb_import_throttles USING btree (host, collector_name, run_id, file_sha256, marked_at) NULLS NOT DISTINCT
+059	new	index	kb_import_throttles_pkey	definition	CREATE UNIQUE INDEX kb_import_throttles_pkey ON public.kb_import_throttles USING btree (host, marked_sha256)
+059	new	relation	idx_kb_import_records_created	kind, row security, forced, options, owner	i f f postgres
+059	new	relation	idx_kb_import_records_down	kind, row security, forced, options, owner	i f f postgres
+059	new	relation	idx_kb_import_records_held	kind, row security, forced, options, owner	i f f postgres
+059	new	relation	idx_kb_import_records_merchant	kind, row security, forced, options, owner	i f f postgres
+059	new	relation	idx_kb_import_records_written	kind, row security, forced, options, owner	i f f postgres
+059	new	relation	kb_import_bodies	kind, row security, forced, options, owner	r t f postgres
+059	new	relation	kb_import_bodies_pkey	kind, row security, forced, options, owner	i f f postgres
+059	new	relation	kb_import_host_closings	kind, row security, forced, options, owner	r t f postgres
+059	new	relation	kb_import_host_closings_one_per_file	kind, row security, forced, options, owner	i f f postgres
+059	new	relation	kb_import_host_closings_pkey	kind, row security, forced, options, owner	i f f postgres
+059	new	relation	kb_import_lease	kind, row security, forced, options, owner	r t f postgres
+059	new	relation	kb_import_lease_pkey	kind, row security, forced, options, owner	i f f postgres
+059	new	relation	kb_import_records	kind, row security, forced, options, owner	r t f postgres
+059	new	relation	kb_import_records_pkey	kind, row security, forced, options, owner	i f f postgres
+059	new	relation	kb_import_throttles	kind, row security, forced, options, owner	r t f postgres
+059	new	relation	kb_import_throttles_one_per_span	kind, row security, forced, options, owner	i f f postgres
+059	new	relation	kb_import_throttles_pkey	kind, row security, forced, options, owner	i f f postgres
+059	new	right	kb_import_bodies	postgres	DELETE
+059	new	right	kb_import_bodies	postgres	INSERT
+059	new	right	kb_import_bodies	postgres	MAINTAIN
+059	new	right	kb_import_bodies	postgres	REFERENCES
+059	new	right	kb_import_bodies	postgres	SELECT
+059	new	right	kb_import_bodies	postgres	TRIGGER
+059	new	right	kb_import_bodies	postgres	TRUNCATE
+059	new	right	kb_import_bodies	postgres	UPDATE
+059	new	right	kb_import_bodies	service_role	SELECT
+059	new	right	kb_import_clear_host(text,text,text,timestamp with time zone,integer,boolean)	postgres	EXECUTE
+059	new	right	kb_import_clear_host(text,text,text,timestamp with time zone,integer,boolean)	service_role	EXECUTE
+059	new	right	kb_import_host_closings	postgres	DELETE
+059	new	right	kb_import_host_closings	postgres	INSERT
+059	new	right	kb_import_host_closings	postgres	MAINTAIN
+059	new	right	kb_import_host_closings	postgres	REFERENCES
+059	new	right	kb_import_host_closings	postgres	SELECT
+059	new	right	kb_import_host_closings	postgres	TRIGGER
+059	new	right	kb_import_host_closings	postgres	TRUNCATE
+059	new	right	kb_import_host_closings	postgres	UPDATE
+059	new	right	kb_import_host_closings	service_role	SELECT
+059	new	right	kb_import_lease	postgres	DELETE
+059	new	right	kb_import_lease	postgres	INSERT
+059	new	right	kb_import_lease	postgres	MAINTAIN
+059	new	right	kb_import_lease	postgres	REFERENCES
+059	new	right	kb_import_lease	postgres	SELECT
+059	new	right	kb_import_lease	postgres	TRIGGER
+059	new	right	kb_import_lease	postgres	TRUNCATE
+059	new	right	kb_import_lease	postgres	UPDATE
+059	new	right	kb_import_lease	service_role	SELECT
+059	new	right	kb_import_lease_give(text)	postgres	EXECUTE
+059	new	right	kb_import_lease_give(text)	service_role	EXECUTE
+059	new	right	kb_import_lease_renew(text,integer)	postgres	EXECUTE
+059	new	right	kb_import_lease_renew(text,integer)	service_role	EXECUTE
+059	new	right	kb_import_lease_take(text,integer)	postgres	EXECUTE
+059	new	right	kb_import_lease_take(text,integer)	service_role	EXECUTE
+059	new	right	kb_import_prune(text,integer,integer,integer)	postgres	EXECUTE
+059	new	right	kb_import_prune(text,integer,integer,integer)	service_role	EXECUTE
+059	new	right	kb_import_records	postgres	DELETE
+059	new	right	kb_import_records	postgres	INSERT
+059	new	right	kb_import_records	postgres	MAINTAIN
+059	new	right	kb_import_records	postgres	REFERENCES
+059	new	right	kb_import_records	postgres	SELECT
+059	new	right	kb_import_records	postgres	TRIGGER
+059	new	right	kb_import_records	postgres	TRUNCATE
+059	new	right	kb_import_records	postgres	UPDATE
+059	new	right	kb_import_records	service_role	SELECT
+059	new	right	kb_import_staging_size()	postgres	EXECUTE
+059	new	right	kb_import_staging_size()	service_role	EXECUTE
+059	new	right	kb_import_throttles	postgres	DELETE
+059	new	right	kb_import_throttles	postgres	INSERT
+059	new	right	kb_import_throttles	postgres	MAINTAIN
+059	new	right	kb_import_throttles	postgres	REFERENCES
+059	new	right	kb_import_throttles	postgres	SELECT
+059	new	right	kb_import_throttles	postgres	TRIGGER
+059	new	right	kb_import_throttles	postgres	TRUNCATE
+059	new	right	kb_import_throttles	postgres	UPDATE
+059	new	right	kb_import_throttles	service_role	SELECT
+059	twice	second run	059_import1_staging.sql	without a rollback	059 guard: already present: public.kb_import_records, public.kb_import_bodies, public.kb_import_host_closings, public.kb_import_throttles, public.kb_import_lease (059 is applied once; read the check file)
+060	after	C01 server	server	version_at_least_150000	true
+060	after	C02 needs	kb_import_lease	present	true
+060	after	C02 needs	kb_import_records	present	true
+060	after	C02 needs	kb_offers	present	true
+060	after	C02 needs	kb_offers_observation	present	true
+060	after	C03 function	import1_write_records	arguments	p_holder text, p_rows jsonb
+060	after	C03 function	import1_write_records	body_names_execute	false
+060	after	C03 function	import1_write_records	body_sha256	/QqwkmJpZaCs8bZWwdQpxlVudN63zPf1r4lPrptRbWM=
+060	after	C03 function	import1_write_records	body_unqualified	0
+060	after	C03 function	import1_write_records	count	1
+060	after	C03 function	import1_write_records	row_security_off	true
+060	after	C03 function	import1_write_records	search_path_set	true
+060	after	C03 function	import1_write_records	security_definer	false
+060	after	C03 function	import1_write_records	volatile	true
+060	after	C04 grantees	all	other_grantees	0
+060	after	C04 grantees	service_role	privilege	EXECUTE
+060	after	C05 service_role	service_role	bypassrls	true
+060	after	C05 service_role	service_role	insert_columns	29
+060	after	C05 service_role	service_role	lease_select	true
+060	after	C05 service_role	service_role	offers_rights	3
+060	after	C05 service_role	service_role	records_select	true
+060	after	C05 service_role	service_role	update_columns	2
+060	after	C06 functions of 059	kb_import_	count	6
+060	before	C01 server	server	version_at_least_150000	true
+060	before	C02 needs	kb_import_lease	present	true
+060	before	C02 needs	kb_import_records	present	true
+060	before	C02 needs	kb_offers	present	true
+060	before	C02 needs	kb_offers_observation	present	true
+060	before	C03 function	import1_write_records	count	0
+060	before	C04 grantees	all	other_grantees	0
+060	before	C05 service_role	service_role	bypassrls	true
+060	before	C05 service_role	service_role	insert_columns	29
+060	before	C05 service_role	service_role	lease_select	true
+060	before	C05 service_role	service_role	offers_rights	3
+060	before	C05 service_role	service_role	records_select	true
+060	before	C05 service_role	service_role	update_columns	2
+060	before	C06 functions of 059	kb_import_	count	6
+060	new	function	import1_write_records(text,jsonb)	arguments	p_holder text, p_rows jsonb
+060	new	function	import1_write_records(text,jsonb)	language, definer, strict, volatility, parallel, settings, owner	plpgsql f f v u {search_path=public,row_security=off} postgres
+060	new	function	import1_write_records(text,jsonb)	md5 of the body	e160a8d30a0d2d8a72a637d5e647ce64
+060	new	function	import1_write_records(text,jsonb)	returns	jsonb
+060	new	right	import1_write_records(text,jsonb)	postgres	EXECUTE
+060	new	right	import1_write_records(text,jsonb)	service_role	EXECUTE
+060	twice	second run	060_import1_write_records.sql	without a rollback	060 guard: already present: import1_write_records (060 is applied once; read the check file)
+062	after	K01 server	server	version_at_least_150000	true
+062	after	K02 price_table	kb_offers	columns	17
+062	after	K02 price_table	kb_offers	policies	0
+062	after	K02 price_table	kb_offers	present	true
+062	after	K02 price_table	kb_offers	row_security	true
+062	after	K03 new_columns	shop_brand	as_meant	true
+062	after	K03 new_columns	shop_option	as_meant	true
+062	after	K03 new_columns	shop_title	as_meant	true
+062	after	K04 length_checks	kb_offers_shop_brand_len	present_and_valid	true
+062	after	K04 length_checks	kb_offers_shop_option_len	present_and_valid	true
+062	after	K04 length_checks	kb_offers_shop_title_len	present_and_valid	true
+062	after	K05 constraints	kb_offers	kind_c	13
+062	after	K05 constraints	kb_offers	kind_f	2
+062	after	K05 constraints	kb_offers	kind_p	1
+062	after	K05 constraints	kb_offers	kind_u	1
+062	after	K06 app_roles	kb_offers	anon_holds_any	false
+062	after	K06 app_roles	kb_offers	authenticated_holds_any	false
+062	after	K07 service_role	kb_offers	holds_insert	true
+062	after	K07 service_role	kb_offers	holds_select	true
+062	after	K07 service_role	kb_offers	holds_update	true
+062	after	K08 latest_view	kb_offers_latest	columns	14
+062	after	K09 rows	kb_offers	rows	0
+062	after	K09 rows	kb_offers	rows_with_a_text	0
+062	before	K01 server	server	version_at_least_150000	true
+062	before	K02 price_table	kb_offers	columns	14
+062	before	K02 price_table	kb_offers	policies	0
+062	before	K02 price_table	kb_offers	present	true
+062	before	K02 price_table	kb_offers	row_security	true
+062	before	K03 new_columns	shop_brand	as_meant	false
+062	before	K03 new_columns	shop_option	as_meant	false
+062	before	K03 new_columns	shop_title	as_meant	false
+062	before	K04 length_checks	kb_offers_shop_brand_len	present_and_valid	false
+062	before	K04 length_checks	kb_offers_shop_option_len	present_and_valid	false
+062	before	K04 length_checks	kb_offers_shop_title_len	present_and_valid	false
+062	before	K05 constraints	kb_offers	kind_c	10
+062	before	K05 constraints	kb_offers	kind_f	2
+062	before	K05 constraints	kb_offers	kind_p	1
+062	before	K05 constraints	kb_offers	kind_u	1
+062	before	K06 app_roles	kb_offers	anon_holds_any	false
+062	before	K06 app_roles	kb_offers	authenticated_holds_any	false
+062	before	K07 service_role	kb_offers	holds_insert	true
+062	before	K07 service_role	kb_offers	holds_select	true
+062	before	K07 service_role	kb_offers	holds_update	true
+062	before	K08 latest_view	kb_offers_latest	columns	14
+062	before	K09 rows	kb_offers	rows	0
+062	before	K09 rows	kb_offers	rows_with_a_text	0
+062	new	column	kb_offers	shop_brand	text f
+062	new	column	kb_offers	shop_option	text f
+062	new	column	kb_offers	shop_title	text f
+062	new	constraint	kb_offers	kb_offers_shop_brand_len	t CHECK (((shop_brand IS NULL) OR ((char_length(shop_brand) >= 1) AND (char_length(shop_brand) <= 128))))
+062	new	constraint	kb_offers	kb_offers_shop_option_len	t CHECK (((shop_option IS NULL) OR ((char_length(shop_option) >= 1) AND (char_length(shop_option) <= 256))))
+062	new	constraint	kb_offers	kb_offers_shop_title_len	t CHECK (((shop_title IS NULL) OR ((char_length(shop_title) >= 1) AND (char_length(shop_title) <= 512))))
+062	twice	second run	062_kb_offers_shop_title.sql	without a rollback	passes
