@@ -19,18 +19,20 @@ The rules, in their order:
   4. The names of the house leave the title wherever they stand, "d'House" too, and so
      does its line of _LINES. A title that holds one and starts with a shop's
      "Exclusive" loses that word as well.
-  5. Strength, gender and kind of pack are read from what is left. Two strengths are
-     "mixed". "A masculine scent" in a shop's description states no gender, "for men"
-     does. The kind is bottle unless the title says tester, set, sample, refill or
-     several of one (multi).
+  5. Strength, gender and kind of pack are read from what is left. Of two strengths
+     both are written: "EDP+Parfum". The kind is bottle unless the title says tester,
+     set, sample, refill or several of one (multi, "24 ml pack" too). "Gift for her"
+     is no set.
   6. The name is the rest in the title's order, written together. Sizes, the words of
-     strength and gender, plain shop words (_DROPPED) and a shop's description behind
-     the strength or the size leave it. Numbers, single letters, other goods (hair mist,
-     oil, candle) and words such as "coffret" or "miniature" stay. "Man Intense": a
-     gender word in front of one other word stays too. A gift set carries the
-     millilitres of its parts, a pack or set of several carries xN.
-  7. No name left, or one general word ("oud") with neither strength nor gender,
-     gives no key (no_core).
+     strength and gender and plain shop words (_DROPPED) leave it. Everything else
+     stays: numbers, single letters, other goods (hair mist, oil, candle), "coffret"
+     or "miniature", and a shop's description, where goods or another name may stand.
+     "Man Intense", "Pour Homme Intense": a gender word in front of one other word
+     stays too. A gift set carries the millilitres and the ounces of its parts, a pack
+     or set of several carries xN.
+  7. A gender word alone is the name where it opens the title ("Pour Homme EDT"), not
+     in "EDP for Women". No name, or one general word ("oud") with neither strength
+     nor gender, gives no key (no_core).
 
 Two equal keys with a "-" in them do not yet prove one product: whoever joins rows by
 the key decides that with the other keys of the same prefix in view.
@@ -182,8 +184,7 @@ _PARFUM = re.compile(r"\bparfum\b")
 #: Rule 5, gender: these words state it and leave the name ...
 _MEN = frozenset("men man mens homme hommes him gents uomo herren".split())
 _WOMEN = frozenset("women woman womens femme femmes her ladies donna damen".split())
-#: ... these state it and stay: they are part of many a name. In a shop's description
-#: ("a masculine scent") they state nothing.
+#: ... these state it and stay: they are part of many a name
 _MEN_NAMED = frozenset("lhomme gentleman gentlemen male masculine masculin lui".split())
 _WOMEN_NAMED = frozenset("lady female feminine feminin elle".split())
 _LETTER = re.compile(r"\( ([mwfu]) \)")
@@ -193,12 +194,14 @@ _LETTER = re.compile(r"\( ([mwfu]) \)")
 _LEADING = frozenset(
     "man homme hommes him uomo herren woman femme femmes her donna damen".split()
 )
+#: ... with "pour" or "for" before it, not in brackets: "(For Him) Ember" is "Ember"
+_FRONT = re.compile(r"(?:\( \) |\| )*(?:(?:pour|for) )?([a-z]+)\b")
 
 #: Rule 5, kind of pack
 _TESTER = re.compile(r"\btester\b")
 _SAMPLE = re.compile(r"\b(?:vials?|samples?|decants?|minis?|miniatures?)\b")
 _SET = re.compile(
-    r"\b(?:gift|giftset|coffret|sets?|kit|duo|trio)\b"
+    r"\b(?:gift(?! for\b)|giftset|coffret|sets?|kit|duo|trio)\b"
     r"|(?:ml|oz) \+|\+ \d+(?:\.\d+)? ?(?:ml|(?:fl )?oz)\b"
     r"|[a-z)] \+ "  # "perfume + oil", not "spf 50 + ..."
 )
@@ -206,9 +209,11 @@ _REFILL = re.compile(r"\b(?:refill|refil)\b")
 _COUNT = re.compile(
     r"\b(?:pack|set) of (\d{1,2})\b|\b(\d{1,2}) ?(?:packs?(?! of\b)|pcs?|pieces?)\b"
 )
+#: "24 ml pack" is a pack of smaller bottles, 24 ml in all
+_ML_PACK = re.compile(r"\d ?ml pack\b")
 #: Rule 6: sizes, grams (they stay as a word: grams are no size of a variant), words
 _ML = re.compile(r"\b(\d{1,4}(?:\.\d{1,2})?) ?(?:ml)+\b")
-_OZ = re.compile(r"\b\d{1,4}(?:\.\d{1,2})? ?(?:fl )?oz\b")
+_OZ = re.compile(r"\b(\d{1,4}(?:\.\d{1,2})?) ?(?:fl )?oz\b")
 _GRAMS = re.compile(r"\b(\d{1,4}(?:\.\d{1,2})?) ?(?:gr|gms?|grms?|grams?)\b")
 _DROPPED = (
     _MEN
@@ -219,9 +224,6 @@ _DROPPED = (
         " sample set sets gift giftset".split()
     )
 )
-#: a bar after the strength or the size with one of these words behind it starts a
-#: shop's description
-_ADVERT = re.compile(r"\b(?:perfume|fragrance|scent|luxury|oriental|long lasting)\b")
 
 #: Rule 7
 _GENERAL = frozenset(
@@ -234,7 +236,7 @@ _GENERAL = frozenset(
 class Parsed:
     """One listing as parse_listing reads it. ok is False with a reason of REASONS;
     too_long stands for a text that was not read. A part the title does not state is
-    None."""
+    None. Several strengths stand in one text, with a plus between them."""
 
     ok: bool = False
     reason: Optional[str] = None
@@ -297,16 +299,15 @@ def _strength(text: str) -> Optional[str]:
             found.append(label)
     if found != ["Extrait"] and _PARFUM.search(text):
         found.append("Parfum")
-    return "mixed" if len(found) > 1 else (found[0] if found else None)
+    return "+".join(found) or None
 
 
 def _gender(text: str) -> Tuple[Optional[str], str]:
     """The gender the text states, and the text without the letter that states it."""
-    words, named = set(text.split()), set(_without_advert(text).split())
-    letters = set(_LETTER.findall(text))
+    words, letters = set(text.split()), set(_LETTER.findall(text))
     text = " ".join(_LETTER.sub(" ", text).split())
-    men = bool(words & _MEN or named & _MEN_NAMED or "m" in letters)
-    women = bool(words & _WOMEN or named & _WOMEN_NAMED or letters & {"w", "f"})
+    men = bool(words & (_MEN | _MEN_NAMED) or "m" in letters)
+    women = bool(words & (_WOMEN | _WOMEN_NAMED) or letters & {"w", "f"})
     if "unisex" in words or "u" in letters or (men and women):
         return "unisex", text
     return ("men" if men else "women" if women else None), text
@@ -321,31 +322,22 @@ def _pack_kind(text: str, count: int) -> str:
         return "sample"
     if _REFILL.search(text):
         return "refill"
-    return "multi" if count > 1 else "bottle"
-
-
-def _without_advert(text: str) -> str:
-    """The title without a shop's description. Only the name is cut: a gift set or a
-    second strength named behind the bar still counts."""
-    for bar in re.finditer(r"\|", text):
-        head, tail = text[: bar.start()], text[bar.end() :]
-        if (_strength(head) or _ML.search(head)) and _ADVERT.search(tail):
-            return head
-    return text
+    return "multi" if count > 1 or _ML_PACK.search(text) else "bottle"
 
 
 def _name_words(text: str) -> List[str]:
     """Rule 6 on the title without the house, the gender letter and the count."""
-    text = _without_advert(text)
+    opening = [word for word in _words(text) if word != "pour"][:1]
     for _label, pattern in _STRENGTHS:
         text = pattern.sub(" ", text)
     text = _GRAMS.sub(r" \1g ", _OZ.sub(" ", _ML.sub(" ", text)))
-    words = _words(text)
-    named = ["1" if word == "one" else word for word in words if word not in _DROPPED]
-    if len(named) == 1 and words[0] in _LEADING:
-        return [words[0]] + named
+    named = [word for word in _words(text) if word not in _DROPPED]
+    named = ["1" if word == "one" else word for word in named]
+    front = _FRONT.match(" ".join(text.split()))
+    if len(named) == 1 and front and front.group(1) in _LEADING:
+        return [front.group(1)] + named
     # "Pour Homme", "Her": the gender word is the whole name
-    return named or [word for word in words if word in _MEN | _WOMEN][:1]
+    return named or [word for word in opening if word in _MEN | _WOMEN]
 
 
 def _parse(brand, title) -> Parsed:
@@ -378,8 +370,9 @@ def _parse(brand, title) -> Parsed:
     ):
         return Parsed(reason="no_core")
     if kind == "set":
-        parts = sorted((float(ml) for ml in _ML.findall(text)), reverse=True)
-        name += ["s" + "+".join("%g" % ml for ml in parts)] if parts else []
+        for unit, size in (("s", _ML), ("oz", _OZ)):
+            parts = sorted(map(float, size.findall(text)), reverse=True)
+            name += [unit + "+".join("%g" % part for part in parts)] if parts else []
     if count > 1:
         name.append("x%d" % count)
     return Parsed(

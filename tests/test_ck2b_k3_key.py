@@ -51,8 +51,9 @@ GOLDEN = (
     (TH, "Ember Nine Extrait de Parfum", "testhouse|embernine|Extrait|-|bottle"),
     (TH, "Ember Nine Parfum 50ml", "testhouse|embernine|Parfum|-|bottle"),
     (TH, "Ember Nine Perfume 50ml", "testhouse|embernine|-|-|bottle"),
-    (TH, "Ember Nine EDP & EDT", "testhouse|embernine|mixed|-|bottle"),
-    (TH, "Ember Nine Parfum EDP", "testhouse|embernine|mixed|-|bottle"),
+    (TH, "Ember Nine EDP & EDT", "testhouse|embernine|EDP+EDT|-|bottle"),
+    (TH, "Ember Nine Parfum EDP", "testhouse|embernine|EDP+Parfum|-|bottle"),
+    (TH, "Ember Parfum Extrait EDT", "testhouse|ember|EDT+Extrait+Parfum|-|bottle"),
     (TH, "Ember Pure Parfum / Extrait", "testhouse|emberpure|Extrait|-|bottle"),
     (TH, "Ember Le Parfum 50ml", "testhouse|emberleparfum|-|-|bottle"),
     (TH, "Ember Le Parfum EDP 50ml", "testhouse|emberleparfum|EDP|-|bottle"),
@@ -70,7 +71,7 @@ GOLDEN = (
     (TH, "Ember ParfumNatural Spray 90ml", "testhouse|ember|Parfum|-|bottle"),
     (TH, "Emberoudeau De ParfumNatural Spray", "testhouse|emberoud|EDP|-|bottle"),
     (TH, "Ember Limited Edtion EDP", "testhouse|emberlimitededtion|EDP|-|bottle"),
-    (TH, "E.D.P. 100ML Ember PARFUM", "testhouse|ember|mixed|-|bottle"),
+    (TH, "E.D.P. 100ML Ember PARFUM", "testhouse|ember|EDP+Parfum|-|bottle"),
     (TH, "Blue D P Ember 50ml", "testhouse|bluedpember|-|-|bottle"),
     (TH, "Ember E D Poudre EDT", "testhouse|emberedpoudre|EDT|-|bottle"),
     (TH, "Ember Eau Parfumee 100ml", "testhouse|embereauparfumee|-|-|bottle"),
@@ -99,8 +100,13 @@ GOLDEN = (
     (TH, "L HOMMES EMBER EDT", "testhouse|lhommesember|EDT|-|bottle"),
     (TH, "Lady Ember EDP", "testhouse|ladyember|EDP|women|bottle"),
     (TH, "Ember Male Female EDP", "testhouse|embermalefemale|EDP|unisex|bottle"),
-    (TH, "Ember EDP | Luxury Masculine Scent", "testhouse|ember|EDP|-|bottle"),
-    (TH, "Ember for Men EDP | Feminine Perfume", "testhouse|ember|EDP|men|bottle"),
+    (TH, "Pour Homme Ember EDT", "testhouse|hommeember|EDT|men|bottle"),
+    (TH, "For Her Ember EDP", "testhouse|herember|EDP|women|bottle"),
+    (TH, "Pour Homme Ember Nine EDT", "testhouse|embernine|EDT|men|bottle"),
+    (TH, "Testhouse - Pour Homme Ember EDT", "testhouse|hommeember|EDT|men|bottle"),
+    (TH, "(Testhouse) Man Ember EDT", "testhouse|manember|EDT|men|bottle"),
+    (TH, "Pour EDT Homme Ember", "testhouse|hommeember|EDT|men|bottle"),
+    (TH, "Uomo for Men EDT", "testhouse|uomo|EDT|men|bottle"),
     # kind of pack
     (TH, "Ember EDP 100ml Tester", "testhouse|ember|EDP|-|tester"),
     (TH, "Ember EDP (Tester without Cap)", "testhouse|ember|EDP|-|tester"),
@@ -116,7 +122,9 @@ GOLDEN = (
     (TH, "Ember Set of 2 EDP 50ml", "testhouse|embers50x2|EDP|-|set"),
     (TH, "Ember EDP 100ml 3 pcs", "testhouse|emberx3|EDP|-|multi"),
     (TH, "Ember EDP 100ml 1 pc", "testhouse|ember|EDP|-|bottle"),
-    (TH, "Ember EDP 24 ml Pack", "testhouse|ember|EDP|-|bottle"),
+    (TH, "Ember EDP 24 ml Pack", "testhouse|ember|EDP|-|multi"),
+    (TH, "Ember 24ml Pack", "testhouse|ember|-|-|multi"),
+    (TH, "Ember EDP 24 ml Pack of 2", "testhouse|emberx2|EDP|-|multi"),
     (TH, "Ember Gift Set", "testhouse|ember|-|-|set"),
     (TH, "Ember G/S EDP 50ml", "testhouse|embers50|EDP|-|set"),
     (TH, "Ember Set EDP 7,5ml + 100ml", "testhouse|embers100+7.5|EDP|-|set"),
@@ -126,6 +134,10 @@ GOLDEN = (
     (TH, "Ember EDP Set 50ml 2 Pieces", "testhouse|embers50x2|EDP|-|set"),
     (TH, "Ember EDP 50ml + Testhouse Nine 50ml", "testhouse|embernines50+50|EDP|-|set"),
     (TH, "Ember Miniature Gift Set 5ml", "testhouse|emberminiatures5|-|-|set"),
+    (TH, "Ember Set 0.3oz + 3.4 fl oz", "testhouse|emberoz3.4+0.3|-|-|set"),
+    (TH, "Ember Set 100ml + 1.7 oz", "testhouse|embers100oz1.7|-|-|set"),
+    (TH, "Ember EDP Gift for Her", "testhouse|ember|EDP|women|bottle"),
+    (TH, "Ember EDP Gift Forest", "testhouse|emberforest|EDP|-|set"),
     (TH, "Ember Perfume + Oil", "testhouse|emberoil|-|-|set"),
     (TH, "Ember EDP + 2 Oils", "testhouse|ember2oils|EDP|-|set"),
     (TH, "Ember (EDP 100ml) + Oil", "testhouse|emberoils100|EDP|-|set"),
@@ -160,10 +172,14 @@ GOLDEN = (
     (TH, "Exclusive Testhouse Ember EDP", "testhouse|ember|EDP|-|bottle"),
     (TH, "Exclusive Ember EDP", "testhouse|exclusiveember|EDP|-|bottle"),
     (TH, "Testhouse Exclusive Ember", "testhouse|exclusiveember|-|-|bottle"),
-    (TH, "Ember EDP | Luxury Scent for Men", "testhouse|ember|EDP|men|bottle"),
-    (TH, "Ember EDP - Long Lasting Noir", "testhouse|ember|EDP|-|bottle"),
+    # nothing is cut off as a shop's description: goods or the name may stand there
+    (TH, "Ember EDP | Luxury Perfume", "testhouse|emberluxury|EDP|-|bottle"),
+    (
+        TH,
+        "Ember EDP - Long Lasting Noir",
+        "testhouse|emberlonglastingnoir|EDP|-|bottle",
+    ),
     (TH, "Ember EDP 100ml - Noir", "testhouse|embernoir|EDP|-|bottle"),
-    (TH, "Ember EDP | Luxury Scent Gift Set", "testhouse|ember|EDP|-|set"),
     (TH, "Ember \u2013 Luxury Noir EDP", "testhouse|emberluxurynoir|EDP|-|bottle"),
     # one general word is a name once the strength or the gender stands beside it
     (TH, "Oud EDP", "testhouse|oud|EDP|-|bottle"),
@@ -202,7 +218,7 @@ GOLDEN = (
 #: every word of the rules: titles, the words that stand in them, the key's tail
 WORDS = (
     (
-        ("Ember Nine %s", "Ember Nine %s | Luxury Noir"),
+        ("Ember Nine %s", "Ember %s Nine", "%s Ember Nine"),
         "EDP/LEDP/EDPV/E.D.P/E.D.P./Eau de Parfum/Eau du Parfum/Eau di Parfum/"
         "Eue de Parfum/Eau Parfum/Eau de Parum/Eau de Perfum/Eau de Parfums/"
         "Eau de Parfume/Eau de Perfume/L'Eau de Parfum/L Eau de Parfum/L'Eau Parfum/"
@@ -210,19 +226,18 @@ WORDS = (
         "embernine|EDP|-|bottle",
     ),
     (
-        ("Ember Nine %s", "Ember Nine %s | Luxury Noir"),
+        ("Ember Nine %s", "Ember %s Nine", "%s Ember Nine"),
         "EDT/LEDT/EDTV/E.D.T./Eau de Toilette/Eau de Toilet/Eau de Toilete/"
         "Eau de Toillete/Eau de Toiette/L'Eau de Toilette/L Eau de Toilette",
         "embernine|EDT|-|bottle",
     ),
     (
-        ("Ember Nine %s", "Ember Nine %s | Luxury Noir"),
+        ("Ember Nine %s", "Ember %s Nine", "%s Ember Nine"),
         "EDC/E.D.C./Eau de Cologne",
         "embernine|EDC|-|bottle",
     ),
-    (("Ember Nine %s | Luxury Noir",), "100ml/100 ml", "embernine|-|-|bottle"),
     (
-        ("Ember Nine %s", "Ember Nine %s | Luxury Noir"),
+        ("Ember Nine %s", "Ember %s Nine", "%s Ember Nine"),
         "Extrait/Extrait de Parfum/Extrait de Perfume/Extrait Parfum/Extrait Perfume",
         "embernine|Extrait|-|bottle",
     ),
@@ -234,15 +249,12 @@ WORDS = (
         "without cap/w cap/w o cap",
         "ember|EDP|-|bottle",
     ),
+    (("Test%s House Ember EDP",), " |/ -/,/;/\u2013/\u2014", "ember|EDP|-|bottle"),
+    # no pack of nine: a bar, a dash or a comma ends what belongs together
     (
-        ("Ember EDP%s Luxury Noir", "Ember 100ml%s Luxury Noir EDP"),
-        " |/ -/,/;/\u2013/\u2014",
-        "ember|EDP|-|bottle",
-    ),
-    (
-        ("Ember Nine EDP | %s Noir",),
-        "Perfume/Fragrance/Scent/Luxury/Oriental/Long Lasting",
-        "embernine|EDP|-|bottle",
+        ("Ember 9%s Pieces of Oud EDP",),
+        " |/ -/ --/,/;/\u2013/\u2014",
+        "ember9piecesofoud|EDP|-|bottle",
     ),
     (
         ("Ember %s EDT",),
@@ -256,12 +268,12 @@ WORDS = (
     ),
     (
         ("Ember (%s) EDT", "Ember [%s] EDT", "Ember {%s} EDT", "(%s) Ember EDT"),
-        "M/m/ M /Men/For Men/For Him/Pour Homme",
+        "M/m/ M /Men/Man/For Men/For Him/Pour Homme",
         "ember|EDT|men|bottle",
     ),
     (
         ("Ember (%s) EDT", "Ember [%s] EDT", "Ember {%s} EDT", "(%s) Ember EDT"),
-        "W/w/F/f/ W /Women/For Women/For Her/Pour Femme",
+        "W/w/F/f/ W /Women/Woman/For Women/For Her/Pour Femme",
         "ember|EDT|women|bottle",
     ),
     (
@@ -279,12 +291,12 @@ WORDS = (
     ),
     (
         ("Ember EDP %s",),
-        "3.4 oz +/3.4 fl oz +/+ 0.3 oz/+ 0.3 fl oz/3.4 oz + 0.3 oz",
-        "ember|EDP|-|set",
+        "3.4 oz +/3.4 fl oz +/+ 3.4 oz/+ 3.4 fl oz/+ 3.4oz",
+        "emberoz3.4|EDP|-|set",
     ),
     (("Ember EDP %s",), "10ml +/10 ml +/+ 10ml/+ 10 ml", "embers10|EDP|-|set"),
     # behind a number only the size after the plus tells the set
-    (("Ember 24 %s",), "+ 0.3 oz/+ 0.3 fl oz", "ember24|-|-|set"),
+    (("Ember 24 %s",), "+ 0.3 oz/+ 0.3 fl oz", "ember24oz0.3|-|-|set"),
     (("Ember 24 %s",), "+ 10ml/+ 10 ml", "ember24s10|-|-|set"),
     (("Ember EDP %s",), "tester/tester with cap", "ember|EDP|-|tester"),
     (("Ember EDP %s",), "refill/refil", "ember|EDP|-|refill"),
@@ -345,6 +357,10 @@ SAME = (
     ("Ember & Ash EDP", "Ember and Ash EDP"),
     ("Ember Set (EDP 10ml + EDP 100ml)", "Ember Gift Set EDP 100ml + 10ml"),
     ("Ember EDP + Oil", "Ember EDP + Oil Gift Set"),
+    ("Ember Parfum EDP", "Ember EDP Parfum 50ml"),
+    ("Pour Homme Intense EDP", "Homme Intense EDP"),
+    ("Ember Set 3.4 oz + 0.3 oz", "Ember Gift Set 0.3 fl oz + 3.4 fl oz"),
+    ("Ember EDP 24 ml Pack", "Ember Eau de Parfum 24ml Pack"),
 )
 
 #: two titles of one house that name two products
@@ -388,6 +404,21 @@ APART = (
     ("Man Intense EDT", "Intense for Men EDT"),
     ("Her Ember EDP", "Ember for Women EDP"),
     ("Ember \u9999 EDP", "Ember \u6c34 EDP"),
+    # the second reading of 24 Dec: each of these pairs had one key
+    ("Ember Parfum EDP 100ml", "Ember Parfum EDT 100ml"),
+    ("Ember EDP & EDT", "Ember Extrait EDP"),
+    ("Ember 20ml - Perfume Oil", "Ember 100ml"),
+    ("Ember 50ml, Hair Perfume", "Ember 100ml"),
+    ("Ember EDP 100ml - Intense Perfume", "Ember EDP 100ml"),
+    ("Ember EDP 100ml - Fresh Perfume", "Ember EDP 100ml"),
+    ("Blend EDP - Ember Perfume 50ml", "Blend EDP - Cedar Perfume 50ml"),
+    ("Ember Set EDP, Perfume + Lotion", "Ember Set EDP, Perfume + Shower Gel"),
+    ("Men 100ml - Ember Fragrance", "Men 100ml - Cedar Fragrance"),
+    ("Ember EDP Gift for Her", "Ember EDP for Women Gift Set"),
+    ("Pour Homme Intense EDP", "Intense for Men EDP"),
+    ("For Her Intense EDP", "Intense for Her EDP"),
+    ("Ember Set EDP 3.4 oz + 0.3 oz", "Ember Set EDP 1.7 oz + 0.3 oz"),
+    ("Ember EDP 24 ml Pack", "Ember EDP 24ml"),
 )
 
 REFUSED = (
@@ -407,6 +438,13 @@ REFUSED = (
     (TH, "Testhouse EDP 100ml", "no_core"),
     (TH, "Perfume Spray 100ml", "no_core"),
     (TH, "Oud 100ml", "no_core"),
+    # a gender word names the perfume only where it opens the title
+    (TH, "EDP for Women 100ml", "no_core"),
+    (TH, "Perfume for Men 100ml", "no_core"),
+    (TH, "EDP Women 100ml", "no_core"),
+    (TH, "100ml Pour Homme", "no_core"),
+    (TH, "Testhouse for Men EDT", "no_core"),
+    (TH, "Set (EDT 100ml + 20ml Men)", "no_core"),
 )
 
 #: spellings the other two lists join to a house and this table keeps apart from it
