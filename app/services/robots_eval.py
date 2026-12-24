@@ -91,20 +91,28 @@ MAX_RULES = 4_000
 
 _Group = Tuple[frozenset, List[Tuple[bool, str]]]
 
-#: A byte-order mark at the start of a file: the one character; its three bytes read as
+#: A byte-order mark in front of a line: the one character; its three bytes read as
 #: Latin-1, windows-1256 or ISO 8859-6; or three bytes that nothing could read. It is no
-#: part of the first line's key.
+#: part of the line's key.
 _MARK = re.compile("(?:\ufeff|\u00ef\u00bb[\u00bf\u061f]|\u064f\u061b\u061f|\ufffd{3})++")
 
 
 def _clean_lines(txt: object) -> List[str]:
-    """The body's lines. A byte-order mark in front of the first one is dropped: behind
-    it the ``User-agent`` line is no known key, and the rules of its group are lost."""
+    """The body's lines, each without a byte-order mark in front: behind one a
+    ``User-agent`` line is no known key, and the rules of its group are lost. The mark
+    stands on a later line where another text was put in front of a whole file."""
     if not isinstance(txt, str):
         return []
-    txt = txt[:MAX_ROBOTS_CHARS]
-    mark = _MARK.match(txt)
-    return (txt[mark.end() :] if mark else txt).splitlines()
+    lines = txt[:MAX_ROBOTS_CHARS].splitlines()
+    marks = map(_MARK.match, lines)
+    return [line[mark.end() :] if mark else line for line, mark in zip(lines, marks)]
+
+
+def _agent_name(value: str) -> str:
+    """The name in a ``User-agent`` line, in lower case. A value that holds our whole name,
+    such as ``QarenBot/1.0`` or all that we send, means us and is read as that name."""
+    own, said = NAMED_AGENT.lower(), value.lower()
+    return own if own in said else said
 
 
 def parse_groups(txt: object) -> List[_Group]:
@@ -130,7 +138,7 @@ def parse_groups(txt: object) -> List[_Group]:
                 groups.append((frozenset(agents), rules))
                 agents, rules = set(), []
             if value:
-                agents.add(value.lower())
+                agents.add(_agent_name(value))
         elif key in ("allow", "disallow"):
             if not agents:
                 continue  # a rule with no group above it is not addressed to anyone

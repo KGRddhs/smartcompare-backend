@@ -1,7 +1,8 @@
 """INC-ROB1: one reading for all lines of a robots file.
 
-A byte-order mark at the start of a file is no part of the first line's key: a file saved
-with one keeps all its rules, its wait and its sitemap. The ``Sitemap`` key is read like every
+A byte-order mark in front of a line is no part of its key: a file saved with one keeps
+all its rules, its wait and its sitemap, also where another text stands in front of it. A
+``User-agent`` line that holds our whole name means us. The ``Sitemap`` key is read like every
 other key, with blanks around it. Every reader of the file sits on the same lines:
 the evaluator, the robots registry's rules, wait and stored record, and the two page
 readers. Pure rows: no request, no clock, no database; every host is invented, under
@@ -135,6 +136,92 @@ def test_r10_the_page_readers_see_the_rules(mark, name):
     assert reader.whole_site_disallowed(closed) is True
 
 
+#: What a network puts in front of a shop's own file: a group for every agent, one for another.
+FRONT = "User-agent: *\nAllow: /\n\nUser-agent: OtherBot\nDisallow: /\n\n"
+
+
+@marked
+def test_r15_a_file_behind_another_text_keeps_its_rules(mark):
+    """The mark then stands on a later line; all readers give the answers without one."""
+    body = FRONT + mark + BODY
+    assert re_.parse_groups(body) == re_.parse_groups(FRONT + BODY)
+    for path, want in ANSWERS.items():
+        assert re_.can_fetch(body, AGENT, SITE + path) is want
+        assert re_.can_fetch(body, "*", SITE + path) is want
+        assert re_.can_fetch(body, "OtherBot", SITE + path) is False
+    assert rr.parse_crawl_delay(body, AGENT) == 20.0
+    rules = [["allow", "/"]] + RULES
+    assert rr._rules_of(body) == ({"qarenbot": rules, "star": rules}, False)
+    assert _reader("salla").fresh_rules(body) == {"qarenbot": rules, "star": rules}
+
+
+@marked
+def test_r16_a_later_line_that_closes_the_site(mark):
+    body = FRONT + mark + "User-agent: *\nDisallow: /products.json\n"
+    assert re_.can_fetch(body, AGENT, SITE + "/products.json") is False
+    verdict = rr.decide_robots(200, {}, body, [SITE + "/products.json"])
+    assert verdict.state == "disallow"
+
+
+@marked
+def test_r17_a_marked_line_ends_the_group_of_every_agent(mark):
+    """The other direction: what follows is said to another agent only, as without a mark."""
+    body = (
+        "User-agent: *\nDisallow: /admin\n%sUser-agent: OtherBot\nDisallow: /\n" % mark
+    )
+    assert re_._clean_lines(body)[2] == "User-agent: OtherBot"
+    assert re_.can_fetch(body, AGENT, SITE + "/products/x") is True
+    assert re_.can_fetch(body, AGENT, SITE + "/admin") is False
+    assert re_.can_fetch(body, "OtherBot", SITE + "/products/x") is False
+
+
+@marked
+@pytest.mark.parametrize("end", ["\n", "\r\n", "\r"])
+def test_r18_every_key_behind_a_mark(mark, end):
+    body = end.join(mark + line for line in BODY.split("\n"))
+    assert re_.parse_groups(body) == re_.parse_groups(BODY)
+    assert re_.sitemaps(body) == [SITE + "/sitemap.xml"]
+    assert rr.parse_crawl_delay(body, AGENT) == 20.0
+
+
+OURS = {
+    "with a version": "QarenBot/1.0",
+    "another version": "qarenbot/27",
+    "a blank": "QarenBot 1.0",
+    "all that we send": re_.QARENBOT_UA,
+    "in brackets": "Mozilla/5.0 (compatible; QARENBOT/1.0; +https://bot.example.test)",
+    "beside another": "OtherBot, QarenBot",
+    "the name alone": "QarenBot",
+}
+
+
+@pytest.mark.parametrize("name", list(OURS))
+def test_r19_a_line_that_holds_our_name_means_us(name):
+    said = "User-agent: %s\nCrawl-delay: 30\nDisallow: /\n" % OURS[name]
+    for body in (
+        "User-agent: *\nAllow: /\n\n" + said,
+        said + "\nUser-agent: *\nAllow: /\n",
+    ):
+        assert re_.can_fetch(body, AGENT, SITE + "/products/x") is False
+        assert re_.can_fetch(body, re_.QARENBOT_UA, SITE + "/products/x") is False
+        assert re_.can_fetch(body, "*", SITE + "/products/x") is True
+        assert re_.can_fetch(body, "OtherBot", SITE + "/products/x") is True
+        assert rr.parse_crawl_delay(body, AGENT) == 30.0
+        assert rr.parse_crawl_delay(body, "*") is None
+        verdict = rr.decide_robots(200, {}, body, [SITE + "/"])
+        assert verdict.state == "disallow"
+        assert _reader("zid").fresh_rules(body)["qarenbot"] == [["disallow", "/"]]
+
+
+def test_r20_our_groups_are_read_together():
+    body = (
+        "User-agent: QarenBot\nDisallow: /a\n\nUser-agent: QarenBot/1.0\nDisallow: /b\n"
+    )
+    assert re_.can_fetch(body, AGENT, SITE + "/a") is False
+    assert re_.can_fetch(body, AGENT, SITE + "/b") is False
+    assert re_.can_fetch(body, AGENT, SITE + "/c") is True
+
+
 KEYS = ["Sitemap :", "Sitemap\t:", "SITEMAP   :", "  sitemap : ", " \tSiteMap\t :\t"]
 
 
@@ -221,14 +308,17 @@ def test_c06_a_mark_inside_a_line_stays(mark):
     assert re_.parse_groups(body) == [(frozenset({"*"}), [(False, "/a%sb" % mark)])]
 
 
-@pytest.mark.parametrize("mark", list(MARKS.values())[1:], ids=list(MARKS)[1:])
-def test_c11_a_mark_in_front_of_a_later_line_stays(mark):
-    """Only the start of the file is mended: further down the stricter reading stays."""
-    body = (
-        "User-agent: *\nDisallow: /admin\n%sUser-agent: OtherBot\nDisallow: /\n" % mark
-    )
-    assert re_._clean_lines(body)[2] == mark + "User-agent: OtherBot"
-    assert re_.can_fetch(body, AGENT, SITE + "/products/x") is False
+NOT_OURS = ["OtherBot/1.0", "Qaren/1.0", "Mozilla/5.0", "Qaren Bot", "QarenBo", "*"]
+
+
+@pytest.mark.parametrize("name", NOT_OURS)
+def test_c11_other_names_stay_as_written(name):
+    body = "User-agent: %s\nCrawl-delay: 9\nDisallow: /x\n" % name
+    assert re_.parse_groups(body) == [(frozenset({name.lower()}), [(False, "/x")])]
+    assert rr._delay_groups(body) == [(frozenset({name.lower()}), [9.0])]
+    # a group for every agent, and one for a part of our name, speak to us as before
+    want = name not in ("*", "QarenBo")
+    assert re_.can_fetch(body, AGENT, SITE + "/x") is want
 
 
 NO_MARK = {
@@ -242,7 +332,8 @@ NO_MARK = {
 
 @pytest.mark.parametrize("start", list(NO_MARK.values()), ids=list(NO_MARK))
 def test_c12_what_is_no_mark_stays(start):
-    assert re_._clean_lines(start + "User-agent: *") == [start + "User-agent: *"]
+    lines = [start + "User-agent: *", "", start + "Disallow: /"]
+    assert re_._clean_lines("\n".join(lines)) == lines
 
 
 @pytest.mark.parametrize("body", [None, 7, b"User-agent: *\nDisallow: /\n", ["x"]])
@@ -275,6 +366,7 @@ HOSTILE = {
     "marks": MARK * 500_000 + "\n" + BODY,
     "latin marks": LATIN * 160_000 + "\n" + BODY,
     "a mark a line": (MARK + "\n") * 250_000 + BODY,
+    "marks on each line": (LATIN * 30 + "\n") * 5_000 + BODY,
     "empty lines": "\n" * 500_000 + BODY,
     "blank keys": "Sitemap" + " " * 500_000 + ":x\n" + BODY,
 }

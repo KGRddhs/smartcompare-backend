@@ -345,7 +345,7 @@ def _delay_groups(body: Any) -> List[Tuple[frozenset, List[float]]]:
                 groups.append((frozenset(agents), delays))
                 agents, delays, has_rule = set(), [], False
             if value:
-                agents.add(value.lower())
+                agents.add(robots_eval._agent_name(value))
         elif key in ("allow", "disallow"):
             if agents:
                 has_rule = True
