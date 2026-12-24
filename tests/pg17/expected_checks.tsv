@@ -773,7 +773,7 @@
 060	after	C02 needs	kb_offers_observation	present	true
 060	after	C03 function	import1_write_records	arguments	p_holder text, p_rows jsonb
 060	after	C03 function	import1_write_records	body_names_execute	false
-060	after	C03 function	import1_write_records	body_sha256	4XE/k8uyPSSnlazJWIjA+t6c5xPb+v4L55QAt6O3aKw=
+060	after	C03 function	import1_write_records	body_sha256	/QqwkmJpZaCs8bZWwdQpxlVudN63zPf1r4lPrptRbWM=
 060	after	C03 function	import1_write_records	body_unqualified	0
 060	after	C03 function	import1_write_records	count	1
 060	after	C03 function	import1_write_records	row_security_off	true
@@ -805,8 +805,61 @@
 060	before	C06 functions of 059	kb_import_	count	6
 060	new	function	import1_write_records(text,jsonb)	arguments	p_holder text, p_rows jsonb
 060	new	function	import1_write_records(text,jsonb)	language, definer, strict, volatility, parallel, settings, owner	plpgsql f f v u {search_path=public,row_security=off} postgres
-060	new	function	import1_write_records(text,jsonb)	md5 of the body	d98737aac094e72bb6a1a7c1d30534c2
+060	new	function	import1_write_records(text,jsonb)	md5 of the body	e160a8d30a0d2d8a72a637d5e647ce64
 060	new	function	import1_write_records(text,jsonb)	returns	jsonb
 060	new	right	import1_write_records(text,jsonb)	postgres	EXECUTE
 060	new	right	import1_write_records(text,jsonb)	service_role	EXECUTE
 060	twice	second run	060_import1_write_records.sql	without a rollback	060 guard: already present: import1_write_records (060 is applied once; read the check file)
+062	after	K01 server	server	version_at_least_150000	true
+062	after	K02 price_table	kb_offers	columns	17
+062	after	K02 price_table	kb_offers	policies	0
+062	after	K02 price_table	kb_offers	present	true
+062	after	K02 price_table	kb_offers	row_security	true
+062	after	K03 new_columns	shop_brand	as_meant	true
+062	after	K03 new_columns	shop_option	as_meant	true
+062	after	K03 new_columns	shop_title	as_meant	true
+062	after	K04 length_checks	kb_offers_shop_brand_len	present_and_valid	true
+062	after	K04 length_checks	kb_offers_shop_option_len	present_and_valid	true
+062	after	K04 length_checks	kb_offers_shop_title_len	present_and_valid	true
+062	after	K05 constraints	kb_offers	kind_c	13
+062	after	K05 constraints	kb_offers	kind_f	2
+062	after	K05 constraints	kb_offers	kind_p	1
+062	after	K05 constraints	kb_offers	kind_u	1
+062	after	K06 app_roles	kb_offers	anon_holds_any	false
+062	after	K06 app_roles	kb_offers	authenticated_holds_any	false
+062	after	K07 service_role	kb_offers	holds_insert	true
+062	after	K07 service_role	kb_offers	holds_select	true
+062	after	K07 service_role	kb_offers	holds_update	true
+062	after	K08 latest_view	kb_offers_latest	columns	14
+062	after	K09 rows	kb_offers	rows	0
+062	after	K09 rows	kb_offers	rows_with_a_text	0
+062	before	K01 server	server	version_at_least_150000	true
+062	before	K02 price_table	kb_offers	columns	14
+062	before	K02 price_table	kb_offers	policies	0
+062	before	K02 price_table	kb_offers	present	true
+062	before	K02 price_table	kb_offers	row_security	true
+062	before	K03 new_columns	shop_brand	as_meant	false
+062	before	K03 new_columns	shop_option	as_meant	false
+062	before	K03 new_columns	shop_title	as_meant	false
+062	before	K04 length_checks	kb_offers_shop_brand_len	present_and_valid	false
+062	before	K04 length_checks	kb_offers_shop_option_len	present_and_valid	false
+062	before	K04 length_checks	kb_offers_shop_title_len	present_and_valid	false
+062	before	K05 constraints	kb_offers	kind_c	10
+062	before	K05 constraints	kb_offers	kind_f	2
+062	before	K05 constraints	kb_offers	kind_p	1
+062	before	K05 constraints	kb_offers	kind_u	1
+062	before	K06 app_roles	kb_offers	anon_holds_any	false
+062	before	K06 app_roles	kb_offers	authenticated_holds_any	false
+062	before	K07 service_role	kb_offers	holds_insert	true
+062	before	K07 service_role	kb_offers	holds_select	true
+062	before	K07 service_role	kb_offers	holds_update	true
+062	before	K08 latest_view	kb_offers_latest	columns	14
+062	before	K09 rows	kb_offers	rows	0
+062	before	K09 rows	kb_offers	rows_with_a_text	0
+062	new	column	kb_offers	shop_brand	text f
+062	new	column	kb_offers	shop_option	text f
+062	new	column	kb_offers	shop_title	text f
+062	new	constraint	kb_offers	kb_offers_shop_brand_len	t CHECK (((shop_brand IS NULL) OR ((char_length(shop_brand) >= 1) AND (char_length(shop_brand) <= 128))))
+062	new	constraint	kb_offers	kb_offers_shop_option_len	t CHECK (((shop_option IS NULL) OR ((char_length(shop_option) >= 1) AND (char_length(shop_option) <= 256))))
+062	new	constraint	kb_offers	kb_offers_shop_title_len	t CHECK (((shop_title IS NULL) OR ((char_length(shop_title) >= 1) AND (char_length(shop_title) <= 512))))
+062	twice	second run	062_kb_offers_shop_title.sql	without a rollback	passes

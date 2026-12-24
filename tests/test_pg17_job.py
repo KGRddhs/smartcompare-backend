@@ -122,5 +122,5 @@ def test_the_saved_answers_stand_for_the_texts_that_the_job_knows():
     for row in rows:
         texts.setdefault(row[1], set()).add(row[0])
     assert set(texts) == {"before", "after", "gone", "new", "twice"}
-    assert texts["before"] == texts["after"] >= {"056", "058", "059", "060"}
-    assert texts["new"] == texts["twice"] >= {"056", "057", "058", "059", "060"}
+    assert texts["before"] == texts["after"] >= {"056", "058", "059", "060", "062"}
+    assert texts["new"] == texts["twice"] >= {"056", "057", "058", "059", "060", "062"}
