@@ -83,7 +83,7 @@
    },
    "body": "{\"success\":true,\"products\":[{\"brand\":\"Dior\",\"name\":\"Sauvage\"},{\"brand\":\"Chanel\",\"name\":\"Bleu de Chanel\"}],\"metadata\":{\"total_cost\":0.01},\"category\":\"fragrances\"}",
    "logs": [
-    "Text comparison request: dior sauvage vs bleu de chanel"
+    "Text comparison request: query_hash=19bcc46b0ee8 length=30"
    ]
   },
   "G02": {
@@ -166,7 +166,7 @@
    },
    "body": "{\"success\":true,\"products\":[{\"brand\":\"Dior\",\"name\":\"Sauvage\"},{\"brand\":\"Chanel\",\"name\":\"Bleu de Chanel\"}],\"metadata\":{\"total_cost\":0.01},\"category\":\"fragrances\"}",
    "logs": [
-    "Text comparison request: macbook air laptop vs dell xps laptop"
+    "Text comparison request: query_hash=65738c850394 length=37"
    ]
   },
   "G03": {
@@ -488,7 +488,7 @@
    },
    "body": "{\"success\":false,\"error\":\"Comparison limit reached (daily_limit)\",\"code\":\"USAGE_LIMIT\",\"request_id\":\"s10-rid\"}",
    "logs": [
-    "Text comparison request: dior sauvage vs bleu de chanel"
+    "Text comparison request: query_hash=19bcc46b0ee8 length=30"
    ]
   },
   "G08": {
@@ -744,7 +744,7 @@
    "body": "{\"success\":true,\"products\":[{\"brand\":\"Dior\",\"name\":\"Sauvage\"},{\"brand\":\"Chanel\",\"name\":\"Bleu de Chanel\"}],\"metadata\":{\"total_cost\":0.01},\"category\":\"fragrances\"}",
    "logs": [
     "[paid-auth] admin credential accepted route=POST /api/v1/text/compare",
-    "Text comparison request: best laptop vs dell laptop"
+    "Text comparison request: query_hash=9b1afe0e4688 length=26"
    ]
   }
  }
