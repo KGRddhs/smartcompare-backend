@@ -192,11 +192,17 @@ import {
 } from '../theme';
 import { motion } from '../theme/motion';
 import { features } from '../config/features';
-import { holdsAddress, linkFromPaste, withScheme } from '../utils/linkFromPaste';
 import {
   looksLikeTwoProducts,
   splitComparisonShape,
 } from '../utils/parseComparisonShape';
+import {
+  apart,
+  holdsAddress,
+  linkFromPaste,
+  twoLinksFromPaste,
+  withScheme,
+} from '../utils/linkFromPaste';
 import { looksLikeUrl } from '../utils/urlPasteDetect';
 
 export type TwoInputMode = 'text' | 'url';
@@ -256,8 +262,12 @@ function validateText(raw: string): boolean {
  */
 function cutName(next: string, prev = ''): string {
   if (next.length <= TEXT_MAX) return next;
+  // the first half of a character that takes two places
+  const half = /[\uD800-\uDBFF]$/;
   let head = 0;
   while (head < prev.length && prev[head] === next[head]) head += 1;
+  // two such characters may begin alike
+  if (half.test(prev.slice(0, head))) head -= 1;
   let tail = 0;
   while (
     tail < prev.length - head &&
@@ -267,14 +277,19 @@ function cutName(next: string, prev = ''): string {
   }
   // the box held a longer text (one with a link): its first characters
   if (head + tail > TEXT_MAX) tail = 0;
-  // never half of a character that takes two places
-  const kept = next.slice(0, TEXT_MAX - tail).replace(/[\uD800-\uDBFF]$/, '');
+  const kept = next.slice(0, TEXT_MAX - tail).replace(half, '');
   return kept + next.slice(next.length - tail);
 }
 
 /** LINK-1: the link a Link box keeps of a text: its one address, or the address it lacks the scheme of. */
 function linkOf(raw: string): string | null {
   return linkFromPaste(raw) ?? withScheme(raw);
+}
+
+/** LINK-1: did a text lose more than the blanks round its link? A scheme that was added is no loss. */
+function lostWords(raw: string, link: string): boolean {
+  const text = raw.trim();
+  return link !== text && link !== `https://${text}`;
 }
 
 function validateUrl(raw: string): boolean {
@@ -333,6 +348,9 @@ function TwoInputShell({
   const [caption, setCaption] = useState<CaptionKind>(null);
   const [captionBox, setCaptionBox] = useState<'a' | 'b'>('a');
 
+  // LINK-1: what the boxes hold, newer than the render when a letter and the leaving of a box come at once.
+  const heldRef = useRef({ ...initialPair });
+
   const boxARef = useRef<TextInput>(null);
   const boxBRef = useRef<TextInput>(null);
   const mountAtRef = useRef<number>(Date.now());
@@ -351,8 +369,8 @@ function TwoInputShell({
 
   const validate = useCallback(
     (s: string) => {
-      // LINK-1: exactly one address and nothing round it
-      if (mode === 'url') return validateUrl(s) && (!linkWhole || linkFromPaste(s) === s.trim());
+      // LINK-1: one address, not two
+      if (mode === 'url') return validateUrl(s) && (!linkWhole || linkFromPaste(s) !== null);
       return validateText(s) && !(linkWhole && holdsAddress(s));
     },
     [mode, linkWhole]
@@ -363,6 +381,7 @@ function TwoInputShell({
   const persistA = useCallback(
     (next: string) => {
       cacheRef.current[mode].a = next;
+      heldRef.current.a = next;
       setBoxAState(next);
       // Reset validity flag while editing (spec § 4.2 — no keystroke validation)
       if (validA) setValidA(false);
@@ -372,6 +391,7 @@ function TwoInputShell({
   const persistB = useCallback(
     (next: string) => {
       cacheRef.current[mode].b = next;
+      heldRef.current.b = next;
       setBoxBState(next);
       if (validB) setValidB(false);
     },
@@ -381,10 +401,15 @@ function TwoInputShell({
   // Re-seed boxes when mode prop flips (preserve other mode's state).
   useEffect(() => {
     const seeded = cacheRef.current[mode];
-    setBoxAState(initialA ?? seeded.a);
-    setBoxBState(initialB ?? seeded.b);
-    setValidA(validate(initialA ?? seeded.a));
-    setValidB(validate(initialB ?? seeded.b));
+    // LINK-1: a link that was not put right before the tab changed is put right when it comes back
+    const fill = (text: string) => (linkWhole && mode === 'url' && linkOf(text)) || text;
+    const a = fill(initialA ?? seeded.a);
+    const b = fill(initialB ?? seeded.b);
+    heldRef.current = { a, b };
+    setBoxAState(a);
+    setBoxBState(b);
+    setValidA(validate(a));
+    setValidB(validate(b));
     mountAtRef.current = Date.now();
     // Auto-focus Box A only on FIRST mount per mode (spec § 4.4).
     if (!firstMountedModesRef.current.has(mode)) {
@@ -424,6 +449,8 @@ function TwoInputShell({
   const handleBoxChange = useCallback(
     (box: 'a' | 'b', next: string, prev: string) => {
       const jumped = next.length - prev.length >= PASTE_JUMP_THRESHOLD;
+      // LINK-1: a link pasted right behind or in front of another is a second one, not a part of it.
+      if (linkWhole && mode === 'url' && jumped) next = apart(prev, next);
       // `trimmed` is reserved for the cache seed below (where leading/
       // trailing whitespace would corrupt the saved URL). The predicate
       // check itself MUST use the raw `next` per spec § 4.1.2 — anchored
@@ -431,15 +458,16 @@ function TwoInputShell({
       // auto-mode-switch stays conservative (OQ-FE caller-side).
       const trimmed = next.trim();
       const persist = box === 'a' ? persistA : persistB;
+      const held = linkWhole && holdsAddress(next);
       // LINK-1: a name box that holds an address is left as it is and said to be the wrong box.
-      const strayLink = linkWhole && mode === 'text' && holdsAddress(next);
+      const strayLink = held && mode === 'text';
 
       // LINK-1: a Link box keeps the one link of a paste (before the split: a link may hold a comma).
       if (linkWhole && mode === 'url' && jumped) {
         const link = linkOf(next);
         if (link !== null) {
           persist(link);
-          if (link.length < trimmed.length) showCaption('link_kept', box);
+          if (lostWords(next, link)) showCaption('link_kept', box);
           return;
         }
       }
@@ -449,7 +477,10 @@ function TwoInputShell({
         const urlCache = cacheRef.current.url;
         const linkOccupied = urlCache.a.length > 0 || urlCache.b.length > 0;
         if (!linkOccupied) {
-          cacheRef.current.url.a = (linkWhole && linkFromPaste(next)) || trimmed;
+          // LINK-1: two links without a blank between them fill both Link boxes.
+          const pair = linkWhole ? twoLinksFromPaste(next) : null;
+          cacheRef.current.url.a = pair?.[0] ?? trimmed;
+          if (pair) cacheRef.current.url.b = pair[1];
           // restore origin to pre-paste value so Text mode is unchanged.
           if (box === 'a') persistA(prev);
           else persistB(prev);
@@ -461,15 +492,17 @@ function TwoInputShell({
       }
 
       // § 4.1.1 — comparison-shape paste → auto-split (sibling must be empty).
-      if (jumped && !strayLink && looksLikeTwoProducts(next)) {
+      // LINK-1: a text that holds an address is split between its two links, never at a comma inside one.
+      const links = held && mode === 'url' ? twoLinksFromPaste(next) : null;
+      if (jumped && (links || (!held && looksLikeTwoProducts(next)))) {
         const sibling = box === 'a' ? boxB : boxA;
         if (sibling.trim().length === 0) {
-          const split = splitComparisonShape(next);
+          const split = links ?? splitComparisonShape(next);
           // LINK-1: the phone's limit let no separator past the first TEXT_MAX characters through.
           const cut = linkWhole && mode === 'text';
           if (split && !(cut && split[0].length > TEXT_MAX)) {
             const [left, right] = split;
-            persistA(cut ? cutName(left) : left);
+            persistA(left);
             persistB(cut ? cutName(right) : right);
             showCaption('paste_split');
             onPasteSplit?.(box);
@@ -490,8 +523,9 @@ function TwoInputShell({
   // Blur → re-run validator (spec § 4.2 single check point).
   // LINK-1: a link typed, or pasted over a longer text, is put right here as well.
   const settle = useCallback(
-    (box: 'a' | 'b', text: string): string => {
-      if (!linkWhole) return text;
+    (box: 'a' | 'b', rendered: string): string => {
+      if (!linkWhole) return rendered;
+      const text = heldRef.current[box];
       if (mode === 'text') {
         if (holdsAddress(text)) showCaption('link_box', box);
         return text;
@@ -500,7 +534,7 @@ function TwoInputShell({
       if (link === null || link === text) return text;
       if (box === 'a') persistA(link);
       else persistB(link);
-      if (link.length < text.trim().length) showCaption('link_kept', box);
+      if (lostWords(text, link)) showCaption('link_kept', box);
       return link;
     },
     [linkWhole, mode, persistA, persistB, showCaption]
@@ -563,11 +597,11 @@ function TwoInputShell({
   const returnKeyB: 'search' | 'go' = mode === 'url' ? 'go' : 'search';
   const boxLimit = mode === 'url' || linkWhole ? URL_MAX : TEXT_MAX;
 
-  // LINK-1: the caption stands under the box the text is in.
+  // LINK-1: the caption stands under the box the text is in, and only in its own tab.
   const linkCaption = (box: 'a' | 'b') =>
-    (caption === 'link_kept' || caption === 'link_box') && captionBox === box ? (
+    caption === (mode === 'url' ? 'link_kept' : 'link_box') && captionBox === box ? (
       <Text testID={`${testID}-caption-link-${box}`} style={[styles.caption, isAR && styles.captionAR]}>
-        {t(caption === 'link_kept' ? 'home.compare.link_kept_caption' : 'home.compare.link_box_caption')}
+        {t(mode === 'url' ? 'home.compare.link_kept_caption' : 'home.compare.link_box_caption')}
       </Text>
     ) : null;
 
