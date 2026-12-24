@@ -18,6 +18,8 @@ from app.middleware.rate_limiter import limiter
 # dedicated `dns-resolve` pool under ENABLE_OFFLOOP_DNS_RESOLVE and falls back
 # to the byte-identical inline sync call when the flag is OFF.
 from app.utils.url_validator import _validate_url_offloop_or_sync
+# D03b: the ONE banned-host list, asked before the address guard with no switch.
+from app.services.deny_hosts import is_denied_url
 
 from app.services.url_extraction_service import (
     extract_from_url,
@@ -505,7 +507,7 @@ async def extract_product(request: Request, body: URLExtractRequest):
     # R-A1(b), UNFLAGGED log-only: the host, never the pasted path or query.
     logger.info("URL extraction request: host=%s", _host_only(body.url))
 
-    if not await _validate_url_offloop_or_sync(body.url):
+    if is_denied_url(body.url) or not await _validate_url_offloop_or_sync(body.url):
         raise HTTPException(status_code=400, detail="URL blocked by security policy")
 
     result = await extract_from_url(body.url)
@@ -526,7 +528,7 @@ async def extract_product_get(
     url: str = Query(..., description="Product URL to extract")
 ):
     """GET version of extract for easy testing."""
-    if not await _validate_url_offloop_or_sync(url):
+    if is_denied_url(url) or not await _validate_url_offloop_or_sync(url):
         raise HTTPException(status_code=400, detail="URL blocked by security policy")
 
     result = await extract_from_url(url)
@@ -575,7 +577,9 @@ async def compare_urls(
 
     # The SSRF guard is free and runs BEFORE the gate, so a blocked URL stays a
     # pre-gate 400 with nothing reserved and nothing to refund.
-    if not await _validate_url_offloop_or_sync(body.url1) or not await _validate_url_offloop_or_sync(body.url2):
+    if (is_denied_url(body.url1) or is_denied_url(body.url2)
+            or not await _validate_url_offloop_or_sync(body.url1)
+            or not await _validate_url_offloop_or_sync(body.url2)):
         raise HTTPException(status_code=400, detail="URL blocked by security policy")
 
     if v2:
@@ -615,7 +619,9 @@ async def compare_urls_get(
     link_kw = {"link_result": True} if url_link_result_enabled() else {}
     # S81-10b: the fragrance-only gate read ONCE per request, threaded as a kwarg.
     gate_kw = _url_fragrance_gate_kwargs(request, "url.get")
-    if not await _validate_url_offloop_or_sync(url1) or not await _validate_url_offloop_or_sync(url2):
+    if (is_denied_url(url1) or is_denied_url(url2)
+            or not await _validate_url_offloop_or_sync(url1)
+            or not await _validate_url_offloop_or_sync(url2)):
         raise HTTPException(status_code=400, detail="URL blocked by security policy")
 
     if v2:
@@ -648,7 +654,7 @@ async def detect_retailer_endpoint(request: Request, body: URLExtractRequest):
 
     Useful for validating URLs before processing.
     """
-    if not await _validate_url_offloop_or_sync(body.url):
+    if is_denied_url(body.url) or not await _validate_url_offloop_or_sync(body.url):
         raise HTTPException(status_code=400, detail="URL blocked by security policy")
 
     retailer = detect_retailer(body.url)
@@ -667,7 +673,7 @@ async def detect_retailer_get(
     url: str = Query(..., description="URL to detect retailer")
 ):
     """GET version of detect for easy testing."""
-    if not await _validate_url_offloop_or_sync(url):
+    if is_denied_url(url) or not await _validate_url_offloop_or_sync(url):
         raise HTTPException(status_code=400, detail="URL blocked by security policy")
 
     retailer = detect_retailer(url)
