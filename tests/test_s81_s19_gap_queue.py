@@ -766,7 +766,8 @@ def test_r14_railway_config():
     assert CONFIG.is_file(), "railway.kbenrich.json does not exist (S81-19 not implemented)"
     cfg = json.loads(CONFIG.read_text(encoding="ascii"))
     assert cfg["build"]["watchPatterns"] == [
-        "scripts/cron_kb_enrich.py", "scripts/kb_seed_common.py", "railway.kbenrich.json"], cfg
+        "scripts/cron_kb_enrich.py", "scripts/kb_seed_common.py", "app/services/deny_hosts.py",
+        "railway.kbenrich.json"], cfg
     assert cfg["deploy"]["startCommand"] == "python -m scripts.cron_kb_enrich", cfg
     assert cfg["deploy"]["restartPolicyType"] == "NEVER", cfg
 

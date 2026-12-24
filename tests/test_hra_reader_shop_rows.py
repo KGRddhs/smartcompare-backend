@@ -76,16 +76,16 @@ BASE_DIGEST_P1 = "2b547008b97e2dc698c7484b9bf7726b6d5e3429467d228b5bb295438ae28a
 BASE_DIGEST_P2 = {
     ("off", "off"): "be83e0948867ee5f2cf0e89f72dbee86f64850d9ae512e229fe783017c0da17e",
     ("off", "on"): "be83e0948867ee5f2cf0e89f72dbee86f64850d9ae512e229fe783017c0da17e",
-    ("on", "off"): "ba1477c5dfb943078a1a99a8b347d1b19102f6434231799c585c1401b1a9a3dd",
-    ("on", "on"): "ba1477c5dfb943078a1a99a8b347d1b19102f6434231799c585c1401b1a9a3dd",
+    ("on", "off"): "aca1ad7e0a1ca55444e34de5f1bbc144f51fcb55c62a9e24b10f3f9cdf9e5893",
+    ("on", "on"): "aca1ad7e0a1ca55444e34de5f1bbc144f51fcb55c62a9e24b10f3f9cdf9e5893",
 }
-BASE_DIGEST_P3 = "9aa3ce40776535c4161efc57aa34bee99b634c63a0e0127317f85b5a55b6ce6c"
+BASE_DIGEST_P3 = "f10aaa004de677dcc47a09a93ee6a9740c22fc710869a2e075d1942aad173a68"
 BASE_DIGEST_P4 = "e04c8fb25a05c41a948e55b6bf31d0a3ba4afe7051792d0ae970e685d603e98d"
 BASE_DIGEST_P9 = {
     ("off", "off"): "b8537d1cf237cba54db2361790813470dba69852d99ed270df5d42a6a4b334f8",
     ("off", "on"): "f1a333266040f3ab49600a7c49b6afc28e97305683e73e152e68ebe77a1d2a5d",
-    ("on", "off"): "ce515e01c68ed6d1510ea70ea101ff260b47c14e1a0a37e2991e13f9576fc5a9",
-    ("on", "on"): "32b455a4fc940cf3186dda31cc70398db837ef6c1505af575645be5f98b334b2",
+    ("on", "off"): "44d8b8b9eab8711b51af218f0fe1267cc9ee4f9b3b16c6d11f0c75ac338082ee",
+    ("on", "on"): "19c171ed6120551de04ad1dbf9fa2927214b5c2e6045d8afcbdd9d13cf2f19b6",
 }
 
 
