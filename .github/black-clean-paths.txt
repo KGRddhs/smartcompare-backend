@@ -42,6 +42,7 @@ app/services/llm_spend_breaker.py
 app/services/prompt_personalities.py
 app/utils/__init__.py
 app/utils/request_context.py
+app/services/link_address.py
 scripts/__init__.py
 scripts/check_channel_freshness.py
 scripts/render_myez_icons.py
