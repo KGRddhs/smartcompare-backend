@@ -16,10 +16,11 @@ never deletes; a present row that differs is counted and skipped.
 
 Held out: what may be a pack without saying so. "Ember 24 ml" at exactly twice the price of the
 12 ml bottle has the key of the single bottle, for the key of a bottle holds no size and no price.
-So the offers are read too. Where one shop sells two sizes under one key in one currency, and size
-and price are the same whole multiple of the smaller size's, the missing row of the larger one's
-product is not sent and is counted rows_held_out. Every price in the table counts, also an older
-one; a list price is not compared with a sale price.
+So the offers are read too. Where one shop sells two sizes under one key in one currency, and the
+price of the larger one is a whole multiple of the smaller one's, twice or more, the missing row of
+the larger one's product is not sent and is counted rows_held_out. The sizes need not fit: a true
+large bottle at such a price waits too, until a person has read it. Every price in the table
+counts, also an older one; a list price is not compared with a sale price.
 --held-out writes each such pair of offers to a new file, for a person to read. The product ids
 that are no packs go into the file of --reviewed, one on a line: a run with it sends their rows. A
 pack is held out again on every run. When the larger one's product has its row in the table
@@ -217,8 +218,8 @@ def _missing_table(exc: BaseException) -> bool:
 
 def unsaid_packs(offers: List[Dict[str, Any]], key_of: Dict[str, str]) -> List[Dict[str, Any]]:
     """The pairs of offers that may be a pack without saying so and its single bottle ("of_..."):
-    one shop, one key, one currency, and size and price the same whole multiple of the smaller
-    size's. key_of: the store key of each keyed product. Pure."""
+    one shop, one key, one currency, and the price of the larger size a whole multiple of the
+    smaller one's. key_of: the store key of each keyed product. Pure."""
     shelves: Dict[Any, List[Dict[str, Any]]] = defaultdict(list)
     for offer in offers:
         pid, _bar, size = offer["variant_id"].rpartition("|")
@@ -228,10 +229,11 @@ def unsaid_packs(offers: List[Dict[str, Any]], key_of: Dict[str, str]) -> List[D
     found = []
     for (_key, shop, currency), shelf in shelves.items():
         for large, small in itertools.permutations(shelf, 2):
-            times, rest = divmod(large["size_ml"], small["size_ml"])
+            # in thousandths: the table keeps no smaller part of a price
+            times, rest = divmod(round(1000 * large["amount"]), round(1000 * small["amount"]))
             kinds = {large["list_vs_sale"], small["list_vs_sale"]}
-            if (times > 1 and not rest and kinds != {"list", "sale"}
-                    and large["amount"] == round(times * small["amount"], 3)):
+            if (large["size_ml"] > small["size_ml"] and times > 1 and not rest
+                    and kinds != {"list", "sale"}):
                 found.append({"shop": shop, "currency": currency, **large,
                               **{"of_" + name: value for name, value in small.items()}})
     return sorted(found, key=lambda pair: [str(value) for value in pair.values()])

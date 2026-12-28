@@ -931,7 +931,7 @@ def test_ck2b_p2_b18_no_client_exits_two(monkeypatch, caplog, capsys):
 ONE, TWO, COPY = (P_ROWS[n][0] for n in (0, 1, 2))  # ONE and TWO have one key, COPY has none
 OTHER = "fragrances|testhouse|ember-ten|EDP"         # a key of its own
 TOILETTE = "fragrances|testhouse|ember-nine|EDT"     # its key differs in the strength alone
-SINGLE, PACK = _offer(ONE, 12, 5.5), _offer(TWO, 24, 11)
+SINGLE, PACK = _offer(ONE, 12, 7.25), _offer(TWO, 24, 14.5)
 
 
 def _held_products():
@@ -969,41 +969,43 @@ def test_ck2b_p2_b19b_the_next_run_skips_it_too(monkeypatch, caplog, capsys):
 
 
 @pytest.mark.parametrize("case, offers, held", (
-    ("one row sells both sizes", [SINGLE, _offer(ONE, 24, 11)], {ONE}),
+    ("one row sells both sizes", [SINGLE, _offer(ONE, 24, 14.5)], {ONE}),
     ("the larger one is read first", [PACK, SINGLE], {TWO}),
     ("three times, with decimals", [_offer(ONE, 10, 1.1), _offer(TWO, 30, 3.3)], {TWO}),
     ("three times, with three decimals", [_offer(ONE, 10, 1.125), _offer(TWO, 30, 3.375)], {TWO}),
-    ("an older price counts too", [_offer(ONE, 12, 6), SINGLE, PACK], {TWO}),
-    ("an older price behind it", [SINGLE, _offer(ONE, 12, 6), PACK], {TWO}),
-    ("beside a size that fits nothing", [SINGLE, _offer(TWO, 50, 20), PACK], {TWO}),
+    ("an older price counts too", [_offer(ONE, 12, 8), SINGLE, PACK], {TWO}),
+    ("an older price behind it", [SINGLE, _offer(ONE, 12, 8), PACK], {TWO}),
+    ("beside a price that fits nothing", [SINGLE, _offer(TWO, 50, 20), PACK], {TWO}),
     ("ten times", [_offer(ONE, 10, 1), _offer(TWO, 100, 10)], {TWO}),
-    ("two list prices", [_offer(ONE, 12, 5.5, kind="list"), _offer(TWO, 24, 11, kind="list")], {TWO}),
-    ("two sale prices", [_offer(ONE, 12, 5.5, kind="sale"), _offer(TWO, 24, 11, kind="sale")], {TWO}),
-    ("one price of an unknown kind", [_offer(ONE, 12, 5.5, kind="list"), PACK], {TWO}),
-    ("a list price beside a sale price", [_offer(ONE, 12, 5.5, kind="sale"), _offer(TWO, 24, 11, kind="list")], set()),
-    ("a sale price beside a list price", [_offer(ONE, 12, 5.5, kind="list"), _offer(TWO, 24, 11, kind="sale")], set()),
-    ("sizes that are none", [_offer(ONE, 0, 5.5), _offer(ONE, chr(178), 5.5), PACK], set()),
-    ("two strengths", [SINGLE, _offer(TOILETTE, 24, 11)], set()),
+    ("two list prices", [_offer(ONE, 12, 7.25, kind="list"), _offer(TWO, 24, 14.5, kind="list")], {TWO}),
+    ("two sale prices", [_offer(ONE, 12, 7.25, kind="sale"), _offer(TWO, 24, 14.5, kind="sale")], {TWO}),
+    ("one price of an unknown kind", [_offer(ONE, 12, 7.25, kind="list"), PACK], {TWO}),
+    ("a list price beside a sale price", [_offer(ONE, 12, 7.25, kind="sale"), _offer(TWO, 24, 14.5, kind="list")], set()),
+    ("a sale price beside a list price", [_offer(ONE, 12, 7.25, kind="list"), _offer(TWO, 24, 14.5, kind="sale")], set()),
+    ("sizes that are none", [_offer(ONE, 0, 7.25), _offer(ONE, chr(178), 7.25), PACK], set()),
+    ("two strengths", [SINGLE, _offer(TOILETTE, 24, 14.5)], set()),
     ("in two shops", [SINGLE, PACK, _offer(ONE, 12, 5, "shop-b.example"), _offer(TWO, 24, 10, "shop-b.example")],
      {TWO}),
     ("in one shop of three", [SINGLE, _offer(TWO, 24, 10.5), _offer(ONE, 12, 5, "shop-b.example"),
                                _offer(TWO, 24, 10, "shop-b.example"), _offer(ONE, 24, 9, "shop-c.example")], {TWO}),
-    ("both rows", [SINGLE, _offer(ONE, 36, 16.5), PACK], {ONE, TWO}),
-    ("almost twice the price", [SINGLE, _offer(TWO, 24, 10.999)], set()),
-    ("twice the price, not the size", [_offer(ONE, 30, 10), _offer(TWO, 50, 20)], set()),
-    ("twice the size at three times the price", [SINGLE, _offer(TWO, 24, 16.5)], set()),
+    ("both rows", [SINGLE, _offer(ONE, 36, 21.75), PACK], {ONE, TWO}),
+    ("almost twice the price", [SINGLE, _offer(TWO, 24, 14.499)], set()),
+    ("a little over twice the price", [SINGLE, _offer(TWO, 24, 14.501)], set()),
+    ("twice the price, not the size", [_offer(ONE, 30, 10), _offer(TWO, 50, 20)], {TWO}),
+    ("twice the size at three times the price", [SINGLE, _offer(TWO, 24, 21.75)], {TWO}),
     ("two and a half times", [_offer(ONE, 30, 4), _offer(TWO, 75, 10)], set()),
-    ("two and a half times the size at twice the price", [_offer(ONE, 30, 4), _offer(TWO, 75, 8)], set()),
-    ("one size at two prices", [SINGLE, _offer(TWO, 12, 11)], set()),
-    ("one size at one price", [SINGLE, _offer(TWO, 12, 5.5)], set()),
-    ("the larger one costs half", [_offer(ONE, 12, 11), _offer(TWO, 24, 5.5)], set()),
-    ("two shops", [SINGLE, _offer(TWO, 24, 11, "shop-b.example")], set()),
-    ("two currencies", [SINGLE, _offer(TWO, 24, 11, currency="AED")], set()),
-    ("two keys", [SINGLE, _offer(OTHER, 24, 11)], set()),
-    ("the larger one states no size", [SINGLE, _offer(TWO, "-", 11)], set()),
-    ("the smaller one states no size", [_offer(ONE, "-", 5.5), PACK], set()),
-    ("a row without a key", [_offer(COPY, 12, 5.5), _offer(COPY, 24, 11)], set()),
-    ("a product that was not read", [_offer(UNREAD_ID, 12, 5.5), _offer(UNREAD_ID, 24, 11)], set()),
+    ("two and a half times the size at twice the price", [_offer(ONE, 30, 4), _offer(TWO, 75, 8)], {TWO}),
+    ("both sizes at one price", [SINGLE, _offer(TWO, 24, 7.25)], set()),
+    ("one size at two prices", [SINGLE, _offer(TWO, 12, 14.5)], set()),
+    ("one size at one price", [SINGLE, _offer(TWO, 12, 7.25)], set()),
+    ("the larger one costs half", [_offer(ONE, 12, 14.5), _offer(TWO, 24, 7.25)], set()),
+    ("two shops", [SINGLE, _offer(TWO, 24, 14.5, "shop-b.example")], set()),
+    ("two currencies", [SINGLE, _offer(TWO, 24, 14.5, currency="AED")], set()),
+    ("two keys", [SINGLE, _offer(OTHER, 24, 14.5)], set()),
+    ("the larger one states no size", [SINGLE, _offer(TWO, "-", 14.5)], set()),
+    ("the smaller one states no size", [_offer(ONE, "-", 7.25), PACK], set()),
+    ("a row without a key", [_offer(COPY, 12, 7.25), _offer(COPY, 24, 14.5)], set()),
+    ("a product that was not read", [_offer(UNREAD_ID, 12, 7.25), _offer(UNREAD_ID, 24, 14.5)], set()),
 ))
 def test_ck2b_p2_b20_what_is_held_out(monkeypatch, caplog, capsys, case, offers, held):
     mod = _mod()
@@ -1023,7 +1025,7 @@ def test_ck2b_p2_b21_a_pack_whose_row_is_in_the_table(monkeypatch, caplog, capsy
     """It is not held out, for this script never deletes; it is counted and listed with a mark."""
     mod = _mod()
     _setup(monkeypatch, caplog, "apply")
-    fake = _Client(_tables(_products(), [_row(*row)], [SINGLE, PACK, _offer(ONE, 36, 16.5)]))
+    fake = _Client(_tables(_products(), [_row(*row)], [SINGLE, PACK, _offer(ONE, 36, 21.75)]))
     rc, out, _err = _run(mod, capsys, ["--held-out", str(tmp_path / "held.txt")], fake)
     assert rc == 0, "b21: exit %r" % rc
     c = _line(mod, out)
@@ -1036,15 +1038,15 @@ def test_ck2b_p2_b21_a_pack_whose_row_is_in_the_table(monkeypatch, caplog, capsy
 def test_ck2b_p2_b22_the_list_for_a_person(monkeypatch, caplog, capsys, tmp_path):
     """--held-out writes the pairs of offers to a new file, never over one. No other output names them."""
     mod = _mod()
-    offers = [PACK, SINGLE, _offer(ONE, 36, 16.5), _offer(OTHER, 24, 11)]
-    small = {"of_product_id": ONE, "of_size_ml": 12, "of_amount": 5.5, "of_list_vs_sale": "unknown",
-             "of_last_seen": "2026-12-23T09:05:00Z", "of_canonical_url": "https://shop-a.example/p/ember-nine-12"}
+    offers = [PACK, SINGLE, _offer(ONE, 36, 21.75), _offer(OTHER, 24, 14.5)]
+    small = {"of_product_id": ONE, "of_size_ml": 12, "of_amount": 7.25, "of_list_vs_sale": "unknown",
+             "of_last_seen": "2026-12-23T09:07:00Z", "of_canonical_url": "https://shop-a.example/p/ember-nine-12"}
     want = [
-        {"shop": "shop-a.example", "currency": "BHD", "product_id": ONE, "size_ml": 36, "amount": 16.5,
-         "list_vs_sale": "unknown", "last_seen": "2026-12-23T09:06:00Z",
-         "canonical_url": "https://shop-a.example/p/ember-nine-36", **small, "row_present": False},
-        {"shop": "shop-a.example", "currency": "BHD", "product_id": TWO, "size_ml": 24, "amount": 11,
+        {"shop": "shop-a.example", "currency": "BHD", "product_id": ONE, "size_ml": 36, "amount": 21.75,
          "list_vs_sale": "unknown", "last_seen": "2026-12-23T09:01:00Z",
+         "canonical_url": "https://shop-a.example/p/ember-nine-36", **small, "row_present": False},
+        {"shop": "shop-a.example", "currency": "BHD", "product_id": TWO, "size_ml": 24, "amount": 14.5,
+         "list_vs_sale": "unknown", "last_seen": "2026-12-23T09:04:00Z",
          "canonical_url": "https://shop-a.example/p/nine-ember-24", **small, "row_present": False},
     ]
     for value in ("true", "apply"):
@@ -1112,7 +1114,7 @@ def test_ck2b_p2_b24_the_reviewed_rows_are_sent(monkeypatch, caplog, capsys, tmp
     """A person has read them: they are no packs. They leave the list, and the others stay held out."""
     mod = _mod()
     _setup(monkeypatch, caplog, "apply")
-    offers = [SINGLE, PACK, _offer(OTHER, 12, 5.5), _offer(OTHER, 24, 11)]
+    offers = [SINGLE, PACK, _offer(OTHER, 12, 7.25), _offer(OTHER, 24, 14.5)]
     done = tmp_path / "read.txt"
     done.write_text("\n%s\n%s\n" % (TWO, COPY), encoding="utf-8")
     fake = _Client(_tables(_held_products(), offers=offers))

@@ -37,9 +37,10 @@ The rules, in their order:
      there is one ("Ember Collection"), a word that can name a perfume: none of
      _DROPPED, _PACK, _GOODS and _NO_NAME ("Oud").
   7. A gender word that opens the title can belong to the name; it is written first.
-     Words for the pack and goods in front of it are passed over: "Tester", "Shower Gel
-     Pour Homme", not "Shower Gel for Him". What stands up to the first strength or size
-     decides, whatever follows. Alone there the gender word stays ("Men EDT - Ash").
+     Words for the pack and goods in front of it are passed over, in brackets too:
+     "Tester", "Shower Gel Pour Homme", "(Limited Edition) Uomo", not "Shower Gel for
+     Him". What stands up to the first strength or size decides, whatever follows.
+     Alone there the gender word stays ("Men EDT - Ash").
      Beside goods and at most one other word it stays if it is one of _LEADING: "Uomo
      Shower Gel", "Man Intense", not "Men's Intense". Where no gender word stands there,
      all of the title decides: "EDT Man Intense", not "EDT for Him - Intense".
@@ -232,8 +233,9 @@ _GOODS = re.compile(
 )
 #: Rule 7: the word that opens the title, with "pour" or "for" (group 1) before it.
 #: "Body Mist for Her" and "(For Him) Ember" do not open with the gender word.
+_OVER = r"(?:\||" + _GOODS.pattern + r") "
 _FRONT = re.compile(
-    r"(?:\( \) |\| )*(?:(for )|(?:(?:\( \)|\||" + _GOODS.pattern + r") )*(?:pour )?)"
+    r"(?:\( \) |\| )*(?:(for )|(?:\( (?:" + _OVER + r")*\) |" + _OVER + r")*(?:pour )?)"
     r"([a-z]+)\b"
 )
 _COUNT = re.compile(

@@ -144,6 +144,15 @@ GOLDEN = (
         "testhouse|hommelimitededition|EDT|men|tester",
     ),
     (TH, "Shower Gel (Testhouse) Uomo 9ml", "testhouse|uomoshowergel|-|men|bottle"),
+    # ... in brackets too, but not another word there
+    (TH, "(Shower Gel) Uomo 200ml", "testhouse|uomoshowergel|-|men|bottle"),
+    (
+        TH,
+        "(Tester - Limited Edition) Uomo EDT",
+        "testhouse|uomolimitededition|EDT|men|tester",
+    ),
+    (TH, "(Ember) Uomo EDT", "testhouse|ember|EDT|men|bottle"),
+    (TH, "(For Him) Ember EDT", "testhouse|ember|EDT|men|bottle"),
     (TH, "Body Mist for Her 9ml", "testhouse|bodymist|-|women|bottle"),
     (TH, "Body Mist - for Her 9ml", "testhouse|bodymist|-|women|bottle"),
     # the strength in front: "for" says whom it is for, "pour" may be the name
@@ -515,6 +524,7 @@ SAME = (
     ("Ember EDP - Sweet Spicy Scent", "Ember EDP - Elegant Fruity Perfume"),
     ("Pour Homme EDT - Ash Noir", "Homme EDT 50ml Ash Noir"),
     ("Pour Homme Shower Gel 200ml", "Shower Gel Pour Homme 50ml"),
+    ("(Limited Edition) Pour Homme EDT", "Limited Edition Pour Homme EDT"),
     ("Women's Body Mist 200ml", "Body Mist for Women 50ml"),
     ("Pour Homme After Dark EDT", "After Dark Pour Homme EDT"),
     ("Uomo Deo Stick 75 g", "Uomo Deo Stick 75g"),
@@ -599,6 +609,7 @@ APART = (
     ("Pour Homme Shower Gel 200ml", "Uomo Shower Gel 200ml"),
     ("Shower Gel Pour Homme 200ml", "Shower Gel Uomo 200ml"),
     ("Limited Edition Pour Homme EDT", "Limited Edition Uomo EDT"),
+    ("(Limited Edition) Pour Homme EDT", "(Limited Edition) Uomo EDT"),
     ("Man Ember Deo Stick 75 g", "Homme Ember Deo Stick 75 g"),
     ("EDP for Her 9ml + Body Lotion", "Her EDP 9ml + Body Lotion"),
     ("Tester EDP for Her - Ember", "Her Ember EDP Tester"),
