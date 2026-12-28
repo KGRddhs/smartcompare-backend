@@ -4,6 +4,7 @@
     "watchPatterns": [
       "scripts/cron_pdp_discovery.py",
       "scripts/kb_seed_common.py",
+      "app/services/deny_hosts.py",
       "railway.pdpdiscovery.json"
     ]
   },

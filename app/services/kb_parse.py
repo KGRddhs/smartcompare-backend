@@ -1,4 +1,4 @@
-"""CK2b part one: the pure store parser and the one store key (KEY_VERSION "k2").
+"""CK2b part one: the pure store parser and its store key, KEY_VERSION "k2".
 
 parse_listing(brand, title, variant_text=None, *, variant_count=1, copy_text=None) reads one listing into a
 Parsed and never raises. store_product_key(parsed) gives the five-part key
@@ -10,8 +10,11 @@ Pure: the standard library and the CK2a cleaner only. No setting is read, no fil
 function raises. No module of the live price path is imported: every list below is this module's own frozen
 copy, its source named beside it (at the revision of record), so a later edit of the live path moves no key;
 once a key is stored, a change of any list or rule is a new KEY_VERSION, applied only with a re-key (the
-CK2b-FIX1 and CK2b-F12 rules belong to "k2": no key was stored before them). In part one only the
-hand-run dry-run script imports this module.
+CK2b-FIX1 and CK2b-F12 rules belong to "k2": no key was stored before them).
+
+The keys the store keeps are version "k3". The store key module beside this one makes them, with the
+text tools, the refusals and the copy signal of this one: a change of those moves "k3" keys too. The
+dry-run script and the import tool read listings with this module as it is.
 
 The rules, in their order (SPEC_CK2b 3.4 to 3.7):
   K1 the cleaner's key_text; K2 a brand or a title holding an Arabic letter gets no key; K3 Latin accents

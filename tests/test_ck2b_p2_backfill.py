@@ -22,7 +22,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = "scripts.kb_key_backfill"
 SCRIPT_REL = "scripts/kb_key_backfill.py"
-MODULE = "app.services.kb_parse"
+MODULE = "app.services.kb_store_key"
 COMMON = "scripts.kb_seed_common"
 MIG_REL = "migrations/058_ck2b_store_key.sql"
 FLAG = "ENABLE_KB_KEY_ROWS"
@@ -35,10 +35,10 @@ EN_DASH = "\U00002013"
 ARABIC = "\U00000639\U00000637\U00000631"  # three Arabic letters
 MARKER = "velquarin"                       # invented
 TH = "Testhouse"                           # invented brand
-LONG = "Ember " + "Nine " * 120 + "EDP"     # an ok title whose key is over 512 characters
+LONG = "Ember " + "Nine " * 120 + "EDP"     # a title over 512 characters
 UNREAD_ID = "fragrances|testhouse|quelssan|EDP"  # a present row whose product is not read
 
-#: kb_parse.REASONS written out (app/services/kb_parse.py:47): parametrizes b08 without importing app/
+#: kb_store_key.REASONS written out: parametrizes b08 without importing app/
 REASONS_058 = ("not_text", "placeholder", "non_latin_title", "no_house", "no_core", "fault")
 #: migration 058's outcome list, as the belt of the test reads it
 TABLE_058 = ("keyed", "copy_waits", "too_long") + REASONS_058
@@ -73,8 +73,8 @@ MODE_LINE = "[KB_KEY_ROWS] mode=%s (apply inserts missing key rows; dry writes n
 NO_CLIENT_LINE = "[KB_KEY_ROWS] no service-role client (%s)"
 
 #: the invented rows P0 to P5 (spec 5.1) and what the parser makes of them (the test author's trace)
-KEY0 = "fragrances|testhouse|ember-nine|EDP|-"
-PFX0 = "fragrances|testhouse|ember-nine"
+KEY0 = "fragrances|testhouse|embernine|EDP|-|bottle"
+PFX0 = "fragrances|testhouse|embernine"
 P_ROWS = (
     ("fragrances|testhouse|ember-nine|EDP", TH, "Ember Nine EDP", ("keyed", KEY0, PFX0)),
     ("fragrances|testhouse|nine-ember|EDP", TH, "Ember Nine Eau de Parfum", ("keyed", KEY0, PFX0)),
@@ -106,7 +106,7 @@ def _mod():
 
 def _kp():
     spec = importlib.util.find_spec(MODULE)
-    assert spec is not None, "app/services/kb_parse.py is missing (CK2b not built)"
+    assert spec is not None, "app/services/kb_store_key.py is missing (CK2b-K3 not built)"
     return importlib.import_module(MODULE)
 
 
@@ -239,7 +239,7 @@ def _table_ok(row):
     return key is None or key.startswith(prefix + "|")
 
 
-def _row(pid, outcome, key=None, prefix=None, version="k2"):
+def _row(pid, outcome, key=None, prefix=None, version="k3"):
     return {"product_id": pid, "key_version": version, "outcome": outcome, "store_key": key, "key_prefix": prefix}
 
 
@@ -534,7 +534,7 @@ def test_ck2b_p2_b03_dry_table_present(monkeypatch, caplog, capsys):
     pages = [(o["columns"], o["filters"], o["orders"], o["rng"]) for o in fake.selects(PRODUCTS)]
     assert pages == [("id,brand,name", [], [("id", False)], (0, 499))], "b03: the product read"
     pages = [(o["columns"], o["filters"], o["orders"], o["rng"]) for o in fake.selects(KEYS)]
-    assert pages == [("product_id,outcome,store_key,key_prefix", [("eq", ["key_version", "k2"])],
+    assert pages == [("product_id,outcome,store_key,key_prefix", [("eq", ["key_version", "k3"])],
                       [("product_id", False)], (0, 499))], "b03: the key read"
     recs = [(r.levelno, r.getMessage()) for r in _records(caplog)]
     assert recs == [(logging.INFO, MODE_LINE % "dry")], "b03: %d records, not the one mode line" % len(recs)
@@ -831,7 +831,7 @@ def test_ck2b_p2_b15_paging_and_bound(monkeypatch, caplog, capsys):
     pages = fake.selects(KEYS)
     assert [o["rng"] for o in pages] == [(0, 1), (2, 3)], "b15.1: the key pages"
     assert all(o["orders"] == [("product_id", False)] for o in pages), "b15.1: a key page not ordered once"
-    assert all(o["filters"] == [("eq", ["key_version", "k2"])] for o in pages), "b15.1: a key page filter"
+    assert all(o["filters"] == [("eq", ["key_version", "k3"])] for o in pages), "b15.1: a key page filter"
     _setup(monkeypatch, caplog, "apply")
     monkeypatch.setattr(common, "MAX_PAGES", 2)
     caplog.clear()

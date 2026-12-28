@@ -7,8 +7,9 @@ word apply (any case, spaces stripped) is APPLY. The --dry-run option downgrades
 never upgrades OFF. Run by hand: python -m scripts.kb_key_backfill [--dry-run].
 
 The work: every product row (id, brand, name) is read in pages ordered by id; its key row is
-parse_listing(brand, name) with the defaults, then store_product_key and store_key_prefix of that
-same result; the present rows of the parser's key version are read once. DRY writes nothing.
+parse_listing(brand, name) of app/services/kb_store_key.py, then store_product_key and
+store_key_prefix of that same result; the present rows of its key version are read once. DRY
+writes nothing.
 APPLY inserts the missing rows (insert-ignore on product id and key version), never updates and
 never deletes; a present row that differs is counted and skipped.
 
@@ -78,8 +79,8 @@ def _parse_args(argv: Optional[List[str]]) -> argparse.Namespace:
 
 
 def _kp() -> Any:
-    """The parser module, imported lazily (OFF loads nothing of the app)."""
-    from app.services import kb_parse as kp
+    """The key module, imported lazily (OFF loads nothing of the app)."""
+    from app.services import kb_store_key as kp
     return kp
 
 

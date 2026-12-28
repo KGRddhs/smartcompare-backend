@@ -123,6 +123,7 @@ import re
 import sys
 import unicodedata
 from dataclasses import dataclass
+from datetime import timedelta
 from typing import Any, Dict, FrozenSet, List, Optional, Tuple
 from urllib.parse import urlsplit
 
@@ -212,16 +213,42 @@ DROP_LOG_KEYS = ("no_jsonld", "multi_offer", "non_fragrance", "counterfeit", "ac
 THROTTLE_STOP_FLAG = "ENABLE_FEED_WALKER_THROTTLE_STOP"
 #: RDR-THROTTLE: Shopify hosts in a row that asked and ended throttled at pages=0 trip the stop (hosts of other
 #: readers and Shopify hosts that asked nothing neither count nor break the row; any other answer resets it).
+#: RDR-RETRY adds one case, a host that got a second ask: see ThrottleStop.
 THROTTLE_STOP_AFTER = 3
 #: RDR-THROTTLE: after a trip the Shopify hosts about to make their first request are numbered 1, 2, 3, ...; a
 #: number that is a multiple of this one is a sample, walked as without the stop; every other numbered host is
-#: skipped. A sample that ends any way but throttled at pages=0 lifts the stop for the hosts after it.
+#: skipped. A sample that ends any way but throttled at pages=0 lifts the stop for the hosts after it (RDR-RETRY:
+#: for one that got a second ask see ThrottleStop).
 THROTTLE_STOP_SAMPLE_EVERY = 5
 #: RDR-THROTTLE: the reason word of a Shopify host the stop skipped.
 THROTTLE_STOP_REASON = "throttle_stop"
 #: RDR-THROTTLE: a Retry-After of 0..RETRY_AFTER_MAX seconds is logged as its integer, else as a fixed word.
 RETRY_AFTER_MAX = 86400
 _RETRY_DIGITS = re.compile(r"[0-9]+")
+#: RDR-KEEP: the kept cut's switch (common.run_mode: unset / blank / garbage / "dry" OFF, a shop whose reading does not
+#: end ok writes nothing; a truthy word DRY logs what each cut reading holds and whether it would be written; apply also
+#: writes it), read once per run at the top of _run. What a cut is: _cut_short; when it is written: _keep_cut.
+KEEP_CUT_FLAG = "ENABLE_FEED_WALKER_KEEP_CUT"
+#: RDR-KEEP: a stored price that runs out within this time counts as gone: a shop's turn moves by minutes from night to
+#: night, so it would be gone before the next one.
+KEEP_SOON = timedelta(hours=1)
+#: RDR-KEEP: words of a 429 or 5xx that asks the visitor for a proof, and of one that says no in plain words. Wider than
+#: the challenge test: a false hit only leaves the night as it was. A page that merely loads the platform's own script,
+#: or carries a rule for robots, asks for none.
+_ASKS_PROOF = re.compile(r"captcha|turnstile|robot(?!s)|human|verify (?:that )?you|verifying|(?:to be|being) verified"
+                         r"|checking your browser|challenge(?!-platform)", re.I)
+_SAYS_NO = re.compile(r"blocked|denied|forbidden|automated", re.I)
+
+#: RDR-RETRY: the one second ask's switch (common.run_mode: unset / blank / garbage / "dry" OFF, nothing below runs;
+#: a truthy word DRY logs and counts the waits it would have made and makes none; apply waits and asks again), read
+#: once per run at the top of _run.
+RETRY_ONCE_FLAG = "ENABLE_FEED_WALKER_RETRY_AFTER"
+#: RDR-RETRY: a 429 whose Retry-After names 1..RETRY_WAIT_MAX seconds is waited for; any other one is as before.
+RETRY_WAIT_MAX = 120
+#: RDR-RETRY: the named waits of one run add up to at most this many seconds; a wait that would pass it is not made.
+RETRY_RUN_MAX = 900
+#: RDR-RETRY: a page's tag anywhere in a 429's body makes it a page (it may be a check, not a waiting time).
+_PAGE_TAG = re.compile(r"<(?:!doctype|html|head|title|body|script)\b", re.IGNORECASE)
 #: the Arabic-script blocks: Arabic, Arabic Supplement, Arabic Extended-A and the two presentation-form blocks
 _ARABIC_BLOCKS = ((0x0600, 0x06FF), (0x0750, 0x077F), (0x08A0, 0x08FF), (0xFB50, 0xFDFF), (0xFE70, 0xFEFF))
 _FOLD_RUN = re.compile(r"[\W_]+")
@@ -421,6 +448,18 @@ def throttle_stop_mode() -> str:
     """ENABLE_FEED_WALKER_THROTTLE_STOP with common.run_mode, read once per run at the top of _run (RDR-THROTTLE: dry
     logs what the stop would do and walks every host, apply skips)."""
     return common.run_mode(THROTTLE_STOP_FLAG)
+
+
+def retry_once_mode() -> str:
+    """ENABLE_FEED_WALKER_RETRY_AFTER with common.run_mode, read once per run at the top of _run (RDR-RETRY: dry logs
+    the waits it would make, apply makes them and asks once more)."""
+    return common.run_mode(RETRY_ONCE_FLAG)
+
+
+def keep_cut_mode() -> str:
+    """ENABLE_FEED_WALKER_KEEP_CUT with common.run_mode, read once per run at the top of _run (RDR-KEEP: dry logs what
+    a cut reading holds, apply also writes it where it brings more than it hides)."""
+    return common.run_mode(KEEP_CUT_FLAG)
 
 
 def category_count_enabled() -> bool:
@@ -859,6 +898,26 @@ def _end_reason(res: Any) -> Optional[str]:
     return None
 
 
+def _cut_short(walk: HostWalk, res: Any, url: str) -> str:
+    """RDR-KEEP: how this unusable answer to ``url`` cut a reading that had a page already: "wait" (429, 503), "error"
+    (another 5xx) or "silent" (no answer at all: a time-out, a closed line). A 429 or 5xx that asks for a proof is
+    "check" and one that says no is "denied": both keep nothing. "" for every other end, which keeps nothing and says
+    nothing: a 4xx, a redirect that is answered, a word of a gate, of the address check or of our own name look-up."""
+    from app.services import robots_registry as rr
+
+    if walk.pages < 1 or res.refused is not None:
+        return ""
+    if res.status is None:
+        return "silent"
+    if res.url != url or not (res.status == 429 or 500 <= res.status < 600):
+        return ""
+    if rr._challenge(res.status, res.headers, res.body) or _ASKS_PROOF.search(res.body):
+        return "check"
+    if _SAYS_NO.search(res.body):
+        return "denied"
+    return "wait" if res.status in (429, 503) else "error"
+
+
 def _ml(value: Any) -> Optional[int]:
     return value if isinstance(value, int) and ML_MIN <= value <= ML_MAX else None
 
@@ -893,6 +952,14 @@ class HostWalk:
         self.throttle_at = ""
         self.throttle_stop: Any = None
         self.throttle_decision = ""
+        # RDR-RETRY, set by _run for the throttle stop only: the shop was refused and got its one second ask.
+        self.retry_refused = False
+        # RDR-KEEP, set by _run only while the kept cut's switch is not off (else it stays as here and no hook of the
+        # unit runs): keep_on for the page loop, which then says in cut how the reading was cut, see _cut_short; asks
+        # counts what _standing asks the store.
+        self.keep_on = False
+        self.cut = ""
+        self.asks = 0
         self.product_rows: Dict[str, Dict[str, Any]] = {}
         self.variant_rows: Dict[str, Dict[str, Any]] = {}
         self.offer_rows: List[Dict[str, Any]] = []
@@ -1922,7 +1989,11 @@ async def _probe_currency(walk: HostWalk, fetcher: Any, origin: str, handles: Li
     from app.services import price_service as ps
 
     for handle in handles[:currency_probes()]:
-        res = await fetcher.get(origin + "/products/" + handle + ".json", walk.row, now, timeout=FEED_TIMEOUT)
+        url = origin + "/products/" + handle + ".json"
+        if isinstance(fetcher, RetryOnce):  # RDR-RETRY: a probe is never asked again
+            res = await fetcher.once(url, walk.row, now, timeout=FEED_TIMEOUT)
+        else:
+            res = await fetcher.get(url, walk.row, now, timeout=FEED_TIMEOUT)
         data = _json(res.body) if (res.gate is None and common.ok_status(res.status)) else None
         variants = ((data or {}).get("product") or {}).get("variants") if isinstance(data, dict) else None
         if not isinstance(variants, list):
@@ -1962,6 +2033,15 @@ def _retry_after_word(headers: Any) -> str:
     return "date" if when is not None else "other"
 
 
+def _body_word(body: Any) -> str:
+    """RDR-RETRY: the kind of a 429's body as a log value, never its text: "empty", "html" when it opens with a tag or
+    holds a page's, else "plain". The body decides, not its content type (plain words are often labelled a page)."""
+    text = body.strip() if isinstance(body, str) else ""
+    if not text:
+        return "empty"
+    return "html" if text.startswith("<") or _PAGE_TAG.search(text) else "plain"
+
+
 def _note_throttle(walk: HostWalk, res: Any, at: str) -> None:
     """RDR-THROTTLE: keep a throttled answer's status and Retry-After word on the walk (called only while
     walk.throttle_on); never a request, never header text, never raises."""
@@ -1979,9 +2059,10 @@ class ThrottleStop:
     """RDR-THROTTLE: one run's throttle stop over the run's one host order, the relay's sampled stop. It is asked only
     at a Shopify host's first request (ask), so a host of another reader and a Shopify host that a gate of its own
     ends before any request are never seen: never numbered, never counted, never a reset. After each host's host
-    and throttle lines, after() counts the row of THROTTLE_STOP_AFTER refusals at pages=0, trips the stop, or lifts
-    it on a sample that answered. Dry (a truthy switch) decides exactly as apply and walks every host; a host apply
-    would skip then changes nothing by its own outcome."""
+    and throttle lines, after() counts the row of THROTTLE_STOP_AFTER refusals at pages=0 (RDR-RETRY: a host that
+    got a second ask is one until its first page is read, whatever ended it), trips the stop, or lifts it on a sample
+    that is no such refusal. Dry (a truthy switch) decides exactly as apply and walks every host; a host apply would
+    skip then changes nothing by its own outcome."""
 
     def __init__(self, mode: str) -> None:
         self.mode = mode
@@ -2019,7 +2100,7 @@ class ThrottleStop:
         decision = walk.throttle_decision
         if decision not in ("ask", "sample") or not asked:
             return
-        refused = walk.reason == "throttled" and walk.pages == 0
+        refused = (walk.reason == "throttled" or walk.retry_refused) and walk.pages == 0
         if decision == "sample":
             if not refused:
                 self.stopped = False
@@ -2063,6 +2144,99 @@ def _throttle_after(stop: ThrottleStop, walk: HostWalk, asked: bool) -> None:
         logger.warning("%s throttle_stop failed host=%s", PREFIX, walk.host)
 
 
+class RetryOnce:
+    """RDR-RETRY: the run's one fetcher, with one polite second ask per shop. _run builds it only while the unit's
+    switch is not off, and every reader of the run then asks through it (a currency probe through once).
+    When a shop answers 429 and names 1 to RETRY_WAIT_MAX seconds, that time is waited, the same request (address,
+    gates, headers, usual pause, hops) is made once more, and its answer is the one the reader gets; a reader's own
+    request budget does not count it. Every other answer is handed on untouched: a 429 that names no such time, whose
+    body is a page, that is a challenge or that came after a redirect, any other status, a gate's or the validator's
+    word, a second refusal of a shop in the run, and a wait that would take the run's waits past RETRY_RUN_MAX. Every
+    429 leaves one line with the kind of its body (one that is waited for: after its second ask, so none when the run
+    is stopped in between). Dry (a truthy switch) waits for nothing and asks nothing more."""
+
+    def __init__(self, inner: Any, mode: str) -> None:
+        self.inner = inner
+        self.mode = mode
+        self.shops: set = set()  # the address roots whose one second ask is used (dry: would be)
+        self.refused: set = set()  # the row hosts that got a second ask, for the throttle stop
+        self.waits = self.seconds = self.answered = self.run_full = 0
+
+    @property
+    def requests(self) -> int:
+        return self.inner.requests
+
+    @property
+    def require_tos(self) -> bool:
+        return self.inner.require_tos
+
+    def _wait(self, url: str, host: Any, res: Any) -> int:
+        """The seconds to wait before the one second ask, counted as used; 0: the answer stands as it is."""
+        from app.services import robots_registry as rr
+
+        shop = rr._origin_of(url)
+        if res.status != 429 or res.refused is not None or res.url != url or host is None or shop in self.shops:
+            return 0
+        word = _retry_after_word(res.headers)
+        seconds = int(word) if word.isdigit() else 0
+        if not 1 <= seconds <= RETRY_WAIT_MAX or _body_word(res.body) == "html":
+            return 0
+        if rr._challenge(res.status, res.headers, res.body):
+            return 0
+        if self.seconds + seconds > RETRY_RUN_MAX:
+            self.run_full += 1
+            return 0
+        self.shops.add(shop)
+        self.waits += 1
+        self.seconds += seconds
+        return seconds
+
+    @staticmethod
+    def _unwaited(row: Any, res: Any) -> None:
+        """One line for a 429 that is not waited for: its Retry-After word and the kind of its body, never a text."""
+        if res.status != 429:
+            return
+        host = row.get("host") if isinstance(row, dict) else None
+        named, body = _retry_after_word(res.headers), _body_word(res.body)
+        logger.info("%s retry no_wait host=%s retry_after=%s body=%s", PREFIX, host, named, body)
+
+    async def once(self, url: str, row: Any = None, now: Any = None, **kwargs: Any) -> Any:
+        """A currency probe's request: never asked again, so a refused probe is passed over as before and leaves the
+        shop's one second ask to a page."""
+        res = await self.inner.get(url, row, now, **kwargs)
+        self._unwaited(row, res)
+        return res
+
+    async def get(self, url: str, row: Any = None, now: Any = None, **kwargs: Any) -> Any:
+        from app.services import robots_registry as rr
+
+        res = await self.inner.get(url, row, now, **kwargs)
+        host = row.get("host") if isinstance(row, dict) else None
+        try:
+            seconds = self._wait(url, host, res)
+        except Exception:  # noqa: BLE001 - an answer that cannot be judged stands as it is
+            seconds = 0
+        if not seconds:
+            self._unwaited(row, res)
+            return res
+        body = _body_word(res.body)
+        if self.mode != common.MODE_APPLY:
+            logger.info("%s retry would_wait host=%s seconds=%d body=%s", PREFIX, host, seconds, body)
+            return res
+        # never taken back: for the stop this shop stays refused, as its first answer was, until a page of it is read
+        self.refused.add(host)
+        # the fetcher's own injected sleep (asyncio.sleep in production), as seed_kb_brands_wikidata._pause waits
+        await rr._maybe_await(self.inner._polite._sleep(seconds))
+        res = await self.inner.get(url, row, now, **kwargs)
+        outcome = _end_reason(res) or "answered"
+        if outcome == "answered":
+            self.answered += 1
+        logger.info("%s retry host=%s seconds=%d body=%s outcome=%s status=%d", PREFIX, host, seconds, body, outcome,
+                    res.status if isinstance(res.status, int) else 0)
+        self._unwaited(row, res)
+        return res
+
+
 async def _check_meta(walk: HostWalk, fetcher: Any, origin: str, row_cur: str, now: Any,
                       delay: float) -> Optional[str]:
     """Strict mode: ONE read of the shop's ``/meta.json`` before page 1, under the
@@ -2071,7 +2245,8 @@ async def _check_meta(walk: HostWalk, fetcher: Any, origin: str, row_cur: str, n
     never a stop) when its country is another than the row's. Else the reason
     that ends the host: the walker's own reason for a refused or failed read,
     ``meta_unreadable`` for an answer that names no ISO currency or no ISO-2
-    country, ``currency_disagrees``. Never a second request."""
+    country, ``currency_disagrees``. Never a second request of its own (RDR-RETRY's one
+    second ask is the fetcher's)."""
     from app.services import price_service as ps
 
     res = await fetcher.get(origin + "/meta.json", walk.row, now, timeout=FEED_TIMEOUT, delay=delay)
@@ -2167,6 +2342,8 @@ async def walk_host(walk: HostWalk, fetcher: Any, now: Any) -> None:
             _note_throttle(walk, res, "feed")
         if reason is not None:
             walk.reason = reason
+            if walk.keep_on:
+                walk.cut = _cut_short(walk, res, _feed_url(mech, origin, page))
             return
         data = _json(res.body)
         items = data.get("products") if (mech == "shopify" and isinstance(data, dict)) else data
@@ -2210,6 +2387,82 @@ def _write_host(writer: Any, walk: HostWalk) -> None:
         logger.warning("%s host=%s write failed (%s)", PREFIX, walk.host, type(exc).__name__)
 
 
+def _shown(rows: List[Dict[str, Any]]) -> Tuple[set, set]:
+    """RDR-KEEP: the sizes that the stored price step can show from one shop's reading, by that step's own price test
+    (one price over all rows of a size, and one over those in stock), and the sizes that it refuses because the reading
+    holds them at two prices. It is never asked for a size without millilitres or strength ("|-" in the id). Of a price
+    that comes twice in a reading the later row counts."""
+    from app.services import stored_price_fallback as spf
+
+    sizes: Dict[str, Dict[Tuple[str, float], Dict[str, Any]]] = {}
+    for row in rows:
+        offer = spf._parse_offer({**row, "amount": float(row["amount"])})  # tonight's rows hold it as text
+        if offer["amount"] is not None and "|-" not in offer["variant_id"]:
+            sizes.setdefault(offer["variant_id"], {})[offer["lvs"], offer["amount"]] = offer
+    shown, doubled = set(), set()
+    for name, size in sizes.items():
+        whole = spf._collision(list(size.values()))[0]
+        price = spf._collision([offer for offer in size.values() if offer["in_stock"] is True])[0]
+        if whole is not None and price is not None:
+            shown.add(name)
+        if whole is None and len({offer["amount"] for offer in size.values()}) > 1:
+            doubled.add(name)
+    return shown, doubled
+
+
+def _standing(client: Any, walk: HostWalk) -> Tuple[set, set]:
+    """RDR-KEEP: the sizes of this shop that the app can still show if tonight writes nothing, and those that stand at
+    two prices (_shown): of the shop's newest reading, the only one that the stored price step looks at, without what
+    runs out within KEEP_SOON. Counts in walk.asks what it asks the store, and raises when the store does not answer
+    as asked."""
+    from app.services import stored_price_fallback as spf
+
+    def offers(columns: str) -> Any:
+        walk.asks += 1
+        return client.table(common.KB_OFFERS_TABLE).select(columns).eq("merchant_id", walk.host)
+
+    newest = offers("last_seen").order("last_seen", desc=True).limit(1).execute().data
+    if newest == []:
+        return set(), set()
+    start = max(common.seen_at(newest[0]["last_seen"]) - timedelta(seconds=spf.SV0_WALK_WINDOW_SECONDS),
+                common._now() + KEEP_SOON - timedelta(seconds=spf.SV0_MAX_AGE_SECONDS))
+    rows: List[Dict[str, Any]] = []
+    for _ in range(common.MAX_PAGES):
+        page = (offers(spf.SV0_OFFER_COLUMNS).gte("last_seen", common.seen_utc(start)).order("id")
+                .range(len(rows), len(rows) + common.PAGE_SIZE - 1).execute()).data
+        rows.extend(page)
+        if len(page) < common.PAGE_SIZE:
+            break
+    return _shown(rows)
+
+
+def _keep_cut(client: Any, walk: HostWalk, mode: str, totals: Dict[str, int]) -> bool:
+    """RDR-KEEP: whether tonight's pages of a cut shop are written: at apply, when the app can show more sizes from
+    them than it still can without them. It shows a shop's newest reading only, so fewer would hide the rest. One line
+    per cut shop, dry too: rows are the prices on its pages, holds the sizes that can be shown from them, asks the
+    questions to the store; standing=-1: not asked (a proof, a no) or not answered. twice: the sizes left out of holds
+    because they stand at two prices. The app shows none of those, so a first page with one of the two prices would
+    otherwise win over a good whole list."""
+    holds = standing = -1
+    twice = 0
+    try:
+        tonight = _shown(walk.offer_rows)[0]
+        holds = len(tonight)
+        if walk.cut not in ("check", "denied"):
+            still, doubled = _standing(client, walk)
+            standing, twice = len(still), len(tonight & doubled)
+            holds -= twice
+    except Exception as exc:  # noqa: BLE001 - what cannot be counted leaves the night as it was
+        logger.warning("%s keep_cut_unread host=%s (%s)", PREFIX, walk.host, type(exc).__name__)
+    gain = 0 <= standing < holds
+    logger.info("%s keep_cut host=%s end=%s pages=%d rows=%d holds=%d twice=%d standing=%d gain=%d asks=%d", PREFIX,
+                walk.host, walk.cut, walk.pages, len(walk.offer_rows), holds, twice, standing, gain, walk.asks)
+    common.bump(totals, "hosts")
+    common.bump(totals, "gain", int(gain))
+    common.bump(totals, "holds", holds if gain else 0)
+    return gain and mode == common.MODE_APPLY
+
+
 def _drop_counts(walk: HostWalk) -> List[int]:
     """RDR-WHY: the fourteen integers of DROP_LOG_KEYS for the host line, in that order: the Salla and Zid
     counts of one name summed, refused_by_builder split into the product rows refused (refused_product) and the
@@ -2247,6 +2500,19 @@ async def _run(args: argparse.Namespace, mode: str, client: Any) -> int:
     stop = ThrottleStop(stop_mode) if stop_mode != common.MODE_OFF else None
     if stop is not None:
         logger.info("%s throttle_stop mode=%s after=%d", PREFIX, stop_mode, THROTTLE_STOP_AFTER)
+    # RDR-RETRY: the one second ask's switch, read once per run; while it is off the run keeps its plain fetcher and
+    # no line of the unit is logged.
+    retry_mode = retry_once_mode()
+    retry = RetryOnce(fetcher, retry_mode) if retry_mode != common.MODE_OFF else None
+    if retry is not None:
+        fetcher = retry
+        logger.info("%s retry mode=%s wait_max=%d run_max=%d", PREFIX, retry_mode, RETRY_WAIT_MAX, RETRY_RUN_MAX)
+    # RDR-KEEP: the kept cut's switch, read once per run; while it is off no hook of the unit runs and no line of
+    # it is logged. The run's totals: the cut shops, those whose pages bring more than they hide, and their sizes.
+    keep_mode = keep_cut_mode()
+    keep_totals = {"hosts": 0, "gain": 0, "holds": 0}
+    if keep_mode != common.MODE_OFF:
+        logger.info("%s keep_cut mode=%s", PREFIX, keep_mode)
     # CAT-1: the category counts' switch, read once per run; while it is off no hook of the unit runs and no line of
     # it is logged. The run's tables: each field summed over the hosts, and fold -> [drops, hosts].
     cat_on = category_count_enabled()
@@ -2304,6 +2570,8 @@ async def _run(args: argparse.Namespace, mode: str, client: Any) -> int:
         if neg_mode != common.MODE_OFF:
             walk.neg_mode = neg_mode
             walk.neg_rules = neg_rules
+        if keep_mode != common.MODE_OFF:
+            walk.keep_on = True
         if stop is not None:
             walk.throttle_on = True
             walk.throttle_stop = stop
@@ -2313,9 +2581,11 @@ async def _run(args: argparse.Namespace, mode: str, client: Any) -> int:
         except Exception as exc:  # noqa: BLE001 - one host never ends the run
             walk.reason = "error_" + type(exc).__name__
         ok = walk.reason == "ok"
-        if mode == common.MODE_APPLY and ok:
+        # RDR-KEEP: at apply the pages of a cut shop may stand like those of a shop that was read to its end.
+        stands = ok or (walk.cut != "" and _keep_cut(client, walk, keep_mode, keep_totals))
+        if mode == common.MODE_APPLY and stands:
             _write_host(writer, walk)
-        for pid in walk.pids if ok else ():
+        for pid in walk.pids if stands else ():
             carriers.setdefault(pid, set()).add(walk.host)
         if copy_mode == common.MODE_APPLY:
             # RDR-COPY, apply only: the host line with the copy count at its end.
@@ -2388,6 +2658,7 @@ async def _run(args: argparse.Namespace, mode: str, client: Any) -> int:
             if walk.throttle_status is not None:
                 logger.info("%s throttle host=%s status=%d retry_after=%s at=%s", PREFIX, walk.host,
                             walk.throttle_status, walk.throttle_retry, walk.throttle_at)
+            walk.retry_refused = retry is not None and walk.host in retry.refused
             _throttle_after(stop, walk, fetcher.requests > asked)
         if walk.strict:
             logger.info("%s strict host=%s meta=%s size_collision=%d size_collision_variants=%d", PREFIX,
@@ -2454,6 +2725,11 @@ async def _run(args: argparse.Namespace, mode: str, client: Any) -> int:
             _log_perf(perf_totals)
         except Exception as exc:  # noqa: BLE001 - the perf lines never end the run
             logger.warning("%s perf_lines_skipped (%s)", PREFIX, type(exc).__name__)
+    if keep_mode != common.MODE_OFF:
+        logger.info("%s keep_cut_total hosts=%d gain=%d holds=%d", PREFIX, *keep_totals.values())
+    if retry is not None:
+        logger.info("%s retry_total waits=%d seconds=%d answered=%d run_full=%d", PREFIX, retry.waits, retry.seconds,
+                    retry.answered, retry.run_full)
     common.write_report(args.report, report)
     return 0
 

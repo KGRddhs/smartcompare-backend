@@ -62,6 +62,7 @@ from app.utils.db_offload import run_db  # M13-05 / #115 ENABLE_SYNC_DB_OFFLOAD
 from app.utils.redis_offloop import run_redis_offloop  # S77 ENABLE_PRICE_PATH_REDIS_OFFLOOP
 from app.utils.prompt_sanitizer import sanitize_prompt_input  # FANOUT-STARVE FY9 (no cycle)
 from app.utils.db_guard import note_if_guard_refusal  # INC-T1d: a 054 / 055 guard refusal made visible
+from app.utils.typed_text import typed_text_tag
 from app.services.scoring_service import get_scoring_service, MISSING_SCORE
 from app.services.scoring_service import (  # W4-7 Part B / Part C readers
     confidence_single_computation_enabled,
@@ -4549,8 +4550,8 @@ class StructuredComparisonService:
         if _llm_preflight_short_circuits():
             logger.warning(
                 "[CIRCUIT] openai breaker OPEN — short-circuiting compare for "
-                "query=%r BEFORE the provider fan-out",
-                query,
+                "query=%s BEFORE the provider fan-out",
+                typed_text_tag(query),
             )
             return self._llm_unavailable_envelope()
         # S81-04 (R-S04-4): the chokepoint's spend lane (F1-6: chokepoint_lane(),
@@ -4611,9 +4612,9 @@ class StructuredComparisonService:
                 try:
                     partial = self._build_partial_response(elapsed_seconds=elapsed)
                     logger.warning(
-                        "[L2.7] compare_from_text hard-cap %.1fs hit for query=%r "
+                        "[L2.7] compare_from_text hard-cap %.1fs hit for query=%s "
                         "— returning best-available PARTIAL (success:true)",
-                        STREAM_HARD_CAP_SECONDS, query,
+                        STREAM_HARD_CAP_SECONDS, typed_text_tag(query),
                     )
                     return partial
                 except Exception as e:  # noqa: BLE001 — fall through to graceful error
@@ -4627,9 +4628,9 @@ class StructuredComparisonService:
             # we at least resolved the products; else the friendly TIMEOUT body
             # (route → HTTP 503, never 400; no scary copy).
             logger.warning(
-                "[L2.7] compare_from_text hard-cap %.1fs hit for query=%r "
+                "[L2.7] compare_from_text hard-cap %.1fs hit for query=%s "
                 "— no usable partial; returning graceful timeout",
-                STREAM_HARD_CAP_SECONDS, query,
+                STREAM_HARD_CAP_SECONDS, typed_text_tag(query),
             )
             # BLOCKER 3 (2026-07-06) — products RESOLVED (identity stashed in the
             # early buffer or the post-gather stash) but neither carried usable
@@ -4645,8 +4646,8 @@ class StructuredComparisonService:
                     logger.warning(
                         "[L2.7] hard-cap: every Phase-1 data race timed out or was cut "
                         "(products=%d, data races recorded=%d, timed out=%d) "
-                        "for query=%r -- reporting TIMEOUT, not INSUFFICIENT_DATA",
-                        _p, _rec, _to, query,
+                        "for query=%s -- reporting TIMEOUT, not INSUFFICIENT_DATA",
+                        _p, _rec, _to, typed_text_tag(query),
                     )
                     return {
                         "success": False,
@@ -4846,8 +4847,7 @@ class StructuredComparisonService:
                     if _rv_refusal is not None:
                         return _rv_refusal
             else:
-                query_hash = hashlib.sha256(query.encode("utf-8")).hexdigest()[:12]
-                logger.info(f"Parsing query: query_hash={query_hash} length={len(query)}")
+                logger.info("Parsing query: %s", typed_text_tag(query))
                 # FANOUT-STARVE D8 (FS-R3): the one Step-1 seam (pre-split, then
                 # the stall guard; both flags OFF = the bare parse). No cost is
                 # tracked when no LLM ran (n5); the marks ride the partial ctx (m9).
@@ -4957,6 +4957,8 @@ class StructuredComparisonService:
                 self._kb_cards_task = asyncio.ensure_future(kb_serve.fetch_cards(products, output_lang))
                 self._kb_hit_marks = ["miss", "miss"]
                 self._kb_views = [None, None]
+            # SV0-EARLY (ENABLE_SV0_EARLY_READ): the stored price's read starts beside the live search.
+            _sv0_early = _sv0.begin_early_read(products, query=query, explicit_pair=explicit_pair, region=region, category=category_used)
             # Step 2: Fetch data for each product (parallel)
             product_data = await asyncio.gather(
                 self._fetch_product_data(products[0], region, include_specs, include_reviews, nocache, partial_slot=0),
@@ -4979,8 +4981,8 @@ class StructuredComparisonService:
             if _phase1_completely_failed(product_data[0]) and _phase1_completely_failed(product_data[1]):
                 logger.warning(
                     "INSUFFICIENT_DATA: both products' Phase 1 fetches returned None "
-                    "for specs+price — refusing to score; query=%r region=%s",
-                    query, region,
+                    "for specs+price — refusing to score; query=%s region=%s",
+                    typed_text_tag(query), region,
                 )
                 await _cancel_profile_task(_profile_task)
                 return {
@@ -5042,7 +5044,7 @@ class StructuredComparisonService:
                 apply_region_currency_guard(product_data, region)
             except Exception as _e:  # noqa: BLE001 — never block the response
                 logger.warning("region-currency guard skipped (sync): %s", _e)
-            await _sv0.fill_missing_prices(product_data, products, query=query, explicit_pair=explicit_pair, region=region, category=category_used, deadline=getattr(self, "_compare_deadline", None))
+            await _sv0.fill_missing_prices(product_data, products, query=query, explicit_pair=explicit_pair, region=region, category=category_used, deadline=getattr(self, "_compare_deadline", None), **({"early": _sv0_early} if _sv0_early is not None else {}))
 
             # Fetch behavioral profile + demographics_profile if user is logged in.
             # I5.6 lever-2: the fetch was kicked off above (concurrent with the
@@ -5409,8 +5411,8 @@ class StructuredComparisonService:
         if _llm_preflight_short_circuits():
             logger.warning(
                 "[CIRCUIT] openai breaker OPEN — short-circuiting streaming "
-                "compare for query=%r BEFORE the provider fan-out",
-                query,
+                "compare for query=%s BEFORE the provider fan-out",
+                typed_text_tag(query),
             )
             yield ("error", self._llm_unavailable_envelope())
             return
@@ -5462,9 +5464,9 @@ class StructuredComparisonService:
                         elapsed_seconds=(datetime.now() - start_time).total_seconds()
                     )
                     logger.warning(
-                        "[stream] full-stream deadline %.1fs hit for %r in the tail — "
+                        "[stream] full-stream deadline %.1fs hit for %s in the tail — "
                         "returning best-available PARTIAL (success:true)",
-                        STREAM_HARD_CAP_SECONDS, query,
+                        STREAM_HARD_CAP_SECONDS, typed_text_tag(query),
                     )
                     yield ("settle_complete", _partial)
                     yield ("complete", _partial)
@@ -5700,6 +5702,8 @@ class StructuredComparisonService:
                 self._kb_cards_task = asyncio.ensure_future(kb_serve.fetch_cards(products, output_lang))
                 self._kb_hit_marks = ["miss", "miss"]
                 self._kb_views = [None, None]
+            # SV0-EARLY (ENABLE_SV0_EARLY_READ): the stored price's read starts beside the live search.
+            _sv0_early = _sv0.begin_early_read(products, query=query, explicit_pair=explicit_pair, region=region, category=category_used)
             # Bundle E § Decision 8 — hard 25s cap on the data-fetch step.
             # Wraps both products' fetches together so a single hung scraper
             # can't extend the stream beyond the budget. On timeout we yield
@@ -5715,9 +5719,9 @@ class StructuredComparisonService:
                 )
             except asyncio.TimeoutError:
                 logger.warning(
-                    "[stream] hard cap %.1fs exceeded while fetching product data for %r — "
+                    "[stream] hard cap %.1fs exceeded while fetching product data for %s — "
                     "yielding settle_complete with partial response",
-                    STREAM_HARD_CAP_SECONDS, query,
+                    STREAM_HARD_CAP_SECONDS, typed_text_tag(query),
                 )
                 await _cancel_profile_task(_profile_task)
                 self._late_image_drain_now()  # INC-I2a (R-11)
@@ -5738,9 +5742,9 @@ class StructuredComparisonService:
                             elapsed_seconds=(datetime.now() - start_time).total_seconds()
                         )
                         logger.warning(
-                            "[stream] hard cap %.1fs hit for %r — returning "
+                            "[stream] hard cap %.1fs hit for %s — returning "
                             "best-available PARTIAL (success:true)",
-                            STREAM_HARD_CAP_SECONDS, query,
+                            STREAM_HARD_CAP_SECONDS, typed_text_tag(query),
                         )
                         yield ("settle_complete", _partial)
                         yield ("complete", _partial)
@@ -5777,8 +5781,8 @@ class StructuredComparisonService:
             if _phase1_completely_failed(product_data[0]) and _phase1_completely_failed(product_data[1]):
                 logger.warning(
                     "INSUFFICIENT_DATA (stream): both products' Phase 1 fetches "
-                    "returned None for specs+price — query=%r region=%s",
-                    query, region,
+                    "returned None for specs+price — query=%s region=%s",
+                    typed_text_tag(query), region,
                 )
                 await _cancel_profile_task(_profile_task)
                 insufficient_response = {
@@ -5842,7 +5846,7 @@ class StructuredComparisonService:
                 apply_region_currency_guard(product_data, region)
             except Exception as _e:  # noqa: BLE001 — never block the stream
                 logger.warning("region-currency guard skipped (stream): %s", _e)
-            await _sv0.fill_missing_prices(product_data, products, query=query, explicit_pair=explicit_pair, region=region, category=category_used, deadline=(_stream_deadline if _full_deadline_on else None))
+            await _sv0.fill_missing_prices(product_data, products, query=query, explicit_pair=explicit_pair, region=region, category=category_used, deadline=(_stream_deadline if _full_deadline_on else None), **({"early": _sv0_early} if _sv0_early is not None else {}))
 
             # Yield specs (Bundle E S3 — piggyback image_url onto specs event
             # since both land together at end of Phase 1; avoids adding a new
