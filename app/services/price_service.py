@@ -5069,6 +5069,11 @@ def _is_estimate_price(price: Any) -> bool:
     return bool(price.get("estimated")) or (price.get("source_method") == "estimated")
 
 
+# _fold_identity folds at most this many characters of one text: the first ones. The
+# link compare keeps as many of a page's name (url_extraction_service._PAGE_TEXT_MAX_CHARS).
+_FOLD_TEXT_MAX_CHARS = 1024
+
+
 def _fold_identity(s: str) -> str:
     """Lowercase + NFKD diacritic-fold so an accented title matches a plain-ASCII
     query and vice versa ("Acqua di Giò"→"acqua di gio", "Lancôme"→"lancome").
@@ -5077,6 +5082,7 @@ def _fold_identity(s: str) -> str:
     "sharktm"), manufacturing a false identity token that breaks an exact match."""
     if not s:
         return ""
+    s = s[:_FOLD_TEXT_MAX_CHARS]
     s = s.replace("™", "").replace("®", "").replace("©", "")
     # "+" upgrade marker -> the WORD "plus" so the symbol form ("Galaxy S24+", "Effaclar Duo+")
     # and the spelled form ("Galaxy S24 Plus") produce the SAME identity token (coverage R9

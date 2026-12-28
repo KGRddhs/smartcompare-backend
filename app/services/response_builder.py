@@ -1072,9 +1072,14 @@ def _rt_real_review(pd: Dict[str, Any]) -> bool:
     return real_rating or (isinstance(count, int) and not isinstance(count, bool) and count > 0)
 
 
+# _rt_fold folds at most this many characters of one text: the first ones
+# (the number of category_gate.MAX_TEXT_CHARS).
+_RT_FOLD_MAX_CHARS = 4096
+
+
 def _rt_fold(text: Any) -> str:
     """NFKD with the combining marks dropped, then casefold (a non-text value reads "")."""
-    decomposed = unicodedata.normalize("NFKD", text if isinstance(text, str) else "")
+    decomposed = unicodedata.normalize("NFKD", text[:_RT_FOLD_MAX_CHARS] if isinstance(text, str) else "")
     return "".join(c for c in decomposed if not unicodedata.combining(c)).casefold()
 
 

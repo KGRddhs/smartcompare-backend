@@ -60,7 +60,7 @@ _ARABIC_LONG_VOWELS = frozenset(_cps(0x0627) + _cps(0x0648) + _cps(0x064A))
 
 def _prefold(text: str) -> str:
     out: List[str] = []
-    for ch in unicodedata.normalize("NFKC", text):
+    for ch in unicodedata.normalize("NFKC", text[: _cg.MAX_TEXT_CHARS]):
         cp = ord(ch)
         if cp in _PREFOLD:
             mapped = _PREFOLD[cp]
