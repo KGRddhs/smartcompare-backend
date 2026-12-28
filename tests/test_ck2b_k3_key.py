@@ -105,8 +105,58 @@ GOLDEN = (
     (TH, "Pour Homme Ember Nine EDT", "testhouse|embernine|EDT|men|bottle"),
     (TH, "Testhouse - Pour Homme Ember EDT", "testhouse|hommeember|EDT|men|bottle"),
     (TH, "(Testhouse) Man Ember EDT", "testhouse|manember|EDT|men|bottle"),
+    (TH, "Testhouse - For Her Ember EDP", "testhouse|herember|EDP|women|bottle"),
+    (TH, "(Testhouse) For Her Ember EDP", "testhouse|herember|EDP|women|bottle"),
     (TH, "Pour EDT Homme Ember", "testhouse|hommeember|EDT|men|bottle"),
     (TH, "Uomo for Men EDT", "testhouse|uomo|EDT|men|bottle"),
+    # what stands behind the first strength or size does not change what opens the title
+    (TH, "Pour Homme EDT - Ash Noir", "testhouse|hommeashnoir|EDT|men|bottle"),
+    (TH, "EDP for Women - Ash Noir", "testhouse|ashnoir|EDP|women|bottle"),
+    (TH, "For Her EDP 50ml Ash Noir", "testhouse|herashnoir|EDP|women|bottle"),
+    (TH, "Women 50ml - Ash Noir", "testhouse|womenashnoir|-|women|bottle"),
+    (TH, "Uomo 3.4 oz Ash Noir", "testhouse|uomoashnoir|-|men|bottle"),
+    (TH, "Uomo Parfum - Ash Noir", "testhouse|uomoashnoir|Parfum|men|bottle"),
+    (TH, "Uomo Extrait Ash Noir", "testhouse|uomoashnoir|Extrait|men|bottle"),
+    (TH, "Uomo for Men (M) EDC Ash Noir", "testhouse|uomoashnoir|EDC|men|bottle"),
+    (TH, "Her Set EDP 9ml + Shower Gel", "testhouse|hershowergels9|EDP|women|set"),
+    (TH, "Man Ember EDT 9ml Ash Noir", "testhouse|manemberashnoir|EDT|men|bottle"),
+    (TH, "Tester - Pour Homme EDT", "testhouse|homme|EDT|men|tester"),
+    (TH, "(Tester) Uomo EDT - Ash Noir", "testhouse|uomoashnoir|EDT|men|tester"),
+    (TH, "Gift Set Man EDT 9ml + Shower Gel", "testhouse|manshowergels9|EDT|men|set"),
+    (TH, "Tester Man Ember EDT", "testhouse|manember|EDT|men|tester"),
+    (TH, "Tester Ember Man EDT", "testhouse|ember|EDT|men|tester"),
+    (TH, "EDT Tester Man Ember", "testhouse|manember|EDT|men|tester"),
+    (TH, "2 Pack Man Ember EDT", "testhouse|manemberx2|EDT|men|multi"),
+    (TH, "Gift for Her - Ember EDP 50ml", "testhouse|ember|EDP|women|bottle"),
+    # goods, formats and editions behind the gender word are no name of their own
+    (TH, "Pour Homme 75 gm", "testhouse|homme75g|-|men|bottle"),
+    (TH, "Uomo Limited Edition EDT", "testhouse|uomolimitededition|EDT|men|bottle"),
+    (TH, "Men Shower Gel 200ml", "testhouse|showergel|-|men|bottle"),
+    (TH, "Man Ember Deo Stick 75 g", "testhouse|manemberdeostick75g|-|men|bottle"),
+    (TH, "Pour Homme After Dark EDT", "testhouse|afterdark|EDT|men|bottle"),
+    (TH, "Man Ember Hair Mist 9ml", "testhouse|manemberhairmist|-|men|bottle"),
+    (TH, "Man Ember Nine Hair Mist", "testhouse|emberninehairmist|-|men|bottle"),
+    # ... and in front of it they are passed over, but not with "for"
+    (TH, "Shower Gel Pour Homme 200ml", "testhouse|hommeshowergel|-|men|bottle"),
+    (
+        TH,
+        "(Tester) Limited Edition - Pour Homme EDT",
+        "testhouse|hommelimitededition|EDT|men|tester",
+    ),
+    (TH, "Shower Gel (Testhouse) Uomo 9ml", "testhouse|uomoshowergel|-|men|bottle"),
+    (TH, "Body Mist for Her 9ml", "testhouse|bodymist|-|women|bottle"),
+    (TH, "Body Mist - for Her 9ml", "testhouse|bodymist|-|women|bottle"),
+    # the strength in front: "for" says whom it is for, "pour" may be the name
+    (TH, "Tester EDP 9ml for Her - Ember", "testhouse|ember|EDP|women|tester"),
+    (TH, "EDP for Her 9ml + Body Lotion", "testhouse|bodylotions9|EDP|women|set"),
+    (TH, "EDT Pour Homme 9ml + Shower Gel", "testhouse|hommeshowergels9|EDT|men|set"),
+    (TH, "Men Ember EDT 9ml Ash Noir", "testhouse|emberashnoir|EDT|men|bottle"),
+    (TH, "Man Ember Nine EDT Noir", "testhouse|emberninenoir|EDT|men|bottle"),
+    (TH, "Man Ash Noir", "testhouse|ashnoir|-|men|bottle"),
+    (TH, "Men's - Ash Noir EDT", "testhouse|ashnoir|EDT|men|bottle"),
+    (TH, "EDT for Men 9ml - Ash Noir", "testhouse|ashnoir|EDT|men|bottle"),
+    (TH, "Perfume for Men 9ml - Ash Noir", "testhouse|ashnoir|-|men|bottle"),
+    (TH, "EDT Man Ember 9ml", "testhouse|manember|EDT|men|bottle"),
     # kind of pack
     (TH, "Ember EDP 100ml Tester", "testhouse|ember|EDP|-|tester"),
     (TH, "Ember EDP (Tester without Cap)", "testhouse|ember|EDP|-|tester"),
@@ -172,8 +222,50 @@ GOLDEN = (
     (TH, "Exclusive Testhouse Ember EDP", "testhouse|ember|EDP|-|bottle"),
     (TH, "Exclusive Ember EDP", "testhouse|exclusiveember|EDP|-|bottle"),
     (TH, "Testhouse Exclusive Ember", "testhouse|exclusiveember|-|-|bottle"),
-    # nothing is cut off as a shop's description: goods or the name may stand there
-    (TH, "Ember EDP | Luxury Perfume", "testhouse|emberluxury|EDP|-|bottle"),
+    # a shop's sales text leaves the name ...
+    (TH, "Ember EDP | Luxury Perfume", "testhouse|ember|EDP|-|bottle"),
+    (
+        TH,
+        "Ember EDP - Woody Spicy Scent for Men & Women",
+        "testhouse|ember|EDP|unisex|bottle",
+    ),
+    (TH, "Ember EDT \u2013 Long-Lasting Men's Scent", "testhouse|ember|EDT|men|bottle"),
+    (TH, "Ember, EDP 100ml, Elegant Fragrance", "testhouse|ember|EDP|-|bottle"),
+    (TH, "Ember Set EDP 9ml + 5ml | Luxury Scent", "testhouse|embers9+5|EDP|-|set"),
+    (TH, "Man Ember EDT - Luxury Perfume", "testhouse|manember|EDT|men|bottle"),
+    (TH, "Oud Ember EDP - Luxury Perfume", "testhouse|oudember|EDP|-|bottle"),
+    (TH, "Ember Hair Mist EDP - Luxury Scent", "testhouse|emberhairmist|EDP|-|bottle"),
+    # ... only there, only whole, and only where the perfume and its strength are named
+    (TH, "Ember EDP Luxury Perfume", "testhouse|emberluxury|EDP|-|bottle"),
+    (TH, "Luxury Perfume - Ember EDP", "testhouse|luxuryember|EDP|-|bottle"),
+    (TH, "Ember EDP | Luxury Woody", "testhouse|emberluxurywoody|EDP|-|bottle"),
+    (TH, "Ember EDP | Luxury Perfume 9ml", "testhouse|emberluxury|EDP|-|bottle"),
+    (TH, "Ember EDP | Luxury Perfume 9", "testhouse|emberluxury9|EDP|-|bottle"),
+    (TH, "Ember EDP | Niche Perfume (Oil)", "testhouse|embernicheoil|EDP|-|bottle"),
+    (
+        TH,
+        "Ember EDP | Scent + Elegant Scent",
+        "testhouse|emberscentelegantscent|EDP|-|set",
+    ),
+    (TH, "Ember 100ml | Luxury Perfume", "testhouse|emberluxury|-|-|bottle"),
+    (TH, "Ember 100ml | Luxury EDP Perfume", "testhouse|emberluxury|EDP|-|bottle"),
+    (TH, "Ember EDP - Noir - Luxury Perfume", "testhouse|embernoirluxury|EDP|-|bottle"),
+    (TH, "Ember EDP, Fresh, Luxury Perfume", "testhouse|emberfreshluxury|EDP|-|bottle"),
+    (TH, "Pour Homme EDT - Luxury Perfume", "testhouse|hommeluxury|EDT|men|bottle"),
+    (TH, "Oud EDP - Luxury Perfume", "testhouse|oudluxury|EDP|-|bottle"),
+    (TH, "White Musk EDP - Luxury Perfume", "testhouse|whitemuskluxury|EDP|-|bottle"),
+    (TH, "Hair Mist EDP - Luxury Perfume", "testhouse|hairmistluxury|EDP|-|bottle"),
+    (
+        TH,
+        "Long Lasting EDP - Luxury Scent",
+        "testhouse|longlastingluxuryscent|EDP|-|bottle",
+    ),
+    (TH, "Citrus EDP - Luxury Perfume", "testhouse|citrusluxury|EDP|-|bottle"),
+    (TH, "Mini EDP - Luxury Perfume", "testhouse|miniluxury|EDP|-|sample"),
+    (TH, "Ember EDP - Perfume for Men", "testhouse|ember|EDP|men|bottle"),
+    (TH, "Ember EDP - Scent for Men", "testhouse|ember|EDP|men|bottle"),
+    (TH, "EDP - Luxury Perfume", "testhouse|luxury|EDP|-|bottle"),
+    (TH, "Set EDP + Oil - Luxury Scent", "testhouse|oilluxuryscent|EDP|-|set"),
     (
         TH,
         "Ember EDP - Long Lasting Noir",
@@ -298,6 +390,44 @@ WORDS = (
     # behind a number only the size after the plus tells the set
     (("Ember 24 %s",), "+ 0.3 oz/+ 0.3 fl oz", "ember24oz0.3|-|-|set"),
     (("Ember 24 %s",), "+ 10ml/+ 10 ml", "ember24s10|-|-|set"),
+    # a word for the pack in front of the gender word
+    (("%s Pour Homme EDT", "(%s) Homme EDT"), "tester", "homme|EDT|men|tester"),
+    (("%s Pour Homme EDT", "%s - Homme EDT"), "sample", "homme|EDT|men|sample"),
+    (("%s Pour Homme EDT", "%s Homme EDT"), "refill/refil", "homme|EDT|men|refill"),
+    (
+        ("%s Pour Homme EDT", "%s: Homme EDT"),
+        "gift/set/sets/gift set/giftset/g set",
+        "homme|EDT|men|set",
+    ),
+    # sales text behind the bar: its words, what it is called, whom it is for
+    (
+        ("Ember EDP | %s Perfume", "Ember EDP 9ml - %s Sweet Scent"),
+        "luxury/niche/long/lasting/elegant/refreshing",
+        "ember|EDP|-|bottle",
+    ),
+    (
+        ("Ember EDP | %s Sweet Perfume", "Ember EDP 9ml - Luxury %s Scent"),
+        "woody/aromatic/fruity/spicy/citrus/gourmand/chypre/musky/aquatic/fougere",
+        "ember|EDP|-|bottle",
+    ),
+    (("Ember EDP | %s Woody Perfume",), "sweet", "ember|EDP|-|bottle"),
+    (("Ember EDP - Luxury %s Woody Scent",), "for/and", "ember|EDP|-|bottle"),
+    (("Ember EDP - Luxury %s",), "perfume/fragrance/scent", "ember|EDP|-|bottle"),
+    (
+        ("Ember EDT - Luxury %s Perfume", "Ember EDT - Woody Spicy Perfume for %s"),
+        "men/man/mens/homme/hommes/him/gents/uomo/herren",
+        "ember|EDT|men|bottle",
+    ),
+    (
+        ("Ember EDT - Luxury %s Perfume", "Ember EDT - Woody Spicy Perfume for %s"),
+        "women/woman/womens/femme/femmes/her/ladies/donna/damen",
+        "ember|EDT|women|bottle",
+    ),
+    (
+        ("Ember EDT - Luxury %s Perfume",),
+        "unisex/Men & Women/Women and Men",
+        "ember|EDT|unisex|bottle",
+    ),
     (("Ember EDP %s",), "tester/tester with cap", "ember|EDP|-|tester"),
     (("Ember EDP %s",), "refill/refil", "ember|EDP|-|refill"),
     (
@@ -334,6 +464,24 @@ KINDS = (
         "vial/vials/samples/decant/decants/mini/minis/miniature/miniatures",
     ),
 )
+#: one kind of scent by itself stays too: a variety may be called so
+KINDS_OF_SCENT = (
+    "woody/aromatic/fruity/spicy/citrus/gourmand/chypre/musky/aquatic/fougere/sweet"
+)
+#: goods, formats and editions: alone in front they name no perfume
+GOODS = (
+    "hair/body/hand/mist/milk/lotion/cream/oil/shower/bath/gel/wash/soap/foam/balm/"
+    "shave/shaving/aftershave/after shave/deodorant/deo/stick/roll/roll on/rollon/"
+    "bottle/box/discovery/travel/size/limited/special/edition/collection"
+)
+#: these say nothing about the perfume either, but in front of a gender word they count
+NAMELESS = "exclusive/private/premium/new/kids/pocket/paris/london/dubai"
+#: one of these keeps the whole description in the name: a perfume may be called so
+DESCRIBING = (
+    "floral/oriental/fresh/premium/bold/new/pure/sensual/quality/intense/green/"
+    "tropical/leather/oud/amber/musk/rose/vanilla/oil/mist/body/hair/noir/9/2025/"
+    "parfumee"
+)
 GENERAL = (
     "oud/oudh/aoud/musk/amber/rose/vanilla/saffron/sandal/sandalwood/jasmine/leather/"
     "white/black/gold/silver/red/blue/bakhoor/dehn/attar/cologne"
@@ -361,6 +509,17 @@ SAME = (
     ("Pour Homme Intense EDP", "Homme Intense EDP"),
     ("Ember Set 3.4 oz + 0.3 oz", "Ember Gift Set 0.3 fl oz + 3.4 fl oz"),
     ("Ember EDP 24 ml Pack", "Ember Eau de Parfum 24ml Pack"),
+    # the key sees no price: a pack whose title does not say so reads as one bottle
+    ("Ember 24 ML", "Ember 12ml"),
+    ("Ember EDP 9ml | Luxury Woody Perfume for Men", "Ember for Men EDP 50ml"),
+    ("Ember EDP - Sweet Spicy Scent", "Ember EDP - Elegant Fruity Perfume"),
+    ("Pour Homme EDT - Ash Noir", "Homme EDT 50ml Ash Noir"),
+    ("Pour Homme Shower Gel 200ml", "Shower Gel Pour Homme 50ml"),
+    ("Women's Body Mist 200ml", "Body Mist for Women 50ml"),
+    ("Pour Homme After Dark EDT", "After Dark Pour Homme EDT"),
+    ("Uomo Deo Stick 75 g", "Uomo Deo Stick 75g"),
+    ("EDP for Her - Ember", "Ember EDP for Her"),
+    ("Collection Ember EDP - Luxury Woody Scent", "Collection Ember EDP"),
 )
 
 #: two titles of one house that name two products
@@ -419,6 +578,33 @@ APART = (
     ("For Her Intense EDP", "Intense for Her EDP"),
     ("Ember Set EDP 3.4 oz + 0.3 oz", "Ember Set EDP 1.7 oz + 0.3 oz"),
     ("Ember EDP 24 ml Pack", "Ember EDP 24ml"),
+    # a name that is only a gender word keeps it in front of a description
+    ("Pour Homme EDP - Woody Spicy Perfume", "Uomo EDP - Woody Spicy Perfume"),
+    ("Pour Homme EDP - Ash Noir Perfume", "Uomo EDP - Ash Noir Perfume"),
+    ("Pour Homme EDP - Ash Noir Perfume", "Ash Noir EDP for Men"),
+    ("Man Intense EDP - Ash Noir", "Homme Intense EDP - Ash Noir"),
+    ("Her EDP 9ml + Shower Gel", "Femme EDP 9ml + Shower Gel"),
+    ("Pour Homme EDP - Luxury Woody Perfume", "Pour Homme EDP - Luxury Spicy Perfume"),
+    ("Oud EDP - Luxury Woody Perfume", "Oud EDP - Luxury Spicy Perfume"),
+    ("Hair Mist EDP - Luxury Woody Scent", "Hair Mist EDP - Luxury Fruity Scent"),
+    (
+        "Discovery Set EDP - Luxury Woody Scent",
+        "Discovery Set EDP - Luxury Sweet Scent",
+    ),
+    ("Ember Collection EDP - Luxury Woody Scent", "Ember Collection EDP"),
+    ("Ember Line EDP - Luxury Woody Scent", "Ember Line EDP - Luxury Spicy Scent"),
+    ("Ember Series EDP - Luxury Woody Scent", "Ember Series EDP - Luxury Scent"),
+    ("Ember EDP - Citrus Perfume", "Ember EDP"),
+    ("Pour Homme Limited Edition EDT", "Uomo Limited Edition EDT"),
+    ("Pour Homme Shower Gel 200ml", "Uomo Shower Gel 200ml"),
+    ("Shower Gel Pour Homme 200ml", "Shower Gel Uomo 200ml"),
+    ("Limited Edition Pour Homme EDT", "Limited Edition Uomo EDT"),
+    ("Man Ember Deo Stick 75 g", "Homme Ember Deo Stick 75 g"),
+    ("EDP for Her 9ml + Body Lotion", "Her EDP 9ml + Body Lotion"),
+    ("Tester EDP for Her - Ember", "Her Ember EDP Tester"),
+    ("Man Ember Shower Gel 200ml", "Homme Ember Shower Gel 200ml"),
+    ("Ember EDP - Luxury Woody Perfume", "Ember Woody EDP"),
+    ("Ember EDP - Luxury Perfume", "Ember EDT - Luxury Perfume"),
 )
 
 REFUSED = (
@@ -440,6 +626,10 @@ REFUSED = (
     (TH, "Oud 100ml", "no_core"),
     # a gender word names the perfume only where it opens the title
     (TH, "EDP for Women 100ml", "no_core"),
+    (TH, "Tester for Men EDT 100ml", "no_core"),
+    (TH, "Tester Men's EDT 100ml", "no_core"),
+    (TH, "Gift Set Men EDT 9ml + 5ml", "no_core"),
+    (TH, "Tester EDT Man 100ml", "no_core"),
     (TH, "Perfume for Men 100ml", "no_core"),
     (TH, "EDP Women 100ml", "no_core"),
     (TH, "100ml Pour Homme", "no_core"),
@@ -537,8 +727,12 @@ def test_ck2b_k3_02f_a_gender_word_that_stays(gender, words):
 def test_ck2b_k3_02d_words_of_a_kind_that_stay(kind, words):
     mod = _mod()
     for word in words.split("/"):
-        tail = "ember%s|EDP|-|%s" % (word.replace(" ", "").replace("gift", ""), kind)
+        stays = word.replace(" ", "").replace("gift", "")
+        tail = "ember%s|EDP|-|%s" % (stays, kind)
         assert _key(mod, TH, "Ember EDP " + word) == "fragrances|testhouse|" + tail
+        tail = "homme%s|EDT|men|%s" % (stays, kind)
+        title = word + " Pour Homme EDT"  # it is passed over
+        assert _key(mod, TH, title) == "fragrances|testhouse|" + tail, word
 
 
 def test_ck2b_k3_02e_a_general_word_alone():
@@ -547,6 +741,42 @@ def test_ck2b_k3_02e_a_general_word_alone():
         assert mod.parse_listing(TH, word + " 100ml").reason == "no_core", word
         assert _key(mod, TH, word + " EDP") is not None, word
         assert _key(mod, TH, word + " Ember") is not None, word
+
+
+def test_ck2b_k3_02g_a_description_stays():
+    mod = _mod()
+    for word in DESCRIBING.split("/"):
+        for title in ("Ember EDP - Luxury %s Perfume", "Ember EDP | Luxury Scent %s"):
+            name = "".join(title.lower().replace("perfume", "").split()[3:]) % word
+            tail = "ember%s|EDP|-|bottle" % name
+            assert _key(mod, TH, title % word) == "fragrances|testhouse|" + tail, word
+
+
+def test_ck2b_k3_02h_one_kind_of_scent_stays():
+    mod = _mod()
+    for word in KINDS_OF_SCENT.split("/"):
+        for title in ("Ember EDP | %s Perfume", "Ember EDP 9ml - Perfume for Men %s"):
+            tail = "ember%s|EDP|%s|bottle" % (word, "men" if "Men" in title else "-")
+            assert _key(mod, TH, title % word) == "fragrances|testhouse|" + tail, word
+
+
+def test_ck2b_k3_02i_goods_and_editions_name_no_perfume():
+    mod = _mod()
+    for word in GOODS.split("/"):
+        for title, tail in (
+            ("Uomo Noir %s EDT", "uomonoir%s|EDT|men|bottle"),
+            ("%s Uomo Noir EDT", "uomo%snoir|EDT|men|bottle"),
+            ("%s EDT - Luxury Perfume", "%sluxury|EDT|-|bottle"),
+        ):
+            key = "fragrances|testhouse|" + tail % word.replace(" ", "")
+            assert _key(mod, TH, title % word) == key, word
+    for word in NAMELESS.split("/"):
+        tail = "%sluxury|EDT|-|bottle" % word
+        title = word + " EDT - Luxury Perfume"
+        assert _key(mod, TH, title) == "fragrances|testhouse|" + tail, word
+        tail = "%sember|EDT|men|bottle" % word
+        title = word + " Uomo Ember EDT"
+        assert _key(mod, TH, title) == "fragrances|testhouse|" + tail, word
 
 
 @pytest.mark.parametrize("one, other", SAME)
