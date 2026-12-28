@@ -128,6 +128,7 @@ from datetime import timedelta
 from typing import Any, Dict, FrozenSet, List, Optional, Tuple
 from urllib.parse import urlsplit
 
+from scripts import feed_row_rules
 from scripts import kb_seed_common as common
 
 logger = logging.getLogger("cron_feed_walker")
@@ -200,8 +201,9 @@ CLEAN_LOG_KEYS = tuple("clean_%s_%s" % (side, kind) for side in ("title", "brand
     "changed", "entity", "entity_unknown", "entity_invalid", "line_break", "control", "format",
     "space", "nfc", "entity_left", "emptied", "over_bound")) + ("clean_error",)
 #: RDR-WHY: the fourteen drop counts the host line carries after no_brand, in line order (fixed words,
-#: integers only): why a product read was not kept (no_jsonld to refused_product; with no_brand they add up
-#: to products minus kept), why a kept product has no offer (no_variant to refused_row, per variant or offer
+#: integers only): why a product read was not kept (no_jsonld to refused_product; with no_brand, and with the
+#: second_page count of RDR-SMALL when that rule is at apply, they add up to products minus kept), why a kept
+#: product has no offer (no_variant to refused_row, per variant or offer
 #: attempt), and page_cap (1 when the Shopify or Woo page loop stopped at FEED_WALKER_MAX_PAGES after a full
 #: page). Log only: no count key, no row and no request comes of them.
 DROP_LOG_KEYS = ("no_jsonld", "multi_offer", "non_fragrance", "counterfeit", "accessory", "variable_spread",
@@ -966,6 +968,8 @@ class HostWalk:
         self.neg_mode = common.MODE_OFF
         self.neg_rules: Optional[NegRules] = None
         self.neg: Dict[str, int] = {}
+        # RDR-SMALL: the four row rules, all off until _run gives the run's modes.
+        self.rules = feed_row_rules.RowRules(feed_row_rules.ALL_OFF)
         # RDR-TEXT, set by _run only while the text read's switch is not off, its module loaded and the host is read by
         # one of READERS (else it stays None and no hook of the unit runs): the host's HostTexts, which holds its
         # counts and its samples.
@@ -1291,6 +1295,7 @@ def _product(walk: HostWalk, brand: Any, title: str, gtins: List[Optional[str]],
         return None
     walk.product_rows.setdefault(pid, row)
     walk.pids.add(pid)
+    walk.rules.named(pid, title)
     if walk.clean_mode != common.MODE_OFF:
         _count_clean(walk, brand.strip(), title)
     return pid
@@ -1311,6 +1316,7 @@ def _variant(walk: HostWalk, pid: str, ml: Any, gtin: Optional[str], sku: Any, o
         walk.bump("refused_by_builder")
         return None
     walk.variant_rows.setdefault(vid, row)
+    walk.rules.met(vid, sku)
     return vid
 
 
@@ -1328,8 +1334,9 @@ def _offers(walk: HostWalk, vid: str, ml: Any, amount: Any, list_amount: Any, cu
         pairs = [("sale", amount), ("list", list_amount)]
     else:
         pairs = [("unknown", amount)]
+    market = walk.rules.market(walk.row.get("country"))
     for kind, value in pairs:
-        row = kb.build_offer_row(variant_id=vid, merchant_id=walk.host, market=walk.row.get("country"),
+        row = kb.build_offer_row(variant_id=vid, merchant_id=walk.host, market=market,
                                  amount=value, observed_currency=currency, evidence_rung=rung,
                                  canonical_url=url, captured_at=observed, size_ml=ml, list_vs_sale=kind,
                                  in_stock=in_stock if isinstance(in_stock, bool) else None)
@@ -1349,7 +1356,7 @@ def _strict_sizes(title: str, variants: List[Dict[str, Any]], walk: Optional[Hos
         if ml is None and len(variants) == 1:
             ml = _size_ml(walk, title)
         sizes.append(_ml(ml))
-    return sizes
+    return sizes if walk is None else walk.rules.sizes(title, [v.get("title") for v in variants], sizes)
 
 
 def _map_variants_strict(walk: HostWalk, pid: str, title: str, variants: List[Dict[str, Any]],
@@ -1391,6 +1398,8 @@ def map_shopify(walk: HostWalk, origin: str, product: Any, currency: str, observ
     tags = " ".join(tags) if isinstance(tags, list) else (tags if isinstance(tags, str) else "")
     ptype = product.get("product_type") if isinstance(product.get("product_type"), str) else ""
     if not _guards(walk, title, " ".join((title, ptype, tags)), product=product, kinds=[ptype]):
+        return
+    if walk.rules.leaves_out(product.get("handle")):
         return
     variants = [v for v in (product.get("variants") or []) if isinstance(v, dict)]
     gtins = [str(v.get("barcode")) if kb.gtin_check_digit_ok(str(v.get("barcode") or "")) else None
@@ -1830,7 +1839,7 @@ def map_woo(walk: HostWalk, product: Any, row_cur: Optional[str], observed: Any)
         walk.text.woo(product, name, _conc(pid))
     if walk.words is not None:
         walk.words.take(pid, product)
-    ml = _size_ml(walk, name)
+    ml = walk.rules.size(name, _size_ml(walk, name))
     vid = _variant(walk, pid, ml, None, product.get("sku"), observed)
     if vid is None:
         return
@@ -2229,6 +2238,7 @@ async def walk_host(walk: HostWalk, fetcher: Any, now: Any) -> None:
             else:
                 map_woo(walk, product, row_cur, observed)
         if len(items) < page_size:
+            walk.rules.fill_codes(walk.variant_rows)
             return
     # RDR-WHY: every page up to FEED_WALKER_MAX_PAGES was full, so the walk stopped at the cap; the host stays
     # ok, its rows are written as before, and only the host line says so.
@@ -2412,6 +2422,13 @@ async def _run(args: argparse.Namespace, mode: str, client: Any) -> int:
         except Exception as exc:  # noqa: BLE001 - rules that do not build run the walk as off
             logger.warning("%s neg_rules_skipped (%s)", PREFIX, type(exc).__name__)
             neg_mode = common.MODE_OFF
+    # RDR-SMALL: the row rules' switches, read once per run; while all four are off no rule is asked and no line of the
+    # unit is logged. The run's totals: the counts of the hosts whose rows stand.
+    rule_modes = {rule: common.run_mode(flag) for rule, flag in feed_row_rules.FLAGS.items()}
+    rules_on = any(value != common.MODE_OFF for value in rule_modes.values())
+    rule_totals = dict.fromkeys(feed_row_rules.COUNTS, 0)
+    if rules_on:
+        logger.info("%s row_rules market=%s second_page=%s codes=%s size=%s", PREFIX, *rule_modes.values())
     # RDR-TEXT: the text read's switch, read once per run; while it is off, or its module does not load (one WARNING
     # with the type name, then the run goes on as off), no hook of the unit runs and no other line of it is logged.
     text_mode = text_read_mode()
@@ -2445,6 +2462,7 @@ async def _run(args: argparse.Namespace, mode: str, client: Any) -> int:
         if neg_mode != common.MODE_OFF:
             walk.neg_mode = neg_mode
             walk.neg_rules = neg_rules
+        walk.rules = feed_row_rules.RowRules(rule_modes)
         if text_total is not None and entry.get("mechanism") in READERS:
             walk.text = text_class(text_mode == common.MODE_DRY)
         walk.words = shop_words.pop(walk.host, None)
@@ -2513,6 +2531,12 @@ async def _run(args: argparse.Namespace, mode: str, client: Any) -> int:
                     neg_hosts += 1
             except Exception as exc:  # noqa: BLE001 - one host's neg counts never end the run
                 logger.warning("%s neg_skipped (%s)", PREFIX, type(exc).__name__)
+        if any(walk.rules.counts.values()):
+            # RDR-SMALL: a line for a host with a count, then its counts into the run's totals.
+            logger.info("%s row_rules host=%s reason=%s %s", PREFIX, walk.host, walk.reason,
+                        feed_row_rules.counts_line(walk.rules.counts))
+            for name, count in walk.rules.counts.items() if stands else ():
+                common.bump(rule_totals, name, count)
         if text_total is not None and walk.text is not None:
             # RDR-TEXT: the host's lines, its counts join the run's; a fault is one WARNING with its type name
             # and never ends the run.
@@ -2582,6 +2606,8 @@ async def _run(args: argparse.Namespace, mode: str, client: Any) -> int:
             _log_neg(neg_mode, perf_mode, neg_hosts, neg_totals)
         except Exception as exc:  # noqa: BLE001 - the neg line never ends the run
             logger.warning("%s neg_lines_skipped (%s)", PREFIX, type(exc).__name__)
+    if rules_on:
+        logger.info("%s row_rules total %s", PREFIX, feed_row_rules.counts_line(rule_totals))
     if term_dry:
         _log_terms(terms)
     if cat_on:

@@ -516,7 +516,7 @@ def _map_page(hw: Any, url: str, res: Any, row_cur: str, fw: Any, observed: Any)
         return
     hw.kept += 1
     hw.sample(name, p["brand"])
-    ml = fw._size_ml(hw, name)
+    ml = hw.rules.size(name, fw._size_ml(hw, name))
     vid = fw._variant(hw, pid, ml, gtin, p["sku"], observed)
     if vid is None:
         return
