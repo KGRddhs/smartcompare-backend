@@ -683,6 +683,11 @@ TEXTS = [
     ),
     ("<p>Orvelle Aqua Parfum, 100 ml</p>", ("bare", {"Parfum"}), ("one", {100.0})),
     ("<p>Orvelle Aqua, Parfum, 100 ml</p>", ("bare", {"Parfum"}), ("one", {100.0})),
+    (
+        "<p>Aqua, salt and wood: a true parfum for the night.</p>",
+        ("bare", {"Parfum"}),
+        NO,
+    ),
     ("<p>Type: Parfum, Gender: Women, Alcohol: Yes</p>", ("bare", {"Parfum"}), NO),
     (
         "<p>Concentration: Parfum. Alcohol based, 100 ml.</p>",
@@ -1100,10 +1105,13 @@ def test_a_product_whose_id_holds_a_strength_is_not_asked():
         "held_other",
     }
     # a bracket with the English word is a title's own way of saying it, and only in a text a list of ingredients
-    assert (
-        "known"
-        in _one("Orvelle Harbour Parfum (Perfume) 100ml", "A calm sea.", "Parfum")[0]
-    )
+    for word in ("Perfume", "Fragrance"):
+        assert (
+            "known"
+            in _one(
+                "Orvelle Harbour Parfum (%s) 100ml" % word, "A calm sea.", "Parfum"
+            )[0]
+        ), word
     # the title says it itself, or it is no bottle of perfume: as without the id
     for title in (
         "Orvelle Harbour EDT",
