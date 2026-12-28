@@ -10,6 +10,7 @@ import ast
 import asyncio
 import hashlib
 import hmac
+import inspect
 import re
 from pathlib import Path
 from types import SimpleNamespace
@@ -162,9 +163,15 @@ def test_l01_a_failed_read_or_save_says_what_and_why(
     caplog.set_level("DEBUG")
     monkeypatch.setattr(pds, "get_admin_supabase_client", _no_store)
     assert asyncio.run(getattr(pds, name)(*args)) is None
-    said = [r.getMessage() for r in caplog.records if r.name == pds.logger.name]
-    lead = "" if what.startswith("L2") else "Failed to "
-    assert said == [lead + what + ": type=_Refused code=23505"]
+    (said,) = [r.getMessage() for r in caplog.records if r.name == pds.logger.name]
+    why = ": type=_Refused code=23505"
+    if what.startswith("L2"):
+        assert said == what + why
+        return
+    known = "Failed to " + what + why + " line="  # a save also names its place
+    assert said.startswith(known)
+    source, first = inspect.getsourcelines(getattr(pds, name))
+    assert "get_admin_supabase_client()" in source[int(said[len(known) :]) - first]
 
 
 def test_l02_a_kept_answer_for_reviews(monkeypatch, caplog):

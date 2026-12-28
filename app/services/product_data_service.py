@@ -243,7 +243,8 @@ async def save_specs(
             on_conflict="product_key",
         ).execute())
     except Exception as e:
-        logger.warning("Failed to save specs: type=%s code=%s", type(e).__name__, postgrest_error_code(e))
+        logger.warning("Failed to save specs: type=%s code=%s line=%d", type(e).__name__,
+                       postgrest_error_code(e), e.__traceback__.tb_lineno)
 
 
 async def get_cached_price(product_key: str, region: str) -> Optional[Dict[str, Any]]:
@@ -361,7 +362,8 @@ async def save_price(
                 row["in_stock"] = _in_stock
         await run_db(lambda: client.table("product_prices").insert(row).execute())
     except Exception as e:
-        logger.warning("Failed to save price (%s): type=%s code=%s", region, type(e).__name__, postgrest_error_code(e))
+        logger.warning("Failed to save price (%s): type=%s code=%s line=%d", region, type(e).__name__,
+                       postgrest_error_code(e), e.__traceback__.tb_lineno)
 
 
 async def get_cached_reviews(product_key: str) -> Optional[Dict[str, Any]]:
@@ -406,4 +408,5 @@ async def save_reviews(
             on_conflict="product_key",
         ).execute())
     except Exception as e:
-        logger.warning("Failed to save reviews: type=%s code=%s", type(e).__name__, postgrest_error_code(e))
+        logger.warning("Failed to save reviews: type=%s code=%s line=%d", type(e).__name__,
+                       postgrest_error_code(e), e.__traceback__.tb_lineno)
