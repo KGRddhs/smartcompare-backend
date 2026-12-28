@@ -103,3 +103,4 @@ tests/_canned_web.py
 tests/test_log_red2_box.py
 tests/test_pg17_job.py
 tests/test_rdr_keep_cut.py
+tests/test_aud_key_rows.py

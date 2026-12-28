@@ -63,7 +63,7 @@ from app.utils.redis_offloop import run_redis_offloop  # S77 ENABLE_PRICE_PATH_R
 from app.utils.prompt_sanitizer import sanitize_prompt_input  # FANOUT-STARVE FY9 (no cycle)
 from app.utils.db_guard import note_if_guard_refusal  # INC-T1d: a 054 / 055 guard refusal made visible
 from app.utils import typed_text
-from app.utils.typed_text import typed_text_tag
+from app.utils.typed_text import typed_text_code, typed_text_tag
 from app.services.scoring_service import get_scoring_service, MISSING_SCORE
 from app.services.scoring_service import (  # W4-7 Part B / Part C readers
     confidence_single_computation_enabled,
@@ -4447,7 +4447,7 @@ class StructuredComparisonService:
             _fire_and_forget(
                 log_content_blocked(
                     layer="moderation_api",
-                    query_hash=hashlib.sha256(query.encode("utf-8")).hexdigest(),
+                    query_hash=typed_text_code(query),
                 ),
                 "log_content_blocked(moderation_api)",
             )
@@ -4790,7 +4790,7 @@ class StructuredComparisonService:
             _fire_and_forget(
                 log_content_blocked(
                     layer="query_prefilter",
-                    query_hash=hashlib.sha256(query.encode("utf-8")).hexdigest(),
+                    query_hash=typed_text_code(query),
                 ),
                 "log_content_blocked(query_prefilter)",
             )
@@ -5312,7 +5312,7 @@ class StructuredComparisonService:
                     _fire_and_forget(
                         log_content_blocked(
                             layer="moderation_api",
-                            query_hash=hashlib.sha256(query.encode("utf-8")).hexdigest(),
+                            query_hash=typed_text_code(query),
                         ),
                         "log_content_blocked(moderation_api)",
                     )
@@ -5537,7 +5537,7 @@ class StructuredComparisonService:
             _fire_and_forget(
                 log_content_blocked(
                     layer="query_prefilter",
-                    query_hash=hashlib.sha256(query.encode("utf-8")).hexdigest(),
+                    query_hash=typed_text_code(query),
                 ),
                 "log_content_blocked(query_prefilter)",
             )
@@ -6281,7 +6281,7 @@ class StructuredComparisonService:
                     _fire_and_forget(
                         log_content_blocked(
                             layer="moderation_api",
-                            query_hash=hashlib.sha256(query.encode("utf-8")).hexdigest(),
+                            query_hash=typed_text_code(query),
                         ),
                         "log_content_blocked(moderation_api)",
                     )
