@@ -2,9 +2,10 @@
 
 The rule (_stored_price_floor_passes in app/services/price_service.py) is asked by the one
 display check, is_price_showable. ENABLE_SHOP_PAGE_PRICE_FLOOR: absent is today, "dry" only
-counts, "apply" shows. The rule is closed: the title and the address must each say exactly
-the asked perfume, beside a short list of plain words. Every hidden row is a shown row with
-ONE thing changed, and the count line must name that thing.
+counts, "apply" shows. The rule is closed: the title and the page address must each say
+exactly the asked perfume, beside a short list of plain words. The title and the size are the
+stored step's own, so the address must also name the house, the size and the strength.
+Most hidden rows are a shown row with one thing changed, and the count line must name it.
 
 Perfumes and shops are invented. Hygiene: pure ASCII, LF.
 """
@@ -23,11 +24,15 @@ import app.services.price_service as ps
 SWITCH = "ENABLE_SHOP_PAGE_PRICE_FLOOR"
 SHOP = "shop-a.example"
 SLUG = "burberry-quiet-harbour"
+PAGE = f"{SLUG}-edp-100ml"
 BARE = "Burberry Quiet Harbour"
 ASK = f"{BARE} EDP 100ml"
 SILENT = f"{BARE} 100ml"
 WOMEN = f"{BARE} for Women 100ml"
+BOTH = f"{BARE} for Men and Women EDP 100ml"
 SMALL = f"{BARE} EDP 75ml"
+BIG = f"{BARE} EDP 200ml"
+SECOND = "Burberry Harbour 2.0 EDP 100ml"
 BUDGET = "Lattafa Burberry Harbour EDP 100ml"
 ARABIC = "\u0639\u0637\u0631"
 BOXED = "".join(chr(0x1D400 + ord(c) - ord("A")) for c in "TESTER")
@@ -54,10 +59,10 @@ NAMED = {
 }
 PLAIN = [*MEN, *LADIES, "u", "unisex", "edp", "edt", "edc", "parfum", "extrait"]
 PLAIN += "perfume perfumes natural spray sp ml by for pour the of and".split()
-PLAIN += ["product", "products", "ck", "salvatore"]
+PLAIN += ["ck", "salvatore"]
 
 
-def _price(amount=13.0, title=ASK, slug=SLUG, size="100ml", **more):
+def _price(amount=13.0, title=ASK, slug=PAGE, size="100ml", **more):
     """The price as the stored step hands it over (stored_price_fallback._shape)."""
     out = {
         "amount": amount,
@@ -118,16 +123,23 @@ def _word(lines):
 
 # --- shown -----------------------------------------------------------------------
 SHOWN = {
-    "75 ml": (SMALL, _price(7.5, SMALL, size="75ml")),
+    "75 ml": (SMALL, _price(7.5, SMALL, f"{SLUG}-edp-75ml", "75ml")),
+    "200 ml": (BIG, _price(20.0, BIG, f"{SLUG}-edp-200ml", "200ml")),
     "title without a size": (ASK, _price(title=f"{BARE} EDP")),
+    "title without a strength": (ASK, _price(title=SILENT)),
+    "title without the house": (ASK, _price(title="Quiet Harbour EDP")),
+    "house behind the name": (ASK, _price(slug="quiet-harbour-by-burberry-edp-100ml")),
+    "strength in full": (ASK, _price(slug=f"{SLUG}-eau-de-parfum-100ml/")),
+    "the other folder": (ASK, _price(url=f"https://{SHOP}/product/{PAGE}")),
     "no size asked": (f"{BARE} EDP", _price()),
-    "all in the address": (ASK, _price(slug=f"{SLUG}-eau-de-parfum-100ml/")),
-    "women, silent address": (WOMEN, _price(title=WOMEN)),
-    "women, for both": (WOMEN, _price(title=f"{BARE} Men & Women")),
-    "women's": (WOMEN, _price(title=f"{BARE} Women's 100ml", slug=f"{SLUG}-womens")),
-    "house left out": (
-        ASK,
-        _price(title="Quiet Harbour EDP", slug="quiet-harbour-by-burberry"),
+    "no strength asked": (SILENT, _price()),
+    "no strength at all": (SILENT, _of(SILENT)),
+    "women": (WOMEN, _of(WOMEN)),
+    "men and women": (BOTH, _of(BOTH)),
+    "men and women, silent page": (BOTH, _price()),
+    "women's": (
+        WOMEN,
+        _price(title=f"{BARE} Women's 100ml", slug=f"{SLUG}-womens-100ml"),
     ),
     "plain words": (
         ASK,
@@ -137,16 +149,24 @@ SHOWN = {
     ),
     "signs": (
         ASK,
-        _price(title="\u201cQuiet Harbour\u201d &#8211; Eau de Parfum\u2122 100ml"),
+        _price(
+            title="Burberry: \u201cQuiet Harbour\u201d &#8211; Eau de Parfum\u2122 | "
+            '"EDP" \u2014 100ml/100ml; EDP_SP & Perfume, Natural.'
+        ),
     ),
     "apostrophes": (
         "Burberry L'Harbour EDP 100ml",
-        _price(title="Burberry L\u2019Harbour EDP", slug="burberry-l-harbour"),
+        _price(
+            title="Burberry L\u2019Harbour EDP", slug="burberry-l-harbour-edp-100ml"
+        ),
     ),
-    "a number": ("Burberry Harbour 2.0 EDP 100ml", _of("Burberry Harbour 2.0 EDP")),
-    "a number, address": (
-        "Burberry Harbour 2.0 EDP 100ml",
-        _price(title="Burberry Harbour 2.0", slug="burberry-harbour-2-0"),
+    "a number": (
+        SECOND,
+        _price(title="Burberry Harbour 2.0 EDP", slug="burberry-harbour-2-0-edp-100ml"),
+    ),
+    "a number in quotation marks": (
+        'Burberry "77" Harbour EDP 100ml',
+        _price(title='Burberry "77" Harbour', slug="burberry-77-harbour-edp-100ml"),
     ),
     "a house inside a word": (
         "Burberry Diorite EDP 100ml",
@@ -154,7 +174,10 @@ SHOWN = {
     ),
     "accents": (
         "Burberry Harbour D\u00e9cid\u00e9 EDP 100ml",
-        _price(title="Burberry Harbour Decide EDP", slug="burberry-harbour-decide"),
+        _price(
+            title="Burberry Harbour Decide EDP",
+            slug="burberry-harbour-d%C3%A9cid%C3%A9-edp-100ml",
+        ),
     ),
 }
 
@@ -207,10 +230,10 @@ def test_a_yes_of_the_rule_skips_no_later_check(monkeypatch, caplog, check):
 
 # --- hidden, each by the one condition that the line names -------------------------
 HIM = "Mancera Him EDP 100ml"
-BOTH = f"{BARE} for Men and Women EDP 100ml"
 HIDDEN = [
     ("too_low", ASK, _price(9.99)),
-    ("too_low", SMALL, _price(7.49, SMALL, size="75ml")),
+    ("too_low", SMALL, _price(7.49, SMALL, f"{SLUG}-edp-75ml", "75ml")),
+    ("too_low", BIG, _price(19.99, BIG, f"{SLUG}-edp-200ml", "200ml")),
     ("name", HIM, _of(HIM, 25.0)),
     ("name", "Burberry EDP 100ml", _of("Burberry EDP 100ml")),
     ("currency", ASK, _price(currency="SAR")),
@@ -218,31 +241,82 @@ HIDDEN = [
     ("stock", ASK, _price(in_stock=None)),
     ("stock", ASK, _price(in_stock=False)),
     ("stock", ASK, _price(in_stock="yes")),
-    ("address", ASK, _price(url=None)),
-    ("address", ASK, _price(url=" ")),
-    ("address", ASK, _price(url=f"https://{SHOP}/search?q={SLUG}")),
     ("size_unknown", ASK, _price(size=None)),
     ("size_unknown", ASK, _price(size="100ml or 200ml")),
     ("small", f"{BARE} EDP 74ml", _price(title=f"{BARE} EDP", size="74ml")),
     ("small", f"{BARE} EDP 50ml", _price(6.0, f"{BARE} EDP", size="50ml")),
     ("other_size", ASK, _price(title=f"{BARE} EDP", size="90ml")),
-    ("title_unread", ASK, _price(title=None)),
-    ("title_unread", ASK, _price(title="")),
-    ("title_unread", ASK, _price(title=f"{ASK} {ARABIC}")),
-    ("title_unread", ASK, _price(title=f"{BARE}\u200b 100ml")),
-    ("title_unread", ASK, _price(title=f"{ASK} {BOXED}")),
     ("title_words", f"{BARE} EDP", _price(title=f"{BARE} EDP 90ml")),
-    ("address_unread", ASK, _price(url=f"https://{SHOP}/")),
-    ("address_unread", ASK, _price(url=f"{SHOP}/products/{SLUG}")),
-    ("address_unread", ASK, _price(slug="%D8%B9%D8%B7%D8%B1-100ml")),
+    ("title_words", SECOND, _price(title="Burberry Harbour EDP 100ml")),
+    # Both say more: the title is named first.
+    ("title_words", ASK, _price(title=f"{BARE} Sport", slug=f"{SLUG}-sport-edp-100ml")),
     ("title_gender", ASK, _price(title=WOMEN)),
     ("title_gender", BOTH, _price(title=WOMEN)),
-    ("address_gender", BOTH, _price(title=BOTH, slug=f"{SLUG}-m")),
-    ("strength", ASK, _price(title=f"{BARE} EDT 100ml")),
-    ("strength", ASK, _price(title=f"{BARE} Eau de Toilette 100ml")),
-    ("strength", ASK, _price(title=f"{BARE} Parfum 100ml")),
+    ("title_gender", WOMEN, _price(slug=f"{SLUG}-women-100ml")),
+    ("title_gender", WOMEN, _price(title=BOTH, slug=f"{SLUG}-women-100ml")),
+    ("address_gender", WOMEN, _price(title=WOMEN)),
+    ("address_gender", WOMEN, _price(title=WOMEN, slug=f"{SLUG}-unisex-edp-100ml")),
+    ("address_gender", BOTH, _price(title=BOTH, slug=f"{SLUG}-m-edp-100ml")),
+    ("address_house", ASK, _price(slug="quiet-harbour-edp-100ml")),
+    ("address_size", ASK, _price(slug=f"{SLUG}-edp")),
+    ("address_size", f"{BARE} EDP", _price(title=f"{BARE} EDP", slug=f"{SLUG}-edp")),
+    ("strength", ASK, _price(slug=f"{SLUG}-100ml")),
+    ("strength", ASK, _price(slug=f"{SLUG}-perfume-100ml")),
+    ("strength", ASK, _price(title=SILENT, slug=f"{SLUG}-100ml")),
     ("strength", ASK, _price(slug=f"{SLUG}-eau-de-toilette-100ml")),
-    ("strength", SILENT, _price(title=f"{BARE} EDT", slug=f"{SLUG}-edp")),
+    ("strength", ASK, _price(slug=f"{PAGE}-edt")),
+    ("strength", SILENT, _price(slug=f"{SLUG}-100ml")),
+    ("strength", SILENT, _price(title=f"{BARE} EDT")),
+]
+HIDDEN += [
+    ("strength", ASK, _price(title=f"{BARE} {word} 100ml"))
+    for word in ("EDT", "Eau de Toilette", "Parfum", "Extrait", "Eau de Cologne")
+]
+# Half of a house's name is not the house.
+HIDDEN += [
+    (
+        "address_house",
+        "Calvin Klein Quiet Harbour EDP 100ml",
+        _price(title="Quiet Harbour EDP", slug="klein-quiet-harbour-edp-100ml"),
+    )
+]
+# The address of one product page, with nothing before, behind or beside its name.
+HIDDEN += [("address", ASK, _price(url=url)) for url in (None, "", " ", 5)]
+HIDDEN += [
+    ("address", ASK, _price(url=f"https://{SHOP}/{rest}"))
+    for rest in (
+        "",
+        PAGE,
+        f"search?q={PAGE}",
+        f"testers/{PAGE}",
+        f"testers/products/{PAGE}",
+        f"products/testers/{PAGE}",
+        f"products/{PAGE}/tester",
+        f"products/{PAGE}?attribute_size=50+ML",
+        f"products/{PAGE}#tester",
+    )
+]
+HIDDEN += [("address", ASK, _price(url=f"{SHOP}/products/{PAGE}"))]
+# A sign that is not read: Arabic (as a code too), Cyrillic, boxed letters, invisible
+# signs, a letter without a plain form.
+HIDDEN += [
+    ("title_unread", ASK, _price(title=title))
+    for title in (
+        None,
+        "",
+        f"{ASK} {ARABIC}",
+        f"{ASK} &#1578;&#1587;&#1578;&#1585;",
+        f"{ASK} \u0422\u0415\u0421\u0422",
+        f"{ASK} {BOXED}",
+        f"{BARE}\u200b 100ml",
+        f"{BARE} EDP\u00ad 100ml",
+        f"{ASK} \u00d8",
+        f"{ASK} + pouch",
+    )
+]
+HIDDEN += [
+    ("address_unread", ASK, _price(slug=f"{PAGE}{tail}"))
+    for tail in ("-%D8%B9%D8%B7%D8%B1", "%C2%AD", "%00", "&copy", "%2520tester")
 ]
 # At 10 BHD: today's floor goes by the smaller size there.
 HIDDEN += [("title_words", ASK, _price(10.0, f"{ASK}, 50ml"))]
@@ -264,12 +338,16 @@ HIDDEN += [
     for title in (
         "Burberry Quiet EDP 100ml",
         "Burberry EDP 100ml",
+        "Versace Quiet Harbour EDP 100ml",
         f"{BARE} 100mltester",
         f"{ASK} | matching",
+        f"{BARE} | EDP 100ml | matching",
         f"{ASK} :: matching",
-        f"{ASK} \u00bb matching",
         f"{ASK}&#32;&#109;atching",
         f"{ASK} x 2",
+        f'{ASK} "2"',
+        f"{ASK} 2 inch",
+        f"{ASK} 100th",
         f"{ASK} (T)",
         f"{ASK} W/O Box",
         f"{BARE} Elixir 100ml",
@@ -281,16 +359,16 @@ HIDDEN += [
     ("address_words", ASK, _price(slug=slug))
     for slug in (
         "burberry-quiet-edp-100ml",
-        "burberry",
-        f"{SLUG}-100mltester",
-        f"{SLUG}-50ml",
-        f"{SLUG}-2",
-        f"{SLUG}-65788753000",
-        f"{SLUG}.html",
-        f"{SLUG}%20matching",
-        f"{SLUG}?attribute_size=50+ML",
-        f"{SLUG}#matching",
-        f"matching/{SLUG}",
+        "burberry-edp-100ml",
+        "versace-quiet-harbour-edp-100ml",
+        f"{SLUG}-edp-100mltester",
+        f"{SLUG}-edp-50ml",
+        f"{PAGE}-50ml",
+        f"{PAGE}-2",
+        f"{PAGE}-65788753000",
+        f"{PAGE}.html",
+        f"{PAGE}%20tester",
+        f"tester-{PAGE}",
     )
 ]
 
@@ -314,7 +392,7 @@ def test_every_other_word_hides_in_the_title_and_in_the_address(monkeypatch, cap
     for word in GOODS.replace("\n", "|").split("|"):
         for why, price in (
             ("title_words", _price(title=f"{BARE} {word} 100ml")),
-            ("address_words", _price(slug=f"{SLUG}-{word.replace(' ', '-')}")),
+            ("address_words", _price(slug=f"{PAGE}-{word.replace(' ', '-')}")),
         ):
             shown, lines = _ask(monkeypatch, caplog, ASK, price)
             if shown or _word(lines) != why:
@@ -322,17 +400,16 @@ def test_every_other_word_hides_in_the_title_and_in_the_address(monkeypatch, cap
     assert missed == []
 
 
-@pytest.mark.parametrize(
-    "asked,own", [(SILENT, ()), (f"{BARE} for Men 100ml", MEN), (WOMEN, LADIES)]
-)
-def test_a_page_may_not_state_another_gender(monkeypatch, caplog, asked, own):
-    """A silent question too: a perfume of one name may exist for both."""
-    for word in (*MEN, *LADIES):
+@pytest.mark.parametrize("said,own", [("", ("",)), (" Men", MEN), (" Women", LADIES)])
+def test_a_page_states_the_gender_of_the_question(monkeypatch, caplog, said, own):
+    """Or none where the question names none: a perfume of one name may exist for both."""
+    title, slug = BARE + said, (SLUG + said.lower()).replace(" ", "-") + "-100ml"
+    for word in ("", *MEN, *LADIES):
         for where, price in (
-            ("title", _price(title=f"{BARE} {word}")),
-            ("address", _price(title=BARE, slug=f"{SLUG}-{word}")),
+            ("title", _price(title=f"{BARE} {word}", slug=slug)),
+            ("address", _price(title=title, slug=f"{SLUG}-{word}-100ml")),
         ):
-            shown, lines = _ask(monkeypatch, caplog, asked, price)
+            shown, lines = _ask(monkeypatch, caplog, f"{title} 100ml", price)
             want = (True, "pass") if word in own else (False, f"{where}_gender")
             assert (shown, _word(lines)) == want, (word, where, lines)
 
@@ -341,7 +418,8 @@ def test_a_page_may_not_state_another_gender(monkeypatch, caplog, asked, own):
 def test_a_name_that_states_a_gender(monkeypatch, caplog, letter):
     for word in NAMED[letter].split():
         name = f"{BARE} {word} EDP 100ml"
-        price = _price(title=f"{name} ({letter})", slug=f"{SLUG}-{word}-{letter}")
+        slug = f"{SLUG}-{word}-{letter}-edp-100ml"
+        price = _price(title=f"{name} ({letter})", slug=slug)
         shown, lines = _ask(monkeypatch, caplog, name, price)
         assert shown is True and _word(lines) == "pass", (word, lines)
 
@@ -458,6 +536,15 @@ def test_the_line_counts_against_todays_floor(monkeypatch, caplog, name):
         assert lines and lines[0].endswith(f" pct={pct}"), lines
 
 
+@pytest.mark.parametrize("asked,title", [("", " 200ml"), (" 200ml", "")])
+def test_the_line_counts_by_the_size_that_either_text_names(
+    monkeypatch, caplog, asked, title
+):
+    price = _price(25.0, f"{BARE} EDP{title}")
+    lines = _ask(monkeypatch, caplog, f"{BARE} EDP{asked}", price, "dry")[1]
+    assert lines and lines[0].endswith(" pct=50"), lines
+
+
 def test_a_fault_leaves_todays_answer(monkeypatch, caplog):
     def _broken(*_a):
         raise RuntimeError("quiet harbour")
@@ -481,7 +568,7 @@ def test_the_rows_use_the_shape_of_the_stored_step():
     offer = {
         "amount": 13,
         "host": SHOP,
-        "url": f"https://{SHOP}/products/{SLUG}",
+        "url": f"https://{SHOP}/products/{PAGE}",
         "seen": datetime(2026, 12, 12, 6, tzinfo=timezone.utc),
     }
     assert step._shape(offer, {"name": ASK}, 100) == _price()

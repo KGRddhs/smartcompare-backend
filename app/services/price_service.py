@@ -5037,11 +5037,11 @@ _STORED_FLOOR_HOUSES = {
 }
 _STORED_FLOOR_MIN_ML = 75
 _STORED_FLOOR_STRENGTHS = frozenset({"edp", "edt", "edc", "parfum", "extrait"})
-# The rule is CLOSED: without these words, the house and the size, the title and the address
-# must each say exactly the words of the asked name. So a tester, a body mist, a refill, another
-# line or another size stays hidden, and so does every word that nobody thought of.
+# The rule is CLOSED: without these words, the house and the size, the title and the page
+# address must each say exactly the words of the asked name. So a tester, a body mist, a refill
+# or another line stays hidden, and so does every word that nobody thought of.
 _STORED_FLOOR_PLAIN_WORDS = _STORED_FLOOR_STRENGTHS | frozenset(
-    "product products perfume perfumes natural spray sp ml by for pour the of and ck salvatore "
+    "perfume perfumes natural spray sp ml by for pour the of and ck salvatore "
     "men man mens homme him gents m women woman womens femme her ladies w unisex u".split()
 )
 # Beside the module's own gender words: what shops write, and names that state it (kb_store_key).
@@ -5049,8 +5049,11 @@ _STORED_FLOOR_MEN = frozenset(
     "him gents m lhomme gentleman gentlemen male masculine masculin lui".split()
 )
 _STORED_FLOOR_WOMEN = frozenset("her ladies w lady female feminine feminin elle".split())
-# A sign outside the Latin letters (Arabic, letters in boxes, invisible signs) is not read.
-_STORED_FLOOR_UNREAD_RE = re.compile("[^\x00-\u024f‘’“”–—™]")
+# Beside plain letters and digits a text may hold these signs. With any other one (Arabic, a
+# letter in a box, an invisible sign) it is not read.
+_STORED_FLOOR_UNREAD_RE = re.compile(r'[^a-z0-9\s.,:;|/&()"“”–—_-]')
+# The address of ONE product page: https://shop/product(s)/<its name>, nothing beside it.
+_STORED_FLOOR_PAGE_RE = re.compile(r"https://[^/]+/products?/([^/?#]+)/?")
 
 
 def _stored_price_floor_mode() -> str:
@@ -5063,13 +5066,13 @@ def _stored_price_floor_mode() -> str:
 
 
 def _stored_floor_words(text: Any) -> List[str]:
-    """`text` as plain lower-case words, what stands behind a pipe too, each strength as its one
-    short word ("eau de parfum" -> "edp"); no word at all when it holds a sign not read here."""
-    text = html_unescape(str(text or ""))
+    """`text` as plain lower-case words, each strength as its one short word ("eau de parfum" ->
+    "edp"); no word at all when it holds a sign that is not read here."""
+    text = re.sub("['‘’™]", "", html_unescape(str(text or ""))).lower()
+    text = "".join(c for c in unicodedata.normalize("NFKD", text) if not unicodedata.combining(c))
     if _STORED_FLOOR_UNREAD_RE.search(text):
         return []
-    folded = _fold_identity(re.sub(r"[|»:]+", " ", _APOSTROPHES_RE.sub("", text)))
-    words = " ".join(re.findall(r"\d+|[a-z][a-z0-9]*", folded))
+    words = " ".join(re.findall(r"\d+|[a-z][a-z0-9]*", text))
     # "l homme" and "lhomme" are one word, "d italie" and "ditalie" too.
     return re.sub(r"\b([ld]) (?=[a-z])", r"\1", _collapse_concentration(words).lower()).split()
 
@@ -5087,8 +5090,8 @@ def _stored_floor_reason(product_name: str, price: Dict[str, Any]) -> Optional[s
     checked that the amount is a positive number."""
     if not exact_gate_enabled():
         return "gate_off"
-    # The product card (kb_serve) sets the stored mark too and builds its own title: while it
-    # is on, the mark proves nothing here.
+    # The product card (kb_serve) sets the stored mark too, by checks of its own: while it is
+    # on, the mark does not say that the stored step judged this price.
     if os.getenv("ENABLE_KB_FIRST_SERVE", "false").strip().lower() in ("true", "1", "yes", "on"):
         return "card_road"
     if price.get("currency") != "BHD":
@@ -5101,7 +5104,8 @@ def _stored_floor_reason(product_name: str, price: Dict[str, Any]) -> Optional[s
     named = [house for house in houses if f" {house} " in f" {name} "]
     if len(named) != 1 or named[0] not in _STORED_FLOOR_HOUSES:
         return "house"
-    # The limits were judged for bottles: who asks for another form or a tester gets today's floor.
+    # The limits were judged for bottles: a question for another form or a tester, as far as the
+    # older functions know it, keeps today's floor.
     if (
         _extract_product_form(name)
         or is_counterfeit_listing(name)
@@ -5111,8 +5115,9 @@ def _stored_floor_reason(product_name: str, price: Dict[str, Any]) -> Optional[s
         return "other_goods"
     if price.get("in_stock") is not True:
         return "stock"
-    url = price.get("url")
-    if not (isinstance(url, str) and url.strip()) or _is_listing_url(url):
+    # A folder, a query or a part behind it could name other goods or another size.
+    page = _STORED_FLOOR_PAGE_RE.fullmatch(str(price.get("url") or "").strip())
+    if not page:
         return "address"
     sizes = extract_sizes_ml(str(price.get("size") or ""))
     if len(sizes) != 1:
@@ -5127,16 +5132,23 @@ def _stored_floor_reason(product_name: str, price: Dict[str, Any]) -> Optional[s
     if not own:  # a house, a word for a gender and a size name no perfume
         return "name"
     title = _stored_floor_words(price.get("title"))
-    # All that stands behind the host: an earlier part of the path or a query can name it too.
-    address = _stored_floor_words(unquote(url.partition("//")[2].partition("/")[2]))
+    address = _stored_floor_words(unquote(page[1]))
     for part, words in (("title", title), ("address", address)):
         if not words:
             return f"{part}_unread"
         if set(words) - plain != own:
             return f"{part}_words"
-        if _stored_floor_side(words) not in (None, _stored_floor_side(asked)):
+        if _stored_floor_side(words) != _stored_floor_side(asked):
             return f"{part}_gender"
-    if len(_STORED_FLOOR_STRENGTHS.intersection(asked + title + address)) > 1:
+    # The stored step itself writes the title, the size and the stock mark. The address is the
+    # only text of the shop here, so its silence proves nothing: it must name the house, the
+    # size, and the strength that the asked name or the title states; no text may name another.
+    if not set(address).issuperset(named[0].split()):
+        return "address_house"
+    if size not in address:
+        return "address_size"
+    strengths = _STORED_FLOOR_STRENGTHS.intersection(asked + title + address)
+    if len(strengths) > 1 or not strengths.issubset(address):
         return "strength"
     limit = _STORED_FLOOR_HOUSES[named[0]] * int(size) / 100
     return None if price["amount"] >= limit else "too_low"
@@ -5147,7 +5159,7 @@ def _stored_price_floor_passes(
 ) -> bool:
     """PRICE-FLOOR, asked only for a price under today's floor that the budget rule does not
     help. True iff the switch says apply, the price is the stored step's, and every condition
-    of _stored_floor_reason holds. dry and apply write one line of fixed words per price (for a
+    of _stored_floor_reason holds. dry and apply write one line of fixed words per check (for a
     live price: what the rule would say): no product, no shop, no typed word, no amount.
     "pass" there means that this rule lets the price through, not that it would be shown: the
     checks after it in is_price_showable still judge it. A fault leaves today's answer."""
