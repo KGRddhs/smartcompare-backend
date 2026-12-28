@@ -104,3 +104,9 @@ tests/test_log_red2_box.py
 tests/test_pg17_job.py
 tests/test_rdr_keep_cut.py
 tests/test_aud_key_rows.py
+scripts/feed_row_rules.py
+tests/test_rdr_small_rules.py
+scripts/feed_text_read.py
+scripts/feed_shop_words.py
+tests/test_rdr_text_read.py
+tests/test_rdr_shop_words.py
