@@ -257,6 +257,9 @@ _FOLD_RUN = re.compile(r"[\W_]+")
 #: CAT-1: the category counts' switch (the house boolean), read once per run at the top of _run. Log only: the counts
 #: live in HostWalk.cat and HostWalk.cat_kinds, never in a host's counts, the totals or the report.
 CATEGORY_COUNT_FLAG = "ENABLE_FEED_WALKER_CATEGORY_COUNT"
+#: RDR-SMALL: the switch of the line on how a host's list ended (the house boolean), read once per run at the top
+#: of _run. Log only: one line after the host's own, made of the answer in hand, never of an address or a text.
+LIST_END_FLAG = "ENABLE_FEED_WALKER_LIST_END"
 #: CAT-1: the category_gate groups counted on their own, in precedence order (any other group counts as other).
 CAT_GROUPS = ("makeup", "haircare", "skincare")
 #: CAT-1: the sixteen integers of the cat and cat_total lines, in line order.
@@ -457,6 +460,11 @@ def category_count_enabled() -> bool:
     """ENABLE_FEED_WALKER_CATEGORY_COUNT with the house idiom, read once per run at the top of _run (CAT-1: log
     only)."""
     return common.house_flag(CATEGORY_COUNT_FLAG)
+
+
+def list_end_enabled() -> bool:
+    """ENABLE_FEED_WALKER_LIST_END with the house idiom, read once per run at the top of _run (RDR-SMALL: log only)."""
+    return common.house_flag(LIST_END_FLAG)
 
 
 def perfume_test_mode() -> str:
@@ -931,6 +939,10 @@ class HostWalk:
         self.keep_on = False
         self.cut = ""
         self.asks = 0
+        # RDR-SMALL, set by _run only while the list end's switch is on: list_end_on for the page loop, which then
+        # keeps in list_end what kind of answer ended the list, see _note_list_end.
+        self.list_end_on = False
+        self.list_end: Any = None
         self.product_rows: Dict[str, Dict[str, Any]] = {}
         self.variant_rows: Dict[str, Dict[str, Any]] = {}
         self.offer_rows: List[Dict[str, Any]] = []
@@ -1915,6 +1927,22 @@ def _body_word(body: Any) -> str:
     return "html" if text.startswith("<") or _PAGE_TAG.search(text) else "plain"
 
 
+def _note_list_end(walk: HostWalk, res: Any, url: str) -> None:
+    """RDR-SMALL: what kind of answer ended the list asked at ``url`` (called only while walk.list_end_on): its status
+    (0: no answer), _body_word of its body, whether a redirect had sent the reading on, and at a WooCommerce host
+    feed_row_rules.front_mark (0: not seen). For a bad_feed, at a WooCommerce host for throttled and challenge too.
+    Never a request, never an address or a text; a fault is one WARNING with its type name, and the reason stays."""
+    try:
+        woo = walk.entry.get("mechanism") == "woo_store_json"
+        if walk.reason != "bad_feed" and not (woo and walk.reason in ("throttled", "challenge")):
+            return
+        status = res.status if isinstance(res.status, int) else 0
+        mark = woo and feed_row_rules.front_mark(res.body)
+        walk.list_end = (status, _body_word(res.body), int(res.url != url), int(mark))
+    except Exception as exc:  # noqa: BLE001 - a line for the log never changes a reading
+        logger.warning("%s list_end_skipped host=%s (%s)", PREFIX, walk.host, type(exc).__name__)
+
+
 def _note_throttle(walk: HostWalk, res: Any, at: str) -> None:
     """RDR-THROTTLE: keep a throttled answer's status and Retry-After word on the walk (called only while
     walk.throttle_on); never a request, never header text, never raises."""
@@ -2217,11 +2245,15 @@ async def walk_host(walk: HostWalk, fetcher: Any, now: Any) -> None:
             walk.reason = reason
             if walk.keep_on:
                 walk.cut = _cut_short(walk, res, _feed_url(mech, origin, page))
+            if walk.list_end_on:
+                _note_list_end(walk, res, _feed_url(mech, origin, page))
             return
         data = _json(res.body)
         items = data.get("products") if (mech == "shopify" and isinstance(data, dict)) else data
         if not isinstance(items, list):
             walk.reason = "bad_feed"
+            if walk.list_end_on:
+                _note_list_end(walk, res, _feed_url(mech, origin, page))
             return
         walk.pages += 1
         observed = common._now()
@@ -2387,6 +2419,8 @@ async def _run(args: argparse.Namespace, mode: str, client: Any) -> int:
     keep_totals = {"hosts": 0, "gain": 0, "holds": 0}
     if keep_mode != common.MODE_OFF:
         logger.info("%s keep_cut mode=%s", PREFIX, keep_mode)
+    # RDR-SMALL: the list end's switch, read once per run; while it is off no hook of the part runs.
+    list_end_on = list_end_enabled()
     # CAT-1: the category counts' switch, read once per run; while it is off no hook of the unit runs and no line of
     # it is logged. The run's tables: each field summed over the hosts, and fold -> [drops, hosts].
     cat_on = category_count_enabled()
@@ -2454,6 +2488,8 @@ async def _run(args: argparse.Namespace, mode: str, client: Any) -> int:
             logger.warning("%s shop_words_setting_skipped (%s)", PREFIX, type(exc).__name__)
     for row, entry in select_hosts(rows):
         walk = HostWalk(row, entry)
+        if list_end_on:
+            walk.list_end_on = True
         if cat_on:
             walk.cat_on = True
         if perf_mode != common.MODE_OFF:
@@ -2489,6 +2525,9 @@ async def _run(args: argparse.Namespace, mode: str, client: Any) -> int:
                     "off_host=%d refused_row=%d page_cap=%d", PREFIX, walk.host, walk.reason, walk.pages,
                     walk.products, walk.kept, len(walk.offer_rows), walk.counts.get("no_brand", 0),
                     *_drop_counts(walk))
+        if walk.list_end is not None:
+            logger.info("%s list_end host=%s reason=%s status=%d body=%s moved=%d front_mark=%d", PREFIX, walk.host,
+                        walk.reason, *walk.list_end)
         if cat_on:
             # CAT-1: the host's cat line, then its counts into the run's tables; a fault is one WARNING with its type
             # name and never ends the run.

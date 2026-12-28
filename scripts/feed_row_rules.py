@@ -6,6 +6,7 @@
 - one_size: the size of a title that names exactly one bottle.
 - newest_readings: stored price rows without those that a rule's new row has replaced.
 - RowRules: the four for one shop's walk, each off, dry (it counts) or apply (it changes rows).
+- front_mark: no rule but a word for the log: whether a page is a shop's own closed front.
 """
 
 from __future__ import annotations
@@ -30,6 +31,51 @@ MARKET_CODES = {"UAE": "AE", "KSA": "SA"}
 def market_code(value: Any) -> Any:
     """``value`` with "UAE" as "AE" and "KSA" as "SA"; any other value as it is."""
     return MARKET_CODES.get(value, value) if isinstance(value, str) else value
+
+
+#: the one meta tag that a WooCommerce shop's own "coming soon" page carries in its head
+_FRONT_NAME = r"""name\s*=\s*(?:"woo-coming-soon-page"|'woo-coming-soon-page')"""
+_FRONT_YES = r"""content\s*=\s*(?:"yes"|'yes')"""
+_FRONT_MARK = re.compile(
+    rf"<meta\s+(?:{_FRONT_NAME}\s+{_FRONT_YES}|{_FRONT_YES}\s+{_FRONT_NAME})\s*/?>",
+    re.I | re.A,
+)
+#: what front_mark stops at, in the order of the page; a meta tag is taken whole, and a
+#: quotation mark opens a value only behind an equals sign, as for a browser
+_HEAD_STEP = re.compile(
+    r"</head(?=[\s/>])|<body(?=[\s/>])|<!--|<(?:script|style|title)(?=[\s/>])"
+    r"|<meta(?=[\s/])"
+    r"""(?:[^>=]++|=\s*+(?:"[^"]*+(?:"|\Z)|'[^']*+(?:'|\Z))?+)*+>?""",
+    re.I | re.A,
+)
+_HEAD_CLOSE = {
+    "<!--": re.compile("-->"),
+    "<script": re.compile(r"</script(?=[\s/>])", re.I | re.A),
+    "<style": re.compile(r"</style(?=[\s/>])", re.I | re.A),
+    "<title": re.compile(r"</title(?=[\s/>])", re.I | re.A),
+}
+
+
+def front_mark(body: Any) -> bool:
+    """Whether the head of a page carries that tag, both orders, both quotation marks, any
+    case; never in the body, a comment, a script, a style or the title. False says "not
+    seen", never "open". One forward pass: whatever is opened and never closed ends the
+    look, and so does a page without the end of its head."""
+    text, at, seen = body if isinstance(body, str) else "", 0, False
+    while (step := _HEAD_STEP.search(text, at)) is not None:
+        word, at = step.group(), step.end()
+        if word.lower() in ("</head", "<body"):
+            return seen
+        if word[:5].lower() == "<meta":
+            if not word.endswith(">"):
+                return False
+            seen = seen or _FRONT_MARK.fullmatch(word) is not None
+            continue
+        close = _HEAD_CLOSE[word.lower()].search(text, at - 2)  # "<!-->" closes itself
+        if close is None:
+            return False
+        at = close.end()
+    return False
 
 
 _SECOND_PAGE = re.compile(r"(?:\A|(?<!-for)-)employees?(?:-\d+)?\Z")
