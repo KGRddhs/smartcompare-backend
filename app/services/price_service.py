@@ -19,7 +19,7 @@ from dataclasses import dataclass
 # shadow the module inside those bodies (Wave C C2 entity-decode).
 from html import unescape as html_unescape
 from typing import Optional, List, Dict, Any, FrozenSet, Tuple
-from urllib.parse import urlparse, quote_plus, urljoin, urlsplit
+from urllib.parse import urlparse, quote_plus, unquote, urljoin, urlsplit
 
 import httpx
 
@@ -1930,8 +1930,11 @@ def is_price_showable(
     # exact SKU, so the 25/100ml floor is a false positive there. The floor still
     # runs on the loose Serper-shopping path (unaffected). Flag OFF / non-genuine /
     # listing-URL / expensive-oil-line -> the floor applies unchanged.
+    # A second one, dark behind ENABLE_SHOP_PAGE_PRICE_FLOOR: a STORED shop price of a listed
+    # house, at that house's own lower limit (PRICE-FLOOR, _stored_price_floor_passes).
     if is_implausible_low_fragrance_price(product_name, amount, title=title) and not (
         _budget_house_trusted_price(product_name, price)
+        or _stored_price_floor_passes(product_name, price, enforce_correctness)
     ):
         return False
     # F1.2b — premium haircare wrong-cheap leak (K18 4.51 BHD).
@@ -5016,6 +5019,160 @@ def _budget_house_trusted_price(
     if not (isinstance(url, str) and url.strip()) or _is_listing_url(url):
         return False
     return True
+
+
+# --- PRICE-FLOOR: a stored shop price under today's fragrance floor -----------------
+# is_implausible_low_fragrance_price was made for loose search results. It also hides real
+# prices that our own reader took from a shop's product page and that the stored-price step
+# (stored_price_fallback) serves. For the houses below such a price may pass at this lower
+# limit: BHD for 100 ml, scaled by the size. Every other house keeps today's floor, and a
+# live price never passes, it is only counted.
+# How a house enters: at least three of its prices under today's floor, from at least two
+# shops, were judged right by title AND page address. Its limit is a round number, at the
+# lowest of those prices or under it.
+_STORED_FLOOR_HOUSES = {
+    "burberry": 10.0, "versace": 10.0, "calvin klein": 10.0, "paco rabanne": 10.0,
+    "givenchy": 10.0, "carolina herrera": 10.0, "ferragamo": 10.0, "bentley": 10.0,
+    "dunhill": 10.0, "mancera": 20.0, "montale": 20.0, "tom ford": 35.0,
+}
+_STORED_FLOOR_MIN_ML = 75
+_STORED_FLOOR_STRENGTHS = frozenset({"edp", "edt", "edc", "parfum", "extrait"})
+# The rule is CLOSED: without these words, the house and the size, the title and the address
+# must each say exactly the words of the asked name. So a tester, a body mist, a refill, another
+# line or another size stays hidden, and so does every word that nobody thought of.
+_STORED_FLOOR_PLAIN_WORDS = _STORED_FLOOR_STRENGTHS | frozenset(
+    "product products perfume perfumes natural spray sp ml by for pour the of and ck salvatore "
+    "men man mens homme him gents m women woman womens femme her ladies w unisex u".split()
+)
+# Beside the module's own gender words: what shops write, and names that state it (kb_store_key).
+_STORED_FLOOR_MEN = frozenset(
+    "him gents m lhomme gentleman gentlemen male masculine masculin lui".split()
+)
+_STORED_FLOOR_WOMEN = frozenset("her ladies w lady female feminine feminin elle".split())
+# A sign outside the Latin letters (Arabic, letters in boxes, invisible signs) is not read.
+_STORED_FLOOR_UNREAD_RE = re.compile("[^\x00-\u024f‘’“”–—™]")
+
+
+def _stored_price_floor_mode() -> str:
+    """ENABLE_SHOP_PAGE_PRICE_FLOOR, read FRESH per call: "apply" shows what the rule lets
+    through; "dry" (also true, 1, yes, on) only counts; anything else is today."""
+    value = os.getenv("ENABLE_SHOP_PAGE_PRICE_FLOOR", "").strip().lower()
+    if value == "apply":
+        return "apply"
+    return "dry" if value in ("dry", "true", "1", "yes", "on") else ""
+
+
+def _stored_floor_words(text: Any) -> List[str]:
+    """`text` as plain lower-case words, what stands behind a pipe too, each strength as its one
+    short word ("eau de parfum" -> "edp"); no word at all when it holds a sign not read here."""
+    text = html_unescape(str(text or ""))
+    if _STORED_FLOOR_UNREAD_RE.search(text):
+        return []
+    folded = _fold_identity(re.sub(r"[|»:]+", " ", _APOSTROPHES_RE.sub("", text)))
+    words = " ".join(re.findall(r"\d+|[a-z][a-z0-9]*", folded))
+    # "l homme" and "lhomme" are one word, "d italie" and "ditalie" too.
+    return re.sub(r"\b([ld]) (?=[a-z])", r"\1", _collapse_concentration(words).lower()).split()
+
+
+def _stored_floor_side(words: List[str]) -> Optional[str]:
+    """"men" or "women" when the words state exactly one of the two."""
+    men = not (_GENDER_MEN_TOKENS | _STORED_FLOOR_MEN).isdisjoint(words)
+    women = not (_GENDER_WOMEN_TOKENS | _STORED_FLOOR_WOMEN).isdisjoint(words)
+    return None if men == women else "men" if men else "women"
+
+
+def _stored_floor_reason(product_name: str, price: Dict[str, Any]) -> Optional[str]:
+    """None when a price under today's floor may be shown at the lower limit of its house;
+    else the first condition that fails, as the fixed word of the count line. The caller has
+    checked that the amount is a positive number."""
+    if not exact_gate_enabled():
+        return "gate_off"
+    # The product card (kb_serve) sets the stored mark too and builds its own title: while it
+    # is on, the mark proves nothing here.
+    if os.getenv("ENABLE_KB_FIRST_SERVE", "false").strip().lower() in ("true", "1", "yes", "on"):
+        return "card_road"
+    if price.get("currency") != "BHD":
+        return "currency"
+    if any(brand in product_name.lower() for brand in BUDGET_FRAGRANCE_BRAND_KEYWORDS):
+        return "budget_house"
+    asked = _stored_floor_words(product_name)
+    name = " ".join(asked)
+    houses = {*_STORED_FLOOR_HOUSES, *FRAGRANCE_BRAND_KEYWORDS}
+    named = [house for house in houses if f" {house} " in f" {name} "]
+    if len(named) != 1 or named[0] not in _STORED_FLOOR_HOUSES:
+        return "house"
+    # The limits were judged for bottles: who asks for another form or a tester gets today's floor.
+    if (
+        _extract_product_form(name)
+        or is_counterfeit_listing(name)
+        or _SAMPLE_LISTING_RE.search(name)
+        or _P2_FLOOR_WORDS_RE.search(name)
+    ):
+        return "other_goods"
+    if price.get("in_stock") is not True:
+        return "stock"
+    url = price.get("url")
+    if not (isinstance(url, str) and url.strip()) or _is_listing_url(url):
+        return "address"
+    sizes = extract_sizes_ml(str(price.get("size") or ""))
+    if len(sizes) != 1:
+        return "size_unknown"
+    size = next(iter(sizes))
+    if int(size) < _STORED_FLOOR_MIN_ML:
+        return "small"
+    if extract_sizes_ml(name) - sizes:
+        return "other_size"
+    plain = {size, *named[0].split(), *_STORED_FLOOR_PLAIN_WORDS}
+    own = set(asked) - plain
+    if not own:  # a house, a word for a gender and a size name no perfume
+        return "name"
+    title = _stored_floor_words(price.get("title"))
+    # All that stands behind the host: an earlier part of the path or a query can name it too.
+    address = _stored_floor_words(unquote(url.partition("//")[2].partition("/")[2]))
+    for part, words in (("title", title), ("address", address)):
+        if not words:
+            return f"{part}_unread"
+        if set(words) - plain != own:
+            return f"{part}_words"
+        if _stored_floor_side(words) not in (None, _stored_floor_side(asked)):
+            return f"{part}_gender"
+    if len(_STORED_FLOOR_STRENGTHS.intersection(asked + title + address)) > 1:
+        return "strength"
+    limit = _STORED_FLOOR_HOUSES[named[0]] * int(size) / 100
+    return None if price["amount"] >= limit else "too_low"
+
+
+def _stored_price_floor_passes(
+    product_name: str, price: Dict[str, Any], enforce_correctness: bool
+) -> bool:
+    """PRICE-FLOOR, asked only for a price under today's floor that the budget rule does not
+    help. True iff the switch says apply, the price is the stored step's, and every condition
+    of _stored_floor_reason holds. dry and apply write one line of fixed words per price (for a
+    live price: what the rule would say): no product, no shop, no typed word, no amount.
+    "pass" there means that this rule lets the price through, not that it would be shown: the
+    checks after it in is_price_showable still judge it. A fault leaves today's answer."""
+    mode = _stored_price_floor_mode()
+    if not mode:
+        return False
+    try:
+        stored = price.get("_cache_source") == "kb"
+        reason = _stored_floor_reason(product_name, price)
+        name = product_name.lower()
+        niche = any(brand in name for brand in PREMIUM_FRAGRANCE_BRAND_KEYWORDS)
+        budget = any(brand in name for brand in BUDGET_FRAGRANCE_BRAND_KEYWORDS)
+        full = PREMIUM_FRAGRANCE_FULL_SIZE_FLOOR_BHD if niche else FRAGRANCE_FULL_SIZE_FLOOR_BHD
+        size_ml = _effective_fragrance_size_ml(product_name, price.get("title"))
+        floor = max(full * size_ml / _FRAGRANCE_FLAGSHIP_SIZE_ML, _FRAGRANCE_MIN_FLOOR_BHD)
+        logger.info(
+            "price_floor check=%s house=%s source=%s result=%s pct=%d",
+            "answer" if enforce_correctness else "page",
+            "budget" if budget else "niche" if niche else "designer",
+            "stored" if stored else "live", reason or "pass", 100 * price["amount"] / floor,
+        )
+        return mode == "apply" and stored and reason is None
+    except Exception as exc:  # noqa: BLE001 - a fault in this rule leaves today's answer
+        logger.warning("price_floor fault=%s", type(exc).__name__)
+        return False
 
 
 def frag_reconcile_fix_enabled() -> bool:

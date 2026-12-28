@@ -932,6 +932,13 @@ NO new flag (CG-1: the gate acts only while `ENABLE_ANTHROPIC_VISION` is ON, rea
 - `railway.robots.json` also lists `app/services/price_service.py`: a record only (the robots service's live build trigger decides what rebuilds it; a change to price_service.py alone does not rebuild the robots job).
 - Switch owners: the robots job's is the relay's; web's only in the owner's window. Stated limits (spec L14, L15): a heading's element that also holds another product's span with an unlisted class can give that price; one that holds no price span gives none from that step. Rollback: unset the switch.
 
+**STORE LANE unit (PRICE-FLOOR STORED LOW PRICE, built 2026-12-29, lane S128; ONE new switch, default OFF, read PER CALL; tests tests/test_price_floor_stored.py):**
+- `ENABLE_SHOP_PAGE_PRICE_FLOOR` (`price_service._stored_price_floor_mode`): absent or an unknown word is today, byte-identical; `dry` (also true, 1, yes, on) only counts; `apply` shows. Asked in `is_price_showable` alone, for a price under today's fragrance floor that the budget-house rule does not help. The floor function itself and the live winner step are untouched.
+- Only a price with the stored step's mark (`_cache_source` "kb") can pass, and only while `ENABLE_KB_FIRST_SERVE` is off, because the product card sets the same mark. A live price is counted, never shown.
+- The rule is CLOSED (`_stored_floor_reason`, 20 fixed words): a listed house (`_STORED_FLOOR_HOUSES`, a limit in BHD per 100 ml, from 75 ml), and beside the house, the size and `_STORED_FLOOR_PLAIN_WORDS` the title and the page address must each say exactly the words of the asked name. A word that nobody listed keeps the price hidden. Size, strength, gender, stock and currency must fit too.
+- For grepping: `price_floor check=answer|page house=budget|niche|designer source=stored|live result=pass|<word> pct=<n>` (pct of today's floor) and `price_floor fault=<type>`. No name, shop, typed word or amount. `pass` says that this rule lets the price through; the checks after it still judge it.
+- Stated limits: a typing error in a shop's amount when no second shop has the bottle; another good whose title and address do not say so. Rollback: unset the switch. It sits on web: the owner's window.
+
 ## Tests
 
 ```bash
