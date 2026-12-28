@@ -90,7 +90,7 @@ SAMPLES = {
     "held_other": 8,
 }
 ADDRESS_CAP = 2000  # characters read of an address, from its end
-OPTION_CAP = 500  # characters read of an option title
+TITLE_CAP = 500  # characters read of a title, and of the title of an option
 OPTIONS_CAP = 250  # option titles read of one product
 RUN_SAMPLES = 4000  # sample lines in one run
 
@@ -622,7 +622,7 @@ class Parts(NamedTuple):
 def _shopify_parts(product: Dict[str, Any]) -> Parts:
     variants = [v for v in product.get("variants") or [] if isinstance(v, dict)]
     titles = [v["title"] for v in variants if isinstance(v.get("title"), str)]
-    options = [title[:OPTION_CAP] for title in titles[:OPTIONS_CAP]]
+    options = [title[:TITLE_CAP] for title in titles[:OPTIONS_CAP]]
     stock = any(v.get("available") is True for v in variants)
     return Parts(options, len(variants) == 1, stock, None, product.get("body_html"))
 
@@ -737,6 +737,7 @@ class HostTexts:
             return
         samples: List[Tuple[Tuple[str, str], Tuple[str, str]]] = []
         try:
+            title = title[:TITLE_CAP]
             tally, found = self._read(title, parts(product), address, held)
             for axis, group, words in found if self.samples else ():
                 digest = hashlib.sha256(

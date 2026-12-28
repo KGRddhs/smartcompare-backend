@@ -998,7 +998,11 @@ def test_the_options_say_it_too():
         {"title_many"},
         {"several_options"},
     ]
-    # read are the first 250 options
+    # read are the first 500 characters of a title and the first 250 options
+    for blanks, state in ((200, "known"), (250, "silent")):
+        assert _one("Orvelle Harbour" + " x" * blanks + " EDP")[0] & set(
+            ftr.STATES
+        ) == {state}, blanks
     for last, state in (("EDP", "known"), ("EDT", "title_many")):
         assert _one("Orvelle Tide", **options(*["EDP"] * 249, last, "Extrait"))[
             0
