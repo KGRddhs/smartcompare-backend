@@ -613,10 +613,9 @@ def _load_catalog_rows() -> List[Source]:
 # equals _LITERAL_ROWS exactly — a prod no-op.)
 SOURCE_REGISTRY: List[Source] = _LITERAL_ROWS + _load_catalog_rows()
 
-# D03 (ENABLE_DATA_GUARDS_V2): the registry every consumer below iterates.
-# Flag OFF it IS SOURCE_REGISTRY (the same object; nothing else is read). Flag
-# ON it is a NEW list of the same row objects minus the rows on a banned host
-# (deny_hosts), so every consumer answers exactly as if a denied row were absent
+# D03, D03c: the registry every selection below iterates. It is a NEW list of the
+# same row objects minus the rows on a banned host (deny_hosts), so a selection
+# answers exactly as if a denied row were absent
 # while SOURCE_REGISTRY and _LITERAL_ROWS stay byte-identical (the fragrantica
 # literal row is never deleted here; that is the later R-A1 PR). The memo holds
 # a STRONG reference to the registry object it filtered (ruling B4): a hit needs
@@ -632,7 +631,7 @@ def registry_rows() -> List[Source]:
     test that patches it keeps working); nothing else is read. Flag ON: the
     memoised kb_merchants list of LIVE, not-denied rows (the code registry until
     the first refresh lands or after a failure). Read only by
-    ``_routable_registry``."""
+    ``_routable_registry`` and ``_counted_registry`` (D03c)."""
     return _merchant_registry.registry_rows(SOURCE_REGISTRY)
 
 
@@ -650,8 +649,6 @@ def registry_lookup_rows() -> List[Source]:
 def _routable_registry() -> List[Source]:
     global _ROUTABLE_MEMO
     reg = registry_rows()
-    if not data_guards_v2_enabled():
-        return reg
     memo = _ROUTABLE_MEMO
     if memo is not None and memo[0] is reg:
         return memo[1]
@@ -660,10 +657,24 @@ def _routable_registry() -> List[Source]:
     return filtered
 
 
+def _counted_registry() -> List[Source]:
+    """D03c: the rows over which a selection with a limit counts its places, and by which
+    an address has its weight, its use and its render mark. A row on a banned host keeps
+    its place here and ``_within`` leaves that place empty, so no other row moves up into
+    it. ENABLE_DATA_GUARDS_V2 on: that row is absent and the next one takes its place (D03)."""
+    return _routable_registry() if data_guards_v2_enabled() else registry_rows()
+
+
+def _within(rows: List[Source], limit: int) -> List[Source]:
+    """The first ``limit`` of ``rows`` without those on a banned host (D03c)."""
+    return [s for s in rows[:limit] if not is_denied_host(getattr(s, "domain", ""))]
+
+
 # S81-15 (R-S15-1): the D03-filtered LOOKUP view, memoised exactly like
 # ``_ROUTABLE_MEMO`` (a strong reference to the list it filtered; a hit needs
-# ``memo[0] is reg``). Flag OFF it filters SOURCE_REGISTRY, the same rows
-# ``_routable_registry`` returns, so every lookup answer is byte-identical.
+# ``memo[0] is reg``), behind ENABLE_DATA_GUARDS_V2. Flag OFF a lookup sees every
+# row, a banned host's too, so that host keeps its tier, its currency and the
+# refusals of the global tier: a lookup refuses with them, it never selects.
 _LOOKUP_MEMO: Optional[Tuple[List[Source], List[Source]]] = None
 
 
@@ -824,7 +835,10 @@ def _super_routing_enabled() -> bool:
 
 
 def get_sources_for_category(
-    category: str, usage: Optional[str] = None
+    category: str,
+    usage: Optional[str] = None,
+    *,
+    registry: Optional[List[Source]] = None,
 ) -> List[Source]:
     """Return sources ordered by tier (bahrain -> gcc -> global), filtered by category.
 
@@ -842,10 +856,12 @@ def get_sources_for_category(
     today — the gated rows absent — so this routing chokepoint (and the
     build_site_discovery_query / Serper discovery it feeds) never surfaces a
     domain we'd waste a CF-blocked datacenter render on.
+
+    D03c - ``registry`` is given by a caller that applies a limit of its own.
     """
     super_enabled = _super_routing_enabled()
     result: List[Source] = []
-    reg = _routable_registry()
+    reg = _routable_registry() if registry is None else registry
     for tier in _TIER_ORDER:
         for s in reg:
             if s.tier != tier:
@@ -985,7 +1001,7 @@ def _direct_fetch_sources(category: str, mechanism: str) -> List[Source]:
     fan-out; the adapter still stamps genuine-vs-converted by actual currency."""
     matched = [
         (idx, s)
-        for idx, s in enumerate(_routable_registry())
+        for idx, s in enumerate(_counted_registry())
         if s.mechanism == mechanism
         and s.tier in ("bahrain", "gcc")
         and (not s.categories or category in s.categories)
@@ -993,7 +1009,7 @@ def _direct_fetch_sources(category: str, mechanism: str) -> List[Source]:
     # bahrain (tier index 0) before gcc (1); then low priority_rank first; then
     # stable registry order.
     matched.sort(key=lambda t: (_TIER_ORDER.index(t[1].tier), t[1].priority_rank, t[0]))
-    return [s for _idx, s in matched[: _fanout_k()]]
+    return _within([s for _idx, s in matched], _fanout_k())
 
 
 def get_woo_sources_for_category(category: str) -> List[Source]:
@@ -1066,7 +1082,7 @@ def get_gcc_shopify_pagescrape_sources_for_category(category: str) -> List[Sourc
     """
     matched = [
         (idx, s)
-        for idx, s in enumerate(_routable_registry())
+        for idx, s in enumerate(_counted_registry())
         if (s.mechanism or "") == ""
         and not s.is_shopify
         and not s.is_algolia
@@ -1075,7 +1091,7 @@ def get_gcc_shopify_pagescrape_sources_for_category(category: str) -> List[Sourc
         and (not s.categories or category in s.categories)
     ]
     matched.sort(key=lambda t: (_TIER_ORDER.index(t[1].tier), t[1].priority_rank, t[0]))
-    return [s for _idx, s in matched[: _fanout_k()]]
+    return _within([s for _idx, s in matched], _fanout_k())
 
 
 def source_usage(url: str, category: str) -> str:
@@ -1095,7 +1111,7 @@ def source_usage(url: str, category: str) -> str:
         return "price"
 
     domain = _normalize_domain(parsed.netloc)
-    for s in _routable_registry():
+    for s in _counted_registry():
         registry_domain = s.domain.lower()
         if domain == registry_domain or domain.endswith("." + registry_domain):
             if not s.categories or category in s.categories:
@@ -1118,7 +1134,7 @@ def score_source(url: str, category: str) -> float:
         return 0.5
 
     domain = _normalize_domain(parsed.netloc)
-    for s in _routable_registry():
+    for s in _counted_registry():
         registry_domain = s.domain.lower()
         if domain == registry_domain or domain.endswith("." + registry_domain):
             if not s.categories or category in s.categories:
@@ -1320,7 +1336,7 @@ def is_render_only_domain(domain_or_url: str) -> bool:
         except (ValueError, TypeError):
             host = domain_or_url
     host = host.replace("www.", "").lower()
-    for s in _routable_registry():
+    for s in _counted_registry():
         if not getattr(s, "is_render_only", False):
             continue
         d = s.domain.replace("www.", "").lower()
@@ -1341,11 +1357,14 @@ def build_site_discovery_query(
     S2 I2.5 — only price-usable sources are queried (review-only domains have
     no prices, so including them is pure scrape-budget burn).
     """
-    domains = [
-        s.domain
-        for s in get_sources_for_category(category, usage="price")
+    rows = [
+        s
+        for s in get_sources_for_category(
+            category, usage="price", registry=_counted_registry()
+        )
         if s.tier == tier
-    ][:limit]
+    ]
+    domains = [s.domain for s in _within(rows, limit)]
     if not domains:
         return ""
     return f"{product_query} " + " OR ".join(f"site:{d}" for d in domains)
