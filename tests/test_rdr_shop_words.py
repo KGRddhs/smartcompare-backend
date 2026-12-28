@@ -329,6 +329,29 @@ def test_of_more_pages_than_the_cap_the_last_are_shown():
     ]
 
 
+def test_the_hosts_of_the_setting_are_read_in_small_letters():
+    assert list(fsw.start(" 7@ Shop.Example.com ,b.example.com ")) == [
+        "shop.example.com",
+        "b.example.com",
+    ]
+
+
+def test_a_product_id_stays_on_its_line():
+    words = fsw.ShopWords(7)
+    for pid in (
+        "fragrances|orvelle|harbour|-",
+        "fragrances|orv" + chr(27) + "[31melle|harbour|-",
+    ):
+        words.take(pid, {"name": "Orvelle Harbour"})
+    _, *lines = words.lines("s", "ok", 1)
+    said = {re.search(r" pid=(.*?) name=", line).group(1) for line in lines}
+    assert all(line.isprintable() for line in lines)
+    assert said == {
+        "fragrances|orvelle|harbour|-",
+        ascii("fragrances|orv" + chr(27) + "[31melle|harbour|-"),
+    }
+
+
 # ------------------------------------------------------------------------------------------------------------ a page
 
 WRONG = [
@@ -405,6 +428,12 @@ def test_a_number_is_shown_as_it_was_sent():
     )
     assert " price=350 regular=- sale=- from=12500 to=25000 unit=0 cur=- " in line
     assert " unit=- " in fsw.page_words({"prices": {"price": "350"}})
+    odd = {
+        "price": ["350"] * 9,
+        "regular_price": {"a": 1},
+        "sale_price": 12.5,
+    }  # no number: only its kind is shown
+    assert " price=list regular=dict sale=12.5 " in fsw.page_words({"prices": odd})
 
 
 def test_an_address_is_shown_whole():

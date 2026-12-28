@@ -77,8 +77,12 @@ def _plain(value: Any, cut: int) -> str:
 
 
 def _sent(value: Any) -> str:
-    """A number as the shop sent it: 0 is a value, only a missing one is none."""
-    return one_line("" if value is None else str(value), 20)
+    """A number as the shop sent it: 0 is a value, only a missing one is none. Of any other thing its kind."""
+    plain = value is None or isinstance(value, (str, int, float))
+    return one_line(
+        ("" if value is None else str(value)[:200]) if plain else type(value).__name__,
+        20,
+    )
 
 
 def _described(value: Any) -> str:
@@ -170,12 +174,17 @@ class ShopWords:
             self.errors += 1
 
     def lines(self, host: str, end: str, pages: int) -> List[str]:
-        """The log lines of the shop. ``end`` is the reason of its walk: after any other than ok nothing was stored."""
-        said = [
-            "shop_words host=%s rank=%d pid=%s %s" % (host, number, place[1], words)
-            for number, (place, held) in enumerate(sorted(self.held.items()), 1)
-            for words in held
-        ]
+        """The log lines of the shop. ``end`` is the reason of its walk: after any other than ok nothing was stored, or
+        only what was read before the cut (the reader's keep_cut line tells)."""
+        said = []
+        for number, (place, held) in enumerate(sorted(self.held.items()), 1):
+            pid = (
+                place[1] if place[1].isprintable() else ascii(place[1])
+            )  # a shop's words stand in it
+            said += [
+                "shop_words host=%s rank=%d pid=%s %s" % (host, number, pid, words)
+                for words in held
+            ]
         landed = sum(self.pages[place] for place in self.held)
         last = max(self.held)[0][:16] if self.full else "-"
         numbers = (

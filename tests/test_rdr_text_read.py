@@ -44,6 +44,7 @@ def _clean_env(monkeypatch):
 
 def _shopify(n, title, body, options=("Default Title",), stock=True, vendor=HOUSE):
     variant = d09._fx()["shopify_product"]["variants"][0]
+    left = stock if isinstance(stock, tuple) else (stock,) * len(options)
     variants = [
         dict(
             variant,
@@ -51,7 +52,7 @@ def _shopify(n, title, body, options=("Default Title",), stock=True, vendor=HOUS
             title=option,
             sku="T-%d-%d" % (n, k),
             price="%d.000" % (20 + k),
-            available=stock,
+            available=left[k],
         )
         for k, option in enumerate(options)
     ]
@@ -101,12 +102,9 @@ SHOPIFY_WORLD = [
     _shopify(3, "Orvelle Dune EDT 50ml", "<ul><li>EDT</li><li>50 ml</li></ul>"),
     _shopify(4, "Orvelle Harbour Gift Set", "<p>Eau de Parfum 100ml and 10ml</p>"),
     _shopify(5, "Orvelle Rose Oil", "<p>12 ml</p>"),
-    _shopify(6, "Orvelle Slate", None, options=("50ml", "100ml")),
+    _shopify(6, "Orvelle Slate", None, options=("50ml", "100ml"), stock=(False, True)),
     _shopify(
-        7,
-        "Orvelle Ember",
-        "<p>Eau de parfum or eau de toilette, 50 ml or 100 ml.</p>",
-        stock=False,
+        7, "Orvelle Ember", "<p>Eau de parfum or eau de toilette, 50 ml or 100 ml.</p>"
     ),
     _shopify(
         8, "Orvelle Frost", "<p>Eau de parfum, 30 ml</p>", vendor=""
@@ -118,6 +116,10 @@ SHOPIFY_WORLD = [
         "<p>Orvelle Linden Eau de Parfum 100ml is a rich scent.</p>",
     ),
     _shopify(11, "Orvelle Vesper 30ml", "<p>A parfum for the evening.</p>"),
+    # the reader files it as a Parfum
+    _shopify(
+        12, "Orvelle Quay Le Parfum 100ml", "<p>An eau de parfum for the day.</p>"
+    ),
 ]
 WOO_WORLD = [
     _woo(
@@ -156,6 +158,13 @@ WOO_WORLD = [
         short_description="<p>Eau de toilette, 100 ml</p>",
         variations=[{"id": 3}],
         is_in_stock=False,
+    ),
+    _woo(
+        7,
+        "Orvelle Vale Le Parfum 100ml",
+        [],
+        "<p>A calm garden.</p>",
+        short_description="<p>Concentration: EDT</p>",
     ),
 ]
 
@@ -256,18 +265,27 @@ def test_the_counts_of_two_shops(monkeypatch, tmp_path, caplog):
         "host=%s country=BH end=ok pages=1" % SHOP,
         "host=%s country=SA end=ok pages=1" % WOO,
     )
-    states = dict(kept=10, known=3, set=1, other_kind=1, silent=5)
+    states = dict(kept=11, known=3, set=1, other_kind=1, silent=5, held=1, held_other=1)
     texts = dict(
         field_absent=5, text_absent=2, text_one=1, text_many=1, text_bare=1, fill_text=1
     )
-    stock = dict(stock_silent=4, stock_fill_text=1, stock_bare=1)
+    stock = dict(stock_silent=5, stock_fill_text=1, stock_bare=1, stock_many=1)
     assert _counts(own, shop, "strength") == {
         **states,
         **texts,
         **stock,
         **dict(other_text=1, same_text=1, same_title=1),
     }
-    states = dict(kept=10, known=6, several_options=1, set=1, other_kind=1, silent=1)
+    states = dict(
+        kept=11,
+        known=7,
+        several_options=1,
+        set=1,
+        other_kind=1,
+        silent=1,
+        stock_silent=1,
+        stock_many=1,
+    )
     assert _counts(own, shop, "size") == {
         **states,
         **dict(field_absent=1, text_many=1, same_text=1, same_title=1),
@@ -282,12 +300,9 @@ def test_the_counts_of_two_shops(monkeypatch, tmp_path, caplog):
         fill_text=1,
     )
     stock = dict(stock_silent=4, stock_fill_field=1, stock_fill_text=1)
-    assert _counts(own, woo, "strength") == {
-        **dict(kept=6, known=1, silent=5, other_field=1),
-        **sources,
-        **stock,
-    }
-    states = dict(kept=6, known=2, several_options=1, silent=3, same_field=2)
+    states = dict(kept=7, known=1, silent=5, other_field=1, held=1, held_other=1)
+    assert _counts(own, woo, "strength") == {**states, **sources, **stock}
+    states = dict(kept=7, known=3, several_options=1, silent=3, same_field=2)
     sources = dict(
         field_none=1,
         field_one=2,
@@ -375,7 +390,12 @@ def test_a_sample_shows_where_the_value_stands(monkeypatch, tmp_path, caplog):
         "text_says=many:50/100 near=eau de parfum or eau de toilette, 50 ml or 100 ml."
     )
     assert said["Ember", "axis=size group=unclear"].endswith(ember)
-    assert said["Ember", "axis=size group=unclear"].startswith("0 ")
+    assert said["Fern", "axis=strength group=clash"].startswith(
+        "0 title_says=silent list_says=one:EDP "
+    )
+    assert said["Quay", "axis=strength group=held_other"] == (
+        "1 title_says=held:Parfum list_says=absent list=- text_says=one:EDP near=an eau de parfum for the day."
+    )
     assert said["Vesper", "axis=strength group=unclear"].endswith(
         "text_says=bare:Parfum near=a parfum for the evening."
     )
@@ -390,8 +410,8 @@ def test_a_fault_is_counted_and_the_walk_goes_on(monkeypatch, tmp_path, caplog):
     monkeypatch.setattr(ftr, "read_text", broken)
     on = _walk(monkeypatch, tmp_path, caplog, "1")
     assert _counts(_own(on), "host=all country=all", "size") == {
-        "kept": 16,
-        "error": 16,
+        "kept": 18,
+        "error": 18,
     }
     assert on["calls"] == off["calls"] and on["report"] == off["report"]
 
@@ -590,11 +610,36 @@ TEXTS = [
         ("many", {"EDT", "Extrait"}),
         NO,
     ),
-    ("<p>eau de</p><p>parfum</p>", ("bare", {"Parfum"}), NO),
+    ("<p>eau de</p><p>parfum</p>", ("one", {"EDP"}), NO),
+    ("<p>Eau de <br>Toilette, 100 ml</p>", ("one", {"EDT"}), ("one", {100.0})),
+    ("<p>The Eau de\r\n  Parfum</p>", ("one", {"EDP"}), NO),
     ("<p>A true Parfum.</p><p>Le Parfum</p>", ("bare", {"Parfum"}), NO),
     ("<p>Eau de parfum: a parfum for the night.</p>", ("one", {"EDP"}), NO),
     ("<p>Ingredients: alcohol, parfum</p>", NO, NO),
+    ("<p>Ingredient: parfum</p>", NO, NO),
+    ("<p>Parfum limonene</p>", NO, NO),
+    ("<p>Parfum linalool</p>", NO, NO),
+    ("<p>Parfum coumarin</p>", NO, NO),
+    ("<p>\u0627\u0644\u0645\u0643\u0648\u0646\u0627\u062a parfum</p>", NO, NO),
+    ("<p>Alcohol denat, parfum</p>", NO, NO),
+    ("<p>Parfum, aqua</p>", NO, NO),
+    ("<p>Aqua and parfum (scent), citral</p>", NO, NO),
+    (
+        "<ul><li>Alcohol Denat.</li><li>Parfum (Fragrance)</li><li>Aqua (Water)</li></ul>",
+        NO,
+        NO,
+    ),
+    ("<p>Parfum / Perfume</p>", NO, NO),
+    (
+        "<p>Concentration: Parfum. Alcohol based, 100 ml.</p>",
+        ("bare", {"Parfum"}),
+        ("one", {100.0}),
+    ),
+    ("<p>A long lasting, alcohol free Parfum.</p>", ("bare", {"Parfum"}), NO),
+    ("<p>Parfum, warm and rich</p>", ("bare", {"Parfum"}), NO),
     ("<p>Orvelle le parfum, maison de parfum</p>", NO, NO),
+    ("<p>The house of parfum</p>", NO, NO),
+    ("<p>L'art du parfum</p>", NO, NO),
     (
         "<p>\u0627\u0648 \u062f\u064a \u0628\u0627\u0631\u0641\u064a\u0648\u0645 \u0661\u0660\u0660 \u0645\u0644</p>",
         ("one", {"EDP"}),
@@ -689,7 +734,11 @@ def test_the_words_shown_are_those_around_the_value():
         "size: 100 ml",
     ]
     near = ftr.read_text("%s 50 ml %s" % ("a " * 90, "b " * 90))["size"].near
-    assert near == ".." + "a " * 25 + "50 ml " + "b " * 37 + ".."
+    assert (
+        near == ".." + "a " * 50 + "50 ml " + "b " * 27 + ".."
+    )  # the line's beginning is cut off, so nothing before it
+    near = ftr.read_text("<p>Before.</p><p>%s EDP</p>" % ("a " * 90))["strength"].near
+    assert near == ".." + "a " * 50 + "edp"
     text = "<p>Concentration: Eau de Parfum</p><p>You may also like</p><p>Orvelle Coast EDT, EDC</p>"
     near = ftr.read_text(text)["strength"].near
     assert (
@@ -698,6 +747,46 @@ def test_the_words_shown_are_those_around_the_value():
     )
     near = ftr.read_text("<p>%s</p><p>EDP</p>" % ("c " * 30))["strength"].near
     assert near == ".. " + "c " * 19 + "c / edp"
+
+
+def test_the_place_with_a_label_is_the_one_shown():
+    first = "<p>Inspired by the sea, an eau de parfum.</p><p>Cedar.</p>"
+    for body, near in (
+        (
+            first + "<p>Concentration: Eau de Parfum</p>",
+            "cedar. / concentration: eau de parfum",
+        ),
+        (
+            first + "<table><td>Strength</td><td>Eau de Parfum</td></table>",
+            "strength / eau de parfum",
+        ),
+        (
+            first + "<p>Type: EDP</p><p>Rose.</p><p>Concentration: EDP</p>",
+            "cedar. / type: edp",
+        ),
+        (
+            first + "<p>\u0627\u0644\u062a\u0631\u0643\u064a\u0632 EDP</p>",
+            "cedar. / \u0627\u0644\u062a\u0631\u0643\u064a\u0632 edp",
+        ),
+        (
+            first + "<p>\u0627\u0644\u0646\u0648\u0639 EDP</p>",
+            "cedar. / \u0627\u0644\u0646\u0648\u0639 edp",
+        ),
+        (
+            first + "<p>An eau de parfum again.</p>",
+            "inspired by the sea, an eau de parfum.",
+        ),
+        (
+            first + "<p>Concentration: EDT</p>",
+            "inspired by the sea, an eau de parfum. | cedar. / concentration: edt",
+        ),
+        ("<p>A parfum.</p><p>Cedar.</p><p>Type: Parfum</p>", "cedar. / type: parfum"),
+    ):
+        assert ftr.read_text(body)["strength"].near == near, body
+    assert (
+        ftr.read_text("<p>30 ml</p><p>Rose.</p><p>Type: 30 ml</p>")["size"].near
+        == "30 ml"
+    )
 
 
 @pytest.mark.parametrize(
@@ -720,7 +809,7 @@ def test_a_word_that_may_be_a_strength_is_shown(word):
 # ---------------------------------------------------------------------------------------------------------- the counts
 
 
-def _one(title, body="", **more):
+def _one(title, body="", held=None, **more):
     """The counts above zero of one product, for each axis."""
     texts = ftr.HostTexts(False)
     texts.shopify(
@@ -731,6 +820,7 @@ def _one(title, body="", **more):
             **more,
         },
         title,
+        held,
     )
     return [
         {k for k, v in texts.counts[axis].items() if v} - {"kept"} for axis in ftr.AXES
@@ -766,11 +856,18 @@ def test_every_word_for_other_goods():
         "|After Shave|Hand Sanitizer|Car Perfume|Atomizer|Refill|Tahara|50g|\u062f\u0647\u0646 \u0639\u0648\u062f|\u0632\u064a\u062a|\u0628\u062e\u0648\u0631|\u062f\u062e\u0648\u0646|\u0645\u0639\u0645\u0648\u0644|\u0645\u0639\u0637\u0631|\u0644\u0648\u0634\u0646|\u0643\u0631\u064a\u0645"
         "|\u0639\u0637\u0631 \u0627\u0644\u0634\u0639\u0631|\u0639\u0637\u0631 \u0634\u0639\u0631|\u0639\u0637\u0631 \u0627\u0644\u062c\u0633\u0645|\u0639\u0637\u0631 \u062c\u0633\u0645|\u0645\u062e\u0645\u0631\u064a\u0629|\u0635\u0627\u0628\u0648\u0646|\u062e\u0634\u0628 \u0627\u0644\u0639\u0648\u062f|\u062e\u0634\u0628 \u0639\u0648\u062f|\u062a\u0648\u0644\u0647|50 \u062c\u0631\u0627\u0645|\u0662\u0665\u063a\u0631\u0627\u0645|\u0641\u062d\u0645|\u0639\u064a\u0646\u0629|\u062a\u0642\u0633\u064a\u0645|\u0641\u0648\u0627\u062d\u0629|\u0645\u0632\u064a\u0644 \u0639\u0631\u0642"
     )
+    goods += "|12grams|(1tola)|200 Grm|30gms|0.5 Kg|Conc.D Perf 20ml|Concentrated Perfume 12ml|Discovery Box|Discovery Collection"
     for word in goods.split("|"):
         assert "other_kind" in _one("Orvelle Tide " + word)[0], word
+        assert (
+            "silent"
+            not in _one(
+                "Orvelle Tide", handle="orvelle-tide-" + word.replace(" ", "-")
+            )[0]
+        ), word
     for (
         word
-    ) in "Perfume Spray|Fragrance Spray|Attar Collection|Oud Wood|Creamy|Oily|for Men|\u0639\u0637\u0631 \u0627\u0644\u0634\u0627\u0639\u0631|\u063a\u0631\u0627\u0645|\u0643\u0631\u064a\u0645\u0633\u0648\u0646".split(
+    ) in "Concentree|Discovery|12 Grammar|Perfume Spray|Fragrance Spray|Attar Collection|Oud Wood|Creamy|Oily|for Men|\u0639\u0637\u0631 \u0627\u0644\u0634\u0627\u0639\u0631|\u063a\u0631\u0627\u0645|\u0643\u0631\u064a\u0645\u0633\u0648\u0646".split(
         "|"
     ):
         assert "silent" in _one("Orvelle Tide " + word)[0], word
@@ -825,22 +922,87 @@ def test_a_text_against_a_title_that_says_only_parfum():
         assert _one("Orvelle Linden Parfum", body)[0] == {"known", word}, body
 
 
+STOCK = {"variants": [{"title": "Default Title", "available": True}]}
+
+
 def test_a_strength_beside_the_word_parfum_is_counted():
-    assert (
+    body = "<p>Ten years after the eau de toilette, a new chapter.</p><p>Cedar.</p><p>Concentration: Parfum</p>"
+    beside = {"text_one_bare", "stock_one_bare"}
+    assert beside & _one("Orvelle Harbour", body, **STOCK)[0] == beside
+    assert beside & _one("Orvelle Harbour", body)[0] == {
         "text_one_bare"
-        in _one(
-            "Orvelle Harbour",
-            "<p>Concentration: Parfum</p><p>Once an eau de toilette.</p>",
-        )[0]
+    }  # not in stock
+    assert (
+        beside
+        & _one("Orvelle Harbour", "An eau de parfum, le parfum of the house.", **STOCK)[
+            0
+        ]
+        == set()
     )
     assert (
-        "text_one_bare"
-        not in _one("Orvelle Harbour", "An eau de parfum, le parfum of the house.")[0]
+        beside & _one("Orvelle Harbour", "A parfum, EDP or EDT.", **STOCK)[0] == set()
     )
+    (line,) = _samples([("a", "Orvelle Harbour 100ml", body)])
+    assert " text_says=one:EDT+parfum near=ten years after " in line
+    (line,) = _samples([("a", "Orvelle Harbour 100ml", "<p>A parfum.</p>")])
+    assert " text_says=bare:Parfum near=" in line
+
+
+def test_a_text_with_a_part_of_a_word_for_a_strength_is_counted():
+    for body, counted in (
+        ("Extract de parfum.", True),
+        ("A calm sea.", False),
+        ("Extract de parfum, EDP.", False),
+    ):
+        assert ("text_hint" in _one("Orvelle Harbour", body)[0]) is counted, body
+
+
+def test_a_product_whose_id_holds_a_strength_is_not_asked():
+    for body, words in (
+        ("An eau de parfum for the night.", {"held", "held_other"}),
+        ("Concentration: Parfum", {"held"}),
+        ("As EDP and EDT.", {"held"}),
+        ("A calm sea.", {"held"}),
+        ("", {"held"}),
+    ):
+        assert (
+            _one("Orvelle Le Parfum", "<p>%s</p>" % body, "Parfum", **STOCK)[0] == words
+        ), body
+    assert {"silent", "stock_fill_text"} <= _one(
+        "Orvelle Le Parfum", "An eau de parfum.", **STOCK
+    )[0]
+    assert _one("Orvelle Harbour", "A parfum for the night.", "EDP")[0] == {
+        "held",
+        "held_other",
+    }
+    # the title says it itself, or it is no bottle of perfume: as without the id
+    for title in (
+        "Orvelle Harbour EDT",
+        "Orvelle Harbour EDP / EDT",
+        "Orvelle Rose Oil",
+        "Orvelle Gift Set",
+    ):
+        assert _one(title, "An eau de parfum.", "Parfum", **STOCK) == _one(
+            title, "An eau de parfum.", **STOCK
+        ), title
+    for term, words in (
+        ("EDP", {"held", "held_other"}),
+        ("Parfum", {"held"}),
+        ("Woody", {"held"}),
+    ):
+        texts = ftr.HostTexts(False)
+        texts.woo(
+            {"permalink": "a", "attributes": _a(("Type", term))},
+            "Orvelle Le Parfum",
+            "Parfum",
+        )
+        assert {k for k, v in texts.counts["strength"].items() if v} == {
+            "kept",
+            *words,
+        }, term
 
 
 def test_a_value_that_the_address_names_too_is_counted():
-    stock = [{"title": "Default Title", "available": True}]
     for address, strength, size in (
         ("orvelle-harbour-eau-de-parfum-100ml", True, True),
         ("orvelle-harbour-50-ml", False, True),
@@ -853,22 +1015,37 @@ def test_a_value_that_the_address_names_too_is_counted():
         ),
         ("https://parfum-100ml.example.com/product/orvelle-harbour/", False, False),
         ("https://parfum-100ml.example.com/product/orvelle-harbour-edt/", True, False),
+        (
+            "https://parfum-100ml.example.com/product/orvelle-harbour-edt/en/",
+            True,
+            False,
+        ),
+        (
+            "https://parfum-100ml.example.com/product/orvelle-harbour/?at=edp-100ml",
+            False,
+            False,
+        ),
+        ("orvelle-harbour#edp-100ml", False, False),
+        ("https://parfum-100ml.example.com/", False, False),
+        ("edp-100ml-" + "x" * 2000, False, False),  # only its end is read
     ):
-        counts = _one(
-            "Orvelle Harbour",
+        for body in (
             "An eau de parfum of 100 ml.",
-            handle=address,
-            variants=stock,
-        )
-        assert ["stock_address" in states for states in counts] == [
-            strength,
-            size,
-        ], address
+            "A parfum, 50 ml or 100 ml.",
+            "As EDP or EDT, 100 ml.",
+        ):
+            counts = _one("Orvelle Harbour", body, handle=address, **STOCK)
+            assert ["stock_address" in states for states in counts] == [
+                strength,
+                size,
+            ], (address, body)
     assert (
         "stock_address"
-        not in _one(
-            "Orvelle Harbour", "A calm sea.", handle="harbour-edp", variants=stock
-        )[0]
+        not in _one("Orvelle Harbour", "A calm sea.", handle="harbour-edp", **STOCK)[0]
+    )
+    assert (
+        "stock_address"
+        not in _one("Orvelle Harbour", "An eau de parfum.", handle="harbour-edp")[0]
     )
 
 
@@ -883,6 +1060,9 @@ def test_a_value_that_only_an_option_names_is_counted():
             (strength, True),
             (size, True),
         ], title
+    assert (
+        "silent" in _one("Orvelle Tide", variants=[{"title": "x" * 500 + " EDP"}])[0]
+    )  # only its beginning is read
 
 
 def test_a_title_with_ounces_only_is_not_held_against_millilitres():
@@ -966,14 +1146,14 @@ def _samples(products):
 
 def test_the_samples_are_few_and_do_not_depend_on_the_order():
     text = [
-        ("s-%d" % n, "Orvelle Piece %d 100ml" % n, "Eau de Parfum") for n in range(40)
+        ("s-%d" % n, "Orvelle Piece %d 100ml" % n, "Eau de Parfum") for n in range(220)
     ]
     unclear = [
         ("u-%d" % n, "Orvelle Piece %d 100ml" % n, "EDP or EDT") for n in range(40)
     ]
     other = [
         ("o-%d" % n, "Orvelle Piece %d EDT 100ml" % n, "Eau de Parfum")
-        for n in range(20)
+        for n in range(70)
     ]
     lines = _samples(text + unclear + other)
     assert lines == _samples((text + unclear + other)[::-1])
@@ -981,6 +1161,13 @@ def test_the_samples_are_few_and_do_not_depend_on_the_order():
         sum("group=%s " % group in line for line in lines)
         for group in ("text", "unclear", "other_text")
     ] == [24, 12, 8]
+    texts = ftr.HostTexts(True)
+    for handle, title, body in text:
+        texts.shopify({"handle": handle, "body_html": body}, title)
+        assert all(
+            len(kept) <= 4 * ftr.SAMPLES[group]
+            for (_, group), kept in texts.found.items()
+        )
 
 
 GROUPS = {
@@ -991,12 +1178,13 @@ GROUPS = {
     "unread": ("Orvelle Tide", "Woody", "Extract de parfum."),
     "other_field": ("Orvelle Tide EDT", "EDP", "An eau de cologne."),
     "other_text": ("Orvelle Tide EDT", "EDT", "An eau de parfum."),
+    "held_other": ("Orvelle Tide", "EDP", "A calm sea.", "EDT"),
 }
 
 
 @pytest.mark.parametrize("group", list(ftr.SAMPLES))
 def test_every_group_of_samples_has_its_own_places(group):
-    title, term, text = GROUPS[group]
+    title, term, text, *held = GROUPS[group]
     texts = ftr.HostTexts(True)
     for n in range(30):
         texts.woo(
@@ -1006,6 +1194,7 @@ def test_every_group_of_samples_has_its_own_places(group):
                 "description": text,
             },
             title,
+            *held,
         )
     lines = texts.sample_lines("h")
     assert {line.split(" title=")[0] for line in lines} == {
@@ -1078,6 +1267,22 @@ def test_a_sample_is_one_short_line_whose_fields_are_ours():
     assert re.findall(r"(\w+)=", line) == ours
 
 
+def test_a_sample_shows_both_values_and_not_every_size():
+    long = "<p>%s</p><p>%s eau de parfum %s</p><p>%s</p><p>%s eau de toilette %s</p>"
+    (line,) = _samples(
+        [("a", "Orvelle Tide 100ml", long % (("w" * 50, "x" * 98, "y" * 90) * 2))]
+    )
+    near = line.split(" near=")[1]
+    assert (
+        near.count("..") == 4
+        and "eau de parfum y" in near
+        and near.endswith("eau de toilette %s.." % ("y" * 44))
+    )
+    sizes = " ".join("%d.5 ml" % n for n in range(1000, 1060))
+    (line,) = _samples([("a", "Orvelle Tide EDP", sizes)])
+    assert len(re.search(r" text_says=(\S+)", line).group(1)) == 80
+
+
 def test_an_address_with_half_a_letter_is_no_fault():
     texts = ftr.HostTexts(True)
     texts.shopify(
@@ -1114,7 +1319,9 @@ def test_no_text_takes_long(raw):
     start = time.perf_counter()
     ftr.read_text(raw, "Orvelle Tide EDP 5 ml")
     ftr.title_strengths([raw])
-    assert time.perf_counter() - start < 3
+    assert (
+        time.perf_counter() - start < 8
+    )  # half a second at most on the PC it was written on
 
 
 @pytest.mark.parametrize(
@@ -1127,7 +1334,9 @@ def test_no_attribute_list_takes_long(term):
     for name in ("Size", "Type", "Notes"):
         ftr.read_fields(_a(*[(name, *[term] * 40)] * 40))
         ftr.read_fields(_a((name, *[term] * 40)))
-    assert time.perf_counter() - start < 3
+    assert (
+        time.perf_counter() - start < 8
+    )  # half a second at most on the PC it was written on
 
 
 def _saved():

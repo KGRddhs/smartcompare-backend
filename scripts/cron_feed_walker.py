@@ -1401,7 +1401,7 @@ def map_shopify(walk: HostWalk, origin: str, product: Any, currency: str, observ
     walk.kept += 1
     walk.sample(title, product.get("vendor"))
     if walk.text is not None:
-        walk.text.shopify(product, title)
+        walk.text.shopify(product, title, _conc(pid))
     handle = product.get("handle") if isinstance(product.get("handle"), str) else ""
     url = kb.canonical_offer_url(origin + "/products/" + handle) if handle else None
     if walk.strict:
@@ -1827,7 +1827,7 @@ def map_woo(walk: HostWalk, product: Any, row_cur: Optional[str], observed: Any)
     walk.kept += 1
     walk.sample(name, brand)
     if walk.text is not None:
-        walk.text.woo(product, name)
+        walk.text.woo(product, name, _conc(pid))
     if walk.words is not None:
         walk.words.take(pid, product)
     ml = _size_ml(walk, name)
@@ -2601,7 +2601,8 @@ async def _run(args: argparse.Namespace, mode: str, client: Any) -> int:
         except Exception as exc:  # noqa: BLE001 - the last text lines never end the run
             logger.warning("%s text_lines_skipped (%s)", PREFIX, type(exc).__name__)
     if shop_words:  # a host of the setting that no walk took: a wrong name, or a shop that is not read
-        logger.warning("%s shop_words_no_walk hosts=%s", PREFIX, ",".join(sorted(shop_words))[:400])
+        unwalked = ",".join(sorted(shop_words))[:400]
+        logger.warning("%s shop_words_no_walk hosts=%s", PREFIX, unwalked)
     if keep_mode != common.MODE_OFF:
         logger.info("%s keep_cut_total hosts=%d gain=%d holds=%d", PREFIX, *keep_totals.values())
     if retry is not None:

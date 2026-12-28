@@ -18,7 +18,8 @@ from urllib.parse import unquote
 from scripts import feed_row_rules as rules
 
 AXES = ("strength", "size")
-#: what the title and the option titles say of a kept product; each product is in one of these
+#: what the title and the option titles say of a kept product; each product is in one of these. held: they are silent
+#: here, but the reader took a strength for the product's id, from more words of the title or from the brand
 STATES = (
     "known",
     "title_many",
@@ -26,6 +27,7 @@ STATES = (
     "several_options",
     "set",
     "other_kind",
+    "held",
     "silent",
     "error",
 )
@@ -42,20 +44,22 @@ COUNTS = (
         "field_one",
     )
     + ("text_absent", "text_long", "text_none", "text_bare", "text_many", "text_one")
-    # of text_one: the word parfum stands alone there as well
-    + ("text_one_bare",)
+    # of text_one: the word parfum stands alone there as well; of text_none: a part of a word for a strength
+    + ("text_one_bare", "text_hint")
     # those where both name one value; those that would get one: from the list, or from the text where the list is mute
     + ("both_same", "both_other", "fill_field", "fill_text")
-    # the silent products that the shop has in stock; bare and many: the list is mute, the text not clear; address: of
-    # stock_fill_text, those whose address names a value too
+    # the silent products that the shop has in stock; bare and many: the list is mute, the text not clear; one_bare: of
+    # stock_fill_text, those of text_one_bare; address: of fill_text, bare and many, those whose address names a value
     + (
         "stock_silent",
         "stock_fill_field",
         "stock_fill_text",
         "stock_bare",
         "stock_many",
-        "stock_address",
     )
+    + ("stock_one_bare", "stock_address")
+    # the held products whose list or text names another strength than their id
+    + ("held_other",)
     # the known products: those that only an option title names; what the source names, against the title (same_title:
     # the text only repeats the title)
     + (
@@ -71,12 +75,10 @@ COUNTS = (
 RAW_CAP = 40000  # characters of HTML; a longer text is counted as long and not read
 HIT_CAP = 60  # strengths and sizes in one text; more: long
 LIST_CAP = 40  # attributes of a product, terms read of them in all; more: many
-TERM_CAP = (
-    100  # characters of an attribute's name or term; a longer one is no plain value
-)
+TERM_CAP = 100  # characters of an attribute's name or term; longer: no plain value
 #: sample lines for one host and axis. Silent: the list names one value; only the text does; the two name different
 #: ones; a source is not clear; the text holds a part of a word for a strength, but none that is read. Known: the list
-#: names another value; the text does
+#: names another value; the text does. Held: one of them does
 SAMPLES = {
     "field": 24,
     "text": 24,
@@ -85,7 +87,10 @@ SAMPLES = {
     "unread": 8,
     "other_field": 24,
     "other_text": 8,
+    "held_other": 8,
 }
+ADDRESS_CAP = 2000  # characters read of an address, from its end
+OPTION_CAP = 500  # characters read of an option title
 RUN_SAMPLES = 4000  # sample lines in one run
 
 _FOLD = str.maketrans(
@@ -130,16 +135,27 @@ _STRENGTH = re.compile(
     + _EAU_DE
     + "(?:\u0643\u0648\u0644\u0648\u0646\u064a\u0627|\u0643\u0648\u0644\u0648\u0646))"
 )
-#: a bare "parfum" is a strength of its own, but "le parfum" is a name, "maison de parfum" and "parfum de" a house
+#: a bare "parfum" is a strength of its own, but "le parfum" is a name, "maison de parfum" and "parfum de" a house, and
+#: "parfum (fragrance)" an ingredient
 _BARE = re.compile(
-    r"(?<!\ble )(?<!\bde )(?<!\bdu )(?<!\bof )(?<!\bessential )(?<![a-z-])parfum(?![a-z]|\s+(?:d[eu]\b|d'|prive))"
+    r"(?<!\ble )(?<!\bde )(?<!\bdu )(?<!\bof )(?<!\bessential )(?<![a-z-])parfum"
+    r"(?![a-z]|\s+(?:d[eu]\b|d'|prive)|\s*[(/]\s*(?:fragrance|perfume)\b)"
 )
 #: parts of words for a strength, for the samples of texts in which none is read
 _HINT = re.compile(
     r"\beaux?\b|parf(?!ums?\b)|toil|extr\w{1,6} de\b|\u0628\u0627\u0631\u0641|\u0628\u0631\u0641|\u0628\u064a\u0631\u0641|\u062a\u0648\u0627\u0644\u064a\u062a|\u062a\u0648\u064a\u0644\u062a|\u0643\u0648\u0644\u0648\u0646|\u0627\u0643\u0633\u062a\u0631|\u0627\u0644\u062a\u0631\u0643\u064a\u0632"
 )
 _INGREDIENTS = re.compile(
-    r"\bingredients?\b|\balcohol\b|\baqua\b|limonene|linalool|coumarin|\u0627\u0644\u0645\u0643\u0648\u0646\u0627\u062a"
+    r"\bingredients?\b|limonene|linalool|coumarin|\u0627\u0644\u0645\u0643\u0648\u0646\u0627\u062a"
+)
+#: these two make a line a list of ingredients only where a comma stands beside the word parfum
+_SOLVENTS = re.compile(r"\balcohol\b|\baqua\b")
+_LISTED = re.compile(r",\s*parfum\b|\bparfum\s*(?:\([^()]{0,40}\)\s*)?,")
+#: "Eau de" at the end of a line: the word that belongs to it stands on the next one
+_PARTED = re.compile(r"(?i)\b(eau[\s-]+d[eu])\s*[\r\n]\s*")
+#: words that name the strength of the page's own bottle
+_LABEL = re.compile(
+    r"\bconcentration\b|\bstrength\b|\btype\b|\u062a\u0631\u0643\u064a\u0632|\u0627\u0644\u0646\u0648\u0639"
 )
 _ML = re.compile(
     r"(?<!\d)(?<!\d[.,])(\d{1,4}(?:[.,]\d{1,2})?)\s*-?\s*"
@@ -154,7 +170,8 @@ _OTHER_GOODS = re.compile(
     r"|splash|powder|grams?|gms?|tolas?|samples?|decants?|vials?|empty|box only|after ?shave"
     r"|(?:body|hand|hair|beard|face) (?:wash|veil|butter|milk|sanitizer|perfume)|shower|sanitizer|car perfume"
     r"|fabric (?:softener|spray|perfume|mist)|home fragrance|solid perfume|mouthwash|talc|antiperspirant"
-    r"|atomi[sz]ers?|refills?|replacement|spare|tahara|factice)\b|\b\d+(?:\.\d+)?\s?(?:g|gm|gr)\b"
+    r"|atomi[sz]ers?|refills?|replacement|spare|tahara|factice|conc(?:\W*d|entrated)\W+perf\w*"
+    r"|discovery (?:box|collection))\b|\b\d+(?:\.\d+)?\s?(?:g|gms?|gr|grms?|grams?|kg|tolas?)\b"
     r"|\u062f\u0647\u0646|\u0632\u064a\u062a|\u0628\u062e\u0648\u0631|\u062f\u062e\u0648\u0646|\u0645\u0628\u062e\u0631|\u0645\u062e\u0645\u0631\u064a|\u0635\u0627\u0628\u0648\u0646|\u062e\u0634\u0628 (?:\u0627\u0644)?\u0639\u0648\u062f|\u0645\u0639\u0645\u0648\u0644|\u0645\u0639\u0637\u0631|\u0644\u0648\u0634\u0646|\u0644\u0644\u0634\u0639\u0631|\u0627\u0644\u0634\u0639\u0631|\u0644\u0644\u062c\u0633\u0645|\u062a\u0648\u0644\u0647|[0-9]\s?[\u062c\u063a]\u0631\u0627\u0645|\u0641\u062d\u0645|\u0639\u064a\u0646\u0647|\u062a\u0642\u0633\u064a\u0645"
     r"|(?<![\u0621-\u064a])(?:\u0627\u0644)?(?:\u0641\u0627\u0631\u063a|\u0641\u0627\u0631\u063a\u0647|\u0641\u0648\u0627\u062d\u0647|\u0641\u0648\u0627\u062d\u0627\u062a|\u0645\u0641\u0627\u0631\u0634|\u0633\u064a\u0627\u0631\u0647|\u0637\u0647\u0627\u0631\u0647|\u0627\u0633\u062a\u062d\u0645\u0627\u0645|\u062f\u064a\u0648\u062f\u0631\u0646\u062a|\u062f\u064a\u0648\u062f\u0631\u0627\u0646\u062a|\u0633\u0628\u0644\u0627\u0634|\u0645\u064a\u0633\u062a|\u0628\u0643\u062c|\u0628\u0648\u0643\u0633|\u0643\u0631\u064a\u0645)"
     r"(?![\u0621-\u064a])|\u0639\u0637\u0631 (?:\u0627\u0644)?\u0634\u0639\u0631|\u0639\u0637\u0631 (?:\u0627\u0644)?\u062c\u0633\u0645|\u0645\u0632\u064a\u0644 \u0639\u0631\u0642|\u0642\u0637\u0639 \u063a\u064a\u0627\u0631"
@@ -335,9 +352,8 @@ def read_fields(attributes: Any) -> Dict[str, Field]:
                 if any(w not in _PLAIN_WORDS for w in _WORD.findall(term)):
                     found["size"].add("")
                 elif why == "one" and not _ML.search(term) and not term.isdecimal():
-                    ounces.add(
-                        size
-                    )  # an ounce alone is no size here, it only agrees with one or not
+                    # an ounce alone is no size here, it only agrees with one or not
+                    ounces.add(size)
                     loose.setdefault("size", words)
                 else:
                     found["size"].add(size if why == "one" else why)
@@ -412,7 +428,8 @@ def plain_text(raw: str) -> str:
 
 
 def _page_lines(raw: str) -> List[str]:
-    return [line for line in map(_norm, re.split(r"[\r\n]+", plain_text(raw))) if line]
+    text = _PARTED.sub(r"\1 ", plain_text(raw))
+    return [line for line in map(_norm, re.split(r"[\r\n]+", text)) if line]
 
 
 def _sizes(line: str) -> List[Tuple[int, float]]:
@@ -422,9 +439,10 @@ def _sizes(line: str) -> List[Tuple[int, float]]:
 
 
 def _bares(line: str) -> List[Tuple[int, str]]:
+    listed = _SOLVENTS.search(line) and _LISTED.search(line)
     return (
         []
-        if _INGREDIENTS.search(line)
+        if listed or _INGREDIENTS.search(line)
         else [(m.start(), "Parfum") for m in _BARE.finditer(line)]
     )
 
@@ -452,15 +470,16 @@ def _echoes(title: str) -> Dict[str, List[str]]:
 
 
 def _piece(before: str, line: str, at: int) -> str:
-    """The words around a place of a line, after the end of the line before; two dots stand for what is cut off."""
-    start, stop = max(0, at - 50), at + 80
+    """The words around a place of a line, and before them the end of the line before when the line's beginning is
+    shown; two dots stand for what is cut off."""
+    start, stop = max(0, at - 100), at + 60
     words = (
         (".." if start else "") + line[start:stop] + (".." if stop < len(line) else "")
     )
     return (
-        "%s%s / %s" % (".." * (len(before) > 40), before[-40:], words)
-        if before
-        else words
+        words
+        if start or not before
+        else "%s%s / %s" % (".." * (len(before) > 40), before[-40:], words)
     )
 
 
@@ -475,6 +494,7 @@ def read_text(raw: Any, title: str = "") -> Dict[str, Text]:
     values: Dict[str, Set[Any]] = {kind: set() for kind in _KINDS}
     own: Dict[str, Set[Any]] = {kind: set() for kind in _KINDS}
     near: Dict[str, Dict[Any, str]] = {kind: {} for kind in _KINDS}
+    labelled: Set[Any] = set()
     hint, before = "", ""
     hits = 0
     for line in lines:
@@ -486,9 +506,17 @@ def read_text(raw: Any, title: str = "") -> Dict[str, Text]:
                 continue
             hits += kind != "bare" and len(found)
             values[kind].update(value for _, value in found)
+            label = (
+                kind != "size"
+                and _LABEL.search(before[-40:] + " / " + line) is not None
+            )
+            # shown is the first place of a value, or the first one with a label
             for at, value in found:
-                if value not in near[kind] and len(near[kind]) < 2:
+                first = value not in near[kind] and len(near[kind]) < 2
+                better = label and value in near[kind] and value not in labelled
+                if first or better:
                     near[kind][value] = _piece(before, line, at)
+                    labelled.update([value] if label else [])
             rest = line
             for echo in echoes[kind]:
                 rest = rest.replace(echo, " ")
@@ -536,6 +564,14 @@ def one_line(value: Any, cut: int) -> str:
     )
 
 
+def _slug(address: str) -> str:
+    """The words of an address: of its last part that is longer than the code of a language."""
+    path = re.split("[?#]", address, maxsplit=1)[0]
+    path = path.partition("://")[2].partition("/")[2] if "://" in path else path
+    parts = [part for part in path.split("/") if len(part) > 3]
+    return _norm(re.sub("[-_]+", " ", unquote(parts[-1]))) if parts else ""
+
+
 def _say(word: str, values: Set[Any]) -> str:
     said = "/".join(
         value if isinstance(value, str) else "%g" % value for value in sorted(values)
@@ -555,7 +591,9 @@ class Parts(NamedTuple):
 
 def _shopify_parts(product: Dict[str, Any]) -> Parts:
     variants = [v for v in product.get("variants") or [] if isinstance(v, dict)]
-    options = [v["title"] for v in variants if isinstance(v.get("title"), str)]
+    options = [
+        v["title"][:OPTION_CAP] for v in variants if isinstance(v.get("title"), str)
+    ]
     stock = any(v.get("available") is True for v in variants)
     return Parts(options, len(variants) == 1, stock, None, product.get("body_html"))
 
@@ -575,9 +613,9 @@ def _silent(
 ) -> Tuple[List[str], str]:
     """The counts of a product whose title is silent, and the group of its sample ("" for none). ``address``: its
     address names a value."""
-    counts = ["field_" + field.word, "text_" + text.word] + ["text_one_bare"] * (
-        text.word == "one" and text.bare
-    )
+    counts = ["field_" + field.word, "text_" + text.word]
+    counts += ["text_one_bare"] if text.word == "one" and text.bare else []
+    counts += ["text_hint"] if text.word == "none" and text.near else []
     clash = field.word == text.word == "one" and text.values != {field.value}
     mute = field.word in ("absent", "none", "loose")
     if field.word == text.word == "one":
@@ -594,12 +632,25 @@ def _silent(
             "stock_silent",
             *(word for word in (fill and "stock_" + fill, unclear) if word),
         ]
-        counts += ["stock_address"] if address and fill == "fill_text" else []
+        counts += ["stock_one_bare"] if fill == "fill_text" and text.bare else []
+        counts += (
+            ["stock_address"] if address and (unclear or fill == "fill_text") else []
+        )
     if "one" in (field.word, text.word):
         return counts, "clash" if clash else "field" if field.word == "one" else "text"
     if field.word in ("loose", "many", "doubt") or text.word in ("bare", "many"):
         return counts, "unclear"
     return counts, "unread" if text.word == "none" and text.near else ""
+
+
+def _held(value: str, field: Field, text: Text) -> Tuple[List[str], str]:
+    """The count of a product whose id holds ``value``, and the group of its sample, when a source names another."""
+    named = (
+        {field.value}
+        if field.word == "one"
+        else text.values if text.word in ("one", "bare") else {value}
+    )
+    return ([], "") if named == {value} else (["held_other"], "held_other")
 
 
 def _known(value: Any, field: Field, text: Text) -> Tuple[List[str], str]:
@@ -626,21 +677,27 @@ class HostTexts:
         self.found: Dict[Tuple[str, str], List[Tuple[str, str]]] = {}
         self.seen: Set[str] = set()
 
-    def shopify(self, product: Dict[str, Any], title: str) -> None:
-        self._take(product.get("handle"), title, product, _shopify_parts)
+    def shopify(
+        self, product: Dict[str, Any], title: str, held: Optional[str] = None
+    ) -> None:
+        self._take(product.get("handle"), title, held, product, _shopify_parts)
 
-    def woo(self, product: Dict[str, Any], title: str) -> None:
-        self._take(product.get("permalink"), title, product, _woo_parts)
+    def woo(
+        self, product: Dict[str, Any], title: str, held: Optional[str] = None
+    ) -> None:
+        self._take(product.get("permalink"), title, held, product, _woo_parts)
 
     def _take(
         self,
         address: Any,
         title: str,
+        held: Optional[str],
         product: Dict[str, Any],
         parts: Callable[[Any], Parts],
     ) -> None:
-        """One product, once for its address; a fault counts as error and never reaches the walk."""
-        address = address if isinstance(address, str) else ""
+        """One product, once for its address; a fault counts as error and never reaches the walk. ``held`` is the
+        strength in the id under which the reader files it."""
+        address = address[-ADDRESS_CAP:] if isinstance(address, str) else ""
         again = bool(address) and address in self.seen
         self.seen.add(address)
         for axis in AXES:
@@ -649,7 +706,7 @@ class HostTexts:
             return
         samples: List[Tuple[Tuple[str, str], Tuple[str, str]]] = []
         try:
-            tally, found = self._read(title, parts(product), address)
+            tally, found = self._read(title, parts(product), address, held)
             for axis, group, words in found if self.samples else ():
                 digest = hashlib.sha256(
                     (address or title).encode("utf-8", "replace")
@@ -665,10 +722,15 @@ class HostTexts:
         for axis in AXES:
             self.counts[axis].update(tally[axis])
         for key, sample in samples:
-            self.found.setdefault(key, []).append(sample)
+            kept, most = self.found.setdefault(key, []), SAMPLES[key[1]]
+            kept.append(sample)
+            # only the lowest are written, so the others need not stay
+            if len(kept) > 4 * most:
+                kept.sort()
+                del kept[most:]
 
     def _read(
-        self, title: str, parts: Parts, address: str = ""
+        self, title: str, parts: Parts, address: str = "", held: Optional[str] = None
     ) -> Tuple[Dict[str, List[str]], List[Tuple[str, str, str]]]:
         named = title_strengths([title, *parts.options])
         # the slash with which Shopify joins an option's parts is no choice of sizes
@@ -676,7 +738,12 @@ class HostTexts:
             [title, *(option.replace(" / ", " | ") for option in parts.options)]
         )
         size, why = rules.one_size(whole)
-        goods = "other_kind" if _OTHER_GOODS.search(_norm(title)) else "silent"
+        slug = _slug(address)
+        goods = (
+            "other_kind"
+            if _OTHER_GOODS.search(_norm(title)) or _OTHER_GOODS.search(slug)
+            else "silent"
+        )
         kind = "set" if rules.one_size(title)[1] in _SEVERAL else goods
         by_size = {
             "one": "known",
@@ -691,14 +758,13 @@ class HostTexts:
                 by_size.get(why, "title_many") if parts.single else "several_options"
             ),
         }
+        if held is not None and states["strength"] == "silent":
+            states["strength"] = "held"
         known = {"strength": next(iter(named), None), "size": size}
         by_title = {
             "strength": bool(title_strengths([title])),
             "size": rules.one_size(title)[1] == "one",
         }
-        slug = _norm(
-            re.sub("[-_]+", " ", unquote(address.rstrip("/").rsplit("/", 1)[-1]))
-        )
         by_address = {
             "strength": bool(title_strengths([slug])),
             "size": _ML.search(slug) is not None,
@@ -713,27 +779,33 @@ class HostTexts:
             counts, group = [], ""
             if state == "silent":
                 counts, group = _silent(field, text, parts.stock, by_address[axis])
+            elif state == "held":
+                counts, group = _held(held or "", field, text)
             elif state == "known" and judged[axis]:
                 counts, group = _known(known[axis], field, text)
             by_option = state == "known" and not by_title[axis]
             tally[axis] = [state, *counts, *(["by_option"] if by_option else [])]
             if group:
                 says = _say(field.word, set() if field.value is None else {field.value})
-                title_says = (
-                    _say("known", {known[axis]}) if state == "known" else "silent"
+                title_says = _say(
+                    state,
+                    {"held": {held or ""}, "known": {known[axis]}}.get(state, set()),
+                )
+                text_says = _say(text.word, text.values) + "+parfum" * (
+                    text.word == "one" and text.bare
                 )
                 facts = (
                     parts.stock,
                     title_says,
                     says,
                     one_line(field.shown, 160),
-                    _say(text.word, text.values),
+                    one_line(text_says, 80),
                 )
                 words = (
                     "stock=%d title_says=%s list_says=%s list=%s text_says=%s" % facts
                 )
                 found.append(
-                    (axis, group, "%s near=%s" % (words, one_line(text.near, 370)))
+                    (axis, group, "%s near=%s" % (words, one_line(text.near, 430)))
                 )
         return tally, found
 
@@ -768,8 +840,9 @@ class RunTexts:
     def take(
         self, texts: HostTexts, host: str, country: Any, end: str, pages: int
     ) -> List[str]:
-        """The log lines of one host. ``end`` is the reason of its walk: the products of a host that did not end ok
-        are counted, but the walk stores none of them."""
+        """The log lines of one host. ``end`` is the reason of its walk: the products of a host that did not end ok are
+        counted too, though the walk stores none of them, or only those before the cut (its keep_cut line tells).
+        """
         place = one_line(country, 8)
         lines = texts.lines(
             "host=%s country=%s end=%s pages=%d" % (host, place, end, pages)
