@@ -58,8 +58,8 @@ COUNTS = (
         "stock_many",
     )
     + ("stock_one_bare", "stock_address")
-    # the held products whose list or text names another strength than their id
-    + ("held_other",)
+    # the held products whose list or text names another strength than their id; those of them in stock
+    + ("held_other", "stock_held_other")
     # the known products: those that only an option title names; what the source names, against the title (same_title:
     # the text only repeats the title)
     + (
@@ -91,6 +91,7 @@ SAMPLES = {
 }
 ADDRESS_CAP = 2000  # characters read of an address, from its end
 OPTION_CAP = 500  # characters read of an option title
+OPTIONS_CAP = 250  # option titles read of one product
 RUN_SAMPLES = 4000  # sample lines in one run
 
 _FOLD = str.maketrans(
@@ -135,11 +136,13 @@ _STRENGTH = re.compile(
     + _EAU_DE
     + "(?:\u0643\u0648\u0644\u0648\u0646\u064a\u0627|\u0643\u0648\u0644\u0648\u0646))"
 )
-#: a bare "parfum" is a strength of its own, but "le parfum" is a name, "maison de parfum" and "parfum de" a house, and
-#: "parfum (fragrance)" an ingredient
+#: a bare "parfum" is a strength of its own, but "le parfum" is a name, "maison de parfum" and "parfum de" a house
 _BARE = re.compile(
-    r"(?<!\ble )(?<!\bde )(?<!\bdu )(?<!\bof )(?<!\bessential )(?<![a-z-])parfum"
-    r"(?![a-z]|\s+(?:d[eu]\b|d'|prive)|\s*[(/]\s*(?:fragrance|perfume)\b)"
+    r"(?<!\ble )(?<!\bde )(?<!\bdu )(?<!\bof )(?<!\bessential )(?<![a-z-])parfum(?![a-z]|\s+(?:d[eu]\b|d'|prive))"
+)
+#: the two ways to write the ingredient
+_ONE_INGREDIENT = re.compile(
+    r"\bparfum\s*[(/]\s*fragrance\b|\bfragrance\s*[(/]\s*parfum\b"
 )
 #: parts of words for a strength, for the samples of texts in which none is read
 _HINT = re.compile(
@@ -148,14 +151,22 @@ _HINT = re.compile(
 _INGREDIENTS = re.compile(
     r"\bingredients?\b|limonene|linalool|coumarin|\u0627\u0644\u0645\u0643\u0648\u0646\u0627\u062a"
 )
-#: these two make a line a list of ingredients only where a comma stands beside the word parfum
-_SOLVENTS = re.compile(r"\balcohol\b|\baqua\b")
-_LISTED = re.compile(r",\s*parfum\b|\bparfum\s*(?:\([^()]{0,40}\)\s*)?,")
+#: a line is a list of ingredients too when alcohol or aqua is an item of it, and parfum is one
+_SOLVENTS = re.compile(
+    r"(?:^|[,;:/|(\u2022\u00b7]|\. | - | and | & )\s*(?:sd )?(?:alcohol|aqua)\b"
+    r"(?= ?(?:denat|40|39|$|[,;/|().\u2022\u00b7]|- |and |& ))"
+)
+_LISTED = re.compile(
+    r"(?:^|[,;:/|\u2022\u00b7]|\. | - | and | & )\s*(?:perfume\s*[(/]\s*)?parfum\b\s*\)?\s*(?:\([^()]{0,40}\)\s*)?"
+    r"(?=$|[,;/|\u2022\u00b7]|\.(?: |$)| - | and | & )"
+)
 #: "Eau de" at the end of a line: the word that belongs to it stands on the next one
-_PARTED = re.compile(r"(?i)\b(eau[\s-]+d[eu])\s*[\r\n]\s*")
-#: words that name the strength of the page's own bottle
+_PARTED = re.compile(
+    r"(?i)\b(eau(?:[\s-]+d[eu])?|extrait[\s-]+de|[\u0623\u0627]\u0648 \u062f[\u064a\u0648])\s*[\r\n]\s*"
+)
+#: right before a value: words for the strength of the page's own bottle
 _LABEL = re.compile(
-    r"\bconcentration\b|\bstrength\b|\btype\b|\u062a\u0631\u0643\u064a\u0632|\u0627\u0644\u0646\u0648\u0639"
+    r"(?:\bconcentration|\bstrength|\btype|\u062a\u0631\u0643\u064a\u0632(?: \u0627\u0644\u0639\u0637\u0631)?|\u0627\u0644\u0646\u0648\u0639)\W*(?:(?:is|of|an?)\W+)*$"
 )
 _ML = re.compile(
     r"(?<!\d)(?<!\d[.,])(\d{1,4}(?:[.,]\d{1,2})?)\s*-?\s*"
@@ -428,7 +439,9 @@ def plain_text(raw: str) -> str:
 
 
 def _page_lines(raw: str) -> List[str]:
-    text = _PARTED.sub(r"\1 ", plain_text(raw))
+    text = _PARTED.sub(
+        lambda found: " ".join(found.group(1).split()) + " ", plain_text(raw)
+    )
     return [line for line in map(_norm, re.split(r"[\r\n]+", text)) if line]
 
 
@@ -440,11 +453,10 @@ def _sizes(line: str) -> List[Tuple[int, float]]:
 
 def _bares(line: str) -> List[Tuple[int, str]]:
     listed = _SOLVENTS.search(line) and _LISTED.search(line)
-    return (
-        []
-        if listed or _INGREDIENTS.search(line)
-        else [(m.start(), "Parfum") for m in _BARE.finditer(line)]
-    )
+    if listed or _INGREDIENTS.search(line):
+        return []
+    clear = _ONE_INGREDIENT.sub(lambda found: " " * len(found.group()), line)
+    return [(m.start(), "Parfum") for m in _BARE.finditer(clear)]
 
 
 _KINDS: Dict[str, Tuple[Any, Callable[[str], List[Tuple[int, Any]]]]] = {
@@ -470,16 +482,15 @@ def _echoes(title: str) -> Dict[str, List[str]]:
 
 
 def _piece(before: str, line: str, at: int) -> str:
-    """The words around a place of a line, and before them the end of the line before when the line's beginning is
-    shown; two dots stand for what is cut off."""
+    """The words around a place of a line, after the end of the line before; two dots stand for what is cut off."""
     start, stop = max(0, at - 100), at + 60
     words = (
         (".." if start else "") + line[start:stop] + (".." if stop < len(line) else "")
     )
     return (
-        words
-        if start or not before
-        else "%s%s / %s" % (".." * (len(before) > 40), before[-40:], words)
+        "%s%s / %s" % (".." * (len(before) > 40), before[-40:], words)
+        if before
+        else words
     )
 
 
@@ -494,7 +505,7 @@ def read_text(raw: Any, title: str = "") -> Dict[str, Text]:
     values: Dict[str, Set[Any]] = {kind: set() for kind in _KINDS}
     own: Dict[str, Set[Any]] = {kind: set() for kind in _KINDS}
     near: Dict[str, Dict[Any, str]] = {kind: {} for kind in _KINDS}
-    labelled: Set[Any] = set()
+    labelled: Set[Tuple[str, Any]] = set()
     hint, before = "", ""
     hits = 0
     for line in lines:
@@ -506,17 +517,32 @@ def read_text(raw: Any, title: str = "") -> Dict[str, Text]:
                 continue
             hits += kind != "bare" and len(found)
             values[kind].update(value for _, value in found)
-            label = (
-                kind != "size"
-                and _LABEL.search(before[-40:] + " / " + line) is not None
-            )
-            # shown is the first place of a value, or the first one with a label
+            # shown are two values: the first ones, but one with a label goes before one without; and of a value its
+            # first place, or the first one with a label
+            shown = near[kind]
             for at, value in found:
-                first = value not in near[kind] and len(near[kind]) < 2
-                better = label and value in near[kind] and value not in labelled
-                if first or better:
-                    near[kind][value] = _piece(before, line, at)
-                    labelled.update([value] if label else [])
+                if (kind, value) in labelled:
+                    continue
+                label = (
+                    kind != "size"
+                    and _LABEL.search(
+                        (before[-40:] + " / " + line[max(0, at - 60) : at])[-60:]
+                    )
+                    is not None
+                )
+                weak = [old for old in shown if label and (kind, old) not in labelled]
+                if (
+                    value in shown
+                    and not label
+                    or value not in shown
+                    and len(shown) > 1
+                    and not weak
+                ):
+                    continue
+                if value not in shown and len(shown) > 1:
+                    del shown[weak[-1]]
+                shown[value] = _piece(before, line, at)
+                labelled.update([(kind, value)] if label else [])
             rest = line
             for echo in echoes[kind]:
                 rest = rest.replace(echo, " ")
@@ -538,16 +564,16 @@ def read_text(raw: Any, title: str = "") -> Dict[str, Text]:
             if kind == "bare"
             else ("none", "one", "many")[min(len(values[kind]), 2)]
         )
-        words = " | ".join(dict.fromkeys(near[kind].values())) or (
+        also = axis == "strength" and bool(values["bare"])
+        # beside one full strength the bare word is shown too: it may be the true one
+        pieces = [
+            *near[kind].values(),
+            *(near["bare"].values() if also and word == "one" else ()),
+        ]
+        words = " | ".join(dict.fromkeys(pieces)) or (
             hint if axis == "strength" else ""
         )
-        texts[axis] = Text(
-            word,
-            values[kind],
-            own[kind],
-            words,
-            axis == "strength" and bool(values["bare"]),
-        )
+        texts[axis] = Text(word, values[kind], own[kind], words, also)
     return texts
 
 
@@ -564,11 +590,15 @@ def one_line(value: Any, cut: int) -> str:
     )
 
 
+#: a part of an address that only names a language
+_LANGUAGE = re.compile(r"(?i)[a-z]{2}(?:[-_][a-z]{2})?|arabic|english")
+
+
 def _slug(address: str) -> str:
-    """The words of an address: of its last part that is longer than the code of a language."""
+    """The words of an address: of its last part that names more than a language."""
     path = re.split("[?#]", address, maxsplit=1)[0]
     path = path.partition("://")[2].partition("/")[2] if "://" in path else path
-    parts = [part for part in path.split("/") if len(part) > 3]
+    parts = [part for part in path.split("/") if part and not _LANGUAGE.fullmatch(part)]
     return _norm(re.sub("[-_]+", " ", unquote(parts[-1]))) if parts else ""
 
 
@@ -591,9 +621,8 @@ class Parts(NamedTuple):
 
 def _shopify_parts(product: Dict[str, Any]) -> Parts:
     variants = [v for v in product.get("variants") or [] if isinstance(v, dict)]
-    options = [
-        v["title"][:OPTION_CAP] for v in variants if isinstance(v.get("title"), str)
-    ]
+    titles = [v["title"] for v in variants if isinstance(v.get("title"), str)]
+    options = [title[:OPTION_CAP] for title in titles[:OPTIONS_CAP]]
     stock = any(v.get("available") is True for v in variants)
     return Parts(options, len(variants) == 1, stock, None, product.get("body_html"))
 
@@ -643,14 +672,16 @@ def _silent(
     return counts, "unread" if text.word == "none" and text.near else ""
 
 
-def _held(value: str, field: Field, text: Text) -> Tuple[List[str], str]:
-    """The count of a product whose id holds ``value``, and the group of its sample, when a source names another."""
+def _held(value: str, field: Field, text: Text, stock: bool) -> Tuple[List[str], str]:
+    """The counts of a product whose id holds ``value``, and the group of its sample, when a source names another."""
     named = (
         {field.value}
         if field.word == "one"
         else text.values if text.word in ("one", "bare") else {value}
     )
-    return ([], "") if named == {value} else (["held_other"], "held_other")
+    if named == {value}:
+        return [], ""
+    return ["held_other", *(["stock_held_other"] if stock else [])], "held_other"
 
 
 def _known(value: Any, field: Field, text: Text) -> Tuple[List[str], str]:
@@ -744,7 +775,11 @@ class HostTexts:
             if _OTHER_GOODS.search(_norm(title)) or _OTHER_GOODS.search(slug)
             else "silent"
         )
-        kind = "set" if rules.one_size(title)[1] in _SEVERAL else goods
+        kind = (
+            "set"
+            if any(rules.one_size(words)[1] in _SEVERAL for words in (title, slug))
+            else goods
+        )
         by_size = {
             "one": "known",
             "several": "set",
@@ -780,7 +815,7 @@ class HostTexts:
             if state == "silent":
                 counts, group = _silent(field, text, parts.stock, by_address[axis])
             elif state == "held":
-                counts, group = _held(held or "", field, text)
+                counts, group = _held(held or "", field, text, parts.stock)
             elif state == "known" and judged[axis]:
                 counts, group = _known(known[axis], field, text)
             by_option = state == "known" and not by_title[axis]
