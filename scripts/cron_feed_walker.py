@@ -119,6 +119,7 @@ import asyncio
 import html
 import json
 import logging
+import os
 import re
 import sys
 import unicodedata
@@ -304,6 +305,18 @@ _PERF_PACK = re.compile(
     r"(?:\bx\s*(?:[2-9]|[1-9]\d{1,2})\s*(?:pcs?|pieces?)\b|\b(?:[2-9]|[1-9]\d{1,2})\s*(?:pcs|pieces)\b)",
     re.IGNORECASE,
 )
+#: RDR-TEXT: the text read's switch (common.run_mode), read once per run at the top of _run. Off: nothing of the unit
+#: runs, scripts/feed_text_read.py is not imported and no line of it is logged. On: that module counts, for every kept
+#: product of the two feed readers, what its attribute list and its description say about strength and size; a truthy
+#: word (dry) also logs samples, the word apply does not. In no mode does a request, row, count of a host, total or
+#: report entry change.
+TEXT_READ_FLAG = "ENABLE_FEED_WALKER_TEXT_READ"
+
+#: RDR-TEXT, the shops' own words: "<seed>@<host>,<host>", read once per run at the top of _run. Unset or empty: nothing
+#: of it runs, scripts/feed_shop_words.py is not imported and no line of it is logged. Set: for each host it names that
+#: the WooCommerce reader walks, the log shows what the feed said about the products of a drawn sample (a hand check of
+#: stored matches). In no case does a request, row, count of a host, total or report entry change.
+SHOP_WORDS_SETTING = "FEED_WALKER_SHOP_WORDS"
 #: RDR-NEG: the scent denial's switch (common.run_mode), read once per run at the top of _run. Off (unset, blank,
 #: garbage, false, 0, no, off and the word dry): no rule is built, no function of the unit is called and no line of
 #: it is logged. Asked of a product that passed the keep test (or RDR-PERF's apply keep) and the counterfeit and
@@ -454,6 +467,12 @@ def scent_denial_mode() -> str:
     """ENABLE_FEED_WALKER_SCENT_DENIAL with common.run_mode, read once per run at the top of _run (RDR-NEG: dry
     counts, apply drops a product whose title denies a scent)."""
     return common.run_mode(SCENT_DENIAL_FLAG)
+
+
+def text_read_mode() -> str:
+    """ENABLE_FEED_WALKER_TEXT_READ with common.run_mode, read once per run at the top of _run (RDR-TEXT: counts only,
+    dry with samples)."""
+    return common.run_mode(TEXT_READ_FLAG)
 
 
 def reader_only_hosts() -> Dict[str, str]:
@@ -947,6 +966,12 @@ class HostWalk:
         self.neg_mode = common.MODE_OFF
         self.neg_rules: Optional[NegRules] = None
         self.neg: Dict[str, int] = {}
+        # RDR-TEXT, set by _run only while the text read's switch is not off, its module loaded and the host is read by
+        # one of READERS (else it stays None and no hook of the unit runs): the host's HostTexts, which holds its
+        # counts and its samples.
+        self.text: Any = None
+        # RDR-TEXT, set by _run only for a host that the setting of the shops' own words names: its ShopWords.
+        self.words: Any = None
 
     def bump(self, key: str) -> None:
         common.bump(self.counts, key)
@@ -1375,6 +1400,8 @@ def map_shopify(walk: HostWalk, origin: str, product: Any, currency: str, observ
         return
     walk.kept += 1
     walk.sample(title, product.get("vendor"))
+    if walk.text is not None:
+        walk.text.shopify(product, title, _conc(pid))
     handle = product.get("handle") if isinstance(product.get("handle"), str) else ""
     url = kb.canonical_offer_url(origin + "/products/" + handle) if handle else None
     if walk.strict:
@@ -1799,6 +1826,10 @@ def map_woo(walk: HostWalk, product: Any, row_cur: Optional[str], observed: Any)
         return
     walk.kept += 1
     walk.sample(name, brand)
+    if walk.text is not None:
+        walk.text.woo(product, name, _conc(pid))
+    if walk.words is not None:
+        walk.words.take(pid, product)
     ml = _size_ml(walk, name)
     vid = _variant(walk, pid, ml, None, product.get("sku"), observed)
     if vid is None:
@@ -2381,6 +2412,29 @@ async def _run(args: argparse.Namespace, mode: str, client: Any) -> int:
         except Exception as exc:  # noqa: BLE001 - rules that do not build run the walk as off
             logger.warning("%s neg_rules_skipped (%s)", PREFIX, type(exc).__name__)
             neg_mode = common.MODE_OFF
+    # RDR-TEXT: the text read's switch, read once per run; while it is off, or its module does not load (one WARNING
+    # with the type name, then the run goes on as off), no hook of the unit runs and no other line of it is logged.
+    text_mode = text_read_mode()
+    text_class: Any = None
+    text_total: Any = None
+    if text_mode != common.MODE_OFF:
+        try:
+            from scripts.feed_text_read import HostTexts as text_class
+            from scripts.feed_text_read import RunTexts
+
+            text_total = RunTexts()
+        except Exception as exc:  # noqa: BLE001 - a module that does not load runs the walk as off
+            logger.warning("%s text_module_skipped (%s)", PREFIX, type(exc).__name__)
+    # RDR-TEXT, the shops' own words: a setting that cannot be read, or a module that does not load, is one WARNING with
+    # the type name, and the run goes on as if it were unset.
+    shop_words: Dict[str, Any] = {}
+    if os.environ.get(SHOP_WORDS_SETTING, "").strip():
+        try:
+            from scripts.feed_shop_words import start as start_words
+
+            shop_words = start_words(os.environ[SHOP_WORDS_SETTING])
+        except Exception as exc:  # noqa: BLE001 - lines for a hand check never end the run
+            logger.warning("%s shop_words_setting_skipped (%s)", PREFIX, type(exc).__name__)
     for row, entry in select_hosts(rows):
         walk = HostWalk(row, entry)
         if cat_on:
@@ -2391,6 +2445,9 @@ async def _run(args: argparse.Namespace, mode: str, client: Any) -> int:
         if neg_mode != common.MODE_OFF:
             walk.neg_mode = neg_mode
             walk.neg_rules = neg_rules
+        if text_total is not None and entry.get("mechanism") in READERS:
+            walk.text = text_class(text_mode == common.MODE_DRY)
+        walk.words = shop_words.pop(walk.host, None)
         if keep_mode != common.MODE_OFF:
             walk.keep_on = True
         if stop is not None:
@@ -2456,6 +2513,21 @@ async def _run(args: argparse.Namespace, mode: str, client: Any) -> int:
                     neg_hosts += 1
             except Exception as exc:  # noqa: BLE001 - one host's neg counts never end the run
                 logger.warning("%s neg_skipped (%s)", PREFIX, type(exc).__name__)
+        if text_total is not None and walk.text is not None:
+            # RDR-TEXT: the host's lines, its counts join the run's; a fault is one WARNING with its type name
+            # and never ends the run.
+            try:
+                country = walk.row.get("country")
+                for line in text_total.take(walk.text, walk.host, country, walk.reason, walk.pages):
+                    logger.info("%s %s", PREFIX, line)
+            except Exception as exc:  # noqa: BLE001 - one host's text lines never end the run
+                logger.warning("%s text_skipped host=%s (%s)", PREFIX, walk.host, type(exc).__name__)
+        if walk.words is not None:
+            try:
+                for line in walk.words.lines(walk.host, walk.reason, walk.pages):
+                    logger.info("%s %s", PREFIX, line)
+            except Exception as exc:  # noqa: BLE001 - one host's lines never end the run
+                logger.warning("%s shop_words_skipped host=%s (%s)", PREFIX, walk.host, type(exc).__name__)
         if stop is not None:
             if walk.throttle_status is not None:
                 logger.info("%s throttle host=%s status=%d retry_after=%s at=%s", PREFIX, walk.host,
@@ -2522,6 +2594,15 @@ async def _run(args: argparse.Namespace, mode: str, client: Any) -> int:
             _log_perf(perf_totals)
         except Exception as exc:  # noqa: BLE001 - the perf lines never end the run
             logger.warning("%s perf_lines_skipped (%s)", PREFIX, type(exc).__name__)
+    if text_total is not None:
+        try:
+            for line in text_total.end():
+                logger.info("%s %s", PREFIX, line)
+        except Exception as exc:  # noqa: BLE001 - the last text lines never end the run
+            logger.warning("%s text_lines_skipped (%s)", PREFIX, type(exc).__name__)
+    if shop_words:  # a host of the setting that no walk took: a wrong name, or a shop that is not read
+        unwalked = ",".join(sorted(shop_words))[:400]
+        logger.warning("%s shop_words_no_walk hosts=%s", PREFIX, unwalked)
     if keep_mode != common.MODE_OFF:
         logger.info("%s keep_cut_total hosts=%d gain=%d holds=%d", PREFIX, *keep_totals.values())
     if retry is not None:
