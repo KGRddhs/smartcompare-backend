@@ -5,6 +5,7 @@ display check, is_price_showable. ENABLE_SHOP_PAGE_PRICE_FLOOR: absent is today,
 counts, "apply" shows. The rule is closed: the title and the page address must each say
 exactly the asked perfume, beside a short list of plain words. The title and the size are the
 stored step's own, so the address must also name the house, the size and the strength.
+No row reads a shop's page: what only the page says, the rule cannot know.
 Most hidden rows are a shown row with one thing changed, and the count line must name it.
 
 Perfumes and shops are invented. Hygiene: pure ASCII, LF.
@@ -33,6 +34,8 @@ BOTH = f"{BARE} for Men and Women EDP 100ml"
 SMALL = f"{BARE} EDP 75ml"
 BIG = f"{BARE} EDP 200ml"
 SECOND = "Burberry Harbour 2.0 EDP 100ml"
+FIRST = "Paco Rabanne 1 Harbour EDT 100ml"
+HUNDRED = "Burberry Harbour 100 EDP 100ml"
 BUDGET = "Lattafa Burberry Harbour EDP 100ml"
 ARABIC = "\u0639\u0637\u0631"
 BOXED = "".join(chr(0x1D400 + ord(c) - ord("A")) for c in "TESTER")
@@ -137,6 +140,9 @@ SHOWN = {
     "women": (WOMEN, _of(WOMEN)),
     "men and women": (BOTH, _of(BOTH)),
     "men and women, silent page": (BOTH, _price()),
+    "a unisex page": (ASK, _price(slug=f"{SLUG}-for-men-and-women-unisex-edp-100ml")),
+    "the size at the end": (ASK, _price(slug=f"{SLUG}-edp-100")),
+    "the size in the name": (HUNDRED, _of(HUNDRED)),
     "women's": (
         WOMEN,
         _price(title=f"{BARE} Women's 100ml", slug=f"{SLUG}-womens-100ml"),
@@ -164,6 +170,7 @@ SHOWN = {
         SECOND,
         _price(title="Burberry Harbour 2.0 EDP", slug="burberry-harbour-2-0-edp-100ml"),
     ),
+    "a number of one digit": (FIRST, _of(FIRST)),
     "a number in quotation marks": (
         'Burberry "77" Harbour EDP 100ml',
         _price(title='Burberry "77" Harbour', slug="burberry-77-harbour-edp-100ml"),
@@ -192,9 +199,7 @@ def test_shown_with_apply(monkeypatch, caplog, row, strict):
 
 @pytest.mark.parametrize("house", LIMITS)
 def test_each_house_at_its_own_limit(monkeypatch, caplog, house):
-    """\"Silver\": today's floor reads its letters lv as a luxury house. By their own
-    names it knows neither Ferragamo nor Bentley nor Dunhill, and does not judge them.
-    """
+    """The letters lv in \"Silver\" make today's floor judge every one of these names."""
     name = f"{house.title()} Silver Harbour EDP 100ml"
     for amount, want in (
         (LIMITS[house], (True, "pass")),
@@ -260,6 +265,10 @@ HIDDEN = [
     ("address_house", ASK, _price(slug="quiet-harbour-edp-100ml")),
     ("address_size", ASK, _price(slug=f"{SLUG}-edp")),
     ("address_size", f"{BARE} EDP", _price(title=f"{BARE} EDP", slug=f"{SLUG}-edp")),
+    ("address_size", ASK, _price(slug=f"{PAGE}-100ml")),
+    ("address_size", ASK, _price(slug=f"{PAGE}-and-100ml-for-men-and-women")),
+    ("address_size", HUNDRED, _price(title=HUNDRED, slug="burberry-harbour-100-edp")),
+    ("address_size", HUNDRED, _price(title=HUNDRED, slug="burberry-harbour-edp-100ml")),
     ("strength", ASK, _price(slug=f"{SLUG}-100ml")),
     ("strength", ASK, _price(slug=f"{SLUG}-perfume-100ml")),
     ("strength", ASK, _price(title=SILENT, slug=f"{SLUG}-100ml")),
@@ -272,13 +281,26 @@ HIDDEN += [
     ("strength", ASK, _price(title=f"{BARE} {word} 100ml"))
     for word in ("EDT", "Eau de Toilette", "Parfum", "Extrait", "Eau de Cologne")
 ]
-# Half of a house's name is not the house.
+# Half of a house's name is not the house, and a part of a number is not the size.
 HIDDEN += [
     (
         "address_house",
         "Calvin Klein Quiet Harbour EDP 100ml",
-        _price(title="Quiet Harbour EDP", slug="klein-quiet-harbour-edp-100ml"),
+        _price(title="Quiet Harbour EDP", slug=f"{half}-quiet-harbour-edp-100ml"),
     )
+    for half in ("calvin", "klein")
+]
+HIDDEN += [
+    (
+        "address_size",
+        "Burberry Harbour 1001 EDP 100ml",
+        _price(title="Burberry Harbour 1001 EDP", slug="burberry-harbour-1001-edp"),
+    )
+]
+# The number of a second page, behind a name that holds the same number.
+HIDDEN += [
+    ("address_words", FIRST, _price(title=FIRST, slug=f"{slug}-1"))
+    for slug in ("paco-rabanne-1-harbour-edt-100ml", "paco-rabanne-harbour-edt-100ml")
 ]
 # The address of one product page, with nothing before, behind or beside its name.
 HIDDEN += [("address", ASK, _price(url=url)) for url in (None, "", " ", 5)]
@@ -293,12 +315,25 @@ HIDDEN += [
         f"products/testers/{PAGE}",
         f"products/{PAGE}/tester",
         f"products/{PAGE}?attribute_size=50+ML",
+        f"products/{PAGE}?variant=4001",
         f"products/{PAGE}#tester",
+        f"collections/testers/products/{PAGE}",
+        f"en-sa/products/{PAGE}",
+        f"ar/products/{PAGE}",
+        f"tester-products/{PAGE}",
+        f"products-testers/{PAGE}",
+        # A dash too many: a shop system may have left a word out there.
+        f"products/{PAGE}-",
+        f"products/-{PAGE}",
+        f"products/{SLUG}--edp-100ml",
     )
 ]
-HIDDEN += [("address", ASK, _price(url=f"{SHOP}/products/{PAGE}"))]
-# A sign that is not read: Arabic (as a code too), Cyrillic, boxed letters, invisible
-# signs, a letter without a plain form.
+HIDDEN += [
+    ("address", ASK, _price(url=f"{start}/products/{PAGE}"))
+    for start in (SHOP, f"https://{SHOP}?to=", f"https://{SHOP}#")
+]
+# A sign that is not read: Arabic (as a code too), Cyrillic, Greek, Hindi, Chinese, a small
+# picture, boxed letters, invisible signs, a letter without a plain form.
 HIDDEN += [
     ("title_unread", ASK, _price(title=title))
     for title in (
@@ -312,11 +347,22 @@ HIDDEN += [
         f"{BARE} EDP\u00ad 100ml",
         f"{ASK} \u00d8",
         f"{ASK} + pouch",
+        f"{ASK} \u03b4\u03b5\u03af\u03b3\u03bc\u03b1",
+        f"{ASK} \u0928\u092e\u0942\u0928\u093e",
+        f"{ASK} \u8bd5\u7528\u88c5",
+        f"{ASK} \U0001f381",
     )
 ]
 HIDDEN += [
     ("address_unread", ASK, _price(slug=f"{PAGE}{tail}"))
-    for tail in ("-%D8%B9%D8%B7%D8%B1", "%C2%AD", "%00", "&copy", "%2520tester")
+    for tail in (
+        "-%D8%B9%D8%B7%D8%B1",
+        "-%CA%D3%CA%D1",  # Arabic in an older code
+        "%C2%AD",
+        "%00",
+        "&copy",
+        "%2520tester",
+    )
 ]
 # At 10 BHD: today's floor goes by the smaller size there.
 HIDDEN += [("title_words", ASK, _price(10.0, f"{ASK}, 50ml"))]
@@ -407,7 +453,12 @@ def test_a_page_states_the_gender_of_the_question(monkeypatch, caplog, said, own
     for word in ("", *MEN, *LADIES):
         for where, price in (
             ("title", _price(title=f"{BARE} {word}", slug=slug)),
-            ("address", _price(title=title, slug=f"{SLUG}-{word}-100ml")),
+            (
+                "address",
+                _price(
+                    title=title, slug="-".join(x for x in (SLUG, word, "100ml") if x)
+                ),
+            ),
         ):
             shown, lines = _ask(monkeypatch, caplog, f"{title} 100ml", price)
             want = (True, "pass") if word in own else (False, f"{where}_gender")

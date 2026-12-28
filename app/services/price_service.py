@@ -5052,8 +5052,9 @@ _STORED_FLOOR_WOMEN = frozenset("her ladies w lady female feminine feminin elle"
 # Beside plain letters and digits a text may hold these signs. With any other one (Arabic, a
 # letter in a box, an invisible sign) it is not read.
 _STORED_FLOOR_UNREAD_RE = re.compile(r'[^a-z0-9\s.,:;|/&()"“”–—_-]')
-# The address of ONE product page: https://shop/product(s)/<its name>, nothing beside it.
-_STORED_FLOOR_PAGE_RE = re.compile(r"https://[^/]+/products?/([^/?#]+)/?")
+# The address of ONE product page: https://shop/product(s)/<its name>, nothing beside it. The
+# name is words with one dash between them: a dash too many can stand for a word left out.
+_STORED_FLOOR_PAGE_RE = re.compile(r"https://[^/?#]+/products?/([^/?#-]+(?:-[^/?#-]+)*)/?")
 
 
 def _stored_price_floor_mode() -> str:
@@ -5140,12 +5141,16 @@ def _stored_floor_reason(product_name: str, price: Dict[str, Any]) -> Optional[s
             return f"{part}_words"
         if _stored_floor_side(words) != _stored_floor_side(asked):
             return f"{part}_gender"
+    # Shop systems put a number behind the address of a second page. The name may hold it too.
+    if address[-1].isdigit() and address[-1] != size:
+        return "address_words"
     # The stored step itself writes the title, the size and the stock mark. The address is the
     # only text of the shop here, so its silence proves nothing: it must name the house, the
-    # size, and the strength that the asked name or the title states; no text may name another.
+    # size (once, or as often as the asked name does), and the strength that the asked name or
+    # the title states; no text may name another.
     if not set(address).issuperset(named[0].split()):
         return "address_house"
-    if size not in address:
+    if address.count(size) != max(1, asked.count(size)):
         return "address_size"
     strengths = _STORED_FLOOR_STRENGTHS.intersection(asked + title + address)
     if len(strengths) > 1 or not strengths.issubset(address):
