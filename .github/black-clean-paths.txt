@@ -101,3 +101,5 @@ tests/test_ck2b_k3_key.py
 tests/test_kb_title_migration.py
 tests/test_pg17_job.py
 tests/test_rdr_keep_cut.py
+scripts/feed_row_rules.py
+tests/test_rdr_small_rules.py
