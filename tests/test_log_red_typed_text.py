@@ -92,7 +92,15 @@ def test_s1_the_line_at_startup(monkeypatch, caplog, pepper, keyed):
 
 # --------------------------------------------------------------------------- F: the fence
 #: The names that a request text goes by in the three files.
-TYPED_NAMES = ("query", "q", "product_a", "product_b", "product1", "product2")
+TYPED_NAMES = (
+    "query",
+    "q",
+    "product_a",
+    "product_b",
+    "product1",
+    "product2",
+    "explicit_pair",
+)
 
 
 def _as_it_is(node):
