@@ -18,9 +18,10 @@ named mutation that turns it red):
   R03  the generator's consolidation emits each new row as frozen and the merge with the prior file keeps
        it a provider-test-candidate;
   R04  the seed builds each as a stored candidate with one catalogue entry (order 1000 + index, its
-       mechanism), its country, currency hint, adapter and platform pair;
-  R05  the seed's dry-run counts: 435 rows, 309 live, 116 candidate, 10 blocked, 1 collision, 436 entries;
-  R06  the seed plan inserts exactly the twelve new hosts, as candidates, and its updates write only
+       mechanism), its country, currency hint, adapter and platform pair (a host on the one banned-host
+       list as a stored blocked row);
+  R05  the seed's dry-run counts: 435 rows, 308 live, 115 candidate, 12 blocked, 1 collision, 436 entries;
+  R06  the seed plan inserts exactly the twelve new hosts, in R04's status, and its updates write only
        seed-owned columns (and the platform pair), never a status;
   R07  each row's robots probe plan: its sample's origin (the www origin for row 385), the sample path, the
        adapter path of rows 133 (/products.json) and 134 (the Store API), none for the ten plain rows;
@@ -30,21 +31,24 @@ named mutation that turns it red):
        row is a plain gcc candidate; the walker's SALLA_LIST_ENTRIES is 14;
   R10  the BH-locale known-domain set grows by exactly the twelve hosts;
   R11  promoted copies of the twelve seed rows, with the reader-only switch and both Salla switches on:
-       rows 133 and 134 picked with their own entries, rows 378, 381, 384, 385 and 392 through the
+       row 133 picked with its own entry, rows 378, 381, 384, 385 and 392 through the
        reader-only view (shopify, the side file's country), rows 377 and 387 through the Salla list view
-       (salla_pages, their own country), the three Zid rows not picked; the copies stay unchanged;
+       (salla_pages, their own country), the three Zid rows and row 134 not picked; the copies stay
+       unchanged. Row 134 stored live and not denied: not picked while the banned-host list holds its
+       host, picked with its own entry without that one entry of the list;
   C01  the live catalogue selection is unchanged (275 rows, digest) and holds no new host; with the
        catalogue flag off it is empty;
-  C02  the stored-registry decode keeps candidates out of selection and lookup; its selection equals the
-       code registry's live domains minus denied ones;
+  C02  the stored-registry decode keeps candidates out of selection and lookup (a host on the banned-host
+       list is known to the lookup as a blocked one); its selection equals the code registry's live
+       domains minus denied ones;
   C03  the search descriptors are unchanged and name no new host, and no new row carries a search key;
   C04  the whole-file catalogue rules hold (no www domain, lower case, no duplicate) and each new row
        present has an https ASCII sample on its own site, a status other than live and the tier of its
        currency;
-  C05  the walker's host list over the D09 seed: 25 hosts (digest) with every switch unset, 59 with the
+  C05  the walker's host list over the D09 seed: 25 hosts (digest) with every switch unset, 58 with the
        reader-only switch on, 35 with both Salla switches on; none of the twelve;
   C06  a stored candidate is never fetched: both per-URL gates answer "not_live" on each frozen row's
-       sample and feed address;
+       sample and feed address ("denied" for a host on the banned-host list);
   C07  the stored-price step answers "market" for each gcc row's own market and currency and for a
        Bahrain offer at each gcc row, and not "market" for a Bahrain offer at the two Bahrain rows;
   C08  no row other than the twelve changes: the rest dumps to the base file's bytes, the live rows keep
@@ -165,7 +169,7 @@ FROZEN_INDEX = {"almashoq.com": 375, "asraroud.sa": 377, "bazperfumes.com": 378,
                 "fhkuwait.com": 381, "halaperfumesbh.com": 133, "hamdanperfume.com": 134, "kunoozalteeb.com": 384,
                 "lamarperfumes.com": 385, "musk.sa.com": 387, "oudhoney.com": 391, "rosegallery.qa": 392}
 CATALOGUE_ROWS = 393
-SEED_COUNTS = {"rows": 435, "live": 309, "candidate": 116, "blocked": 10, "collisions": 1, "entries": 436}
+SEED_COUNTS = {"rows": 435, "live": 308, "candidate": 115, "blocked": 12, "collisions": 1, "entries": 436}
 #: The seed's platform pair: from the mechanism (app/services/merchant_registry.py:95-101, :545-550).
 _PLATFORM = {h: ("shopify", "mechanism") if h == "halaperfumesbh.com" else ("woocommerce", "mechanism")
              if h == "hamdanperfume.com" else (None, None) for h in NEW_HOSTS}
@@ -188,7 +192,7 @@ HELD_OUT_HOSTS = ("sa.ghawali.com", "future.com.kw", "numberc.com", "om.asgharal
                   "ghawali.com", "khadlaj-perfumes.com", "samawa.ae", "vanilla.sa", "alrehabstore.com")
 #: hosts of the walker's selection over the D09 seed: every switch unset / reader-only on / both Salla on
 FEED_OFF = 25
-FEED_ON = 59
+FEED_ON = 58
 SALLA_ON = 35
 MAIN_LIVE_COUNT = 275
 MAIN_LIVE_SHA = "dca781938ac802d308d99ee366fd8d82d5a0b6e31efa3f7e1d6c05f8eb1bba03"
@@ -398,6 +402,23 @@ def _check_r03(path):
             n, merged[host]["status"])
 
 
+#: The one of the twelve that the banned-host list holds: its row is stored blocked and never read.
+CLOSED_NEW = ("hamdanperfume.com",)
+
+
+def _is_closed(host):
+    return host in CLOSED_NEW
+
+
+def _off_the_list(monkeypatch, host):
+    """The banned-host list without this one entry."""
+    from app.services import deny_hosts
+
+    rest = tuple(h for h in deny_hosts.CLOSED_HOSTS if h != host)
+    assert len(rest) == len(deny_hosts.CLOSED_HOSTS) - 1, "row %d is not on the list" % FROZEN_INDEX[host]
+    monkeypatch.setattr(deny_hosts, "CLOSED_HOSTS", rest)
+
+
 def _check_r04(rows):
     from app.services import kb_service as kb
 
@@ -405,12 +426,13 @@ def _check_r04(rows):
         n = FROZEN_INDEX[host]
         row = _seed_row(rows, host)
         got = (row["status"], row["country"], row["currency_hint"], row["adapter"])
-        want = ("candidate", _COUNTRY[host], _CURRENCY[host], _GENUINE[host])
+        status = "blocked" if _is_closed(host) else "candidate"
+        want = (status, _COUNTRY[host], _CURRENCY[host], _GENUINE[host])
         assert got == want, (n, got)
         pair = (row["platform"], row["platform_confidence"])
         assert pair == _PLATFORM[host], (n, pair)
         assert row["robots"] == {} and row["tos"] == {}, "row %d: robots or tos not empty" % n
-        assert row["deny"] is False, "row %d: deny %r" % (n, row["deny"])
+        assert row["deny"] is _is_closed(host), "row %d: deny %r" % (n, row["deny"])
         assert len(row["registry"]) == 1, "row %d: entries %d" % (n, len(row["registry"]))
         e = row["registry"][0]
         got = (e.get("origin"), e.get("order"), e.get("domain") == host, e.get("mechanism"), e.get("status"))
@@ -436,8 +458,8 @@ def _check_r06(rows):
     mine = len(set(hosts) & set(NEW_HOSTS))
     assert mine == len(NEW_HOSTS) and len(hosts) == len(NEW_HOSTS), "inserts: %d (%d new)" % (len(hosts), mine)
     for r in inserts:
-        assert r["status"] == "candidate", "insert of row %d: status %r" % (FROZEN_INDEX.get(r["host"], -1),
-                                                                            r["status"])
+        want = "blocked" if _is_closed(r["host"]) else "candidate"
+        assert r["status"] == want, "insert of row %d: status %r" % (FROZEN_INDEX.get(r["host"], -1), r["status"])
     allowed = set(mr.SEED_OWNED_COLUMNS) | {"platform", "platform_confidence"}
     for _host, payload in updates:
         extra = sorted(set(payload) - allowed)
@@ -538,8 +560,8 @@ def _check_r11(monkeypatch, rows):
     for host in NEW_HOSTS:
         n = FROZEN_INDEX[host]
         got = by_host.get(host, [])
-        if host in ZID_HOSTS:
-            assert got == [], "row %d (Zid) picked %d times" % (n, len(got))
+        if host in ZID_HOSTS or _is_closed(host):
+            assert got == [], "row %d (Zid or closed) picked %d times" % (n, len(got))
             continue
         assert len(got) == 1, "row %d picked %d times" % (n, len(got))
         prow, entry = got[0]
@@ -548,6 +570,14 @@ def _check_r11(monkeypatch, rows):
         own = entry is promoted[host]["registry"][0]
         assert own == (host in BAHRAIN_HOSTS), "row %d picked with its own entry: %s" % (n, own)
     assert promoted == before, "select_hosts changed a stored copy"
+    for host in CLOSED_NEW:
+        n = FROZEN_INDEX[host]
+        row = dict(promoted[host], deny=False, blocked_reason=None)
+        assert fw.select_hosts([row]) == [], "row %d stored without a denial picked" % n
+        _off_the_list(monkeypatch, host)
+        picked = fw.select_hosts([row])
+        got = [(e.get("mechanism"), r.get("country"), e is row["registry"][0]) for r, e in picked]
+        assert got == [_PICK[host] + (True,)], (n, got)
 
 
 def _check_c01(monkeypatch, path):
@@ -569,9 +599,11 @@ def _check_c02(monkeypatch, rows):
     from app.services import merchant_registry as mr
 
     d = mr._decode(rows, True)
-    for part in ("selection", "lookup"):
-        hits = len({s.domain for s in d[part]} & set(NEW_HOSTS))
-        assert hits == 0, "new hosts in the decode %s: %d" % (part, hits)
+    closed = {host for host in NEW_HOSTS if _is_closed(host)}
+    for part, want in (("selection", set()), ("lookup", closed)):  # a banned host is known as one
+        hits = {s.domain for s in d[part]} & set(NEW_HOSTS)
+        assert hits == want, "new hosts in the decode %s: %d" % (part, len(hits))
+    assert all(s.deny and s.status == "blocked" for s in d["lookup"] if s.domain in closed), "a closed row's status"
     left = {s.domain for s in d["selection"]}
     _point_catalogue(monkeypatch, CATALOGUE_PATH)
     _d09()._set(monkeypatch, CATALOG_FLAG, ON)
@@ -638,14 +670,15 @@ def _check_c06(frozen_rows):
     for host, row in frozen_rows.items():
         n = FROZEN_INDEX[host]
         stored = copy.deepcopy(_frozen_seed_row(host, row))
-        assert stored["status"] == "candidate", (n, "status", stored["status"])
+        status, want = ("blocked", "denied") if _is_closed(host) else ("candidate", "not_live")
+        assert stored["status"] == status, (n, "status", stored["status"])
         stored["tos"] = {"verdict": "allowed"}
         stored["robots"] = d09._robots(_origin(host))
         for url in (_SAMPLES[host], _feed_url(host)):
             got = common.url_gate(stored, url, d09.NOW, require_tos=True)
-            assert got == "not_live", (n, "url_gate", got)
+            assert got == want, (n, "url_gate", got)
             got = live_robots.url_verdict(url, stored, d09.NOW)
-            assert got == "not_live", (n, "url_verdict", got)
+            assert got == want, (n, "url_verdict", got)
 
 
 def _check_c07(frozen_rows):

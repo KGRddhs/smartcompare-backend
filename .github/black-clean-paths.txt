@@ -101,3 +101,5 @@ tests/test_ck2b_k3_key.py
 tests/test_kb_title_migration.py
 tests/_canned_web.py
 tests/test_log_red2_box.py
+tests/test_pg17_job.py
+tests/test_rdr_keep_cut.py
