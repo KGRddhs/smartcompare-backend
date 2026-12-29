@@ -128,7 +128,7 @@ async def _run_one(client: httpx.AsyncClient, base_url: str, entry: Dict[str, An
         data = r.json()
     except Exception as e:  # noqa: BLE001
         out["status"] = "exception"
-        out["error"] = f"{type(e).__name__}: {e}"
+        out["error"] = type(e).__name__
         return out
     finally:
         out["wall_s"] = round(time.perf_counter() - t0, 2)

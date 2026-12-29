@@ -41,6 +41,7 @@ app/services/deny_hosts.py
 app/services/llm_spend_breaker.py
 app/services/prompt_personalities.py
 app/utils/__init__.py
+app/utils/clean_keys.py
 app/utils/request_context.py
 scripts/__init__.py
 scripts/check_channel_freshness.py
@@ -51,6 +52,7 @@ tests/fixtures/lane1/__init__.py
 tests/perf/__init__.py
 tests/test_channel_freshness.py
 tests/test_ci_gates.py
+tests/test_clean_keys.py
 tests/test_d03b_link_banned_list.py
 tests/test_d03c_live_choice.py
 tests/test_fan_out_budget_env.py
