@@ -23,7 +23,10 @@ The rules, in their order:
      both are written: "EDP+Parfum". The kind is bottle unless the title says tester,
      set, sample, refill or several of one (multi, "24 ml pack" too). "Gift for her"
      is no set. A gender letter in brackets leaves the text; a name that ends in front
-     of it with "Eau", "L'Eau" or "L" stays whole: "L'Eau (M) Parfum".
+     of it with "Eau", "L'Eau" or "L" stays whole: "L'Eau (M) Parfum". A gender in
+     brackets, a size or a mark inside a strength counts as standing in front of it:
+     "Eau (M) de Parfum". Two readings are written as both strengths, and the name keeps
+     the word: "L'Eau Parfum", "Eau Pour Homme de Parfum".
   6. The name is the rest in the title's order, written together. Sizes, the words of
      strength, of _MEN and _WOMEN (but see 7) and plain shop words (_DROPPED) leave it.
      Everything else stays: numbers ("one" is 1), single letters, other goods (hair
@@ -213,6 +216,20 @@ _PARTED = re.compile(
     + "|".join(pattern.pattern for _label, pattern in _STRENGTHS)
     + ")))"
 )
+_GENDERS = _MEN | _WOMEN | frozenset("mwfu")
+#: Rule 5: "Eau", and what can stand between it and its "Parfum": "Eau (M) de Parfum",
+#: "Eau de - Parfum", "Eau 100ml de Toilette", "Eau Pour Homme de Parfum"
+_EAU = (
+    r"e(?:au|ue|ua) ((?:(?:d[eiu]|[()|]|for|pour|and|unisex|"
+    + "|".join(sorted(_GENDERS))
+    + r"|\d{1,4}(?:\.\d{1,2})? ?(?:ml|(?:fl )?oz)) )+)"
+)
+_INSIDE = re.compile(r"\b(l ?)?" + _EAU + r"(p[ae]rf?um\w*|toil\w*|cologne)")
+_IN_BRACKETS = re.compile(r"\([^()]*\)")
+#: "L'Eau Parfum": the L'Eau as a Parfum, or the Eau de Parfum
+_LEAU_PARFUM = re.compile(r"\bl ?eau (?=parfum\b)")
+#: "Eau de Testhouse"
+_OF_THE_HOUSE = re.compile(_EAU + "$")
 #: Rule 7: in front of one other word these are part of the name ("Man Intense" is not
 #: "Intense for Men"). In front of more words shops write them in either place. The
 #: other words of _MEN and _WOMEN ("Men's", "Ladies") are a shop's word there too.
@@ -352,6 +369,9 @@ def _without_names(text: str, names: AbstractSet[str]) -> str:
         if end == start:
             kept.append(tokens[start])
             end += 1
+        elif _OF_THE_HOUSE.search(" ".join(kept) + " "):
+            # a word in its place: "Eau de Testhouse Perfume" is no Eau de Parfum
+            kept[-1] += " by"
         start = end
     if len(kept) < len(tokens) and kept[:1] == tokens[:1] == ["exclusive"]:
         kept = kept[1:]
@@ -367,6 +387,19 @@ def _strength(text: str) -> Optional[str]:
     if found != ["Extrait"] and _PARFUM.search(text):
         found.append("Parfum")
     return "+".join(found) or None
+
+
+def _in_front(found: "re.Match[str]") -> str:
+    """Rule 5: the strength in one piece, behind what stood inside it."""
+    leau, inside, kind = found.groups()
+    if _GENDERS & set(_IN_BRACKETS.sub(" ", inside).split()):
+        # without brackets it can be a word of the name: "Eau de Femme"
+        return re.sub(r"\bd[eiu] parfum$", "edp parfum", found.group(0))
+    words = inside.split()
+    others = [word for word in words if word not in ("de", "di", "du")]
+    if others == words:  # "L'Eau (M) Parfum"
+        return found.group(0)
+    return " ".join(others + [(leau or "") + "eau de", kind])
 
 
 def _gender(text: str) -> Tuple[Optional[str], str]:
@@ -472,6 +505,8 @@ def _parse(brand, title) -> Parsed:
     # "d'Ember" names the house Ember
     text = _without_names(_plain(title), names | {"d" + name for name in names})
 
+    text = _INSIDE.sub(_in_front, text)
+    text = _LEAU_PARFUM.sub("leau edp ", text)
     strength = _strength(text)
     gender, text = _gender(text)
     counted = _COUNT.search(text)
