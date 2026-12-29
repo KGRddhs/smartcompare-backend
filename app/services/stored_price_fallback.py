@@ -25,6 +25,14 @@ is left of the one bound). The two rules that know the live result (the shop of 
 applied at the step, at their own place of the order. Off, nothing is started and the step is
 called as before.
 
+PRICE-LIFE: ``ENABLE_SV0_PRICE_LIFE`` (default OFF, the same idiom, read PER CALL and only where no
+shop's price of at most seven days came through the offer rules). On, the same rows are then asked
+once more with fourteen days as the age limit. No read is added and every rule stays; one comes on
+top: where two shops' prices of at most seven days are more than one and a half times apart, the
+longer look refuses, also when none of them could be shown itself: an older price settles no doubt.
+A slot that is filled without the switch is filled with the same price with it. The reason word of a
+shown price older than seven days is ``served_old``.
+
 What it does. For a Bahrain fragrance comparison, ONE step after the fairness
 reconcile and the two pre-scoring guards (and before scoring and any yield) looks
 at each product slot whose price the user would NOT see, decided by the builder's
@@ -56,7 +64,7 @@ The rules, in order (each refusal has one fixed reason word, logged as a count):
   be the product of its text (rule (f)); the model's text never decides alone
   (rule (e)).
 * the offer: the shop's newest walk only, not left the feed, BH and BHD, a known
-  rung, in stock, seen within 7 days and not before the not-before time, a live
+  rung, in stock, seen within 7 days (PRICE-LIFE: 14) and not before the not-before time, a live
   shop with terms allowed and not denied, a sane amount, the offer's own address
   agreeing with the product, one amount per shop, no far price between shops,
   and the builder's predicate showing the filled price.
@@ -108,6 +116,9 @@ SV0_MARKET_BOUND_SWITCH = "ENABLE_SV0_MARKET_BOUND"
 #: SV0-EARLY: the read of the typed slots starts beside the live search (default OFF; read once
 #: per compare, only with the main switch on).
 SV0_EARLY_READ_SWITCH = "ENABLE_SV0_EARLY_READ"
+#: PRICE-LIFE: where no price of at most seven days came through, one of at most fourteen days may
+#: (default OFF; read per call, only there).
+SV0_PRICE_LIFE_SWITCH = "ENABLE_SV0_PRICE_LIFE"
 
 # --------------------------------------------------------------------------- the relations
 SV0_PRODUCTS_TABLE = "kb_products"
@@ -131,6 +142,8 @@ SV0_NOT_BEFORE = datetime(2026, 12, 8, 20, 3, 0, tzinfo=timezone.utc)
 SV0_WALK_WINDOW_SECONDS = 21600
 #: The genuine-price age limit (7 days).
 SV0_MAX_AGE_SECONDS = 7 * 86400
+#: PRICE-LIFE: the age limit of the second asking (14 days).
+SV0_LONG_AGE_SECONDS = 14 * 86400
 #: A last_seen later than now plus this is a future date.
 SV0_FUTURE_SKEW_SECONDS = 300
 #: The largest sane amount in the region's currency.
@@ -207,6 +220,7 @@ SV0_UNISEX_WORD = "unisex"
 
 # --------------------------------------------------------------------------- reasons
 R_SERVED = "served"
+R_SERVED_OLD = "served_old"  # PRICE-LIFE: older than SV0_MAX_AGE_SECONDS
 R_SHOWN = "-"
 
 _WORD_RE = re.compile(r"[a-z0-9]+")
@@ -252,6 +266,12 @@ def _early_read_on() -> bool:
     """SV0-EARLY: True iff the early read's switch is truthy. Read once per compare, and never
     with the main switch off."""
     return os.getenv(SV0_EARLY_READ_SWITCH, "").strip().lower() in _TRUTHY
+
+
+def _price_life_on() -> bool:
+    """PRICE-LIFE: True iff the price life switch is truthy. Read PER CALL, and only where no
+    shop's price came through the offer rules (never with the main switch off)."""
+    return os.getenv(SV0_PRICE_LIFE_SWITCH, "").strip().lower() in _TRUTHY
 
 
 def _now() -> datetime:
@@ -892,7 +912,7 @@ def _offer_reason(ps: Any, dh: Any, offer: Dict[str, Any], shop: Optional[Dict[s
         return "age"
     if seen > now + timedelta(seconds=SV0_FUTURE_SKEW_SECONDS):
         return "future"
-    if (now - seen).total_seconds() > SV0_MAX_AGE_SECONDS:
+    if (now - seen).total_seconds() > ctx.get("max_age", SV0_MAX_AGE_SECONDS):
         return "age"
     if seen < SV0_NOT_BEFORE:
         return "before_strict"
@@ -971,6 +991,7 @@ def _offer_verdict(ps: Any, dh: Any, offers: List[Dict[str, Any]], shops: Dict[s
     serve_kept: Dict[str, Dict[str, Any]] = {}
     pool_kept: Dict[str, Dict[str, Any]] = {}
     shop_reason: Dict[str, str] = {}
+    longer, young = ctx.get("max_age", 0) > SV0_MAX_AGE_SECONDS, []  # PRICE-LIFE
     for host in sorted(by_host):
         rows = by_host[host]
         shop = shops.get(host)
@@ -987,6 +1008,10 @@ def _offer_verdict(ps: Any, dh: Any, offers: List[Dict[str, Any]], shops: Dict[s
             pk, _pr = _collision(pool_pass)
             if pk is not None:
                 pool_kept[host] = pk
+        if longer:  # PRICE-LIFE: the shop's price in the pool of the seven days
+            yk, _yr = _collision([o for o in pool_pass if (ctx["now"] - o["seen"]).total_seconds() <= SV0_MAX_AGE_SECONDS])
+            if yk is not None:
+                young.append(yk["amount"])
         sn = shop_newest.get(host)
         if sn is None or (sn - newest) > window:
             shop_reason[host] = "left_feed"
@@ -1010,9 +1035,14 @@ def _offer_verdict(ps: Any, dh: Any, offers: List[Dict[str, Any]], shops: Dict[s
             continue
         serve_kept[host] = kept
     pool = {h: o["amount"] for h, o in pool_kept.items()}
+    # PRICE-LIFE: in a longer look an older price settles no doubt between two shops' young ones
+    doubt = max(young, default=0) > SV0_FAR_RATIO * min(young, default=0)
     passing_hosts = []
     for host in sorted(serve_kept):
         amount = serve_kept[host]["amount"]
+        if doubt:
+            shop_reason[host] = "far_price"
+            continue
         if len(pool) == 2:
             a, b = sorted(pool.values())
             if b > SV0_FAR_RATIO * a:
@@ -1026,6 +1056,9 @@ def _offer_verdict(ps: Any, dh: Any, offers: List[Dict[str, Any]], shops: Dict[s
                 continue
         passing_hosts.append(host)
     if not passing_hosts:
+        if "max_age" not in ctx and _price_life_on():  # PRICE-LIFE
+            ctx = {**ctx, "max_age": SV0_LONG_AGE_SECONDS}
+            return _offer_verdict(ps, dh, offers, shops, shop_newest, ctx)
         for host in sorted(shop_reason):
             return None, shop_reason[host]
         return None, "no_offer"
@@ -1194,7 +1227,8 @@ def _judge_slot(ps: Any, dh: Any, client: Any, slot: Dict[str, Any], now: dateti
             showable = False
         if not showable:
             raise _Refused("not_showable")
-        return price, R_SERVED
+        old = (now - winner["seen"]).total_seconds() > SV0_MAX_AGE_SECONDS  # PRICE-LIFE
+        return price, R_SERVED_OLD if old else R_SERVED
     except _Refused as refusal:
         return None, refusal.reason
 
@@ -1445,7 +1479,7 @@ def _settle(i: int, got: Any, reasons: List[str], served: Dict[int, Dict[str, An
         reasons[i] = "read_failed"
         return
     price, why = got
-    if isinstance(price, dict) and why == R_SERVED:
+    if isinstance(price, dict) and why in (R_SERVED, R_SERVED_OLD):
         served[i] = price
     reasons[i] = why
 
