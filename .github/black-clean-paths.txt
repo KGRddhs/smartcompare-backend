@@ -109,3 +109,5 @@ scripts/feed_shop_words.py
 tests/test_rdr_text_read.py
 tests/test_rdr_shop_words.py
 tests/test_sv0_price_life.py
+scripts/gate_count.py
+tests/test_gate_count.py
