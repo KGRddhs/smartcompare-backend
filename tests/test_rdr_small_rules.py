@@ -416,9 +416,11 @@ def test_the_text_is_read_to_its_cut():
     ["5 ml ", "2 x ", "& 9 ", "3 ml x ", "1/", "\u0645\u0644 9", "&amp;", "a\u0301"],
 )
 def test_a_long_text_costs_little(shape):
+    """The text is cut before it is read. Without the cut the slowest shape needs over ten seconds."""
+    text = shape * 2_000_000
     start = time.perf_counter()
-    rules.one_size(shape * 20000)
-    assert time.perf_counter() - start < 0.5
+    rules.one_size(text)
+    assert time.perf_counter() - start < 5
 
 
 @pytest.mark.parametrize(
@@ -426,12 +428,12 @@ def test_a_long_text_costs_little(shape):
 )
 def test_the_patterns_cost_little_on_a_whole_description(shape):
     """one_size cuts its text; a reader of whole descriptions uses the same patterns."""
-    text = shape * (40000 // len(shape))
+    text = shape * (120000 // len(shape))
     start = time.perf_counter()
     assert rules._CHOICE.search(text) is None
     rules._SEVERAL.search(text)
     rules._ADDED.search(text)
-    assert time.perf_counter() - start < 1.0
+    assert time.perf_counter() - start < 5
 
 
 # --------------------------------------------------------------------------- one shop's walk

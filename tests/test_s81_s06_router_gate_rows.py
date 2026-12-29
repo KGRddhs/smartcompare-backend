@@ -29,6 +29,7 @@ from tests.test_s81_s06_anthropic_router import (  # noqa: F401  (the autouse fi
     DispatchRec,
     RateLimitError,
     _base_dispatch_kwargs,
+    _cache_in_time,
     _capture,
     _classify_case,
     _full_config,
@@ -640,6 +641,7 @@ def test_g11c_client_factory_error_is_a_typed_dispatch_error_and_releases_the_pr
     next request is admitted)."""
     caplog.set_level(logging.DEBUG)
     _knobs(monkeypatch)
+    _cache_in_time(monkeypatch)
     consent.set(3)
     monkeypatch.setenv("ENABLE_ANTHROPIC_TEXT", "true")
     redis_fake.data[abs_._circuit_key("anthropic")] = _open_state(
@@ -708,6 +710,7 @@ def test_g12_half_open_probe_terminal_4xx_records_success_once(
     AnthropicDispatchError, record_success('anthropic') exactly once and no
     record_failure."""
     _knobs(monkeypatch)
+    _cache_in_time(monkeypatch)
     consent.set(3)
     monkeypatch.setenv("ENABLE_ANTHROPIC_TEXT", "true")
     redis_fake.data[abs_._circuit_key("anthropic")] = _open_state(
