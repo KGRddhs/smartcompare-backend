@@ -668,8 +668,9 @@ def rule_r57(mp, caplog, mod):
                   and re.fullmatch(r"ENABLE_[A-Z0-9_]+", n.value)]
     # SV0b (tests/test_sv0b_size_pend.py), SV0-MKT (tests/test_sv0_mkt_market_bound.py), SV0-EARLY
     # (tests/test_sv0_early_read.py), PRICE-LIFE (tests/test_sv0_price_life.py), PRICE-LOWEST
-    # (tests/test_sv0_lowest_first.py), OLD-WITNESS (tests/test_sv0_old_witness.py) and CK2b-P2-6
-    # (tests/test_ck2b_p2_6_hook.py): the module reads its own eight switches and no other.
+    # (tests/test_sv0_lowest_first.py), OLD-WITNESS (tests/test_sv0_old_witness.py), CK2b-P2-6
+    # (tests/test_ck2b_p2_6_hook.py) and SV0-APOSTROPHE (tests/test_sv0_apostrophe.py): the module
+    # reads its own nine switches and no other.
     size_pend_switch = "ENABLE_SV0_SIZE_PEND"
     market_bound_switch = "ENABLE_SV0_MARKET_BOUND"
     early_read_switch = "ENABLE_SV0_EARLY_READ"
@@ -677,13 +678,14 @@ def rule_r57(mp, caplog, mod):
     lowest_first_switch = "ENABLE_SV0_LOWEST_FIRST"
     old_witness_switch = "ENABLE_SV0_OLD_WITNESS"
     key_serve_switch = "ENABLE_KB_KEY_SERVE"
+    apostrophe_switch = "ENABLE_SV0_APOSTROPHE"
     switches = [SWITCH, size_pend_switch, market_bound_switch, early_read_switch, price_life_switch,
-                lowest_first_switch, old_witness_switch, key_serve_switch]
+                lowest_first_switch, old_witness_switch, key_serve_switch, apostrophe_switch]
     assert env_consts == switches, env_consts
     assert set(re.findall(r"ENABLE_[A-Z0-9_]+", src)) == set(switches)
     env_reads = [n for n in ast.walk(tree) if isinstance(n, ast.Attribute) and isinstance(n.value, ast.Name)
                  and n.value.id == "os" and n.attr in ("getenv", "environ", "putenv", "unsetenv")]
-    assert len(env_reads) == 8, len(env_reads)
+    assert len(env_reads) == 9, len(env_reads)
     results = []
     for name in ("ENABLE_NORMALIZE_WORDS_EMPTY_FIX", "ENABLE_EXACT_PRICE_GATE"):
         for value in (None, "true"):
