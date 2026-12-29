@@ -26,9 +26,10 @@ broken row may state one too. Nor does it answer beside another bottle on a page
 shop that states what it leaves unsaid. A listing without a gender does not answer when two
 are known, also where the question names none.
 
-Silent listings are the weaker answer, and so is one that says "unisex" to a question
-without a gender. rank() tells them apart: the caller judges the offers that say what was
-asked, no more and no less, first and alone, and may leave the others out altogether.
+Silent listings are the weaker answer. One that says "unisex" to a question without a
+gender is not silent: it states all that was asked, and one word more. rank() tells them
+apart: the caller judges the offers that say what was asked, no more and no less, first and
+alone, then those with that word, and may leave the silent ones out altogether.
 
 unsaid_pack() reads the prices: a listing may be a pack although no word of it says so.
 
@@ -81,6 +82,10 @@ REASONS = (
 #: does under "pack_word"), or the price of a smaller size could not be read
 PACK_PRICE = "pack_price"
 PACK_UNREAD = "pack_unread"
+#: how an offer answers, the best first (rank): it says what was asked, no more and no less;
+#: it says "unisex" besides, and the question names no gender; it leaves out the gender that
+#: the question names; it leaves out the strength
+AS_ASKED, UNISEX_TOO, NO_GENDER, NO_STRENGTH = 0, 1, 2, 3
 
 #: A gender letter without brackets, as page addresses write it: "ember-m-edp-100ml". It
 #: stands behind another word and in front of the strength, a size, "tester", "set",
@@ -274,10 +279,10 @@ class KeyReading:
     def _unsaid(
         self, listing: _Listing, strengths: AbstractSet[str], genders: AbstractSet[str]
     ) -> int:
-        """0 nothing, 1 the gender that the question names, 2 the strength."""
+        """What is left out: NO_STRENGTH, NO_GENDER, or AS_ASKED for nothing."""
         if not strengths:
-            return 2
-        return 1 if self._wanted(listing) and not genders else 0
+            return NO_STRENGTH
+        return NO_GENDER if self._wanted(listing) and not genders else AS_ASKED
 
     def _known(self, listing: _Listing) -> _Known:
         """By the titles and the columns alone."""
@@ -320,7 +325,7 @@ class KeyReading:
         unsaid = self._unsaid(listing, strengths, genders)
         if not unsaid or self._told(self._twins(listing, known), sold):
             return None
-        if unsaid == 1:
+        if unsaid == NO_GENDER:
             return "gender_unknown"
         loose = self._twins(listing, known, any_gender=True)
         if self._wanted(listing) is None and self._told(loose, sold):
@@ -426,10 +431,8 @@ class KeyReading:
         shop, last part of the page address) each. sold: the products that are sold in the
         asked size. smaller: the pages of smaller sizes that it read as well, as (product,
         last part) each: they tell what a product is, and do not answer.
-        Returned are the offers that may still answer and how they answer,
-        title and address together: 0 they say what was asked, 1 they leave out the gender
-        that the question names, or their title says "unisex" and it names none, 2 they
-        leave out the strength.
+        Returned are the offers that may still answer and how they answer, title and
+        address together: AS_ASKED, UNISEX_TOO, NO_GENDER or NO_STRENGTH.
         """
         said = {
             offer: self._says(product_id, segment)
@@ -486,8 +489,8 @@ class KeyReading:
                 ):
                     continue
                 if self._silence(listing, strengths, genders, known, telling) is None:
-                    unsaid = self._unsaid(listing, strengths, genders)
-                    ranks[offer] = unsaid or int(bool(genders & moot))
+                    besides = UNISEX_TOO if genders & moot else AS_ASKED
+                    ranks[offer] = self._unsaid(listing, strengths, genders) or besides
         return ranks
 
 

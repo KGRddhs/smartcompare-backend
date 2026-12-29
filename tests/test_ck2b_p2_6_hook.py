@@ -108,13 +108,13 @@ OFF = (
     "dry,apply",
 )
 #: the words with which the store key answers: by listings that state all that was asked, and by
-#: the others as well
+#: silent ones as well
 WORDS = ("apply", "apply_silent")
 #: the count's line: fixed words, counts, the type name of a fault. No field can hold a name, a
 #: shop, an address or a price
 COUNTED = re.compile(
-    r"^\[SV0K\] r0=([a-z_]+|-) k0=([a-z_]+|-) same0=([01-]) unsaid0=([012-])"
-    r" r1=([a-z_]+|-) k1=([a-z_]+|-) same1=([01-]) unsaid1=([012-])"
+    r"^\[SV0K\] r0=([a-z_]+|-) k0=([a-z_]+|-) same0=([01-]) unsaid0=([0-3-])"
+    r" r1=([a-z_]+|-) k1=([a-z_]+|-) same1=([01-]) unsaid1=([0-3-])"
     r" gender_not_asked=(\d+) address_silent=(\d+) strength_by_gender=(\d+)"
     r" pack_price=(\d+) pack_unread=(\d+)"
     r" fault=([A-Za-z_]+|-) ms=(\d+)$"
@@ -198,7 +198,16 @@ LISTINGS = {
         "unisex",
         "testhouse-alpha-ember-nine-unisex-edp-100ml",
     ),
-    # the same title on the page of "full"
+    # it leaves out the strength, in the title and in the columns
+    "bareunisex": (
+        BRAND_A,
+        BARE_ID + "|unisex",
+        "Testhouse Alpha Ember Nine Unisex 100ml",
+        None,
+        "unisex",
+        "testhouse-alpha-ember-nine-unisex-100ml",
+    ),
+    # the title of "unisex" on the page of "full"
     "paged": (
         BRAND_A,
         F_ID + "|unisex",
@@ -281,8 +290,8 @@ SOLD_OUT = {"in_stock": False}
 #: strength of the size row), their offers (listing, shop, price, days since it was seen, what else);
 #: then the answer of the word lists, that of the store key with "apply_silent" (a word and the number
 #: of the served offer; FULL_ONLY has the other ones of "apply"), and what the count's line says of the
-#: two: whether shop and price are the same, what the price's listing leaves unsaid, and what was held
-#: back.
+#: two: whether shop and price are the same, how the price's listing answers (0 as asked, 1 "unisex"
+#: besides, 2 without the gender, 3 without the strength), and what was held back.
 CASES = {
     "one listing": (
         ASK_A,
@@ -300,7 +309,7 @@ CASES = {
         [("bare", HOST_B, 21.0, 1.0)],
         ("no_offer", None),
         ("served_silent", 0),
-        ("-", "2"),
+        ("-", "3"),
         (0, 0, 0),
     ),
     # the word lists ask the column, the store key takes the title's word
@@ -353,7 +362,7 @@ CASES = {
         ],
         ("stock", None),
         ("served_silent", 1),
-        ("-", "2"),
+        ("-", "3"),
         (0, 0, 0),
     ),
     "far from the sold-out price": (
@@ -404,7 +413,7 @@ CASES = {
         [("bare", HOST_B, 21.0, 1.0)],
         ("pack_word", None),
         ("served_silent", 0),
-        ("-", "2"),
+        ("-", "3"),
         (0, 0, 0),
     ),
     # ... but it has to be sold in the asked size, and in the asked strength
@@ -487,7 +496,7 @@ CASES = {
         ],
         ("stock", None),
         ("served_silent", 2),
-        ("-", "2"),
+        ("-", "3"),
         (0, 0, 0),
     ),
     "near one of two sold-out prices": (
@@ -523,7 +532,7 @@ CASES = {
         [("full", HOST_B, 21.0, 1.0)],
         ("no_offer", None),
         ("served_silent", 0),
-        ("-", "1"),
+        ("-", "2"),
         (0, 0, 0),
     ),
     "an address silent on the gender": (
@@ -577,17 +586,17 @@ CASES = {
         ("-", "-"),
         (1, 0, 0),
     ),
-    # "unisex" is no such gender: that listing is asked after the ones that name none
+    # "unisex" is no such gender: that listing answers too, after the ones that name none
     "unisex, and nobody asked for a gender": (
         ASK_A,
         "unisex",
         [("unisex", HOST_A, 25.0, 2.0)],
         ("audience_doubt", None),
-        ("served_silent", 0),
+        ("served", 0),
         ("-", "1"),
         (0, 0, 0),
     ),
-    "a silent listing before a unisex one": (
+    "a listing without a gender before a unisex one": (
         ASK_A,
         "full unisex",
         [("full", HOST_A, 25.0, 2.0), ("unisex", HOST_B, 21.0, 1.0)],
@@ -615,12 +624,64 @@ CASES = {
         ("1", "0"),
         (0, 0, 0),
     ),
-    "a unisex listing where the silent one is sold out": (
+    "a unisex listing where the other one is sold out": (
         ASK_A,
         "full unisex",
         [("full", HOST_A, 25.0, 2.0, SOLD_OUT), ("unisex", HOST_B, 21.0, 1.0)],
         ("stock", None),
-        ("served_silent", 1),
+        ("served", 1),
+        ("-", "1"),
+        (0, 0, 0),
+    ),
+    "a unisex listing far from the sold-out price": (
+        ASK_A,
+        "full unisex",
+        [("full", HOST_A, 40.0, 1.0, SOLD_OUT), ("unisex", HOST_B, 21.0, 1.0)],
+        ("stock", None),
+        ("stock", None),
+        ("-", "-"),
+        (0, 0, 0),
+    ),
+    "two unisex listings that contradict each other": (
+        ASK_A,
+        "unisex",
+        [("unisex", HOST_A, 20.0, 1.0), ("unisex", HOST_B, 40.0, 1.0)],
+        ("audience_doubt", None),
+        ("far_price", None),
+        ("-", "-"),
+        (0, 0, 0),
+    ),
+    # it settles no doubt between two others either
+    "a unisex listing between two prices": (
+        ASK_A,
+        "full unisex",
+        [
+            ("full", HOST_A, 20.0, 1.0),
+            ("full", HOST_B, 40.0, 1.0),
+            ("unisex", HOST_C, 28.0, 1.0),
+        ],
+        ("far_price", None),
+        ("far_price", None),
+        ("-", "-"),
+        (0, 0, 0),
+    ),
+    # and one that leaves out the strength is silent, whatever else it says; it is asked after the
+    # one that states it
+    "a unisex listing without the strength": (
+        ASK_A,
+        "full bareunisex",
+        [("bareunisex", HOST_B, 21.0, 1.0)],
+        ("no_offer", None),
+        ("served_silent", 0),
+        ("-", "3"),
+        (0, 0, 0),
+    ),
+    "a unisex listing before a silent one": (
+        ASK_A,
+        "unisex bare",
+        [("unisex", HOST_A, 25.0, 2.0), ("bare", HOST_B, 21.0, 1.0)],
+        ("conc_mismatch", None),
+        ("served", 0),
         ("-", "1"),
         (0, 0, 0),
     ),
@@ -667,7 +728,7 @@ CASES = {
         [("full", HOST_B, 21.0, 1.0)],
         ("no_offer", None),
         ("served_silent", 0),
-        ("-", "1"),
+        ("-", "2"),
         (0, 0, 0),
     ),
     "a unisex listing beside one for men": (
@@ -759,7 +820,7 @@ AGES = {
         [("full", HOST_A, 25.0, 9.0), ("bare", HOST_B, 21.0, 1.0)],
         ("age", None),
         ("served_silent", 1),
-        ("-", "2"),
+        ("-", "3"),
     ),
     # but no price at all comes from a shop that has the listing which states all
     "an old price and a young silent listing of that shop": (
@@ -806,7 +867,7 @@ AGES = {
         [("bare", HOST_B, 21.0, 9.0)],
         ("no_offer", None),
         ("served_silent", 0),
-        ("-", "2"),
+        ("-", "3"),
     ),
     # a silent listing that contradicts the others takes no answer away
     "an old price and a young silent listing far from it": (
@@ -827,6 +888,35 @@ AGES = {
         ("stock", None),
         ("far_price", None),
         ("-", "-"),
+    ),
+    # the same for a listing that says "unisex": an old price speaks against it, and goes before it
+    "a unisex listing far from an old price": (
+        None,
+        [("full", HOST_A, 40.0, 9.0), ("unisex", HOST_B, 21.0, 1.0)],
+        ("age", None),
+        ("far_price", None),
+        ("-", "-"),
+    ),
+    "a unisex listing near an old price": (
+        None,
+        [("full", HOST_A, 25.0, 9.0), ("unisex", HOST_B, 21.0, 1.0)],
+        ("age", None),
+        ("served", 1),
+        ("-", "1"),
+    ),
+    "an old price before a young unisex listing": (
+        "true",
+        [("full", HOST_A, 25.0, 9.0), ("unisex", HOST_B, 21.0, 1.0)],
+        (OLD, 0),
+        (OLD, 0),
+        ("1", "0"),
+    ),
+    "an old unisex listing": (
+        "true",
+        [("unisex", HOST_B, 21.0, 9.0)],
+        ("no_offer", None),
+        (OLD, 0),
+        ("-", "1"),
     ),
     # no older price settles a doubt between younger ones
     "an old silent listing beside a young doubt": (
@@ -897,14 +987,14 @@ WARNED = {
         [("unisex", HOST_A, 40.0, 9.0), ("unisex", HOST_B, 21.0, 1.0)],
         ("no_offer", None),
         ("far_price", None),
-        ("only_silent", None),
+        ("far_price", None),
     ),
     "unisex, near": (
         None,
         [("unisex", HOST_A, 30.0, 9.0), ("unisex", HOST_B, 21.0, 1.0)],
         ("no_offer", None),
-        ("served_silent", 1),
-        ("only_silent", None),
+        ("served", 1),
+        ("served", 1),
     ),
     "silent, far": (
         None,
@@ -944,12 +1034,12 @@ WARNED = {
         ],
         ("no_offer", None),
         ("far_price", None),
-        ("only_silent", None),
+        ("far_price", None),
     ),
 }
 
-#: what "apply" says in the cases where "apply_silent" asks a listing that leaves something out: it
-#: shows no price there. In all the others the two say the same
+#: what "apply" says in the cases where "apply_silent" asks a silent listing: it shows no price there.
+#: In all the others the two say the same
 FULL_ONLY = {
     "a silent listing": "only_silent",
     "near the sold-out price": "stock",
@@ -957,8 +1047,7 @@ FULL_ONLY = {
     "near one of two sold-out prices": "stock",
     "a twin that the word lists refuse": "only_silent",
     "silent on the gender": "only_silent",
-    "unisex, and nobody asked for a gender": "only_silent",
-    "a unisex listing where the silent one is sold out": "stock",
+    "a unisex listing without the strength": "only_silent",
     "silent on the gender, and unisex was asked for": "only_silent",
     "far from an old price": "age",
     "near an old price": "age",
@@ -1692,14 +1781,20 @@ def rule_h15(mp, caplog, mod):
                 assert got == want, (lowest, refused, mode)
 
 
-def rule_h15b(mp, caplog, mod):
+def rule_h15b(mp, caplog, mod, weaker):
     # a silent listing is asked neither beside prices that contradict each other nor after one that a
-    # last check refuses, nor before an older one, whatever the other two switches say ...
-    full, silent = ("full", HOST_A, 25.0, 1.0), ("bare", HOST_B, 24.0, 1.0)
+    # last check refuses, nor before an older one, whatever the other two switches say. The same for one
+    # that says "unisex", also with "apply" ...
+    full, silent = ("full", HOST_A, 25.0, 1.0), (weaker, HOST_B, 24.0, 1.0)
+    listings, words = "full " + weaker, WORDS if weaker == "unisex" else WORDS[1:]
     doubts = [
         (NOW, *CASES[case][2:5]) for case in ("near two prices", "between two prices")
     ]
     doubts.append((LATE, *AGES["a silent listing between two that state all"][1:4]))
+    doubts = [
+        (now, [(o[0].replace("bare", weaker), *o[1:]) for o in offers], *said)
+        for now, offers, *said in doubts
+    ]
     doubts.append(
         (NOW, [(*full, {"path": "collections"}), silent], None, ("not_showable", None))
     )
@@ -1710,49 +1805,67 @@ def rule_h15b(mp, caplog, mod):
         if life:
             mp.setenv(LIFE_SWITCH, life)
         for now, offers, _today, by_key in doubts:
-            store = _shelf("full bare", *offers, now=now)
+            store = _shelf(listings, *offers, now=now)
             for word in WORDS:
                 _answers(
                     _go(mp, caplog, mod, word, store, now=now), offers, by_key, now
                 )
-        first = _pd(ASK_A, price=dict(live), best_price=30.0, retailer=HOST_A)
-        store = _shelf("full bare", full, silent)
-        out = _go(mp, caplog, mod, "apply_silent", store, pd=[first, _pd(OTHER)])
-        assert (out.r0, out.pd[0]["retailer"]) == (SAME_SHOP, HOST_A), out.lines
-        store = _shelf("full bare", old, ("bare", HOST_B, 16.0, 1.0), now=LATE)
-        out = _go(mp, caplog, mod, "apply_silent", store, now=LATE)
-        _answers(out, [old], (OLD, 0) if life else ("far_price", None), LATE)
+        for word in words:
+            first = _pd(ASK_A, price=dict(live), best_price=30.0, retailer=HOST_A)
+            store = _shelf(listings, full, silent)
+            out = _go(mp, caplog, mod, word, store, pd=[first, _pd(OTHER)])
+            assert (out.r0, out.pd[0]["retailer"]) == (SAME_SHOP, HOST_A), out.lines
+            store = _shelf(listings, old, (weaker, HOST_B, 16.0, 1.0), now=LATE)
+            out = _go(mp, caplog, mod, word, store, now=LATE)
+            _answers(out, [old], (OLD, 0) if life else ("far_price", None), LATE)
     # ... and not at a shop whose other listing may not be shown
-    twin = ("bare", HOST_A.replace("example", "test"), 25.0, 1.0)
-    store = _shelf("full bare", full, twin)
+    twin = (weaker, HOST_A.replace("example", "test"), 25.0, 1.0)
+    store = _shelf(listings, full, twin)
     store.shop(HOST_A, tos={})
-    out = _go(mp, caplog, mod, "apply_silent", store)
-    _answers(out, [], ("shop_terms", None))
+    for word in words:
+        out = _go(mp, caplog, mod, word, store)
+        _answers(out, [], ("shop_terms", None))
 
 
 def rule_h16(mp, caplog, mod):
     # more than five shops: only listings that state all that was asked answer, if they are five at
-    # most. Left out are all the others and not the ones that leave out the most: here the lowest
-    # price would be alone then, without the five that speak against it
+    # most, and else only those of them that say no more than that. Left out are all the silent ones and
+    # not the ones that leave out the most: the lowest price would be alone then where a gender is asked
+    # for, without the five that speak against it
     assert mod.SV0_MAX_SHOPS == 5
     full = [("full", host, 25.0 + n, 1.0) for n, host in enumerate(SHOPS)]
     bare = [("bare", *offer[1:]) for offer in full]
     unisex = [("unisex", *offer[1:]) for offer in full]
     alone = [("unisex", SHOPS[0], 14.0, 1.0), *bare[1:]]
+    no_men = [("full", SHOPS[0], 14.0, 1.0), *bare[1:]]
+    gone = [(*offer, SOLD_OUT) for offer in full[:2]]
     five, many = ("served", 0), ("too_many", None)
-    silent = ("only_silent", None)
-    for listings, offers, today, by_key, by_all in (
-        ("full bare", full[:5] + bare[5:], five, five, five),
-        ("full unisex", full[:5] + unisex[5:], five, five, five),
-        ("full women", [*full[:5], ("women", *full[5][1:])], five, five, five),
-        ("full", full, many, many, many),
-        ("full bare", bare, ("no_offer", None), silent, many),
-        ("unisex bare", alone, ("conc_mismatch", None), silent, many),
-        ("unisex", unisex, ("audience_doubt", None), silent, many),
+    silent, stock = ("only_silent", None), ("stock", None)
+    for ask, listings, offers, today, by_key, by_all in (
+        (ASK_A, "full bare", full[:5] + bare[5:], five, five, five),
+        (ASK_A, "full unisex", full[:5] + unisex[5:], five, five, five),
+        (ASK_A, "full unisex", full[:2] + unisex[2:], five, five, five),
+        (ASK_A, "full women", [*full[:5], ("women", *full[5][1:])], five, five, five),
+        (ASK_A, "full", full, many, many, many),
+        (ASK_A, "full bare", bare, ("no_offer", None), silent, many),
+        (ASK_MEN, "men full bare", no_men, ("no_offer", None), silent, many),
+        (ASK_A, "unisex bare", alone, ("conc_mismatch", None), five, five),
+        (ASK_A, "unisex", unisex, ("audience_doubt", None), many, many),
+        # the silent ones leave first, and the "unisex" ones only where that is not enough
+        (
+            ASK_A,
+            "full unisex bare",
+            [*gone, *unisex[2:4], *bare[4:]],
+            stock,
+            ("served", 2),
+            ("served", 2),
+        ),
+        (ASK_A, "full unisex", [*gone, *unisex[2:]], stock, stock, stock),
     ):
         store = _shelf(listings, *offers)
         for word, want in zip((None, *WORDS), (today, by_key, by_all), strict=True):
-            _answers(_go(mp, caplog, mod, word, store), offers, want)
+            out = _go(mp, caplog, mod, word, store, **_no_house(ask))
+            _answers(out, offers, want)
     # with ENABLE_SV0_MARKET_BOUND the shops of other markets leave first
     offers = [("full", SHOPS[0], 25.0, 1.0, SOLD_OUT), *bare[1:5]]
     offers.append(("full", SHOPS[5], 25.0, 1.0, {"market": "AE", "currency": "AED"}))
@@ -1952,7 +2065,8 @@ def rule_h21(mp, caplog, mod, case):
     life, offers, today, by_key, compared = AGES[case]
     if life:
         mp.setenv(LIFE_SWITCH, life)
-    store = _shelf("full bare", *offers, now=LATE)
+    others = "full bare unisex" if "unisex" in case else "full bare"
+    store = _shelf(others, *offers, now=LATE)
     out = _go(mp, caplog, mod, "dry", store, now=LATE)
     _answers(out, offers, today, LATE)
     _counts(out, today[0], by_key[0], *compared)
@@ -2052,9 +2166,10 @@ def test_h15_the_order_of_the_prices(monkeypatch, caplog):
     rule_h15(monkeypatch, caplog, _hook(monkeypatch))
 
 
-def test_h15b_no_silent_listing_there(monkeypatch, caplog):
+@pytest.mark.parametrize("weaker", ("bare", "unisex"))
+def test_h15b_no_weaker_listing_there(monkeypatch, caplog, weaker):
     """H15b: no silent listing beside a doubt, after a refusal or before an older price."""
-    rule_h15b(monkeypatch, caplog, _hook(monkeypatch))
+    rule_h15b(monkeypatch, caplog, _hook(monkeypatch), weaker)
 
 
 def test_h16_more_than_five_shops(monkeypatch, caplog):

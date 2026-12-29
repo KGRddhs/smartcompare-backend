@@ -65,20 +65,21 @@ titles by the word lists below; this switch has them compared by the rules of th
 than before.
 
 - ``apply``: the store key's reading says which stored product and which address answer the question. Only
-  listings that state all that was asked answer. A price which says that its listing is a pack, although
-  no word does, is held back: size and price are the same whole multiple of a smaller size's, of the same
-  perfume at the same shop. Which of the others is shown is decided as without this switch. A question
-  that the key has no words for, a house that it leaves open and a fault of the reading keep the word
-  lists.
-- ``apply_silent``: as ``apply``. Only where no such listing has a price, also no older one, and none of
-  their prices contradict each other, those of other shops are asked that leave out the gender, or say
-  "unisex" where the question names none, then those that leave out the strength. Such a price has a word
-  of its own, ``served_silent``.
+  listings that state all that was asked answer. Those that say no more than that go first. Only where none
+  of them has a price, also no older one, and none of their prices contradict each other, those of other
+  shops are asked that say "unisex" besides: to a question that names no gender, and while no listing of the
+  perfume says men or women. A price which says that its listing is a pack, although no word does, is held
+  back: size and price are the same whole multiple of a smaller size's, of the same perfume at the same
+  shop. Which of the others is shown is decided as without this switch. A question that the key has no words
+  for, a house that it leaves open and a fault of the reading keep the word lists.
+- ``apply_silent``: as ``apply``. Then, on the same two conditions, the silent listings of other shops are
+  asked: those that leave out the gender, and after them those that leave out the strength. Such a price has
+  a word of its own, ``served_silent``.
 - ``dry``: the step answers as before. After its last write a thread of its own judges the same question
-  once more, as ``apply_silent`` would, for one line of fixed words and numbers, in which 0 at ``unsaid``
-  is what ``apply`` would show. Such a count runs one at a time in the process, does not start beside two
-  live reads, takes none of their places, has its own connection and its own time limit, and changes
-  nothing.
+  once more, as ``apply_silent`` would, for one line of fixed words and numbers, in which 0 and 1 at
+  ``unsaid`` are what ``apply`` would show. Such a count runs one at a time in the process, does not start
+  beside two live reads, takes none of their places, has its own connection and its own time limit, and
+  changes nothing.
 
 What it does. For a Bahrain fragrance comparison, ONE step after the fairness
 reconcile and the two pre-scoring guards (and before scoring and any yield) looks
@@ -133,11 +134,11 @@ INFO line ``[SV0L] changed=<0 or 1> drop=<n> gained=<0 or 1> late=<n>`` per slot
 through the offer rules (changed: "apply" shows another price; drop: how much lower it is, in whole
 steps of ten percent; gained: it shows one where today shows none; late: the prices it passed over),
 and one WARNING ``[SV0L] not counted: <type name>`` on a fault of the count. CK2b-P2-6, ``dry``: one
-INFO line ``[SV0K] r0=<reason> k0=<reason> same0=<1|0|-> unsaid0=<0|1|2|-> r1= k1= same1= unsaid1=
+INFO line ``[SV0K] r0=<reason> k0=<reason> same0=<1|0|-> unsaid0=<0|1|2|3|-> r1= k1= same1= unsaid1=
 gender_not_asked=<n> address_silent=<n> strength_by_gender=<n> pack_price=<n> pack_unread=<n>
 fault=<type name|-> ms=<int>`` per compare with something to count (r: the word lists' reason; k: the
-store key's; same: shop and price are the same; unsaid: the price's listing leaves out nothing, the
-gender (or says "unisex" where the question names none), the strength; then the rows, addresses and
+store key's; same: shop and price are the same; unsaid: the price's listing says what was asked, says
+"unisex" besides, leaves out the gender, leaves out the strength; then the rows, addresses and
 prices that were held back). The other two words: one WARNING ``[SV0K] reading failed: <type name>`` where the
 word lists had to answer for it, or where the look at the packs failed and no price is shown; and one
 line ``[SV0K] refused: <pack_price|pack_unread>`` for each price that was held back as a pack's.
@@ -1349,12 +1350,13 @@ def _log_lowest(dh: Any, slot: Dict[str, Any], tried: Any) -> None:
 def _by_steps(ps: Any, dh: Any, offers: List[Dict[str, Any]], shops: Dict[str, Dict[str, Any]],
               shop_newest: Dict[str, Optional[datetime]], ctx: Dict[str, Any]
               ) -> Tuple[List[Dict[str, Any]], str, Voices]:
-    """The looks by the store key. First the offers that state all that is asked, alone, the older ones
-    too. Only where none of them has a price and none contradicts another, those that leave out one thing
-    join them, and so on ("apply" has given the first ones alone). A price of a later step is one of a shop
-    without an offer in the steps before it, and near every price of theirs that speaks, also one over the
-    age limit. What may be the price of a pack is held back, and no step follows it; where nothing is left,
-    that is the reason. It settles no doubt between two others either."""
+    """The looks by the store key. First the offers that say what is asked and no more, alone, the older ones
+    too. Only where none of them has a price and none contradicts another, those join them that say "unisex"
+    besides; then in the same way those that leave out the gender, and those that leave out the strength
+    ("apply" has taken these two out). A price of a later step is one of a shop without an offer in the steps
+    before it, and near every price of theirs that speaks, also one over the age limit. What may be the price
+    of a pack is held back, and no step follows it; where nothing is left, that is the reason. It settles no
+    doubt between two others either."""
     word = "no_offer"
     voices: Voices = ({}, {}, {})
     for step in sorted({o.get("unsaid", 0) for o in offers}):
@@ -1413,9 +1415,11 @@ def _by_key(ask: Dict[str, Any], rows: List[Dict[str, Any]], bad_rows: bool) -> 
 
 def _said(dh: Any, reading: Any, offers: List[Dict[str, Any]], product_of: Dict[str, str], asked: set,
           sold: set) -> List[Dict[str, Any]]:
-    """The offers of the ``asked`` size rows that may answer by the reading, each with its shop, with
-    what it leaves unsaid and with what is against its page address (None: nothing). The offers of smaller
-    sizes only tell the reading more of their products."""
+    """The offers of the ``asked`` size rows that may answer by the reading, each with its shop, with how it
+    answers (``unsaid``), whether it is silent on the gender or the strength, and what is against its page
+    address (None: nothing). The offers of smaller sizes only tell the reading more of their products."""
+    from app.services import stored_price_key
+
     pages, smaller = {}, []
     for n, o in enumerate(offers):
         product_id, segment = product_of[o["variant_id"]], _slug(o["url"])
@@ -1424,8 +1428,8 @@ def _said(dh: Any, reading: Any, offers: List[Dict[str, Any]], product_of: Dict[
         else:
             smaller.append((product_id, segment))
     ranks = reading.rank(pages, sold, smaller)
-    return [dict(offers[n], shop=pages[n][1], unsaid=ranks[n], page=reading.address(pages[n][0], pages[n][2]))
-            for n in sorted(ranks)]
+    return [dict(offers[n], shop=pages[n][1], unsaid=ranks[n], silent=ranks[n] > stored_price_key.UNISEX_TOO,
+                 page=reading.address(pages[n][0], pages[n][2])) for n in sorted(ranks)]
 
 
 # --------------------------------------------------------------------------- 3f the read
@@ -1598,7 +1602,7 @@ def _judge_slot(ps: Any, dh: Any, client: Any, slot: Dict[str, Any], now: dateti
                 offers = _said(dh, reading, read, product_of, {*matched, *heard}, sold)
             slot["held"]["address_silent"] = sum(o["page"] == "address_silent" for o in offers)
             if offers and slot["by_key"] != SV0_KEY_SILENT:
-                offers = [o for o in offers if not o["unsaid"]]
+                offers = [o for o in offers if not o["silent"]]
                 if not offers:
                     raise _Refused(R_ONLY_SILENT)
         if not offers:
@@ -1607,9 +1611,10 @@ def _judge_slot(ps: Any, dh: Any, client: Any, slot: Dict[str, Any], now: dateti
         shops: Optional[Dict[str, Dict[str, Any]]] = None
         if len(hosts) > SV0_MAX_SHOPS and _market_bound_on():
             offers, hosts, shops = _served_market(client, offers)  # SV0-MKT
-        if len(hosts) > SV0_MAX_SHOPS and reading is not None:  # CK2b-P2-6: then without the silent ones
-            offers = [o for o in offers if not o["unsaid"]]
-            hosts = sorted({o["host"] for o in offers})
+        for weaker in ("silent", "unsaid"):  # CK2b-P2-6: then without the silent ones, then also without "unisex"
+            if len(hosts) > SV0_MAX_SHOPS and reading is not None:
+                offers = [o for o in offers if not o[weaker]]
+                hosts = sorted({o["host"] for o in offers})
         if len(hosts) > SV0_MAX_SHOPS or not hosts:
             raise _Refused("too_many")
         if shops is None:
@@ -1718,7 +1723,7 @@ def _last_checks(ps: Any, slot: Dict[str, Any], offer: Dict[str, Any], ctx: Dict
         showable = False
     if not showable:
         return None, "not_showable"
-    if offer.get("unsaid"):  # CK2b-P2-6
+    if offer.get("silent"):  # CK2b-P2-6
         return price, R_SERVED_SILENT
     old = (ctx["now"] - offer["seen"]).total_seconds() > SV0_MAX_AGE_SECONDS  # PRICE-LIFE
     return price, R_SERVED_OLD if old else R_SERVED

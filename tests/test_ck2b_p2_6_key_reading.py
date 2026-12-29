@@ -298,22 +298,22 @@ RANK = (
     ("Ember Nine for Men EDP", {}, "ember-nine-for-men", 0),
     ("Ember Nine for Men", {"concentration": "EDP"}, "ember-nine-for-men", 0),
     ("Ember Nine for Men", {}, "ember-nine-for-men-edp", 0),
-    ("Ember Nine for Men", {}, "ember-nine-for-men", 2),
-    ("Ember Nine EDP", {}, "ember-nine", 1),
+    ("Ember Nine for Men", {}, "ember-nine-for-men", 3),
+    ("Ember Nine EDP", {}, "ember-nine", 2),
     ("Ember Nine EDP", {}, "ember-nine-m-edp", 0),
     ("Ember Nine EDP", {"audience": "men"}, "ember-nine", 0),
-    ("Ember Nine", {}, "ember-nine", 2),
-    ("Ember Nine", {}, "ember-nine-edp", 1),
+    ("Ember Nine", {}, "ember-nine", 3),
+    ("Ember Nine", {}, "ember-nine-edp", 2),
     ("Ember Nine", {}, "ember-nine-m-edp", 0),
-    ("Ember Nine", {}, None, 2),
+    ("Ember Nine", {}, None, 3),
 )
 
 #: several offers, each "product address" or "product address shop", and the ranks of the
 #: ones that are left. Without a shop's name each offer is another shop's.
 #: For FOR_MEN: p0 is silent on the gender, p1 states all, p2 is silent on the strength, p3 on both
 OFFERS = (
-    {"p0 ember-nine-edp": 1, "p1 ember-nine-for-men-edp": 0, "p2 ember-nine-for-men": 2},
-    {"p0 ember-nine-edp": 1, "p0 ember-nine-m-edp": 0},
+    {"p0 ember-nine-edp": 2, "p1 ember-nine-for-men-edp": 0, "p2 ember-nine-for-men": 3},
+    {"p0 ember-nine-edp": 2, "p0 ember-nine-m-edp": 0},
     # one shop with a page that says it and one that does not: two bottles, in every shop
     {"p0 ember-nine-edp a": None, "p1 ember-nine-for-men-edp a": 0, "p0 ember-nine b": None},
     {"p2 ember-nine-for-men a": None, "p1 ember-nine-for-men-edp a": 0, "p2 ember-nine-m b": None},
@@ -321,10 +321,10 @@ OFFERS = (
     {"p0 ember-nine a": None, "p1 ember-nine-for-men a": 0, "p0 ember-nine b": None, "p0 ember-nine-m b": 0},
     {"p2 ember-nine-m a": None, "p1 ember-nine-m-edp a": 0, "p2 ember-nine-m b": None, "p2 ember-nine-m-edp b": 0},
     # it counts for that product alone, and for that word alone
-    {"p0 ember-nine-edp a": None, "p1 ember-nine-for-men-edp a": 0, "p2 ember-nine-for-men b": 2},
-    {"p0 ember-nine-edp a": None, "p1 ember-nine-for-men-edp a": 0, "p3 ember-nine-edp b": 1},
-    {"p2 ember-nine-for-men a": None, "p1 ember-nine-for-men-edp a": 0, "p3 ember-nine b": 2},
-    {"p3 ember-nine a": None, "p0 ember-nine-edp a": 1, "p3 ember-nine-edp b": 1, "p3 ember-nine c": None},
+    {"p0 ember-nine-edp a": None, "p1 ember-nine-for-men-edp a": 0, "p2 ember-nine-for-men b": 3},
+    {"p0 ember-nine-edp a": None, "p1 ember-nine-for-men-edp a": 0, "p3 ember-nine-edp b": 2},
+    {"p2 ember-nine-for-men a": None, "p1 ember-nine-for-men-edp a": 0, "p3 ember-nine b": 3},
+    {"p3 ember-nine a": None, "p0 ember-nine-edp a": 2, "p3 ember-nine-edp b": 2, "p3 ember-nine c": None},
     # its title says it, or its address alone
     {"p0 ember-nine-edp a": None, "p1 ember-nine a": 0},
     {"p2 ember-nine-for-men a": None, "p1 ember-nine a": 0},
@@ -332,7 +332,7 @@ OFFERS = (
     {"p2 ember-nine-for-men a": None, "p2 ember-nine-for-men-edp a": 0},
     # each says what the other leaves out
     {"p0 ember-nine-edp a": None, "p2 ember-nine-for-men a": None},
-    {"p0 ember-nine-edp a": 1, "p2 ember-nine-for-men b": 2},
+    {"p0 ember-nine-edp a": 2, "p2 ember-nine-for-men b": 3},
     # an address that states another value speaks for all of them
     {"p2 ember-nine-for-men": None, "p2 ember-nine-for-men-edt": 0, "p1 ember-nine": 0},
     {"p2 ember-nine-for-men": None, "p2 ember-nine-for-men-edt-new": 0},
@@ -343,7 +343,7 @@ OFFERS = (
     {"p0 ember-nine-edp": None, "p1 ember-nine-for-men-edp": 0, "p1 ember-nine-for-women-edp": 0},
     # a twin whose every page is for women is none
     {"p2 ember-nine-for-men": None, "p1 ember-nine-for-women-edp": 0},
-    {"p2 ember-nine-for-men": 2, "p1 ember-nine-for-women-edp": 0, "p1 ember-nine-edp": 0},
+    {"p2 ember-nine-for-men": 3, "p1 ember-nine-for-women-edp": 0, "p1 ember-nine-edp": 0},
 )  # fmt: skip
 #: the same for ASK, with the title "Ember Nine EDP" alone and with others beside it
 OFFERS_NO_GENDER = (
@@ -351,23 +351,23 @@ OFFERS_NO_GENDER = (
     ((), {"p0 ember-nine": None, "p0 ember-nine-m": 0, "p0 ember-nine-w": 0}),
     (("Ember Nine for Men EDP",), {"p0 ember-nine": None, "p0 ember-nine-w": 0}),
     (("Ember Nine for Men EDP",), {"p0 ember-nine": 0, "p0 ember-nine-m": 0}),
-    (("Ember Nine 50ml",), {"p1 ember-nine": 2, "p0 ember-nine-edp": 0}),
+    (("Ember Nine 50ml",), {"p1 ember-nine": 3, "p0 ember-nine-edp": 0}),
     (("Ember Nine 50ml",), {"p1 ember-nine a": None, "p0 ember-nine-edp a": 0, "p1 ember-nine b": None}),
     (("Ember Nine 50ml",), {"p1 ember-nine": None, "p0 ember-nine-for-women-edp": 0}),
-    (("Ember Nine 50ml",), {"p1 ember-nine": 2, "p0 ember-nine-for-women-edp": 0, "p0 ember-nine-edp": 0}),
+    (("Ember Nine 50ml",), {"p1 ember-nine": 3, "p0 ember-nine-for-women-edp": 0, "p0 ember-nine-edp": 0}),
     # "unisex" in an address says no gender, but it is a second one beside "men"
     ((), {"p0 ember-nine": 0, "p0 ember-nine-u": 0}),
     ((), {"p0 ember-nine": None, "p0 ember-nine-u": None, "p0 ember-nine-m": 0}),
     (("Ember Nine for Men EDP",), {"p0 ember-nine": None, "p0 ember-nine-u": None}),
-    (("Ember Nine 50ml",), {"p1 ember-nine": 2, "p0 ember-nine-unisex-edp": 0}),
-    # a title that says it answers after the others
+    (("Ember Nine 50ml",), {"p1 ember-nine": 3, "p0 ember-nine-unisex-edp": 0}),
+    # a title that says it answers after the others, and before the silent ones
     (("Ember Nine Unisex EDP",), {"p0 ember-nine": 0, "p1 ember-nine-unisex": 1, "p1 ember-nine": 1}),
     (("Ember Nine Unisex EDP",), {"p0 ember-nine a": 0, "p1 ember-nine a": 1}),
-    (("Ember Nine Unisex 50ml",), {"p1 ember-nine": 2, "p1 ember-nine-u-edp": 1}),
+    (("Ember Nine Unisex 50ml",), {"p1 ember-nine": 3, "p1 ember-nine-u-edp": 1}),
     # and not at all beside an address for men or for women
     (("Ember Nine Unisex EDP",), {"p0 ember-nine": None, "p1 ember-nine": None, "p0 ember-nine-m": 0}),
     (("Ember Nine Unisex EDP",), {"p1 ember-nine": None, "p1 ember-nine-u": None, "p1 ember-nine-m": 0}),
-    (("Ember Nine Unisex EDP", "Ember Nine 50ml"), {"p1 ember-nine": None, "p2 ember-nine-w": 2}),
+    (("Ember Nine Unisex EDP", "Ember Nine 50ml"), {"p1 ember-nine": None, "p2 ember-nine-w": 3}),
     # an address with other letters is heard, too
     ((), {"p0 ember-nine": None, "p0 ember-nine-m-%D8%B9%d8%b7": 0, "p0 ember-nine-w": 0}),
     (("Ember Nine 50ml",), {"p1 ember-nine": None, "p1 ember-nine-edt-%D8%B9%d8%b7": 0}),
@@ -511,7 +511,7 @@ def test_ck2b_p2_6_08b_unisex_is_asked_for():
     assert reading.address("p1", "ember-nine-unisex-edp") is None
     assert reading.address("p1", "ember-nine-edp") == "address_silent"
     offers = {0: ("p0", "a", "ember-nine-edp"), 1: ("p1", "b", "ember-nine-unisex")}
-    assert reading.rank(offers, {"p0", "p1"}) == {0: 1, 1: 0}
+    assert reading.rank(offers, {"p0", "p1"}) == {0: 2, 1: 0}
     # nothing says it of the silent one, or something says another one
     assert _reading(rows[:1], name, gender="unisex").product("p0") == "gender_unknown"
     rows.append(_row("Ember Nine for Men EDP", 2))
@@ -736,7 +736,7 @@ def test_ck2b_p2_6_16c_the_twin_is_sold_in_the_asked_size():
     """A silent bottle of a size that the asked perfume is not sold in is another one."""
     rows = _store("Ember Nine EDP", ("Ember Nine for Men EDP", "Ember Nine for Men"))
     reading = _reading(rows, FOR_MEN, gender="men")
-    silent = {"p0 ember-nine": 1, "p2 ember-nine": 2}
+    silent = {"p0 ember-nine": 2, "p2 ember-nine": 3}
     stating = {"p1 ember-nine-m": 0, "p0 ember-nine-m": 0, "p2 ember-nine-edp": 0}
     refused = dict.fromkeys(silent)
     _ranked(reading, {**silent, **stating}, {"p1"})
@@ -744,12 +744,12 @@ def test_ck2b_p2_6_16c_the_twin_is_sold_in_the_asked_size():
         _ranked(reading, {**refused, **stating}, sold=set(sold))
     # these are the products whose sizes count
     assert [reading.twins("p%d" % n) for n in range(3)] == [{"p1"}, set(), {"p0", "p1"}]
-    _ranked(reading, {"p0 ember-nine": None, "p2 ember-nine": 2}, {"p0"})
+    _ranked(reading, {"p0 ember-nine": None, "p2 ember-nine": 3}, {"p0"})
     # an address for women: the plain bottle tells nothing about the men's any more
     women = {"p1 ember-nine-w-edp": 0}
     _ranked(reading, {"p2 ember-nine": None, **women}, {"p0"})
     _ranked(reading, {"p2 ember-nine": None, **women}, {"p1"})
-    _ranked(reading, {"p2 ember-nine": 2, "p1 ember-nine": 0, **women}, {"p1"})
+    _ranked(reading, {"p2 ember-nine": 3, "p1 ember-nine": 0, **women}, {"p1"})
     # an address for men does not make a plain bottle the twin of a title without a gender
     size = _reading(
         _store("Ember Nine", ("Ember Nine EDP", "Ember Nine (M) EDP")),
@@ -757,7 +757,7 @@ def test_ck2b_p2_6_16c_the_twin_is_sold_in_the_asked_size():
         gender="men",
     )
     _ranked(size, {"p0 ember-nine-m": None}, {"p0", "p1"})
-    _ranked(size, {"p0 ember-nine-m": 2}, {"p2"})
+    _ranked(size, {"p0 ember-nine-m": 3}, {"p2"})
     others = ("Ember Nine for Women EDP", "Ember Nine EDP", "Ember Nine (M) EDP")
     beside = _reading(_store("Ember Nine for Men", others), FOR_MEN, gender="men")
     assert beside.twins("p0") == {"p3"}
@@ -766,13 +766,13 @@ def test_ck2b_p2_6_16c_the_twin_is_sold_in_the_asked_size():
     assert _reading(rows).twins("p0") == set()
     reading = _reading([*rows, _row("Ember Nine EDP", 2)])
     assert reading.twins("p0") == {"p2"}
-    _ranked(reading, {"p0 ember-nine": 2}, {"p2"})
+    _ranked(reading, {"p0 ember-nine": 3}, {"p2"})
     _ranked(reading, {"p0 ember-nine": None}, {"p0", "p1"})
     # "unisex" is one only beside men or women
     rows = [_row("Ember Nine (U)"), _row("Ember Nine Unisex EDP", 1)]
     reading = _reading(rows)
     assert reading.twins("p0") == {"p1"} and reading.twins("p1") == set()
-    _ranked(reading, {"p0 ember-nine": 2, "p1 ember-nine": 1}, {"p1"})
+    _ranked(reading, {"p0 ember-nine": 3, "p1 ember-nine": 1}, {"p1"})
     _ranked(reading, {"p0 ember-nine": None, "p1 ember-nine": 1}, {"p0"})
     assert _reading([*rows, _row("Ember Nine (M) EDP", 2)]).twins("p0") == set()
 
@@ -782,18 +782,18 @@ def test_ck2b_p2_6_16c_the_twin_is_sold_in_the_asked_size():
     (
         # refused itself, but its address states a second strength
         ("Ember Nine for Men 100ml", "ember-nine-for-men-edt", "c", None),
-        ("Ember Nine for Men 100ml", "ember-nine-for-men", "c", 2),
+        ("Ember Nine for Men 100ml", "ember-nine-for-men", "c", 3),
         ("Ember Nine Tester 100ml", "ember-nine-edt-tester", "c", None),
         # so does that of a title with other letters: it may be this perfume
         ("Ember Nine \u0639\u0637\u0631 100ml", "ember-nine-edt", "c", None),
         # another bottle of the same shop states the strength: the silent one is not it
         ("Ember Nine for Men EDP 100ml", "ember-nine-for-men-edp", "a", None),
-        ("Ember Nine for Men EDP 100ml", "ember-nine-for-men-edp", "c", 2),
+        ("Ember Nine for Men EDP 100ml", "ember-nine-for-men-edp", "c", 3),
         ("Ember Nine EDP Refillable 100ml", "ember-nine-refillable", "a", None),
         # a tester is the same bottle in another pack
-        ("Ember Nine EDP 100ml Tester", "ember-nine-edp-tester", "a", 2),
+        ("Ember Nine EDP 100ml Tester", "ember-nine-edp-tester", "a", 3),
         # another perfume says nothing
-        ("Ember Nine Intense EDT 100ml", "ember-nine-intense-edt", "a", 2),
+        ("Ember Nine Intense EDT 100ml", "ember-nine-intense-edt", "a", 3),
     ),
 )
 def test_ck2b_p2_6_16f_a_product_that_may_not_answer(title, page, shop, rank):
@@ -829,15 +829,15 @@ def test_ck2b_p2_6_16g_unisex_beside_one_that_may_not_answer(title, page, rank):
 #: leaves the strength out, and one of p1, which states it. p2 leaves it out too and has no page
 #: of the asked size; p3 is another perfume
 SMALLER = (
-    ((), {0: 2, 1: 0}),
-    (("p0 ember-nine-50ml",), {0: 2, 1: 0}),
+    ((), {0: 3, 1: 0}),
+    (("p0 ember-nine-50ml",), {0: 3, 1: 0}),
     # no second page of a shop: it says the strength of every size of that listing
-    (("p0 ember-nine-edp-50ml",), {0: 2, 1: 0}),
+    (("p0 ember-nine-edp-50ml",), {0: 3, 1: 0}),
     (("p0 ember-nine-edt-50ml",), {1: 0}),
     (("p1 ember-nine-edt-50ml",), {1: 0}),
     (("p2 ember-nine-edt-30ml",), {1: 0}),
-    (("p3 ember-nine-intense-edt-30ml",), {0: 2, 1: 0}),
-    (("p0 ember-nine-m-50ml",), {0: 2, 1: 0}),
+    (("p3 ember-nine-intense-edt-30ml",), {0: 3, 1: 0}),
+    (("p0 ember-nine-m-50ml",), {0: 3, 1: 0}),
     (("p0 ember-nine-m-50ml", "p2 ember-nine-w-30ml"), {}),
 )
 
@@ -859,6 +859,25 @@ def test_ck2b_p2_6_16d_a_name_of_the_house_alone():
     rows = [_row("INTENSE EDP 200ML"), _row(title + " 100ml for Women", 1)]
     reading = _reading(rows, title + " 200ml", gender="women")
     assert reading.product("p0") == "" and reading.product("p1") is None
+
+
+def test_ck2b_p2_6_16i_how_an_offer_answers():
+    """The four numbers in order, and the ones that are silent: "unisex" leaves nothing out."""
+    mod = _mod()
+    names = (mod.AS_ASKED, mod.UNISEX_TOO, mod.NO_GENDER, mod.NO_STRENGTH)
+    assert names == (0, 1, 2, 3)
+    rows = _store(
+        "Ember Nine EDP", ("Ember Nine (U) EDP", "Ember Nine", "Ember Nine (U)")
+    )
+    offers = {n: ("p%d" % n, "shop %d" % n, "ember-nine") for n in range(4)}
+    sold = {"p0", "p1", "p2", "p3"}
+    # the question names no gender: "unisex" beside a strength that is left out is silent
+    assert _reading(rows).rank(offers, sold) == {0: 0, 1: 1, 2: 3, 3: 3}
+    # it names one that the first listing does not state
+    rows = _store("Ember Nine EDP", ("Ember Nine for Men EDP", "Ember Nine"))
+    del offers[3]
+    ranks = _reading(rows, FOR_MEN, gender="men").rank(offers, sold)
+    assert ranks == {0: 2, 1: 0, 2: 3}
 
 
 def test_ck2b_p2_6_16e_no_offers():
@@ -958,7 +977,7 @@ def test_ck2b_p2_6_20_any_text_is_read():
             assert reading.twins("p%d" % n) <= {"p0", "p1", "p2"} - {"p%d" % n}
         offers = {n: ("p%d" % (n % 3), rng.choice("ab"), text()) for n in range(5)}
         ranks = reading.rank(offers, {"p0", "p1"}, [("p2", text())])
-        assert set(ranks) <= set(offers) and set(ranks.values()) <= {0, 1, 2}
+        assert set(ranks) <= set(offers) and set(ranks.values()) <= {0, 1, 2, 3}
 
 
 def test_ck2b_p2_6_21_one_form_of_the_bare_letter():
