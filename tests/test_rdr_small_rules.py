@@ -249,6 +249,7 @@ ONE += [
         100,
     ),
 ]
+ONE += [("Nara Oud 15ml (1/2 oz)", 15), ("Nara Oud 10ml - 1/3 oz", 10)]
 ONE += [
     ("Nara Oud 100 %s" % ml, 100)
     for ml in ("\u0645\u0644\u0644\u064a", "\u0645\u0644\u0644", "milliliter", "ml.")
@@ -300,6 +301,7 @@ NONE = [
     ("Nara 4pcs 25ml", "several"),
     ("Nara 100ml 2-Pack", "several"),
     ("Nara Pack of 2 100ml", "several"),
+    ("Nara 50ml (Carton of 24)", "several"),
     ("Nara Duo 50ml", "several"),
     ("Nara 50ml each", "several"),
     ("Nara 3 x 0.7 oz", "several"),
@@ -337,6 +339,8 @@ NONE = [
     ("Nara 2, 5, 10 ml", "many"),
     ("Nara 1,2,3,5,7,8,10,15,20, 30 ml", "many"),
     ("Nara 1 oz / 3.4 oz", "many"),
+    ("Nara 1/2 oz", "many"),
+    ("Nara 50/100ml (1.7/3.4 oz)", "many"),
     ("\u0646\u0627\u0631\u0627 50 \u0623\u0648 100 \u0645\u0644", "many"),
     ("Nara 7.5ml", "odd"),
     ("Nara 5001ml", "odd"),
@@ -638,6 +642,7 @@ def test_the_log_line():
     assert rules.counts_line({name: n for n, name in enumerate(rules.COUNTS)}) == (
         "market=0 second_page=1 sku_numbers=2 sku_valid=3 codes_found=4 codes_two_skus=5 codes_two_sizes=6 "
         "codes_refused_range=7 codes_of_sets=8 size_same=9 size_none=10 size_other=11 options_lost=12 "
-        "option_tester=13 option_sample=14 option_refill=15 option_set=16 option_care=17 option_flawed=18 "
-        "option_alone=19 option_back=20 option_unknown=21 option_page=22 error=23"
+        "option_tester=13 option_sample=14 option_refill=15 option_set=16 option_sizes=17 option_care=18 "
+        "option_flawed=19 option_last=20 option_extra=21 option_alone=22 option_back=23 option_blocked=24 "
+        "option_unknown=25 option_page=26 error=27"
     )

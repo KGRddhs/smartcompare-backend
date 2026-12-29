@@ -343,9 +343,8 @@ def test_n7_the_lines(monkeypatch, tmp_path, caplog):
     ends = (
         "options_lost=0 option_tester=0 option_sample=0 option_refill=0 option_set=0 "
     )
-    ends += (
-        "option_care=0 option_flawed=0 option_alone=0 option_back=0 option_unknown=0 "
-    )
+    ends += "option_sizes=0 option_care=0 option_flawed=0 option_last=0 option_extra=0 "
+    ends += "option_alone=0 option_back=0 option_blocked=0 option_unknown=0 "
     ends += "option_page=0 error=0"
     assert _lines(run) == [
         "market=apply second_page=dry codes=off size=dry option=off",

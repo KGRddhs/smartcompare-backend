@@ -2807,7 +2807,7 @@ async def _run(args: argparse.Namespace, mode: str, client: Any) -> int:
             for name, count in walk.rules.counts.items() if stands else ():
                 common.bump(rule_totals, name, count)
         if walk.rules.odd:
-            shown = walk.rules.odd.most_common(min(OPTION_TEXTS_HOST, option_texts))
+            shown = walk.rules.shown(min(OPTION_TEXTS_HOST, option_texts))
             option_texts -= len(shown)
             logger.info("%s option_texts host=%s logged %d of %d", PREFIX, walk.host, len(shown), len(walk.rules.odd))
             for (kind, text), options in shown:
