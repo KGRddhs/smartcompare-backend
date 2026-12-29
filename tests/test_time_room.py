@@ -14,6 +14,15 @@ def test_the_collected_suite_is_set_aside():
     assert gc.get_freeze_count() > 10_000
 
 
+def test_garbage_goes_before_the_rest_is_set_aside(monkeypatch):
+    """What is set aside with the rest would never be given back."""
+    done = []
+    monkeypatch.setattr(conftest.gc, "collect", lambda: done.append("collect"))
+    monkeypatch.setattr(conftest.gc, "freeze", lambda: done.append("freeze"))
+    conftest._set_aside_what_stands()
+    assert done == ["collect", "freeze"]
+
+
 @pytest.mark.parametrize(
     "following, files, times",
     [
