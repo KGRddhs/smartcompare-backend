@@ -1019,11 +1019,16 @@ def validate_scrape_url(url: str) -> bool:
     """Reject URLs that waste rendering credits (search/category pages)."""
     if not url:
         return False
-    # D03: the ONE never-fetched chokepoint (ruling B2). Every escalation /
+    # D03, D03c: the ONE never-fetched chokepoint (ruling B2). Every escalation /
     # harvest candidate passes here, so a banned host is never scraped or
-    # rendered whatever its registry tier reads "as if absent". Flag read FIRST.
-    if data_guards_v2_enabled() and is_denied_url(url):
+    # rendered whatever its registry tier reads "as if absent".
+    if is_denied_url(url):
         return False
+    return is_product_url(url)
+
+
+def is_product_url(url: str) -> bool:
+    """The shape half of ``validate_scrape_url``: a web address that is no search or category page."""
     try:
         parsed = urlparse(url)
         if parsed.scheme not in ("http", "https"):
@@ -17283,8 +17288,21 @@ def shopify_named_read_observe(url: Any, resp: Any) -> None:
         return
 
 
+def _shopify_named_base(domain: str) -> str:
+    """INC-SH1d: where the named read asks a shop: ``https://www.<domain>`` when the
+    shop's stored robots record was made for that address, else ``https://<domain>``
+    as before; the admit rule then decides. Never raises."""
+    base = f"https://{domain}"
+    try:
+        origin = live_robots.row_for_host(domain)["robots"]["origin"]
+    except Exception:  # noqa: BLE001 - no row, no record or a fault: the bare address
+        return base
+    return origin if origin == f"https://www.{domain}" else base
+
+
 async def _fetch_shopify_catalog(domain: str) -> Optional[Dict[str, Any]]:
-    """Fetch + JSON-parse `https://{domain}/products.json` via curl_cffi.
+    """Fetch + JSON-parse `https://{domain}/products.json` via curl_cffi (the named read
+    asks at `_shopify_named_base`).
 
     Returns the parsed dict (``{"products": [...]}``) or ``None`` on any
     failure (non-Shopify store, non-200, non-JSON, network error). Cached in
@@ -17312,6 +17330,8 @@ async def _fetch_shopify_catalog(domain: str) -> Optional[Dict[str, Any]]:
 
     url = f"https://{domain}{SHOPIFY_PRODUCTS_PATH}"
     named = shopify_named_live_read_enabled()
+    if named:
+        url = _shopify_named_base(domain) + SHOPIFY_PRODUCTS_PATH
     if named and not shopify_named_read_admit(url):
         return None
     if not await host_stop.admit(url):
@@ -17372,6 +17392,8 @@ async def _fetch_shopify_currency(domain: str) -> Optional[str]:
     stamping a fabricated currency (M1 Decision-F)."""
     named = shopify_named_live_read_enabled()
     meta_url = f"https://{domain}/meta.json"
+    if named:
+        meta_url = _shopify_named_base(domain) + "/meta.json"
     if named and not shopify_named_read_admit(meta_url):
         return None
     if not await host_stop.admit(meta_url):
@@ -19003,6 +19025,8 @@ async def _try_pharmacy_urls(
 
     async with httpx.AsyncClient(timeout=10.0) as client:
         for url, retailer_name in pharmacy_urls[:3]:
+            if is_denied_url(url):  # D03c: no listed host here either
+                continue
             try:
                 resp = await client.get(url, follow_redirects=True)
                 if resp.status_code != 200:

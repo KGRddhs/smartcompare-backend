@@ -52,9 +52,13 @@ tests/perf/__init__.py
 tests/test_channel_freshness.py
 tests/test_ci_gates.py
 tests/test_d03b_link_banned_list.py
+tests/test_d03c_live_choice.py
 tests/test_fan_out_budget_env.py
 tests/test_parallel_race_escalation.py
 tests/test_price_consolidation.py
+tests/test_inc_sh1d_named_read_address.py
+tests/test_inc_sh1d_refusal_stop.py
+tests/test_rdr_first.py
 tests/test_registry_ounass_bh_l12.py
 tests/test_route_introspection.py
 tests/test_s81_d03_deny_and_guards.py
@@ -109,3 +113,6 @@ scripts/feed_text_read.py
 scripts/feed_shop_words.py
 tests/test_rdr_text_read.py
 tests/test_rdr_shop_words.py
+tests/test_sv0_price_life.py
+scripts/gate_count.py
+tests/test_gate_count.py

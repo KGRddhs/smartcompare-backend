@@ -693,6 +693,8 @@ def test_r5_gate_d14_off(h, state):
     _on_config(h, None, rows, cold=cold)
     skip = LIVE_SKIP % (HOST_A, R5_REASON[state])
     for label, make in _three(h):
+        if state == "www_origin" and label != "feed":
+            continue  # INC-SH1d: asked there, tests/test_inc_sh1d_named_read_address.py
         _reset(h)
         got = _run(make)
         assert h.transport.calls == [], (label, h.transport.calls)
