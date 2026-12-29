@@ -297,6 +297,22 @@ HIDDEN += [
         _price(title="Burberry Harbour 1001 EDP", slug="burberry-harbour-1001-edp"),
     )
 ]
+# A letter in front of a number makes another word of it.
+HIDDEN += [
+    (
+        "title_words",
+        SECOND,
+        _price(
+            title="Burberry Harbour V2.0 EDP 100ml",
+            slug="burberry-harbour-2-0-edp-100ml",
+        ),
+    ),
+    (
+        "address_words",
+        SECOND,
+        _price(title=SECOND, slug="burberry-harbour-v2-0-edp-100ml"),
+    ),
+]
 # The number of a second page, behind a name that holds the same number.
 HIDDEN += [
     ("address_words", FIRST, _price(title=FIRST, slug=f"{slug}-1"))
