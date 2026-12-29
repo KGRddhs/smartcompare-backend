@@ -86,7 +86,7 @@ GOLDEN = (
         "Ember L'Eau (M) de Parfum Testhouse",
         "parfumtesthouse|emberleau|-|men|bottle",
     ),
-    # a gender in brackets, a size or a mark inside a strength goes in front of it
+    # a gender in brackets or a size inside a strength goes behind it
     (TH, "Ember Eau (M) de Parfum 100ml", "testhouse|ember|EDP|men|bottle"),
     (TH, "Ember Eau de (W) Parfum", "testhouse|ember|EDP|women|bottle"),
     (TH, "Ember Eau (M)(W) de Parfum", "testhouse|ember|EDP|unisex|bottle"),
@@ -97,6 +97,9 @@ GOLDEN = (
     (TH, "Pour Homme Eau (M) de Toilette", "testhouse|homme|EDT|men|bottle"),
     (TH, "Ember Eua de Perfume (M)", "testhouse|ember|EDP|men|bottle"),
     (TH, "Ember Eau di Toilette", "testhouse|ember|EDT|-|bottle"),
+    (TH, "Ember L'Eau (M) de Cologne", "testhouse|emberleaucologne|-|men|bottle"),
+    (TH, "Ember Eau 24ml de Parfum Pack", "testhouse|ember|EDP|-|multi"),
+    (TH, "Ember Eau 50ml | de Parfum | Luxury Perfume", "testhouse|ember|EDP|-|bottle"),
     # "Eau de Testhouse" is a name: no strength is made of it and the word behind it
     (TH, "Eau de Testhouse (Femme) Perfume 90ml", "testhouse|eau|-|women|bottle"),
     (TH, "Testhouse L'Eau de Testhouse (M) Perfume", "testhouse|leau|-|men|bottle"),
@@ -120,6 +123,9 @@ GOLDEN = (
     (TH, "Ember Eau de (M) Testhouse Parfum", "testhouse|embereau|Parfum|men|bottle"),
     (TH, "Ember Eau (M) Testhouse Parfum", "testhouse|embereau|Parfum|men|bottle"),
     (TH, "Ember Eau Testhouse (M) de Parfum", "testhouse|ember|EDP|men|bottle"),
+    (TH, "Ember Eau (M) Testhouse de Parfum", "testhouse|ember|EDP|men|bottle"),
+    (TH, "Ember Eau 24ml Testhouse Pack EDP", "testhouse|embereau|EDP|-|multi"),
+    (TH, "Ember Eau de Nuit 24ml Testhouse Pack", "testhouse|embereaunuit|-|-|multi"),
     (TH, "Eau de Testhouse + Body Lotion", "testhouse|eaubodylotion|-|-|set"),
     (TH, "Le Beau de Testhouse + Ember", "testhouse|lebeauember|-|-|set"),
     # a gender without brackets may be a word of the name: it stays, with both strengths
@@ -128,6 +134,7 @@ GOLDEN = (
     (TH, "Ember Eau M de Parfum", "testhouse|embereaum|EDP+Parfum|-|bottle"),
     (TH, "Ember Eau de Her de Parfum", "testhouse|embereau|EDP+Parfum|women|bottle"),
     (TH, "Ember Eau de M Perfume", "testhouse|embereaum|-|-|bottle"),
+    (TH, "Ember Eau Pour Homme de Perfume", "testhouse|embereau|-|men|bottle"),
     (TH, "Ember Eau de Femme Parfum", "testhouse|embereau|Parfum|women|bottle"),
     (TH, "Ember Eau Nine de Parfum", "testhouse|embereaunine|Parfum|-|bottle"),
     (TH, "Ember Bleau (M) de Parfum", "testhouse|emberbleau|Parfum|men|bottle"),
@@ -732,6 +739,9 @@ REFUSED = (
     ("\u0639\u0637\u0631 Works", "Ember EDP", "non_latin_title"),
     ("New Packaging", "Ember EDP", "no_house"),
     (TH, "Testhouse EDP 100ml", "no_core"),
+    # ... as "EDT Pour Homme" does not: it is not "Pour Homme EDT"
+    (TH, "Testhouse L'Eau (Pour Homme) de Toilette", "no_core"),
+    (TH, "Tester Testhouse Eau (Femme) de Parfum", "no_core"),
     (TH, "Perfume Spray 100ml", "no_core"),
     (TH, "Oud 100ml", "no_core"),
     # a gender word names the perfume only where it opens the title
@@ -910,7 +920,7 @@ def test_ck2b_k3_04_two_products(one, other):
     + ("(Men & Women)", "(For Men and Women)", "(M) 50ml", "for Unisex"),
 )
 def test_ck2b_k3_04c_a_strength_in_two_pieces(inside):
-    """ "Eau (M) de Parfum" and "Eau de (M) Parfum" read as "(M) Eau de Parfum"."""
+    """ "Eau (M) de Parfum" and "Eau de (M) Parfum" read as "Eau de Parfum (M)"."""
     mod = _mod()
     for name in ("Ember", "Nine Ember", "Ember Le Parfum"):
         for eau, kind, strength in (
@@ -923,7 +933,7 @@ def test_ck2b_k3_04c_a_strength_in_two_pieces(inside):
             ("L'Eau", "Toilette", "EDT"),
             ("Eau", "Cologne", "EDC"),
         ):
-            whole = mod.parse_listing(TH, "%s %s Eau de %s" % (name, inside, kind))
+            whole = mod.parse_listing(TH, "%s Eau de %s %s" % (name, kind, inside))
             assert whole.ok and whole.strength == strength
             for title in ("%s %s %s de %s", "%s %s de %s %s", "%s %s du %s %s"):
                 title %= (name, eau, inside, kind)
