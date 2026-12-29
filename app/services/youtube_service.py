@@ -41,8 +41,12 @@ from app.services.api_budget_service import (
     is_circuit_closed,
     try_consume_youtube_credit,
 )
+from app.services.log_scrub import exc_summary
+from app.utils import http_line
 
 logger = logging.getLogger(__name__)
+
+http_line.keep_out()  # one form for the request line, see http_line
 
 YOUTUBE_API_KEY = os.getenv("YOUTUBE_API_KEY")
 YOUTUBE_BASE_URL = "https://www.googleapis.com/youtube/v3"
@@ -203,7 +207,11 @@ async def fetch_youtube_review_signal(
         # A raised exception here = the API call itself failed (timeout / 5xx /
         # connection error / raise_for_status) = SERVICE-level → trip the
         # breaker so repeated failures fast-fail for the cooldown window.
-        logger.warning("[YOUTUBE] signal fetch failed for %r: %s", query, e)
+        logger.warning(
+            "[YOUTUBE] signal fetch failed for %r: %s",
+            query,
+            http_line.no_query(exc_summary(e)),
+        )
         record_failure("youtube")
         return None
 
