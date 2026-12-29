@@ -579,9 +579,12 @@ def _digest(obj):
 
 #: sha256 of ``_consumer_snapshot()`` at base 98d85433, registry = the 44 literal rows (the CI catalog-OFF
 #: state), keyed (ENABLE_DATA_GUARDS_V2, ENABLE_LONGEST_HOST_MATCH). Recorded by the RED probe.
+#: D03c: two values are taken again: a selection holds no row on a banned host.
+#: NO_LIST_DIGEST is their value at base; test_p1c names the whole difference.
+NO_LIST_DIGEST = "e1ee4e7f39e418e6753fad386ca4be6978e5e340343dd4d952f652aa3bb140c0"
 BASE_SNAPSHOT_DIGEST = {
-    ("off", "off"): "e1ee4e7f39e418e6753fad386ca4be6978e5e340343dd4d952f652aa3bb140c0",
-    ("off", "on"): "e1ee4e7f39e418e6753fad386ca4be6978e5e340343dd4d952f652aa3bb140c0",
+    ("off", "off"): "93951ed457310c89719ce1e63b44a0c73bf126d9202eb1f4bc03bfe14f67522a",
+    ("off", "on"): "93951ed457310c89719ce1e63b44a0c73bf126d9202eb1f4bc03bfe14f67522a",
     ("on", "off"): "4f3b8ae3ce4401d758701a07c68257fe35f5f572ce9f5951651abd7e8d884f4b",
     ("on", "on"): "4f3b8ae3ce4401d758701a07c68257fe35f5f572ce9f5951651abd7e8d884f4b",
 }
@@ -590,8 +593,27 @@ BASE_FRAG_DOMAINS_D03_OFF = json.dumps([
     "gcc.luluhypermarket.com", "nasserpharmacy.com", "boutiqaat.com", "bh.asgharali.com", "en-bh.ajmal.com",
     "alhajisbahrain.com", "jalilaperfumes.com", "bahrain.ounass.com", "noon.com", "noon.com", "amazon.ae",
     "ounass.com", "tryano.com", "sayidaty.net", "khaleejtimes.com", "gulfnews.com", "amazon.com",
-    "sephora.com", "walmart.com", "fragrantica.com",
+    "sephora.com", "walmart.com",
 ])
+
+
+def _without_banned(value):
+    """A selection of the snapshot (a list of hosts, or a site query) without the banned hosts."""
+    if isinstance(value, dict):
+        return {k: _without_banned(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [h for h in value if not deny_hosts.is_denied_host(h)]
+    head, _, terms = value.partition(" site:")
+    hosts = [h for h in terms.split(" OR site:") if h and not deny_hosts.is_denied_host(h)]
+    return head + " site:" + " OR site:".join(hosts) if hosts else ""
+
+
+def _expected_with_the_list(snap):
+    """The snapshot of a router that asks no list -> the snapshot of one that does (D03c)."""
+    out = dict(snap)
+    for name in _SELECTORS + ("build_site_discovery_query",):
+        out[name] = _without_banned(snap[name])
+    return out
 
 
 def _pin_literal_registry(monkeypatch):
@@ -712,13 +734,34 @@ def test_p1_flag_off_consumers_identical(monkeypatch, full_config, kb, d03, lhm,
     assert full_config.calls == []
 
 
+@pytest.mark.parametrize("lhm", ("off", "on"))
+def test_p1c_the_banned_list_takes_only_banned_rows_out(monkeypatch, full_config, lhm):
+    """D03c: a router that asks no list gives the base digest; the list takes the banned rows out of the
+    selections and changes nothing else."""
+    _pin_literal_registry(monkeypatch)
+    _setflag(monkeypatch, "ENABLE_LONGEST_HOST_MATCH", "true" if lhm == "on" else "unset")
+    with monkeypatch.context() as m:
+        m.setattr(sr, "is_denied_host", lambda host: False)
+        before = _consumer_snapshot()
+    assert _digest(before) == NO_LIST_DIGEST
+    monkeypatch.setattr(sr, "_ROUTABLE_MEMO", None)
+    now = _consumer_snapshot()
+    assert now != before and now == _expected_with_the_list(before)
+
+
+def _open_rows():
+    return [s for s in sr.SOURCE_REGISTRY if not deny_hosts.is_denied_host(s.domain)]
+
+
 def test_p2_flag_off_object_identity(monkeypatch, full_config):
     before_reg, before_lit = sr.SOURCE_REGISTRY, sr._LITERAL_ROWS
     members = list(sr.SOURCE_REGISTRY)
-    assert sr._routable_registry() is sr.SOURCE_REGISTRY
+    routable = sr._routable_registry()
+    assert len(routable) == len(_open_rows())
+    assert all(a is b for a, b in zip(routable, _open_rows()))
     for _ in range(5):
         _consumer_snapshot()
-    assert sr._routable_registry() is sr.SOURCE_REGISTRY
+    assert sr._routable_registry() is routable
     assert sr.SOURCE_REGISTRY is before_reg and sr._LITERAL_ROWS is before_lit
     assert all(a is b for a, b in zip(sr.SOURCE_REGISTRY, members)) and len(members) == len(sr.SOURCE_REGISTRY)
     assert len(sr._LITERAL_ROWS) == 44
@@ -807,8 +850,8 @@ def test_p6_scoring_never_reads_partner():
 
 #: The base answers for the denied fragrantica row (measured at 98d85433; the review's probe_fragrantica).
 FRAG_LINK = "https://www.fragrantica.com/bh-en/perfume/x"
-FRAG_BASE = {
-    "off": {"ev": False, "reason": ["global_tier"], "tier": "global", "harvest": [False, False], "valid": True},
+FRAG_BASE = {  # D03c: "valid" is False
+    "off": {"ev": False, "reason": ["global_tier"], "tier": "global", "harvest": [False, False], "valid": False},
     "on": {"ev": False, "reason": ["denied_host"], "tier": None, "harvest": [True, False], "valid": False},
 }
 
@@ -881,7 +924,7 @@ def test_r5_on_before_refresh_serves_code_registry(monkeypatch, full_config):
     monkeypatch.setenv("ENABLE_MERCHANT_REGISTRY_DB", "true")
     assert _selection() is sr.SOURCE_REGISTRY
     assert _lookup() is sr.SOURCE_REGISTRY
-    assert sr._routable_registry() is sr.SOURCE_REGISTRY
+    assert [s.domain for s in sr._routable_registry()] == [s.domain for s in _open_rows()]
     assert full_config.calls == []
     assert _need(mr, "partner_for_host")("newshop.test") is None
 
