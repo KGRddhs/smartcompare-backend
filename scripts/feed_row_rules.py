@@ -432,10 +432,10 @@ _WHOM = {
 #: more than one of something: a number of boxes, "one and one", a perfume and its spray; and a thing for
 #: another one: a spray for the bottle
 _MANY = re.compile(
-    r"(?:&|(?<![a-z])and) ?(?:(?:the|natural|refillable) )*(?:perfume|parfum|bottle|spray|one)"
+    r"(?:&|(?<![a-z])and) ?(?:(?:the|natural|refillable) )*(?:perfume|parfum|bottle|spray|one|[0-9])"
     r"|(?<![a-z])(?:for|pour) (?:the )?(?:perfume|bottle|spray)"
     r"|\u0644\u0644(?:\u0639\u0637\u0631|\u0632\u062c\u0627\u062c|\u0639\u0628\u0648)"
-    r"|(?<![\u0621-\u064a])\u0648 ?(?:\u0627\u0644)?(?:\u0639\u0637\u0631|\u0628\u062e\u0627\u062e|\u0632\u062c\u0627\u062c|\u0639\u0628\u0648|\u062d\u0628[\u0629\u0647]|\u0648\u0627\u062d\u062f|\u0628[\u0627\u064a]?\u0631\u0641)"
+    r"|(?<![\u0621-\u064a])\u0648 ?(?:\u0627\u0644)?(?:\u0639\u0637\u0631|\u0628\u062e\u0627\u062e|\u0632\u062c\u0627\u062c|\u0639\u0628\u0648|\u062d\u0628[\u0629\u0647]|\u0648\u0627\u062d\u062f|\u0628[\u0627\u064a]?\u0631\u0641|[0-9])"
 )
 #: a perfume, which on the page of a hair mist or a body lotion is another product
 _SCENT = _word(r"perfume|fragrance", r"\u0639\u0637\u0631")

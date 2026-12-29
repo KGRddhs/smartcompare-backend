@@ -332,6 +332,28 @@ MORE_PAGES = [
     ),
     # on the page of a hair mist a perfume that stays is told
     ("Quenvara Hair Mist", "50ml|Perfume 100ml", "unknown", [0, 1], ["- 1"]),
+    # the bottle and a second size: the price is that of both
+    (NAME, "Perfume and 10ml|10ml Sample", "sample last", [], ["last 0"]),
+    (NAME, "Full Bottle & 10ml|10ml Tester", "tester last", [], ["last 0"]),
+    (NAME, "Perfume + 10ml|10ml Tester", "tester set", [], ["set 0"]),
+    (NAME, "Perfume with 10ml|10ml Tester", "tester last", [], ["last 0"]),
+    (
+        NAME,
+        "\u0639\u0637\u0631 \u0648 10 \u0645\u0644|10ml Tester",
+        "tester last",
+        [],
+        ["last 0"],
+    ),
+    (
+        NAME,
+        "\u0632\u062c\u0627\u062c\u0629 \u0643\u0627\u0645\u0644\u0629 \u064810 \u0645\u0644|10ml Tester",
+        "tester last",
+        [],
+        ["last 0"],
+    ),
+    # ... and one bottle, said with its size
+    (NAME, "Perfume 10ml|10ml Sample", "sample back", [0], ["new 0"]),
+    (NAME, "Bottle / 10ml|10ml Tester", "tester back", [0], ["new 0"]),
     # the look-arounds of the lists
     (NAME + " 100ml", "One Piece|Tester", "tester back", [0], ["new 0"]),
     (NAME + " 100ml", "Single Pc|Tester", "tester back", [0], ["new 0"]),
