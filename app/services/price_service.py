@@ -17457,8 +17457,21 @@ def shopify_named_read_observe(url: Any, resp: Any) -> None:
         return
 
 
+def _shopify_named_base(domain: str) -> str:
+    """INC-SH1d: where the named read asks a shop: ``https://www.<domain>`` when the
+    shop's stored robots record was made for that address, else ``https://<domain>``
+    as before; the admit rule then decides. Never raises."""
+    base = f"https://{domain}"
+    try:
+        origin = live_robots.row_for_host(domain)["robots"]["origin"]
+    except Exception:  # noqa: BLE001 - no row, no record or a fault: the bare address
+        return base
+    return origin if origin == f"https://www.{domain}" else base
+
+
 async def _fetch_shopify_catalog(domain: str) -> Optional[Dict[str, Any]]:
-    """Fetch + JSON-parse `https://{domain}/products.json` via curl_cffi.
+    """Fetch + JSON-parse `https://{domain}/products.json` via curl_cffi (the named read
+    asks at `_shopify_named_base`).
 
     Returns the parsed dict (``{"products": [...]}``) or ``None`` on any
     failure (non-Shopify store, non-200, non-JSON, network error). Cached in
@@ -17486,6 +17499,8 @@ async def _fetch_shopify_catalog(domain: str) -> Optional[Dict[str, Any]]:
 
     url = f"https://{domain}{SHOPIFY_PRODUCTS_PATH}"
     named = shopify_named_live_read_enabled()
+    if named:
+        url = _shopify_named_base(domain) + SHOPIFY_PRODUCTS_PATH
     if named and not shopify_named_read_admit(url):
         return None
     if not await host_stop.admit(url):
@@ -17546,6 +17561,8 @@ async def _fetch_shopify_currency(domain: str) -> Optional[str]:
     stamping a fabricated currency (M1 Decision-F)."""
     named = shopify_named_live_read_enabled()
     meta_url = f"https://{domain}/meta.json"
+    if named:
+        meta_url = _shopify_named_base(domain) + "/meta.json"
     if named and not shopify_named_read_admit(meta_url):
         return None
     if not await host_stop.admit(meta_url):
