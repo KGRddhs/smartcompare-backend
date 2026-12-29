@@ -2807,12 +2807,18 @@ async def _run(args: argparse.Namespace, mode: str, client: Any) -> int:
             for name, count in walk.rules.counts.items() if stands else ():
                 common.bump(rule_totals, name, count)
         if walk.rules.odd:
-            shown = walk.rules.shown(min(OPTION_TEXTS_HOST, option_texts))
-            option_texts -= len(shown)
-            logger.info("%s option_texts host=%s logged %d of %d", PREFIX, walk.host, len(shown), len(walk.rules.odd))
-            for (kind, text), options in shown:
-                logger.info("%s option_text host=%s options=%d kind=%s text=%s", PREFIX, walk.host, options, kind,
-                            _perf_title(text))
+            # OPTION-WORD: the host's texts of a counting night; a fault is one WARNING with its type name and
+            # never ends the run.
+            try:
+                shown = walk.rules.shown(min(OPTION_TEXTS_HOST, option_texts))
+                option_texts -= len(shown)
+                logger.info("%s option_texts host=%s logged %d of %d", PREFIX, walk.host, len(shown),
+                            len(walk.rules.odd))
+                for (kind, text), options in shown:
+                    logger.info("%s option_text host=%s options=%d kind=%s text=%s", PREFIX, walk.host, options, kind,
+                                _perf_title(text))
+            except Exception as exc:  # noqa: BLE001 - one host's option texts never end the run
+                logger.warning("%s option_texts_skipped host=%s (%s)", PREFIX, walk.host, type(exc).__name__)
         if text_total is not None and walk.text is not None:
             # RDR-TEXT: the host's lines, its counts join the run's; a fault is one WARNING with its type name
             # and never ends the run.

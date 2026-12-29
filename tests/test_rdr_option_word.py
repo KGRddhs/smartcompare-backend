@@ -4,6 +4,7 @@ bottle gets no row. Every shop, product and text is invented; no row opens a con
 
 import collections
 import json
+import logging
 import types
 
 import pytest
@@ -1234,6 +1235,33 @@ def test_w7c_the_texts_of_a_night_have_a_bound(monkeypatch, tmp_path, caplog):
         for pair in ((SHOP, 10), (SHOP_2, 3), (third, 0))
     ]
     assert [line for line in lines if line[0] == "s"] == heads and len(lines) == 16
+
+
+def test_w7i_a_fault_in_the_texts_ends_nothing(monkeypatch, tmp_path, caplog):
+    """A warning stands where one shop's texts would: every other line, call and row is as without it."""
+    world = perf._join(_shop(_odd(3)), _shop(_odd(3), SHOP_2, 2))
+    also = [("ENABLE_FEED_WALKER_TEXT_READ", "true")]
+    whole = _night(monkeypatch, tmp_path, caplog, world, "true", more=also)
+    real, asked = rules.RowRules.shown, []
+
+    def shown(self, most):
+        asked.append(most)
+        if len(asked) == 1:
+            raise KeyError(NAME)
+        return real(self, most)
+
+    monkeypatch.setattr(rules.RowRules, "shown", shown)
+    run = _night(monkeypatch, tmp_path, caplog, world, "true", more=also)
+    assert _same(run, whole) and len(asked) == 2 and run.rc == whole.rc == 0
+    texts = tuple("[FEED_WALKER] option_text%s host=%s" % (s, SHOP) for s in ("s", ""))
+    own = [n for n, line in enumerate(whole.records) if line[2].startswith(texts)]
+    told = "[FEED_WALKER] option_texts_skipped host=%s (KeyError)" % SHOP
+    warning = (whole.records[own[0]][0], logging.WARNING, told)
+    before, after = whole.records[: own[0]], whole.records[own[-1] + 1 :]
+    assert len(own) == 4 and run.records == [*before, warning, *after]
+    # the shop's own later lines are among them, those of the other counting switch too
+    later = [text.split()[1] for _, _, text in after if " host=%s " % SHOP in text]
+    assert {"text", "strict"} <= set(later)
 
 
 def test_w8_a_page_of_one_price_is_only_counted(monkeypatch, tmp_path, caplog):
