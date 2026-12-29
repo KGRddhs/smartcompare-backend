@@ -115,3 +115,7 @@ tests/test_sv0_price_life.py
 scripts/gate_count.py
 tests/test_gate_count.py
 tests/test_sv0_lowest_first.py
+app/services/stored_price_key.py
+tests/test_ck2b_p2_6_key_reading.py
+tests/test_ck2b_p2_6_hook.py
+tests/test_ck2b_p2_6_pack_price.py

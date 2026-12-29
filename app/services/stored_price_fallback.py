@@ -43,6 +43,28 @@ longer look of PRICE-LIFE is taken, as before, where no younger price came throu
 early read hands over the whole order, and the step picks from it with the live result. "dry": the
 price of today is shown, and a line of numbers says what "apply" would change. No word adds a read.
 
+CK2b-P2-6: ``ENABLE_KB_KEY_SERVE`` (``dry``, ``apply`` or ``apply_silent``; default and any other word:
+off; read per compare and only with the main switch on). The step compares a question with the stored
+titles by the word lists below; this switch has them compared by the rules of the store key
+(``stored_price_key``). Off, that module is not loaded and nothing is read, logged or answered otherwise
+than before.
+
+- ``apply``: the store key's reading says which stored product and which address answer the question. Only
+  listings that state all that was asked answer. A price which says that its listing is a pack, although
+  no word does, is held back: size and price are the same whole multiple of a smaller size's, of the same
+  perfume at the same shop. Which of the others is shown is decided as without this switch. A question
+  that the key has no words for, a house that it leaves open and a fault of the reading keep the word
+  lists.
+- ``apply_silent``: as ``apply``. Only where no such listing has a price, also no older one, and none of
+  their prices contradict each other, those of other shops are asked that leave out the gender, or say
+  "unisex" where the question names none, then those that leave out the strength. Such a price has a word
+  of its own, ``served_silent``.
+- ``dry``: the step answers as before. After its last write a thread of its own judges the same question
+  once more, as ``apply_silent`` would, for one line of fixed words and numbers, in which 0 at ``unsaid``
+  is what ``apply`` would show. Such a count runs one at a time in the process, does not start beside two
+  live reads, takes none of their places, has its own connection and its own time limit, and changes
+  nothing.
+
 What it does. For a Bahrain fragrance comparison, ONE step after the fairness
 reconcile and the two pre-scoring guards (and before scoring and any yield) looks
 at each product slot whose price the user would NOT see, decided by the builder's
@@ -95,7 +117,15 @@ name>`` per fault. A compare that ends before the step leaves no line. PRICE-LOW
 INFO line ``[SV0L] changed=<0 or 1> drop=<n> gained=<0 or 1> late=<n>`` per slot where a price came
 through the offer rules (changed: "apply" shows another price; drop: how much lower it is, in whole
 steps of ten percent; gained: it shows one where today shows none; late: the prices it passed over),
-and one WARNING ``[SV0L] not counted: <type name>`` on a fault of the count.
+and one WARNING ``[SV0L] not counted: <type name>`` on a fault of the count. CK2b-P2-6, ``dry``: one
+INFO line ``[SV0K] r0=<reason> k0=<reason> same0=<1|0|-> unsaid0=<0|1|2|-> r1= k1= same1= unsaid1=
+gender_not_asked=<n> address_silent=<n> strength_by_gender=<n> pack_price=<n> pack_unread=<n>
+fault=<type name|-> ms=<int>`` per compare with something to count (r: the word lists' reason; k: the
+store key's; same: shop and price are the same; unsaid: the price's listing leaves out nothing, the
+gender (or says "unisex" where the question names none), the strength; then the rows, addresses and
+prices that were held back). The other two words: one WARNING ``[SV0K] reading failed: <type name>`` where the
+word lists had to answer for it, or where the look at the packs failed and no price is shown; and one
+line ``[SV0K] refused: <pack_price|pack_unread>`` for each price that was held back as a pack's.
 
 Seams for tests: ``_now``, ``_monotonic``, ``_admin_client``, ``_early_client``, ``_read_store``;
 ``SV0_PLACE_WORDS`` and ``SV0_EXTRA_HOUSES`` are read at call time.
@@ -138,6 +168,13 @@ SV0_PRICE_LIFE_SWITCH = "ENABLE_SV0_PRICE_LIFE"
 SV0_LOWEST_SWITCH = "ENABLE_SV0_LOWEST_FIRST"
 SV0_LOWEST_DRY = "dry"
 SV0_LOWEST_APPLY = "apply"
+#: CK2b-P2-6: the stored titles are read by the store key: "apply" answers by it, from listings that
+#: state all that was asked; "apply_silent" also from those that leave something out; "dry" only counts;
+#: any other word is off (read per compare, only with the main switch on).
+SV0_KEY_SWITCH = "ENABLE_KB_KEY_SERVE"
+SV0_KEY_DRY = "dry"
+SV0_KEY_APPLY = "apply"
+SV0_KEY_SILENT = "apply_silent"
 
 # --------------------------------------------------------------------------- the relations
 SV0_PRODUCTS_TABLE = "kb_products"
@@ -181,6 +218,8 @@ SV0_MAX_INFLIGHT = 2
 SV0_MAX_EARLY_INFLIGHT = 2
 #: SV0-EARLY: an early read still running this long after its start is not waited for.
 SV0_EARLY_MAX_AGE_SECONDS = 5.0
+#: CK2b-P2-6: the time limit of a count (dry), as long as the step's own read has.
+SV0_COUNT_SECONDS = 1.5
 #: Shops per slot at most.
 SV0_MAX_SHOPS = 5
 #: Row bounds of the read (reaching a bound is an overflow: refused).
@@ -242,7 +281,14 @@ SV0_UNISEX_WORD = "unisex"
 # --------------------------------------------------------------------------- reasons
 R_SERVED = "served"
 R_SERVED_OLD = "served_old"  # PRICE-LIFE: older than SV0_MAX_AGE_SECONDS
+R_SERVED_SILENT = "served_silent"  # CK2b-P2-6: of any age, by a listing that leaves something out
+R_ONLY_SILENT = "only_silent"  # CK2b-P2-6: "apply" has no other listing
 R_SHOWN = "-"
+#: CK2b-P2-6: a slot that ends so has no answer that a count could be compared with.
+SV0_NO_ANSWER: FrozenSet[str] = frozenset({"no_time", "busy", "timeout", "read_failed"})
+#: CK2b-P2-6: what the store key held back, as the count's line gives it.
+SV0_KEY_HELD: Tuple[str, ...] = ("gender_not_asked", "address_silent", "strength_by_gender", "pack_price",
+                                 "pack_unread")
 
 _WORD_RE = re.compile(r"[a-z0-9]+")
 _SPACED_DASH_RE = re.compile("\\s[-\u2013]\\s")
@@ -255,6 +301,8 @@ _EARLY_INFLIGHT: Dict[str, int] = {"n": 0}
 _EARLY_LOCK = threading.Lock()
 _EARLY_CLIENT: Dict[str, Any] = {}
 _EARLY_CLIENT_LOCK = threading.Lock()
+#: CK2b-P2-6: the one place for a count in the process, beside the live reads' places.
+_COUNT_PLACE = threading.Lock()
 
 
 class _Refused(Exception):
@@ -263,6 +311,10 @@ class _Refused(Exception):
     def __init__(self, reason: str) -> None:
         super().__init__(reason)
         self.reason = reason
+
+
+class _KeyFault(Exception):
+    """CK2b-P2-6: a fault of the reading by the store key (carries its type name only)."""
 
 
 # --------------------------------------------------------------------------- switch and seams
@@ -299,6 +351,18 @@ def _lowest_mode() -> str:
     """PRICE-LOWEST: "dry" or "apply"; every other word is off. Read PER CALL, and only where a
     shop's price came through the offer rules (never with the main switch off)."""
     return os.getenv(SV0_LOWEST_SWITCH, "").strip().lower()
+
+
+def _key_mode() -> str:
+    """CK2b-P2-6: "dry", "apply" or "apply_silent"; every other word is off. Never read with the main
+    switch off. Read here and not in the module of the reading, which stays unloaded while it is off."""
+    return os.getenv(SV0_KEY_SWITCH, "").strip().lower()
+
+
+def _key_answers() -> str:
+    """CK2b-P2-6: the switch's word where the store key answers, else ""."""
+    mode = _key_mode()
+    return mode if mode in (SV0_KEY_APPLY, SV0_KEY_SILENT) else ""
 
 
 def _now() -> datetime:
@@ -741,22 +805,29 @@ def _row_fit(ps: Any, row: Dict[str, Any], ask: Dict[str, Any], groups: Sequence
     asked_core = _core(ps, ask["core_src"], runs)
     if use_named:
         row["asked_core"] = asked_core
-    row_core = _core(ps, row["name"], [row["whole"], row["head"]])
-    if row_core != asked_core:
-        if asked_core and asked_core < row_core:
-            return _extra_reason(ps, _tokens(ps, row["name"]), row["name"], ask, row, groups) or ""
-        return ""
+    reading = ask.get("reading")  # CK2b-P2-6: None: by the word lists
+    if reading is not None:
+        why = reading.product(row["id"])
+        if why is not None:
+            return why
+    else:
+        row_core = _core(ps, row["name"], [row["whole"], row["head"]])
+        if row_core != asked_core:
+            if asked_core and asked_core < row_core:
+                return _extra_reason(ps, _tokens(ps, row["name"]), row["name"], ask, row, groups) or ""
+            return ""
     if not any(len(t) >= SV0_MIN_CORE_CHARS for t in asked_core):
         return "asked_core_short"
     if not ask["own_text"] and not asked_core <= ask["qtok"]:
         return "asked_core_not_typed"
-    if row["concentration"] != ask["conc"] or (_conc_labels(ps, row["name"]) - {ask["conc"]}):
-        return "conc_mismatch"
-    col = row["audience"]
-    col_aud = "none" if col is None else (col if col in ("men", "women", "unisex") else "both")
-    sides = {ask["aud"], col_aud, _aud(ps, row["name"])}
-    if len(sides) != 1 or "both" in sides:
-        return "audience_doubt"
+    if reading is None:
+        if row["concentration"] != ask["conc"] or (_conc_labels(ps, row["name"]) - {ask["conc"]}):
+            return "conc_mismatch"
+        col = row["audience"]
+        col_aud = "none" if col is None else (col if col in ("men", "women", "unisex") else "both")
+        sides = {ask["aud"], col_aud, _aud(ps, row["name"])}
+        if len(sides) != 1 or "both" in sides:
+            return "audience_doubt"
     raw_tokens = set(ask["raw_run"])
     if (set(_tokens(ps, row["name"])) & SV0_PACK_WORDS) - raw_tokens:
         return "pack_word"
@@ -882,28 +953,34 @@ def _address_reason(ps: Any, offer: Dict[str, Any], row: Dict[str, Any], ask: Di
     seg = _slug(offer["url"])
     if not seg or "%" in seg:
         return "slug_unverified", ()
+    by_key = ask.get("reading") is not None  # CK2b-P2-6: _said has noted the store key's word
     asked_core = row["asked_core"]
     if not any(ch.isdigit() for t in asked_core for ch in t):
         seg = _DIGITS_TAIL_RE.sub("", seg)
     slug = seg.replace("-", " ").replace("_", " ")
     slug_run = _tokens(ps, slug)
-    slug_core = _core(ps, slug, [row["whole"], row["head"]])
-    if slug_core != asked_core:
-        extra = None
-        if asked_core and asked_core < slug_core:
-            extra = _extra_reason(ps, slug_run, slug, ask, row, groups)
-        return extra or "slug_unverified", slug_run
+    if by_key:
+        if offer["page"]:
+            return offer["page"], slug_run
+    else:
+        slug_core = _core(ps, slug, [row["whole"], row["head"]])
+        if slug_core != asked_core:
+            extra = None
+            if asked_core and asked_core < slug_core:
+                extra = _extra_reason(ps, slug_run, slug, ask, row, groups)
+            return extra or "slug_unverified", slug_run
     if (set(slug_run) & SV0_PACK_WORDS) - set(ask["raw_run"]):
         return "pack_word", slug_run
-    stated = {a for a in (ask["aud"], row["col_aud"], _aud(ps, row["name"])) if a != "none"}
-    slug_aud = _aud(ps, slug)
-    if stated:
-        if len(stated) != 1 or slug_aud != next(iter(stated)):
+    if not by_key:
+        stated = {a for a in (ask["aud"], row["col_aud"], _aud(ps, row["name"])) if a != "none"}
+        slug_aud = _aud(ps, slug)
+        if stated:
+            if len(stated) != 1 or slug_aud != next(iter(stated)):
+                return "slug_unverified", slug_run
+        elif slug_aud != "none":
             return "slug_unverified", slug_run
-    elif slug_aud != "none":
-        return "slug_unverified", slug_run
-    if _conc_labels(ps, slug) - {ask["conc"]}:
-        return "slug_unverified", slug_run
+        if _conc_labels(ps, slug) - {ask["conc"]}:
+            return "slug_unverified", slug_run
     slug_sizes = _sizes(ps, slug)
     if slug_sizes and slug_sizes != {ask["size"]}:
         return "slug_unverified", slug_run
@@ -1008,15 +1085,26 @@ def _median(values: List[float]) -> float:
     return vals[mid] if n % 2 else (vals[mid - 1] + vals[mid]) / 2.0
 
 
-def _verdicts(ps: Any, dh: Any, offers: List[Dict[str, Any]], shops: Dict[str, Dict[str, Any]],
-              shop_newest: Dict[str, Optional[datetime]], ctx: Dict[str, Any]) -> Tuple[List[Dict[str, Any]], str]:
-    """Steps 0 to 8: (the offers that came through, one per shop; the reason)."""
+def _warns(ps: Any, dh: Any, offer: Dict[str, Any], shop: Optional[Dict[str, Any]], ctx: Dict[str, Any]) -> bool:
+    """CK2b-P2-6: whether a price that the store key does not take still speaks of the asked bottle:
+    its address leaves the gender out, or the word lists take it."""
+    return any(_offer_reason(ps, dh, offer, shop, dict(ctx, ask=ask), False) in (None, "address_silent")
+               for ask in (ctx["ask"], ctx["plain"]))
+
+
+def _one_look(ps: Any, dh: Any, offers: List[Dict[str, Any]], shops: Dict[str, Dict[str, Any]],
+              shop_newest: Dict[str, Optional[datetime]], ctx: Dict[str, Any]
+              ) -> Tuple[List[Dict[str, Any]], str, List[Dict[str, Any]], bool]:
+    """Steps 0 to 8 at one age limit: (the offers that came through, one per shop; the reason; the
+    prices that speak of the bottle: one of each shop, or all of a shop whose own prices contradict
+    each other; whether a price was refused because another one contradicts it)."""
     window = timedelta(seconds=SV0_WALK_WINDOW_SECONDS)
     by_host: Dict[str, List[Dict[str, Any]]] = {}
     for o in offers:
         by_host.setdefault(o["host"], []).append(o)
     serve_kept: Dict[str, Dict[str, Any]] = {}
     pool_kept: Dict[str, Dict[str, Any]] = {}
+    speaking: List[Dict[str, Any]] = []
     shop_reason: Dict[str, str] = {}
     longer, young = ctx.get("max_age", 0) > SV0_MAX_AGE_SECONDS, []  # PRICE-LIFE
     for host in sorted(by_host):
@@ -1031,10 +1119,15 @@ def _verdicts(ps: Any, dh: Any, offers: List[Dict[str, Any]], shops: Dict[str, D
         older = [o for o in rows if o not in cands]
         # pool (no rung, no stock, no terms): the newest walk only
         pool_pass = [o for o in cands if _offer_reason(ps, dh, o, shop, ctx, False) is None]
+        if not pool_pass and ctx.get("plain") is not None:  # CK2b-P2-6
+            pool_pass = [o for o in cands if _warns(ps, dh, o, shop, ctx)]
         if pool_pass:
             pk, _pr = _collision(pool_pass)
             if pk is not None:
                 pool_kept[host] = pk
+            speaking += [pk] if pk is not None else pool_pass
+        elif ctx.get("plain") is not None:  # CK2b-P2-6: over the age limit it still speaks, not here
+            speaking += [o for o in cands if _warns(ps, dh, o, shop, {**ctx, "now": o["seen"]})]
         if longer:  # PRICE-LIFE: the shop's price in the pool of the seven days
             yk, _yr = _collision([o for o in pool_pass if (ctx["now"] - o["seen"]).total_seconds() <= SV0_MAX_AGE_SECONDS])
             if yk is not None:
@@ -1082,14 +1175,31 @@ def _verdicts(ps: Any, dh: Any, offers: List[Dict[str, Any]], shops: Dict[str, D
                 shop_reason[host] = "far_price"
                 continue
         passing_hosts.append(host)
+    contradicted = not {"far_price", "collision"}.isdisjoint(shop_reason.values())
     if not passing_hosts:
-        if "max_age" not in ctx and _price_life_on():  # PRICE-LIFE
-            ctx = {**ctx, "max_age": SV0_LONG_AGE_SECONDS}
-            return _verdicts(ps, dh, offers, shops, shop_newest, ctx)
         for host in sorted(shop_reason):
-            return [], shop_reason[host]
-        return [], "no_offer"
-    return [serve_kept[h] for h in passing_hosts], R_SERVED
+            return [], shop_reason[host], speaking, contradicted
+        return [], "no_offer", speaking, contradicted
+    return [serve_kept[h] for h in passing_hosts], R_SERVED, speaking, contradicted
+
+
+def _both_ages(ps: Any, dh: Any, offers: List[Dict[str, Any]], shops: Dict[str, Dict[str, Any]],
+               shop_newest: Dict[str, Optional[datetime]], ctx: Dict[str, Any]
+               ) -> Tuple[List[Dict[str, Any]], str, List[Dict[str, Any]], bool]:
+    """_one_look; without an age limit in ctx: with seven days and, where no price came through and
+    PRICE-LIFE is on, once more with fourteen."""
+    look = _one_look(ps, dh, offers, shops, shop_newest, ctx)
+    if not look[0] and "max_age" not in ctx and _price_life_on():  # PRICE-LIFE
+        look = _one_look(ps, dh, offers, shops, shop_newest, {**ctx, "max_age": SV0_LONG_AGE_SECONDS})
+    return look
+
+
+def _verdicts(ps: Any, dh: Any, offers: List[Dict[str, Any]], shops: Dict[str, Dict[str, Any]],
+              shop_newest: Dict[str, Optional[datetime]], ctx: Dict[str, Any]) -> Tuple[List[Dict[str, Any]], str]:
+    """Steps 0 to 8: (the offers that came through, one per shop; the reason)."""
+    if "packs" in ctx:  # CK2b-P2-6
+        return _by_steps(ps, dh, offers, shops, shop_newest, ctx)
+    return _both_ages(ps, dh, offers, shops, shop_newest, ctx)[:2]
 
 
 def _offer_verdict(ps: Any, dh: Any, offers: List[Dict[str, Any]], shops: Dict[str, Dict[str, Any]],
@@ -1158,6 +1268,84 @@ def _log_lowest(dh: Any, slot: Dict[str, Any], tried: Any, got: Any) -> None:
             drop = int(10 * (1 - price["amount"] / shown["amount"]) + 1e-9) * 10
         logger.info("[SV0L] changed=%d drop=%d gained=%d late=%d", bool(price and shown and price != shown), drop,
                     bool(price and not shown), late)
+
+
+# --------------------------------------------------------------------------- CK2b-P2-6: by the store key
+def _by_steps(ps: Any, dh: Any, offers: List[Dict[str, Any]], shops: Dict[str, Dict[str, Any]],
+              shop_newest: Dict[str, Optional[datetime]], ctx: Dict[str, Any]) -> Tuple[List[Dict[str, Any]], str]:
+    """The looks by the store key. First the offers that state all that is asked, alone, the older ones
+    too. Only where none of them has a price and none contradicts another, those that leave out one thing
+    join them, and so on ("apply" has given the first ones alone). A price of a later step is one of a shop
+    without an offer in the steps before it, and near every price of theirs that speaks, also one over the
+    age limit. What may be the price of a pack is held back, and no step follows it; where nothing is left,
+    that is the reason."""
+    word = "no_offer"
+    for step in sorted({o.get("unsaid", 0) for o in offers}):
+        joined = [o for o in offers if o.get("unsaid", 0) <= step]
+        earlier = {o.get("shop") for o in joined if o.get("unsaid", 0) < step}
+        passing, reason, speaking, contradicted = _both_ages(ps, dh, joined, shops, shop_newest, ctx)
+        added = [o for o in passing if o.get("shop") not in earlier]
+        before = [o["amount"] for o in speaking if o.get("unsaid", 0) < step]
+        near = [o for o in added
+                if all(max(o["amount"], b) <= SV0_FAR_RATIO * min(o["amount"], b) for b in before)]
+        if near:
+            held = [_held_back(o, *ctx["packs"]) for o in near]
+            return [o for o, why in zip(near, held) if why is None], reason if None in held else held[0]
+        if added:
+            return [], "far_price"
+        word = word if passing else reason
+        if contradicted:
+            break
+    return [], word
+
+
+@contextlib.contextmanager
+def _key_faults() -> Iterator[None]:
+    """A fault in here is one of the reading, not of the read: the slot goes back to the word lists."""
+    try:
+        yield
+    except Exception as exc:  # noqa: BLE001 - whatever it was
+        raise _KeyFault(type(exc).__name__) from exc
+
+
+def _by_key(ask: Dict[str, Any], rows: List[Dict[str, Any]], bad_rows: bool) -> Dict[str, Any]:
+    """The question with the store key of each product, with the reading by the key and with what that
+    holds back; without the last two where the key has no words for the question. Two spellings of one
+    house are then one house group: the known one, or the shorter one."""
+    with _key_faults():
+        from app.services import stored_price_key
+
+        reading = stored_price_key.KeyReading(ask["core_src"], ask["raw"], ask["conc"],
+                                              None if ask["aud"] == "none" else ask["aud"], rows, doubt=bad_rows)
+        keys = {row["id"]: reading.key(row["id"]) for row in rows}
+        if not reading.applies:
+            return dict(ask, keys=keys)
+        houses = {row["id"]: reading.house(row["id"]) for row in rows}
+        words = [reading.product(row["id"]) for row in rows]  # the reading keeps them for _row_fit
+    known = {frozenset(k) for k in ask["known"]}
+    group: Dict[str, FrozenSet[str]] = {}
+    for row in sorted(rows, key=lambda r: (r["group"] not in known, len(r["group"]), sorted(r["group"]))):
+        row["own_group"] = row["group"]
+        if houses[row["id"]]:
+            row["group"] = group.setdefault(houses[row["id"]], row["group"])
+    return dict(ask, keys=keys, reading=reading, held={word: words.count(word) for word in SV0_KEY_HELD})
+
+
+def _said(dh: Any, reading: Any, offers: List[Dict[str, Any]], product_of: Dict[str, str], asked: set,
+          sold: set) -> List[Dict[str, Any]]:
+    """The offers of the ``asked`` size rows that may answer by the reading, each with its shop, with
+    what it leaves unsaid and with what is against its page address (None: nothing). The offers of smaller
+    sizes only tell the reading more of their products."""
+    pages, smaller = {}, []
+    for n, o in enumerate(offers):
+        product_id, segment = product_of[o["variant_id"]], _slug(o["url"])
+        if o["variant_id"] in asked:
+            pages[n] = (product_id, _shop_label(dh, o["host"]) or o["host"], segment)
+        else:
+            smaller.append((product_id, segment))
+    ranks = reading.rank(pages, sold, smaller)
+    return [dict(offers[n], shop=pages[n][1], unsaid=ranks[n], page=reading.address(pages[n][0], pages[n][2]))
+            for n in sorted(ranks)]
 
 
 # --------------------------------------------------------------------------- 3f the read
@@ -1238,7 +1426,21 @@ def _judge_slot(ps: Any, dh: Any, client: Any, slot: Dict[str, Any], now: dateti
             row.update(whole=whole, head=head, group=group, name_run=_tokens(ps, row["name"]))
             col = row["audience"]
             row["col_aud"] = "none" if col is None else (col if col in ("men", "women", "unisex") else "both")
-        chosen, no_house, word_rule = _choose(ps, rows, ask)
+        plain, reading, keys = ask, None, {}
+        if slot.get("by_key"):  # CK2b-P2-6
+            if "key_fault" not in slot:
+                ask = _by_key(ask, rows, bad_rows)
+            reading, keys, slot["held"] = ask.get("reading"), ask.get("keys", {}), ask.get("held", {})
+        try:
+            chosen, no_house, word_rule = _choose(ps, rows, ask)
+        except _Refused as refusal:
+            if reading is None or refusal.reason != "house_ambiguous":
+                raise
+            # another shop files it under its own brand: the word lists leave that row out
+            ask, reading, slot["held"] = plain, None, {}
+            for row in rows:
+                row["group"] = row["own_group"]
+            chosen, no_house, word_rule = _choose(ps, rows, ask)
         _rule_f(ps, chosen, ask, no_house)
         # C4: a one-word core W stands as a whole token in no product name of another
         # house group among every row Q1 and Q2 returned (a malformed row is a doubt), and
@@ -1254,6 +1456,16 @@ def _judge_slot(ps: Any, dh: Any, client: Any, slot: Dict[str, Any], now: dateti
                                  for r in rows)
             word_unique[row["id"]] = unique
         ids = sorted(r["id"] for r in chosen)
+        beside: set = set()
+        if reading is not None:  # CK2b-P2-6: the same read takes in the products that tell more of these
+            with _key_faults():
+                beside = {other for i in ids for other in reading.beside(i)}
+                ids = sorted({*ids, *beside, *(twin for i in ids for twin in reading.twins(i))})
+        same: set = set()
+        if keys:  # CK2b-P2-6: every product row of these bottles, for their other sizes (_pack)
+            asked_keys = {keys[r["id"]] for r in chosen}
+            same = {i for i in keys if keys[i] in asked_keys}
+            ids = sorted({*ids, *same})
         q3 = _data(client.table(SV0_VARIANTS_TABLE).select(SV0_VARIANT_COLUMNS)
                    .in_("product_id", ids).limit(SV0_VARIANT_ROWS_LIMIT).execute())
         if len(q3) >= SV0_VARIANT_ROWS_LIMIT:
@@ -1274,19 +1486,51 @@ def _judge_slot(ps: Any, dh: Any, client: Any, slot: Dict[str, Any], now: dateti
         if not matched:
             raise _Refused("conc_mismatch" if conc_off else "no_variant_size")
         vids = sorted(matched)
+        product_of: Dict[str, Any] = {}
+        heard: set = set()
+        sold: set = set()
+        if reading is not None:  # CK2b-P2-6: also the offers of the products that may not answer
+            sizes = [v for v in q3 if isinstance(v, dict) and isinstance(v.get("id"), str)]
+            product_of = {v["id"]: v.get("product_id") for v in sizes}
+            sizes = [v for v in sizes if v.get("size_ml") == ask["size"]]
+            heard = {v["id"] for v in sizes if v.get("product_id") in beside}
+            sold = {v.get("product_id") for v in sizes if v.get("concentration") in (None, ask["conc"])}
+            vids = sorted({*matched, *heard})
+        bottles: Dict[str, Tuple[str, Optional[int]]] = {}
+        small: set = set()
+        if same:  # CK2b-P2-6: the same read takes in the smaller sizes of the same bottles (_pack)
+            with _in_doubt(slot):
+                bottles = {v["id"]: (keys[v["product_id"]], v.get("size_ml")) for v in q3
+                           if isinstance(v, dict) and isinstance(v.get("id"), str) and v.get("product_id") in same}
+                small = _smaller(bottles, ask["size"])
+            vids = sorted({*vids, *small})
         since = _iso_z(now - timedelta(days=SV0_OFFER_LOOKBACK_DAYS))
         q4 = _data(client.table(SV0_OFFERS_TABLE).select(SV0_OFFER_COLUMNS).in_("variant_id", vids)
                    .gte(SV0_SEEN_COLUMN, since).limit(SV0_OFFER_ROWS_LIMIT).execute())
         if len(q4) >= SV0_OFFER_ROWS_LIMIT:
-            raise _Refused("too_many")
-        offers = [o for o in (_parse_offer(r) for r in q4) if o is not None and o["variant_id"] in matched]
+            raise _Refused("pack_unread" if small else "too_many")
+        read = [o for o in (_parse_offer(r) for r in q4) if o is not None]
+        if small and len(read) < len(q4):  # CK2b-P2-6: a smaller size's price may be among the lost ones
+            raise _Refused("pack_unread")
+        offers = [o for o in read if o["variant_id"] in matched]
+        if reading is not None:  # CK2b-P2-6
+            with _key_faults():
+                offers = _said(dh, reading, read, product_of, {*matched, *heard}, sold)
+            slot["held"]["address_silent"] = sum(o["page"] == "address_silent" for o in offers)
+            if offers and slot["by_key"] != SV0_KEY_SILENT:
+                offers = [o for o in offers if not o["unsaid"]]
+                if not offers:
+                    raise _Refused(R_ONLY_SILENT)
         if not offers:
             raise _Refused("no_offer")
         hosts = sorted({o["host"] for o in offers})
         shops: Optional[Dict[str, Dict[str, Any]]] = None
         if len(hosts) > SV0_MAX_SHOPS and _market_bound_on():
             offers, hosts, shops = _served_market(client, offers)  # SV0-MKT
-        if len(hosts) > SV0_MAX_SHOPS:
+        if len(hosts) > SV0_MAX_SHOPS and reading is not None:  # CK2b-P2-6: then without the silent ones
+            offers = [o for o in offers if not o["unsaid"]]
+            hosts = sorted({o["host"] for o in offers})
+        if len(hosts) > SV0_MAX_SHOPS or not hosts:
             raise _Refused("too_many")
         if shops is None:
             q5 = _data(client.table(SV0_MERCHANTS_TABLE).select(SV0_MERCHANT_COLUMNS)
@@ -1300,6 +1544,10 @@ def _judge_slot(ps: Any, dh: Any, client: Any, slot: Dict[str, Any], now: dateti
             shop_newest[host] = _ts(first.get(SV0_SEEN_COLUMN))
         ctx = {"now": now, "ask": ask, "groups": groups, "rows_by_variant": matched,
                "no_house": no_house, "word_rule": word_rule, "word_unique": word_unique}
+        if slot.get("by_key"):  # CK2b-P2-6
+            ctx.update(plain=None if reading is None else plain, packs=(slot, read, bottles))
+            # for a count's line; of a page under two titles the one that says more: its shop shows no other
+            slot["said"] = {o["url"]: o.get("unsaid", 0) for o in sorted(offers, key=lambda o: -o.get("unsaid", 0))}
         winner, reason = _offer_verdict(ps, dh, offers, shops, shop_newest, ctx)
         if winner is None:
             raise _Refused(reason)
@@ -1316,6 +1564,60 @@ def _judge_slot(ps: Any, dh: Any, client: Any, slot: Dict[str, Any], now: dateti
         return _last_checks(ps, slot, winner, ctx)  # never a fallback to another shop
     except _Refused as refusal:
         return None, refusal.reason
+    except _KeyFault as fault:  # CK2b-P2-6: this slot once more, by the word lists
+        _key_failed(slot, str(fault))
+        return _judge_slot(ps, dh, client, slot, now)
+
+
+def _key_failed(slot: Dict[str, Any], fault: str) -> None:
+    slot["key_fault"] = fault
+    if _key_answers():  # a count has it in its line
+        logger.warning("[SV0K] reading failed: %s", fault)
+
+
+@contextlib.contextmanager
+def _in_doubt(slot: Dict[str, Any]) -> Iterator[None]:
+    """CK2b-P2-6: a fault in the look at the packs. In doubt a price stays hidden."""
+    try:
+        yield
+    except Exception as exc:  # noqa: BLE001 - whatever it was
+        _key_failed(slot, type(exc).__name__)
+        raise _Refused("pack_unread") from exc
+
+
+def _smaller(bottles: Dict[str, Tuple[str, Optional[int]]], size: int) -> set:
+    """CK2b-P2-6: the size rows that fit into the asked size two times or more."""
+    from app.services import stored_price_key
+
+    return {i for i, (_key, ml) in bottles.items() if stored_price_key.multiple(size, ml)}
+
+
+def _pack(offer: Dict[str, Any], read: List[Dict[str, Any]],
+          bottles: Dict[str, Tuple[str, Optional[int]]]) -> Optional[str]:
+    """CK2b-P2-6: why a price that may be shown may be the one of a pack that does not say so; None
+    where nothing speaks for it. bottles: the key and the size of the size rows that may answer, and
+    of their smaller sizes."""
+    if not bottles:
+        return None
+    from app.services import stored_price_key
+
+    shown, *others = [
+        stored_price_key.Stored(*bottles[o["variant_id"]], o["host"], o["currency"], o["amount"], o["lvs"])
+        for o in [offer, *(o for o in read if o["variant_id"] in bottles)]]
+    return stored_price_key.unsaid_pack(shown, others)
+
+
+def _held_back(offer: Dict[str, Any], slot: Dict[str, Any], read: List[Dict[str, Any]],
+               bottles: Dict[str, Tuple[str, Optional[int]]]) -> Optional[str]:
+    """CK2b-P2-6: _pack, asked once for a price that came through, counted and named in a line."""
+    if "pack" not in offer:
+        with _in_doubt(slot):
+            offer["pack"] = why = _pack(offer, read, bottles)
+        if why is not None:
+            slot["held"][why] = slot["held"].get(why, 0) + 1
+            if _key_answers():  # a count has it in its line
+                logger.info("[SV0K] refused: %s", why)
+    return offer["pack"]
 
 
 def _last_checks(ps: Any, slot: Dict[str, Any], offer: Dict[str, Any], ctx: Dict[str, Any]
@@ -1336,6 +1638,8 @@ def _last_checks(ps: Any, slot: Dict[str, Any], offer: Dict[str, Any], ctx: Dict
         showable = False
     if not showable:
         return None, "not_showable"
+    if offer.get("unsaid"):  # CK2b-P2-6
+        return price, R_SERVED_SILENT
     old = (ctx["now"] - offer["seen"]).total_seconds() > SV0_MAX_AGE_SECONDS  # PRICE-LIFE
     return price, R_SERVED_OLD if old else R_SERVED
 
@@ -1389,7 +1693,7 @@ def _early_slot(ps: Any, i: int, product: Any, query: Any, explicit_pair: Any) -
     name = product.get("name", "")
     full_name = dedup_brand_name(product.get("brand", ""), f"{name} {product.get('variant') or ''}".strip())
     return {"i": i, "ask": ask, "live_host": "", "oos_host": "", "full_name": full_name or name or "",
-            "category": SV0_CATEGORY}
+            "category": SV0_CATEGORY, "by_key": _key_answers()}
 
 
 def _early_done(place: Dict[str, bool]) -> None:
@@ -1496,7 +1800,7 @@ def _from_early(dh: Any, early: Dict[str, Any], slots: List[Dict[str, Any]], eli
     for slot in slots:
         i = slot["i"]
         job = early["jobs"].get(i)
-        if job is not None and any(job["slot"][key] != slot[key] for key in ("ask", "full_name", "category")):
+        if job is not None and any(job["slot"][key] != slot[key] for key in ("ask", "full_name", "category", "by_key")):
             job["state"], job = "other", None  # another question
         if job is not None and _take_early(dh, slot, job, reasons, served):
             del rest[i]
@@ -1536,6 +1840,105 @@ def _log_early(early: Dict[str, Any]) -> None:
         count["fault" if status == "fault" else job["state"]] += 1
     logger.info("[SV0E] started=%d used=%d unused=%d late=%d other=%d full=%d fault=%d", len(early["jobs"]),
                 count["used"], count["unused"], count["late"], count["other"], early["full"], count["fault"])
+
+
+# --------------------------------------------------------------------------- CK2b-P2-6: the count (dry)
+class _Timed:
+    """The count's client: no query starts once its time is up."""
+
+    def __init__(self, client: Any, until: float) -> None:
+        self._client, self._until = client, until
+
+    def table(self, name: str) -> Any:
+        if _monotonic() > self._until:
+            raise TimeoutError
+        return self._client.table(name)
+
+
+def _no_count(exc: BaseException) -> None:
+    """The line of a count that did not start; where that line fails too, nothing leaves here."""
+    with contextlib.suppress(Exception):
+        logger.warning("[SV0K] not started: %s", type(exc).__name__)
+
+
+def _count_plan(eligible: Dict[int, str], products: Any, product_data: Any, reasons: List[str],
+                served: Dict[int, Dict[str, Any]], query: Any, explicit_pair: Any) -> Optional[Dict[str, Any]]:
+    """What a count needs, taken BEFORE the writes: copies of the slots that the step has an answer
+    for, and that answer. None where there is none. Never raises."""
+    try:
+        wanted = {i: live_host for i, live_host in eligible.items() if reasons[i] not in SV0_NO_ANSWER}
+        if not wanted:
+            return None
+        return {"eligible": wanted, "products": {i: dict(products[i]) for i in wanted},
+                "product_data": {i: dict(product_data[i]) for i in wanted}, "reasons": list(reasons),
+                "served": {i: (price["retailer"], price["amount"]) for i, price in served.items()},
+                "query": query, "explicit_pair": explicit_pair, "now": _now(), "t0": _monotonic()}
+    except Exception as exc:  # noqa: BLE001 - the step's answer goes on
+        _no_count(exc)
+        return None
+
+
+def _start_count(plan: Dict[str, Any]) -> None:
+    """Starts the count in a thread of its own, so that it holds no thread of the app's pool either.
+    Without a place it is left out ("busy"). Never raises and never waits."""
+    try:
+        with _INFLIGHT_LOCK:
+            live = _INFLIGHT["n"]
+        with _EARLY_LOCK:
+            live += _EARLY_INFLIGHT["n"]
+        if live >= SV0_MAX_INFLIGHT or not _COUNT_PLACE.acquire(blocking=False):
+            _log_count(plan, [], dict.fromkeys(plan["eligible"], (None, "busy")), R_SHOWN, 0)
+            return
+        try:
+            threading.Thread(target=contextvars.copy_context().run, args=(_count, plan), name="sv0-count",
+                             daemon=True).start()
+        except BaseException:
+            _COUNT_PLACE.release()
+            raise
+    except Exception as exc:  # noqa: BLE001 - the step's answer stands
+        _no_count(exc)
+
+
+def _count(plan: Dict[str, Any]) -> None:
+    """The count (its own thread): the same slots judged as ``apply_silent`` judges them, on the early reads'
+    client, within its own time. No fault of it reaches a compare; it gives its place back when it ENDS."""
+    slots, got, fault, until = [], {}, R_SHOWN, plan["t0"] + SV0_COUNT_SECONDS
+    try:
+        slots = _slots(_ps(), _dh(), plan["eligible"], plan["products"], plan["product_data"], plan["query"],
+                       plan["explicit_pair"], [R_SHOWN, R_SHOWN])
+        if not slots:
+            return  # the question is not clear: the step has read nothing either
+        for slot in slots:
+            slot["by_key"] = SV0_KEY_SILENT
+        got = _read_store(_Timed(_early_client(), until), {"now": plan["now"], "slots": slots})
+        if _monotonic() > until:
+            raise TimeoutError
+    except BaseException as exc:  # noqa: BLE001 - a thread of its own: nothing may leave it
+        fault = type(exc).__name__
+        got = {i: (None, "timeout" if isinstance(exc, TimeoutError) else "read_failed") for i in plan["eligible"]}
+    finally:
+        _COUNT_PLACE.release()
+    with contextlib.suppress(Exception):
+        _log_count(plan, slots, got, fault, int(max(0.0, _monotonic() - plan["t0"]) * 1000))
+
+
+def _log_count(plan: Dict[str, Any], slots: List[Dict[str, Any]], got: Dict[int, Any], fault: str, ms: int) -> None:
+    """The count's one line: fixed words and whole numbers."""
+    by_slot = {slot["i"]: slot for slot in slots}
+    words: List[Any] = []
+    for i in (0, 1):
+        price, why = got.get(i, (None, R_SHOWN))
+        today = plan["served"].get(i)
+        same: Any = R_SHOWN
+        if price is not None and today is not None:
+            same = int((price["retailer"], price["amount"]) == today)
+        words += [plan["reasons"][i], why, same, R_SHOWN if price is None else by_slot[i]["said"][price["url"]]]
+    held = [sum(slot.get("held", {}).get(word, 0) for slot in slots) for word in SV0_KEY_HELD]
+    if fault == R_SHOWN:
+        fault = next((slot["key_fault"] for slot in slots if "key_fault" in slot), R_SHOWN)
+    logger.info("[SV0K] r0=%s k0=%s same0=%s unsaid0=%s r1=%s k1=%s same1=%s unsaid1=%s gender_not_asked=%d "
+                "address_silent=%d strength_by_gender=%d pack_price=%d pack_unread=%d fault=%s ms=%d",
+                *words, *held, fault, ms)
 
 
 # --------------------------------------------------------------------------- the entry
@@ -1579,7 +1982,7 @@ def _slots(ps: Any, dh: Any, eligible: Dict[int, str], products: Any, product_da
             continue
         slots.append({"i": i, "ask": ask, "live_host": live_host, "oos_host": oos_host,
                       "full_name": pd.get("full_name") or pd.get("name") or "",
-                      "category": pd.get("category")})
+                      "category": pd.get("category"), "by_key": _key_answers()})
     return slots
 
 
@@ -1589,7 +1992,7 @@ def _settle(i: int, got: Any, reasons: List[str], served: Dict[int, Dict[str, An
         reasons[i] = "read_failed"
         return
     price, why = got
-    if isinstance(price, dict) and why in (R_SERVED, R_SERVED_OLD):
+    if isinstance(price, dict) and why in (R_SERVED, R_SERVED_OLD, R_SERVED_SILENT):
         served[i] = price
     reasons[i] = why
 
@@ -1641,7 +2044,10 @@ async def _fill(product_data: Any, products: Any, *, query: Any, explicit_pair: 
                 reasons[i] = "read_failed"
             logger.warning("[SV0] read failed: %s", type(exc).__name__)
     _log()
-    # every write after the read returned whole, and nothing after the writes
+    count = None
+    if _key_mode() == SV0_KEY_DRY:
+        count = _count_plan(eligible, products, product_data, reasons, served, query, explicit_pair)
+    # every write after the read returned whole, and nothing after the writes but the start of a count
     for i, price in served.items():
         pd = product_data[i]
         pd["price"] = price
@@ -1653,6 +2059,8 @@ async def _fill(product_data: Any, products: Any, *, query: Any, explicit_pair: 
         pd.pop(SV0_PRESCORING_STASH, None)
         pd.pop(SV0_REGION_STASH, None)
         pd.pop(SV0_SIZE_PEND_STASH, None)  # SV0c: read by this step only
+    if count is not None:
+        _start_count(count)
 
 
 async def _read_now(ps: Any, dh: Any, eligible: Dict[int, str], waits: Dict[int, Any], products: Any,
