@@ -141,7 +141,7 @@ def consolidate_price_sources(sources: List[Dict[str, Any]]) -> Optional[Dict[st
 
 
 # Pattern for stripping model variants to broaden price searches
-MODEL_VARIANT_PATTERN = re.compile(r'\s+(pro|plus|max|ultra|\d{2,}gb|\d+tb)$', re.IGNORECASE)
+MODEL_VARIANT_PATTERN = re.compile(r'(?<!\s)\s+(pro|plus|max|ultra|\d{2,}gb|\d+tb)$', re.IGNORECASE)
 
 # Cache TTL
 PRICE_CACHE_TTL = 24 * 60 * 60  # 24 hours
@@ -664,7 +664,9 @@ SUPPLEMENT_AMBIGUOUS = {
 }
 # Dose pattern — a numeric quantity in supplement units. Reuses the canonical
 # (\d+(?:[.,]\d+)?)\s*(IU|mg|mcg|g) reference; whole-unit boundary via lookahead.
+# A number is read from its first digit, behind a letter from its second.
 SUPPLEMENT_DOSE_RE = re.compile(
+    r"(?:(?<!\d)|(?<=[a-z0-9]\d))"
     r"(?<![a-z0-9])\d+(?:[.,]\d+)?\s*(?:iu|mg|mcg|g)(?![a-z])",
     re.IGNORECASE,
 )
@@ -4065,6 +4067,9 @@ _VARIANT_QUALIFIERS = frozenset({
 })
 
 
+_SCREEN_INCH_RE = re.compile(r'(\d{2})\s*(?:(?:-\s*)?inch|")')
+
+
 def _size_qualifiers(text: str) -> set:
     """Size discriminators present in `text` (e.g. {'13', '15'} from '13-inch',
     '15"', or a bare laptop-range '13'). A size in the QUERY constrains the SKU;
@@ -4072,7 +4077,7 @@ def _size_qualifiers(text: str) -> set:
     t = text.lower()
     sizes = set()
     # N-inch / N inch / N"  → the screen size number (explicit)
-    for m in re.findall(r'(\d{2})\s*(?:-?\s*inch|")', t):
+    for m in _SCREEN_INCH_RE.findall(t):
         sizes.add(m)
     # A bare 2-digit number in the laptop/tablet screen range (11-17") is also a
     # size discriminator ("MacBook Air 13 M3"). Conservative range avoids model
@@ -4144,7 +4149,7 @@ _CONCENTRATION_PATTERNS = (
 # Size in millilitres: "100ml", "100 ml", "100-ml", "3.4 oz" -> ml is NOT
 # converted (oz left as-is in a separate axis would over-complicate); we capture
 # the ml integer. A bare "100" is NOT a size (too ambiguous) — ml unit required.
-_SIZE_ML_RE = re.compile(r"(\d{1,4})\s*(?:-?\s*)ml\b", re.I)
+_SIZE_ML_RE = re.compile(r"(\d{1,4})\s*(?:-\s*)?ml\b", re.I)
 
 
 def extract_concentration(text: str) -> Optional[str]:
@@ -4170,7 +4175,7 @@ def extract_sizes_ml(text: str) -> set:
 # Fluid-ounce size, e.g. "3.4 oz", "1.7 fl oz", "1oz". Fragrances are very often
 # labelled in oz on brand/PDP names/titles ("3.4 oz" = the flagship 100ml), so a
 # size-capture that ignored oz would miss the genuine size on those listings.
-_SIZE_OZ_RE = re.compile(r"(\d+(?:\.\d+)?)\s*(?:fl\.?\s*)?oz\b", re.I)
+_SIZE_OZ_RE = re.compile(r"(?<!\d)(\d+(?:\.\d+)?)\s*(?:fl\.?\s*)?oz\b", re.I)
 # 1 US fluid ounce ≈ 29.5735 ml.
 _ML_PER_FL_OZ = 29.5735
 # Standard retail fragrance bottle sizes (ml). Perfume oz labels are CONVENTIONAL
@@ -4231,13 +4236,13 @@ def extract_size_ml_any(text: Optional[str]) -> Optional[int]:
 # Storage: "256GB", "256 GB", "1TB", "1 TB". TB is normalized to GB (×1024) so
 # a 1TB laptop and a 512GB laptop compare on ONE axis. A bare integer is NOT
 # storage (too ambiguous) — the GB/TB unit is required.
-_STORAGE_GB_RE = re.compile(r"(\d+(?:\.\d+)?)\s*(tb|gb)\b", re.I)
+_STORAGE_GB_RE = re.compile(r"(?<!\d)(\d+(?:\.\d+)?)\s*(tb|gb)\b", re.I)
 
 # Unit count: "60 capsules", "120 tablets", "90 softgels", "30 count",
 # "60 caps", "90 gummies". The count is the integer immediately before the
 # unit word. Used by supplements (caps/tablets/softgels) and grocery packs.
 _COUNT_RE = re.compile(
-    r"(\d+)\s*(?:x\s*)?"
+    r"(?<!\d)(\d+)\s*(?:x\s*)?"
     # optional "veg/vegetable/veggie/plant" qualifier before the unit so a NOW/iHerb
     # "180 Veg Capsules" parses the count (coverage review) instead of leaking "180".
     r"(?:(?:veg(?:etable|gie)?|plant)\s+)?"
@@ -4250,7 +4255,7 @@ _COUNT_RE = re.compile(
 # so a 200g jar and a 250g jar compare while a 200g vs 500ml pair stays
 # incomparable (different base → None target). Returns (value, base) where base
 # is "g" or "ml", or None when no weight/volume token is present.
-_WEIGHT_VOLUME_RE = re.compile(r"(\d+(?:\.\d+)?)\s*(kg|g|ml|l|lbs?|pounds?)\b", re.I)
+_WEIGHT_VOLUME_RE = re.compile(r"(?<!\d)(\d+(?:\.\d+)?)\s*(kg|g|ml|l|lbs?|pounds?)\b", re.I)
 
 # A bare cellular-GENERATION token — "5G"/"4G"/"3G"/"2G" — is a NETWORK generation on
 # a phone/tablet/router, NOT a "5 gram" net weight. In ELECTRONICS context it must be
@@ -5897,7 +5902,7 @@ def _weights_volumes(text: str) -> set:
 # conversion that yields a non-integer gram value, so an lb-labelled side never
 # EXACTLY equals a gram/kg-labelled listing of the same tub (5lb=2267.96g vs a
 # "2270g" / "2.27kg" label). kg->g and L->ml are exact (×1000).
-_LB_TOKEN_RE = re.compile(r"\d+(?:\.\d+)?\s*(?:lbs?|pounds?)\b", re.I)
+_LB_TOKEN_RE = re.compile(r"(?<!\d)\d+(?:\.\d+)?\s*(?:lbs?|pounds?)\b", re.I)
 
 
 def _weight_or_volume_mismatch(q: str, t: str) -> bool:
@@ -6770,7 +6775,7 @@ def _spf_mismatch(query_name: str, candidate_title: str) -> bool:
 # axis compares only the max (storage), so the RAM tier (8 vs 16) would leak. RAM = a GB
 # value <= 32 (RAM range; storage is 64/128/256/512/1024). One-sided tolerated, both-differ
 # rejects (coverage review round 6).
-_GB_RE = re.compile(r"(\d+)\s*gb\b", re.I)
+_GB_RE = re.compile(r"(?<!\d)(\d+)\s*gb\b", re.I)
 
 
 def _ram_value(text: str) -> set:
@@ -6909,10 +6914,10 @@ def _supplement_bare_dose_mismatch(query_name: str, candidate_title: str) -> boo
 # "+" (Effaclar Duo+, Vitamin C10+, Galaxy S24+) is a DIFFERENT, upgraded SKU — but the
 # tokenizer drops the "+" separator so "Duo+" == "Duo". Compare the set of "+"-marked stems;
 # a differing set (one side carries a + the other lacks) is a different product (coverage R8).
-_PLUS_VARIANT_RE = re.compile(r"([a-z0-9]{2,})\+")
+_PLUS_VARIANT_RE = re.compile(r"(?<![a-z0-9])([a-z0-9]{2,})\+")
 
 
-_PLUS_SPELLED_RE = re.compile(r"([a-z0-9]{2,})\s+plus\b")
+_PLUS_SPELLED_RE = re.compile(r"(?<![a-z0-9])([a-z0-9]{2,})\s+plus\b")
 
 
 def _plus_stems(s: str) -> set:
@@ -19780,7 +19785,7 @@ def price_not_lost_enabled() -> bool:
 _P2_STRICT_ML_RE = re.compile(r"(?<![0-9.,])([0-9]{1,4})[ -]?ml\b", re.I)
 # P2-8: every ml / oz / fl oz size token (decimals included) on the PRODUCT side
 # of numbers_match.
-_P2_SIZE_TOKEN_RE = re.compile(r"(?<![\d.,])\d+(?:[.,]\d+)?\s*-?\s*(?:ml|fl\.?\s*oz|oz)\b", re.I)
+_P2_SIZE_TOKEN_RE = re.compile(r"(?<![\d.,])\d+(?:[.,]\d+)?\s*(?:-\s*)?(?:ml|fl\.?\s*oz|oz)\b", re.I)
 
 
 def _p2_strict_tokens(text: Any) -> set:

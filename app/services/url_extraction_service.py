@@ -305,6 +305,7 @@ _URL_CATEGORY_PATH_RE = re.compile(
 # A product segment anywhere in the path vetoes the category class
 # (`/collections/men/products/sauvage` is a Shopify PDP).
 _URL_PRODUCT_SEGMENT_RE = re.compile(r"/(?:products?|p|dp|item)/|/-/p", re.I)
+_OUT_OF_5_RE = re.compile(r"(?<![\d.])([\d.]+) out of 5")
 # RULINGS_FIX2_B4 F2-1: the one exception to "the query is never read". A root or
 # /index.* path whose query names a PRODUCT ROUTE is not the homepage (OpenCart
 # index.php?route=product/product&product_id=N, PrestaShop id_product, WooCommerce
@@ -810,7 +811,7 @@ def extract_amazon_data(html: str, url: str) -> Dict[str, Any]:
     rating_elem = soup.find("span", class_="a-icon-alt")
     if rating_elem:
         rating_text = rating_elem.get_text()
-        rating_match = re.search(r"([\d.]+) out of 5", rating_text)
+        rating_match = _OUT_OF_5_RE.search(rating_text)
         if rating_match:
             data["rating"] = float(rating_match.group(1))
     

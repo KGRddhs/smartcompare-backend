@@ -157,7 +157,12 @@ _HTTP_TIMEOUT = 8.0
 
 # app-id: the DSN preconnect host `<APPID>-dsn.algolia.net` (canonical form,
 # present in every Algolia storefront's <head>).
-_APPID_DSN_RE = re.compile(r"([A-Z0-9]{8,})-dsn\.algolia\.net", re.IGNORECASE)
+_APPID_DSN_RE = re.compile(r"(?<![A-Z0-9])([A-Z0-9]{8,})-dsn\.algolia\.net", re.IGNORECASE)
+# index: the `enterprise_magento_*_products` token, and the words that can be one.
+_INDEX_TOKEN_RE = re.compile(r"(enterprise_magento_[a-z0-9_]*products)", re.IGNORECASE)
+_INDEX_WORD_RE = re.compile(r"enterprise_magento_[a-z0-9_]*", re.IGNORECASE)
+# main chunk: the quoted addresses that can be its own.
+_ADDRESS_RE = re.compile(r"""https://[^"']*""")
 # search-key: the minified `...adminKey..."<32-hex>"...` init default in the
 # app chunk. We anchor on a 32-hex string that sits near "adminKey"/"apiKey" OR
 # right after the app-id default, to avoid grabbing an unrelated hex blob.
@@ -169,6 +174,12 @@ _KEY_AFTER_APPID_RE = re.compile(
     r"""["'][A-Z0-9]{8,}["'][^"']{0,40}["']([a-f0-9]{32})["']""",
     re.IGNORECASE,
 )
+
+
+def _first_by_word(words: "re.Pattern[str]", wanted: "re.Pattern[str]", text: str):
+    """The first match of ``wanted`` in ``text``, read from the beginning of each of
+    ``words``."""
+    return next(filter(None, (wanted.match(text, w.start()) for w in words.finditer(text))), None)
 
 
 def extract_algolia_config(
@@ -197,11 +208,11 @@ def extract_algolia_config(
     # token, else idx=, else the same explicit token in the JS chunk.
     index = pinned_index
     if not index:
-        m_idx = re.search(r"(enterprise_magento_[a-z0-9_]*products)", page_html, re.IGNORECASE)
+        m_idx = _first_by_word(_INDEX_WORD_RE, _INDEX_TOKEN_RE, page_html)
         if not m_idx:
             m_idx = re.search(r"idx=([a-z0-9_]+products)", page_html, re.IGNORECASE)
         if not m_idx and chunk_js:
-            m_idx = re.search(r"(enterprise_magento_[a-z0-9_]*products)", chunk_js, re.IGNORECASE)
+            m_idx = _first_by_word(_INDEX_WORD_RE, _INDEX_TOKEN_RE, chunk_js)
         index = m_idx.group(1) if m_idx else None
 
     # search-key from the chunk.
@@ -261,7 +272,8 @@ async def _harvest_config(domain: str) -> Optional[Dict[str, str]]:
         html = page.text
 
         # Locate the main chunk that carries the search-key default.
-        m_chunk = re.search(rf'(https://[^"\']+{chunk_pattern})', html)
+        chunk_re = re.compile(rf'(https://[^"\']+{chunk_pattern})')
+        m_chunk = _first_by_word(_ADDRESS_RE, chunk_re, html)
         chunk_js = None
         if m_chunk:
             chunk = await asyncio.to_thread(
@@ -478,7 +490,7 @@ def _parse_algolia_price_multishape(
 # identity, needed by numbers_match + the stored title) SURVIVES (Wave B2,
 # review LOW). The colour segment before it stays (a legit axis), and
 # short/year numbers ("- 501", "- 2023") are never touched.
-_SKU_TAIL_RE = re.compile(r"\s*-\s*(?:0\d+-[\d-]*\d|\d{5,}(?:-[\d-]*\d)?)$")
+_SKU_TAIL_RE = re.compile(r"(?<!\s)\s*-\s*(?:0\d+-[\d-]{0,40}\d|\d{5,}(?:-[\d-]{0,40}\d)?)$")
 
 
 def _strip_sku_tail(title: str) -> str:
