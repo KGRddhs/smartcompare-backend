@@ -446,3 +446,12 @@ def test_w11_a_refresh_leaves_replaced_rows(monkeypatch, caplog, mode, left_out)
     small.test_n8b_a_refresh_leaves_replaced_rows(
         monkeypatch, caplog, "option", mode, left_out
     )
+
+
+def test_w12_the_copy_mark_reads_every_option(monkeypatch, tmp_path, caplog):
+    """RDR-COPY asks about the options as the shop gives them: one that is left out here still marks its page."""
+    world = _shop([_page(1, NAME, "100ml|50ml Tester / Clone")])
+    for copy, prices in ((None, [40]), ("apply", [])):
+        more = [("ENABLE_FEED_WALKER_COPY_MARK", copy)]
+        run = _night(monkeypatch, tmp_path, caplog, world, "apply", more=more)
+        assert [price for _, _, _, price in small._offers(run)] == prices

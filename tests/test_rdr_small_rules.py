@@ -510,8 +510,8 @@ def test_the_market_and_the_second_page_over_the_modes(mode):
     shop = _rules(mode, "market", "second_page")
     assert shop.market("UAE") == ("AE" if mode == "apply" else "UAE")
     assert shop.market("BH") == "BH"
-    assert shop.leaves_out("nara-a-employee") is (mode == "apply")
-    assert shop.leaves_out("nara-a") is False
+    assert shop.leaves_out({"handle": "nara-a-employee"}) is (mode == "apply")
+    assert shop.leaves_out({"handle": "nara-a"}) is False
     _counted(shop, **(dict(market=1, second_page=1) if mode != "off" else {}))
 
 
@@ -618,7 +618,8 @@ def test_a_fault_leaves_todays_value(monkeypatch, mode):
     shop.met("size", _code(3001000))
     shop.named("p", "Nara 100ml")
     shop.fill_codes(rows)
-    assert (shop.market("UAE"), shop.leaves_out("a-employee"), rows) == (
+    page = {"handle": "a-employee"}
+    assert (shop.market("UAE"), shop.leaves_out(page), rows) == (
         "UAE",
         False,
         {"size": {"gtin": None}},

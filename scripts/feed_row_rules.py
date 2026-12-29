@@ -454,8 +454,8 @@ def counts_line(counts: Dict[str, int]) -> str:
 class RowRules:
     """The five rules for one shop's walk. ``modes`` gives each name of FLAGS off, dry or apply.
 
-    A rule that is off is not asked. In dry it counts and today's value stays. A fault counts one
-    error and today's value stays."""
+    A rule that is off is not asked and reads no field of a product. In dry it counts and today's
+    value stays. A fault counts one error and today's value stays."""
 
     def __init__(self, modes: Dict[str, str]) -> None:
         self.modes = modes
@@ -486,12 +486,12 @@ class RowRules:
         self.counts["market"] += code != country
         return code
 
-    def leaves_out(self, handle: Any) -> bool:
-        """True when the page with this handle makes no row."""
-        return self._ask("second_page", False, self._leaves_out, handle)
+    def leaves_out(self, product: Dict[str, Any]) -> bool:
+        """True when this page, known by its handle, makes no row."""
+        return self._ask("second_page", False, self._leaves_out, product)
 
-    def _leaves_out(self, handle: Any) -> bool:
-        second = second_page(handle)
+    def _leaves_out(self, product: Dict[str, Any]) -> bool:
+        second = second_page(product.get("handle"))
         self.counts["second_page"] += second
         return second
 
@@ -574,14 +574,15 @@ class RowRules:
         sizes = [size_of(text) for text in texts]
         return [size_of(title)] if sizes == [None] else sizes
 
-    def page(self, name: str, attributes: Any, size: Optional[int]) -> None:
+    def page(self, name: str, product: Dict[str, Any], size: Optional[int]) -> None:
         """Counts a page of one price whose attributes say tester, sample, refill or a flawed bottle and
         whose name does not. The page stays."""
         if size is not None:
-            self._ask("option", None, self._page, name, attributes)
+            self._ask("option", None, self._page, name, product)
 
-    def _page(self, name: str, attributes: Any) -> None:
+    def _page(self, name: str, product: Dict[str, Any]) -> None:
         said: Set[str] = set()
+        attributes = product.get("attributes")
         for entry in attributes if isinstance(attributes, list) else ():
             for term in entry.get("terms") or ():
                 said.update(option_kinds(str(term.get("name"))))

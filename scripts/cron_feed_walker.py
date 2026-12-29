@@ -1578,7 +1578,7 @@ def map_shopify(walk: HostWalk, origin: str, product: Any, currency: str, observ
     ptype = product.get("product_type") if isinstance(product.get("product_type"), str) else ""
     if not _guards(walk, title, " ".join((title, ptype, tags)), product=product, kinds=[ptype]):
         return
-    if walk.rules.leaves_out(product.get("handle")):
+    if walk.rules.leaves_out(product):
         return
     variants = [v for v in (product.get("variants") or []) if isinstance(v, dict)]
     gtins = [str(v.get("barcode")) if kb.gtin_check_digit_ok(str(v.get("barcode") or "")) else None
@@ -2042,7 +2042,7 @@ def map_woo(walk: HostWalk, product: Any, row_cur: Optional[str], observed: Any)
     if walk.words is not None:
         walk.words.take(pid, product)
     ml = walk.rules.size(name, _size_ml(walk, name))
-    walk.rules.page(name, product.get("attributes"), ml)
+    walk.rules.page(name, product, ml)
     vid = _variant(walk, pid, ml, None, product.get("sku"), observed)
     if vid is None:
         return
