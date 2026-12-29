@@ -46,6 +46,7 @@ from app.services.usage_service import (
     usage_limit_extras,  # S81-09: {} for every base consume result
 )
 from app.utils.async_utils import fire_and_forget
+from app.utils import typed_text
 from app.utils.typed_text import typed_text_tag
 from app.services.extraction_service import normalize_output_lang
 # B1 (S80, ENABLE_RESULT_STATUS_METADATA): one status message per delivery exit.
@@ -375,6 +376,15 @@ async def require_paid_route_admin(request: Request) -> None:
 # ============================================
 # Request/Response Models
 # ============================================
+
+def _note_typed(query: Optional[str], product_a: Optional[str], product_b: Optional[str]) -> None:
+    """LOG-RED-2: the typed texts go into this request's box, from which the log formatter
+    knows them, and the comparison's one key line is written, before any fetch."""
+    typed_text.note("q", query)
+    typed_text.note("a", (product_a or "").strip())
+    typed_text.note("b", (product_b or "").strip())
+    logger.info("[COMPARE_KEY] %s", typed_text.compare_key())
+
 
 class TextCompareRequest(BaseModel):
     """Request for text-based comparison.
@@ -754,6 +764,7 @@ async def text_compare(request: Request, body: TextCompareRequest, user: Optiona
     - Pros/cons
     - Winner recommendation
     """
+    _note_typed(body.query, body.product_a, body.product_b)  # LOG-RED-2
     logger.info("Text comparison request: %s", typed_text_tag(body.query))
 
     service = get_comparison_service()
@@ -1003,6 +1014,7 @@ async def text_compare_get(
     if has_pair:
         explicit_pair = (product_a.strip(), product_b.strip())
         q = f"{product_a.strip()} vs {product_b.strip()}"
+    _note_typed(q, product_a, product_b)  # LOG-RED-2
 
     service = get_comparison_service()
     start_time = time.time()
@@ -1218,6 +1230,7 @@ async def text_compare_stream(
     if has_pair:
         explicit_pair = (product_a.strip(), product_b.strip())
         q = f"{product_a.strip()} vs {product_b.strip()}"
+    _note_typed(q, product_a, product_b)  # LOG-RED-2
 
     service = get_comparison_service()
     start_time = time.time()
@@ -1693,6 +1706,7 @@ async def quick_compare(request: Request, body: QuickCompareRequest):
                 )
 
     query = f"{body.product1} vs {body.product2}"
+    _note_typed(query, body.product1, body.product2)  # LOG-RED-2
     _start = time.time()
     _truth = search_log_truth_enabled()
 
@@ -1759,7 +1773,17 @@ async def quick_compare(request: Request, body: QuickCompareRequest):
     return result
 
 
-@router.get("/prices/{product}", dependencies=[Depends(require_paid_route_admin)])
+async def _note_priced_product(request: Request) -> None:
+    """LOG-RED-2: notes the product and the variant of the address before the other dependencies
+    and the limiter, whose line prints the path."""
+    typed_text.note("a", request.path_params.get("product"))
+    typed_text.note("a", request.query_params.get("variant"))
+
+
+@router.get(
+    "/prices/{product}",
+    dependencies=[Depends(_note_priced_product), Depends(require_paid_route_admin)],
+)
 # W2-1 (LS-RATELIMIT-KEY-02 = CR-SECURITY-06), flag-gated so flag OFF is
 # byte-identical. `Limiter(...)` at `rate_limiter.py:125` passes no `key_style`
 # and slowapi's default is `"url"`, so this route's bucket is scoped to
@@ -1824,6 +1848,7 @@ async def get_gcc_prices(
             name = product
     
     search_query = f"{brand} {name} {variant or ''}".strip()
+    typed_text.note("a", search_query)  # LOG-RED-2
     
     result = await get_regional_prices(brand, name, variant, search_query)
 
