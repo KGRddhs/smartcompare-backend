@@ -69,6 +69,7 @@ tests/test_s81_s05_request_context.py
 tests/test_sv0_early_read.py
 app/services/llm_router.py
 tests/test_s81_s06_router_gate_rows.py
+tests/test_answer_fence.py
 tests/test_time_room.py
 app/services/llm_credential_health.py
 app/services/llm_credential_probe.py
