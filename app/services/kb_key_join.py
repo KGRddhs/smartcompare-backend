@@ -13,18 +13,19 @@ KeyJoin looks at the stored product on that id:
          key, else the id stays as it is and becomes a new product, as today.
 
 A part that one of the two texts does not state never contradicts. The house is always
-stated, and so are three parts of a text: one that names no kind of pack is a bottle, one
-that names no other goods (a mist, an oil, a lotion ...) is the perfume itself, and one
-without a short word such as "X" is another perfume than one with it. "Unisex" states no
-gender: shops say it of a perfume that others sell for men or for women. The goods of a
-gift set are not read. The name is a part only where the id holds no word of it. It ends
-at the first strength or size: what stands behind them is taken for words of the shop. Two
-names that may be one (_alike) do not contradict.
+stated, and so are three parts of a text: one that names no kind of pack is a bottle, or
+a gift set where it names two different sizes in ml ("100ml & 10ml"), one that names no
+other goods (a mist, an oil, a lotion ...) is the perfume itself, and one without a short
+word such as "X" is another perfume than one with it. "Unisex" states no gender: shops
+say it of a perfume that others sell for men or for women. The goods of a gift set are
+not read. The name is a part only where the id holds no word of it. It ends at the first
+strength or size: what stands behind them is taken for words of the shop, but for
+_FLANKERS. Two names that may be one (_one_name) do not contradict.
 
 An equal store key counts only when the listing states one strength and a gender ("unisex"
 is one here, for it is one in the key) and is no gift set, exactly one product has the
 key, the two ids name the same strength, and the product's name does not contradict the
-title either.
+title either. A text with two such sizes has no key: kb_store_key may read a bottle in it.
 
 The mark is made of the listing's brand and title alone and always names the house and the
 kind of pack. So a listing that gets an id of its own gets the same one every night, and
@@ -127,6 +128,9 @@ _NO_SHORT = re.compile(
 )
 #: An x in front of another word of the name may be a sign too: "Testhouse x Velmora"
 _BETWEEN = re.compile(r"\bx (?=(?:.* )?[a-z])")
+#: a name with one of these is another perfume than the same name without it, wherever
+#: the text says it
+_FLANKERS = ("leparfum", "eaufraiche")
 #: goods that carry a perfume's name and are another thing. "cpo" is a perfume oil, so are
 #: an attar and a dehn (dahn, dhan) al oud; "Ember Body Natural Spray EDP" is a perfume
 #: called Ember Body. The first that fits counts.
@@ -205,6 +209,16 @@ def _alike(one: str, other: str) -> bool:
     )
 
 
+def _one_name(one: str, other: str) -> bool:
+    """Whether two names of perfumes may be one: each of _FLANKERS stands in both or in none,
+    and without them they are alike."""
+    for word in _FLANKERS:
+        if (word in one) != (word in other):
+            return False
+        one, other = one.replace(word, ""), other.replace(word, "")
+    return _alike(one, other)
+
+
 def _two_houses(one: str, other: str) -> bool:
     """Whether two brands count as two houses. They do not where they may be two forms of
     one: they are alike, one has the other's letters in another order, one is two letters
@@ -239,14 +253,22 @@ def _goes_on(before: str) -> bool:
     return not behind or not store_key._DROPPED.issuperset(words)
 
 
+def _two_sizes(words: str) -> bool:
+    """Whether a text names two different sizes in ml, as that of a gift set does."""
+    return len(set(map(float, store_key._ML.findall(words)))) > 1
+
+
 def _own_name(product_id: str, pack: str, name: str, front: str) -> Optional[str]:
     """The perfume's name as the store key writes it, only where the id holds no word of it:
-    front, up to the first strength or size, else all of it. None for a set and for several
-    pieces: there the key's name holds the sizes and the count too."""
+    front, up to the first strength or size, and _FLANKERS behind it, else all of it. None
+    for a set and for several pieces: there the key's name holds more than that."""
     if not product_id or pack in ("set", "multi"):
         return None
     words = product_id.split("|")[2].split("-")
-    return None if any(word in name for word in words) else front or name or None
+    if any(word in name for word in words):
+        return None
+    behind = "".join(w for w in _FLANKERS if w in name and w not in front)
+    return front + behind if front else name or None
 
 
 def read(brand: Any, text: Any, product_id: str = "") -> Optional[Stated]:
@@ -278,6 +300,8 @@ def read(brand: Any, text: Any, product_id: str = "") -> Optional[Stated]:
     counted = store_key._COUNT.search(words)
     count = int(counted.group(1) or counted.group(2)) if counted else 1
     pack = store_key._pack_kind(words, count)
+    if pack == "bottle" and _two_sizes(words):
+        pack = "set"
     sizes: List[float] = []
     goods = None
     if pack == "set":
@@ -286,12 +310,13 @@ def read(brand: Any, text: Any, product_id: str = "") -> Optional[Stated]:
         goods = next((name for name, said in _GOODS if said.search(words)), None)
     if counted:
         words = words[: counted.start()] + words[counted.end() :]
-    front = "".join(store_key._name_words(store_key._opening(words)))
-    named = _BETWEEN.sub("", " ".join(store_key._name_words(words))).split()
-    short = sorted(set(_SHORT.findall(" ".join(named))))
+    front = " ".join(store_key._name_words(store_key._opening(words)))
+    named = _BETWEEN.sub("", " ".join(store_key._name_words(words)))
+    # an x that ends the words in front of the first strength or size is no sign
+    short = sorted({*_SHORT.findall(_BETWEEN.sub("", front)), *_SHORT.findall(named)})
     letters = [
         word
-        for word in named
+        for word in named.split()
         if len(word) == 1 and word.isalpha() and word not in short
     ]
     return Stated(
@@ -303,7 +328,7 @@ def read(brand: Any, text: Any, product_id: str = "") -> Optional[Stated]:
         goods=goods,
         letter=letters[0] if len(letters) == 1 else None,
         short="-".join(short) or None,
-        name=_own_name(product_id, pack, parsed.name, front),
+        name=_own_name(product_id, pack, parsed.name, front.replace(" ", "")),
     )
 
 
@@ -314,7 +339,7 @@ def contradictions(one: Stated, other: Stated) -> List[str]:
         a, b = getattr(one, part), getattr(other, part)
         if part in ("count", "goods") and one.pack != other.pack:
             continue
-        if part == "name" and a and b and _alike(a, b):
+        if part == "name" and a and b and _one_name(a, b):
             continue
         # one side is enough to state other goods or a short word
         if a != b and (part in ("goods", "short") or (a and b)):
@@ -332,6 +357,16 @@ def own_id(product_id: str, said: Stated) -> str:
     head, strength = product_id.rsplit("|", 1)
     mark = "".join("~" + part for part in parts if part)
     return "%s%s|%s" % (head, mark, strength)
+
+
+def _keyed(brand: Any, text: Any) -> Tuple[store_key.Parsed, Optional[str]]:
+    """A listing as the store key reads it, and the key that it is found by: none where
+    _two_sizes."""
+    listing = store_key.parse_listing(brand, text)
+    key = store_key.store_product_key(listing)
+    if key and _two_sizes(store_key._plain(text)):
+        key = None
+    return listing, key
 
 
 def _agrees(page: Optional[Stated], stored: Stated, parts: List[str]) -> bool:
@@ -417,16 +452,15 @@ class KeyJoin:
         return len(self._names) - len(self._new)
 
     def _add(self, product_id: str, brand: Any, name: Any) -> store_key.Parsed:
-        listing = store_key.parse_listing(brand, name)
-        key = store_key.store_product_key(listing)
+        listing, key = _keyed(brand, name)
         self._names[product_id] = (brand, name)
         if key is not None:
             self._by_key[key].add(product_id)
         return listing
 
     def _forget(self, product_id: str) -> None:
-        listing = store_key.parse_listing(*self._names.pop(product_id))
-        self._by_key[store_key.store_product_key(listing)].discard(product_id)
+        _listing, key = _keyed(*self._names.pop(product_id))
+        self._by_key[key].discard(product_id)
 
     def house(
         self,
@@ -575,8 +609,7 @@ class KeyJoin:
         self, product_id: str, brand: Any, title: Any
     ) -> Tuple[str, Optional[str]]:
         """The one stored product with the listing's key, else the word why there is none."""
-        listing = store_key.parse_listing(brand, title)
-        key = store_key.store_product_key(listing)
+        listing, key = _keyed(brand, title)
         if (
             key is None
             or listing.strength is None
