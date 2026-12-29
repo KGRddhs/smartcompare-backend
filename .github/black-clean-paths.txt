@@ -141,3 +141,4 @@ tests/test_ck2b_p2_6_hook.py
 tests/test_ck2b_p2_6_pack_price.py
 tests/test_sv0_old_witness.py
 tests/test_lock_ref.py
+tests/test_log_red4_model_lines.py
