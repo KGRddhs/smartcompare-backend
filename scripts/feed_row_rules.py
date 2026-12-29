@@ -15,6 +15,7 @@ from __future__ import annotations
 import re
 from collections import Counter
 from datetime import datetime, timedelta
+from functools import lru_cache
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 #: the five rules, each with its switch, which scripts.kb_seed_common.run_mode reads as off, dry or apply
@@ -189,7 +190,7 @@ _SEVERAL = re.compile(
             # a set or several bottles, in words
             r"(?:\b|gift)sets?\b|\bg/s\b|\bcoffret|\bkit\b|\b(?:duo|trio|combo|dozen|bundle|each)\b",
             r"\b(?:twin|double|triple|multi)[ -]?pack|\bbogo\b|\bbuy[ -]?(?:\d|one\b|two\b)",
-            r"\blot de \w|\b(?:box|case|pack|lot) of (?!1\b|one\b)\w",
+            r"\blot de \w|\b(?:box|carton|case|pack|lot) of (?!1\b|one\b)\w",
             r"\u0637\u0642\u0645|(?<!\u0645\u0646 )\u0645\u062c\u0645\u0648\u0639[\u0629\u0647]|\u062f\u0631\u0632\u0646|\u062f\u0631?\u0632\u064a\u0646[\u0629\u0647]"
             r"|\u0628\u0643\u062c|\u0628\u0627\u0643\u062c|\b\u0633\u064a\u062a\b",
             r"\u062d\u0628\u062a\u064a\u0646|\u0642\u0637\u0639\u062a\u064a\u0646|\u0639\u0628\u0648\u062a\u064a\u0646"
@@ -207,7 +208,7 @@ _SEVERAL = re.compile(
 _SECOND = r"(?:\u0644\u0648\u0634\u0646|\u0643\u0631\u064a\u0645|\u062c\u0644|\u0634\u0627\u0645\u0628\u0648|\u0645\u062e\u0645\u0631\u064a[\u0629\u0647])\b"
 #: the Arabic "and" is written on its word: it is read before a blank, before "perfume" and before these words
 _AND = (
-    r"\)? ?(?:ed[ptc] )?(?:&|and\b|with\b|\u0645\u0639\b|\u0648(?= |\u0639\u0637\u0631|"
+    r"\)? ?(?:ed[ptc] )?(?:&|and\b|with\b|plus\b|\u0645\u0639\b|\u0648(?= |\u0639\u0637\u0631|"
     + _SECOND
     + ")) ?"
 )
@@ -229,10 +230,11 @@ _ADDED = re.compile(
     )
 )
 #: a choice whose unit is written once: 50/100ml, 50 or 100 ml, 2, 5, 10 ml
-_CHOICE = re.compile(
+_FIRST = (
     r"(?<![\w.,])\d{1,3}(?: ?(?:/|&|\bor\b|\band\b|\bto\b|\bou\b|\u0623\u0648|\u0627\u0648|\u0648) ?"
-    r"|-|(?:, ?\d{1,3}){1,8}, ?)\d{1,3} ?" + _UNIT
+    r"|-|(?:, ?\d{1,3}){1,8}, ?)\d{1,3} ?"
 )
+_CHOICE, _CHOICE_OZ = re.compile(_FIRST + _ML), re.compile(_FIRST + _OZ)
 
 
 def _number(match: "re.Match[str]") -> float:
@@ -252,7 +254,8 @@ def one_size(text: Any) -> Tuple[Optional[int], str]:
     The reasons: several (a set or a pack) and added (a second product or a second size beside the
     first), both asked first, so also where no size stands; no_size; many (two sizes or a choice);
     odd (no whole number, or above LARGEST). Ounces count only where no ml stands, as
-    price_service.extract_size_ml_any reads them. The first TEXT_CUT characters are read.
+    price_service.extract_size_ml_any reads them: "15ml (1/2 oz)" is one size. The first TEXT_CUT
+    characters are read.
     """
     from app.services import price_service as ps
 
@@ -263,13 +266,14 @@ def one_size(text: Any) -> Tuple[Optional[int], str]:
         return None, "several"
     if _ADDED.search(plain):
         return None, "added"
-    sizes = {_number(m) for m in _IN_ML.finditer(plain)} - {0}
+    sizes, choice = {_number(m) for m in _IN_ML.finditer(plain)} - {0}, _CHOICE
     if not sizes:
         ounces = {_number(m) for m in _IN_OZ.finditer(plain)} - {0}
         sizes = {ps.extract_size_ml_any("%s oz" % ounce) for ounce in ounces}
+        choice = _CHOICE_OZ
     if not sizes:
         return None, "no_size"
-    if len(sizes) > 1 or _CHOICE.search(plain):
+    if len(sizes) > 1 or choice.search(plain):
         return None, "many"
     size = sizes.pop()
     if size != int(size) or size > LARGEST:
@@ -278,7 +282,7 @@ def one_size(text: Any) -> Tuple[Optional[int], str]:
 
 
 #: what an option's own title says when it is not the page's plain bottle, in the order of the counts
-KINDS = ("tester", "sample", "refill", "set", "care", "flawed")
+KINDS = ("tester", "sample", "refill", "set", "sizes", "care", "flawed")
 
 
 def _word(latin: str, arabic: str) -> "re.Pattern[str]":
@@ -290,7 +294,8 @@ def _word(latin: str, arabic: str) -> "re.Pattern[str]":
     )
 
 
-#: the words of each kind; a set is also what one_size calls several or added
+#: the words of each kind; a set is also what one_size calls several or added, and an option that names
+#: more than one size is of the kind sizes, which has no words
 _KIND_WORDS = {
     "tester": _word(
         r"test(?:er|eur)s?|tstr",
@@ -306,27 +311,29 @@ _KIND_WORDS = {
         r"\u0631\u064a?\u0641\u064a?\u0644|[\u0627\u0623\u0625]\u0639\u0627\u062f[\u0629\u0647] (?:\u0627\u0644|\u0644\u0644)?\u062a\u0639\u0628\u0626[\u0629\u0647]",
     ),
     "set": _word(
-        r"(?<!with )gift[ -]?packs?|hampers?|(?<=ml )w/ ?[0-9]+ ?ml",
-        r"\u0628\u0627\u0642[\u0629\u0647]|\u0628\u0627?\u0643\u064a?\u062c(?:\u0627\u062a)?(?! (?:\u0627\u0644)?\u062c\u062f\u064a\u062f)|\u062d\u0628\u062a\u0627\u0646",
+        r"(?<!with )gift[ -]?packs?|hampers?|(?<=ml )w/ ?[0-9]+ ?ml"
+        r"|\A\W*(?:[2-9]|1[0-2]) ?(?:bottle|piece)",
+        r"\A\W*(?:[2-9]|1[0-2]) ?(?:\u0639\u0637\u0631|\u0639\u0644\u0628[\u0629\u0647]|\u0632\u062c\u0627\u062c[\u0629\u0647]|\u0639\u0628\u0648[\u0629\u0647])|\u0628\u0627\u0642[\u0629\u0647]|\u0628\u0627?\u0643\u064a?\u062c(?:\u0627\u062a)?(?! (?:\u0627\u0644)?\u062c\u062f\u064a\u062f)|\u062d\u0628\u062a\u0627\u0646",
     ),
     "care": _word(
         r"(?:hair|body|beard|shower|bath|hand|face|room|linen|fabric|car|home|pillow|clothes)[ -]?"
         r"(?:(?:&|and) ?(?:body|hair) ?)?"
-        r"(?:mists?|sprays?|perfumes?|fragrances?|lotions?|creams?|gels?|wash|oils?|butters?|milks?"
+        r"(?:mists?|sprays?|perfumes?|parfums?|fragrances?|lotions?|creams?|gels?|wash|oils?|butters?|milks?"
         r"|scrubs?|powders?|fresheners?|splash(?:es)?)"
         r"|(?<!fine[ -])mists?|lotions?|d[e\u00e9]o(?:s|dorants?)?|anti[ -]?perspirants?|after[ -]?shaves?|shampoos?"
-        r"|conditioners?|soaps?|candles?|diffusers?|fresheners?|savons?|bougies?|gel douche",
+        r"|conditioners?|soaps?|candles?|diffusers?|fresheners?|savons?|bougies?|gel douche"
+        r"|hair[ -](?:ed[ptc]|parfume|perfum)|for (?:the |your )?hair|cheveux",
         r"\u0644\u0648\u0634\u0646|\u0634\u0627\u0645\u0628\u0648|\u0635\u0627\u0628\u0648\u0646[\u0629\u0647]?|\u0634\u0645\u0639[\u0629\u0647]|\u0634\u0645\u0648\u0639|\u063a\u0633\u0648\u0644"
         r"|\u0641\u0648\u0627\u062d[\u0629\u0647]|\u0645\u0632\u064a\u0644 (?:\u0627\u0644)?\u062a?\u0639\u0631\u0642|\u062f\u064a\u0648\u062f\u0631\u0627?\u0646\u062a"
         r"|\u062f\u064a\u0648\u062f\u0648\u0631\u0627?\u0646\u062a|\u0634\u0627?\u0648\u0631 \u062c\u064a?\u0644|\u062c\u0644 (?:\u0627\u0644)?\u0627\u0633\u062a\u062d\u0645\u0627\u0645"
         r"|\u0645\u064a?\u0633\u062a|\u0628\u0648\u062f\u064a \u0633\u0628\u0631\u0627\u064a|\u0645\u062e\u0645\u0631\u064a[\u0629\u0647]|\u0628\u0639\u062f (?:\u0627\u0644)?\u062d\u0644\u0627\u0642[\u0629\u0647]"
         r"|(?:\u0639\u0637\u0631|\u0645\u0639\u0637\u0631|\u0628\u062e\u0627\u062e|\u0633\u0628\u0631\u0627\u064a|\u0632\u064a\u062a|\u0643\u0631\u064a\u0645|\u0631\u0630\u0627\u0630"
-        r"|\u0645\u0631\u0637\u0628) (?:\u0627\u0644|\u0644\u0644)?(?:\u0634\u0639\u0631|\u062c\u0633\u0645|\u062c\u0648|\u0633\u064a\u0627\u0631[\u0629\u0647]|\u0645\u0641\u0627\u0631\u0634|\u0645\u0644\u0627\u0628\u0633"
+        r"|\u0645\u0631\u0637\u0628|\u0628[\u0627\u064a]?\u0631\u0641\u064a\u0648\u0645) (?:\u0627\u0644|\u0644\u0644)?(?:\u0634\u0639\u0631|\u062c\u0633\u0645|\u062c\u0648|\u0633\u064a\u0627\u0631[\u0629\u0647]|\u0645\u0641\u0627\u0631\u0634|\u0645\u0644\u0627\u0628\u0633"
         r"|\u063a\u0631\u0641[\u0629\u0647]?|\u0645\u0646\u0632\u0644)",
     ),
     "flawed": _word(
         r"un-?boxed|boxless|(?:no|with ?out|w/o(?:ut)?|missing|sans)[ -]"
-        r"(?:the |its |an? |outer |original )?(?:box|cap|lid|packaging|bo[i\u00ee]te)(?! cadeau)"
+        r"(?:(?:the|its|an?|outer|original) ){0,2}(?:box|cap|lid|packaging|carton|bo[i\u00ee]te)(?! cadeau)"
         r"|(?<!gift )(?<!wooden )(?<!extra )(?:box|cap) (?:missing|open|not included)|open(?:ed)?[ -]box|opened|unsealed"
         r"|pre-?owned|damaged?|dented|used|scratch(?:ed|es)?|defect(?:s|ive)?",
         r"(?:\u0628\u062f\u0648\u0646|\u0628\u0644\u0627|\u062f\u0648\u0646|\u0645\u0646 \u063a\u064a\u0631) (?:\u0627\u0644)?"
@@ -340,74 +347,225 @@ _KIND_WORDS = {
 #: right in front of a word: the option is not so ("no tester", "never used"), or the bottle can be
 #: filled again
 _NOT = re.compile(
-    r"(?:(?<![a-z])(?:(?:no|non|not|never|without|w/o|sans)[ -]|un-)(?:an? |any |the |been )?"
+    r"(?:(?<![a-z])(?:(?:no|non|not|never|without|w/o|sans)[ -]|un-)(?:an? |any |the |free |been )?"
     r"|(?<![\u0621-\u064a])\u0648?(?:\u0627\u0644)?(?:\u063a\u064a\u0631|\u0644\u064a\u0633[\u062a\u0629]?|\u0628\u062f\u0648\u0646|\u0628\u0644\u0627|\u062f\u0648\u0646|\u0645\u0648|\u0645\u0628|\u0645\u0634"
     r"|\u0642\u0627\u0628\u0644[\u0629\u0647]?|\u064a\u0645\u0643\u0646|[\u0627\u0625]\u0645\u0643\u0627\u0646\u064a[\u0629\u0647]) )\Z"
 )
-#: what can stand in the text of ONE bottle behind a plus or a "with", and "not a set"
+#: what can stand in the text of ONE bottle behind a plus or a "with", also a sample when no size is
+#: named for it, and "not a set"
 _STILL_ONE = re.compile(
-    r"(?:\+|&|(?<![a-z])(?:with|and)(?![a-z])) ?(?:(?:an?|the|its|free|gift|original) )*"
-    r"(?:box|cap|bag|pouch|wrap(?:ping)?|shipping|delivery)(?![a-z]| of)"
+    r"(?:\+|&|(?<![a-z])(?:with|and|plus)) ?(?:(?:an?|the|its|free|gift|original) )*"
+    r"(?:(?:box|carton|cap|bag|pouch|wrap(?:ping)?|shipping|delivery)(?![a-z]| of)|samples?(?![a-z]| ?\(?[0-9])"
+    r"|(?<=free )gift(?![a-z]| ?set))"
+    r"|(?<=ml )\(?free samples?(?! ?\(?[0-9])"
     r"|\+ ?[0-9.,]+ ?(?:bh?d|aed|dhs?|sa?r|qa?r|kw?d|omr|usd)(?![a-z])"
     r"|\+ ?[0-9.,]+ ?(?:\u062f\.?\u0628|\u062f\u064a\u0646\u0627\u0631|\u0631\u064a\u0627\u0644|\u062f\u0631\u0647\u0645)"
     r"|(?:\+ ?|\u0645\u0639 )(?:\u0627\u0644)?(?:\u0639\u0644\u0628[\u0629\u0647]|\u0628\u0648\u0643\u0633|\u0643\u064a\u0633|\u063a\u0637\u0627\u0621?|\u062a\u063a\u0644\u064a\u0641"
-    r"|\u062a\u0648\u0635\u064a\u0644)(?![\u0621-\u064a])"
-    r"|(?<![a-z])(?:no|non|not)[ -](?:an? )?(?:gift )?set(?![a-z])"
+    r"|\u062a\u0648\u0635\u064a\u0644|\u0634\u062d\u0646|\u0647\u062f\u064a[\u0629\u0647](?= \u0645\u062c\u0627\u0646)|\u0639\u064a\u0646(?:[\u0629\u0647]|\u0627\u062a)(?! ?\(?[0-9]))(?: \u0647\u062f(?:\u064a[\u0629\u0647]|\u0627\u064a\u0627))?(?: \u0645\u062c\u0627\u0646\u064a[\u0629\u0647]?)?(?![\u0621-\u064a])"
+    r"|(?<![a-z])(?:no|non|not)[ -](?:a )?(?:gift )?set"
 )
-#: the words of a plain option: its size, its strength, for whom it is, and what tells nothing
+#: ... of these the extras: beside the plain bottle of its size an option with one of them goes
+_EXTRA = re.compile(
+    r"sample|bag|pouch|wrap|shipping|delivery|free gift\Z|[0-9]|\u0634\u062d\u0646|\u0647\u062f\u064a[\u0629\u0647] \u0645\u062c\u0627\u0646|\u0639\u064a\u0646|\u0643\u064a\u0633|\u062a\u063a\u0644\u064a\u0641|\u062a\u0648\u0635\u064a\u0644"
+)
+#: the words of a plain option: its size and what tells nothing ...
 _PLAIN_OPTION = _word(
-    r"mls?|oz|fl|sizes?|bottles?|spray|natural|vapo(?:risateur)?|eau|de|du|la|le|parfums?|toilette"
-    r"|cologne|perfumes?|fragrance|ed[ptc]|extrait|for|pour|m[ae]ns?|wom[ae]ns?|lad(?:y|ies)|him|her"
-    r"|homme|femme|unisex|default|title|new|sealed|original|authentic|full|regular|standard|with"
-    r"|box|cap|and|the|in|(?:non[ -])?refillable|[mwfxld]",
-    r"\u0645\u0644|\u0645\u0644\u0644|\u0645\u0644\u064a|\u0645\u0644\u0644\u064a|\u0639\u0637\u0631|[\u0627\u0623]?\u0648|\u062f\u0648|\u062f\u064a|\u0628\u0627\u0631\u0641\u064a\u0648\u0645"
-    r"|\u0628\u0627\u0631\u0641\u0627\u0646|\u0628\u0631\u0641\u064a\u0648\u0645|\u062a\u0648\u0627\u0644\u064a\u062a|\u0643\u0648\u0644\u0648\u0646\u064a\u0627|\u0631\u062c\u0627\u0644|\u0631\u062c\u0627\u0644\u064a"
-    r"|\u0646\u0633\u0627\u0621|\u0646\u0633\u0627\u0626\u064a|\u062c\u0646\u0633\u064a\u0646|\u0628\u062e\u0627\u062e|\u062d\u062c\u0645|\u062c\u062f\u064a\u062f|[\u0627\u0623]\u0635\u0644\u064a|\u0645\u0639"
-    r"|\u0639\u0644\u0628[\u0629\u0647]|\u063a\u0637\u0627\u0621?",
+    r"size|bottle|spray|natural|vapo(?:risateur)?|de|du|la|le|perfume|fragrance|for|pour"
+    r"|default|title|new|sealed|original|authentic|genuine|brand|bnib|retail|full|regular|standard"
+    r"|boxed|and|the|(?:non[ -])?refillable|one|single|piece|pc"
+    r"|unit|[ld](?=['\u2019])",
+    r"\u0639\u0637\u0631|\u0648|\u0628\u062e\u0627\u062e|\u062d\u062c\u0645|\u062c\u062f\u064a\u062f[\u0629\u0647]?|[\u0627\u0623]\u0635\u0644\u064a[\u0629\u0647]?|\u0645\u062e\u062a\u0648\u0645[\u0629\u0647]?|\u0645\u063a\u0644\u0641[\u0629\u0647]?|\u0643\u0627\u0645\u0644[\u0629\u0647]?"
+    r"|\u0632\u062c\u0627\u062c[\u0629\u0647]|\u0639\u0628\u0648[\u0629\u0647]|\u062d\u0628[\u0629\u0647]|\u0648\u0627\u062d\u062f[\u0629\u0647]?",
 )
-#: known too, but no word of a plain bottle
-_KNOWN = _word(
-    r"gift|sets?|of|pcs|pieces?|coffrets?",
-    r"\u0637\u0642\u0645|\u0647\u062f\u064a[\u0629\u0647]",
+#: ... with its box and cap, when it says "with" or "in": alone they can be what is sold ...
+_PACKED = _word(
+    r"(?:(?:with|w/?|in|and|&|\+) ?(?:(?:the|its|an?|new|original|retail|sealed|full) )*"
+    r"(?:cap|box|carton|packaging)|(?:(?:original|retail) packaging|(?:original|retail|sealed) box)(?! ?(?:[&+]|and |with )))",
+    r"(?:\u0645\u0639 |\u0628|\u0648 ?|\+ ?)(?:\u0627\u0644)?(?:\u0639\u0644\u0628[\u0629\u0647]|\u0643\u0631\u062a\u0648\u0646[\u0629\u0647]?|\u0628\u0648\u0643\u0633|\u063a\u0637\u0627\u0621?)",
 )
-_ODD = re.compile(r"[^\W\d_]+|%")
+#: ... what it is without ...
+_WITHOUT = _word(
+    r"(?:non|not|no|without)[ -](?:a )?testers?"
+    r"|(?:no|without) (?:(?:a|free|gift) )*(?:bag|pouch|wrap(?:ping)?|samples?)(?! ?(?:[&,/+]|and ))",
+    r"(?:\u063a\u064a\u0631|\u0628\u062f\u0648\u0646) (?:\u062a\u0633\u062a\u0631|(?:\u0639\u064a\u0646[\u0629\u0647]|\u0643\u064a\u0633|\u062a\u063a\u0644\u064a\u0641)(?: \u0647\u062f\u064a[\u0629\u0647])?(?! ?[\u0648&,\u060c/+]))",
+)
+#: ... its strength ...
+_STRENGTHS = {
+    "edp": _word(
+        r"e\.?d\.?p|eau[ -](?:d[eu][ -])?p[ae]rfume?s?",
+        r"[\u0627\u0623]\u0648 ?\u062f[\u0648\u064a\u0649] ?\u0628[\u0627\u064a]?\u0631\u0641(?:\u064a\u0648\u0645|\u0627\u0646)|\u0645\u0627\u0621 (?:\u0627\u0644)?\u0639\u0637\u0631|[\u0627\u0623\u0625]\u064a ?\u062f\u064a ?\u0628\u064a",
+    ),
+    "edt": _word(
+        r"e\.?d\.?t|(?:eau[ -](?:d[eu][ -])?)?toil+et+e?",
+        r"(?:[\u0627\u0623]\u0648 ?\u062f[\u0648\u064a\u0649] ?|\u0645\u0627\u0621 (?:\u0627\u0644)?)?\u062a\u0648\u0627?\u0644\u064a?\u062a|[\u0627\u0623\u0625]\u064a ?\u062f\u064a ?\u062a\u064a",
+    ),
+    "edc": _word(
+        r"e\.?d\.?c|eau[ -](?:d[eu][ -])?cologne",
+        r"(?:[\u0627\u0623]\u0648 ?\u062f[\u0648\u064a\u0649] ?|\u0645\u0627\u0621 (?:\u0627\u0644)?)\u0643\u0648\u0644\u0648\u0646(?:\u064a\u0627)?",
+    ),
+    "parfum": _word(
+        r"extr(?:aits?|act)|pure p[ae]rfume?",
+        r"[\u0627\u0625]\u0643\u0633\u062a\u0631\u064a[\u062a\u0647\u0629]",
+    ),
+}
+#: ... and two more names of one, which in a page's title mostly mean any perfume
+_ALONE = {
+    "edp": _word(
+        r"(?!)", r"\u0628[\u0627\u064a]?\u0631\u0641(?:\u064a\u0648\u0645|\u0627\u0646)"
+    ),
+    "edc": _word(r"cologne", r"\u0643\u0648\u0644\u0648\u0646(?:\u064a\u0627)?"),
+    "parfum": _word(r"parfums?", r"(?!)"),
+}
+#: ... and for whom it is
+_WHOM = {
+    "men": _word(
+        r"(?:gentle)?m[ae]n(?:['\u2019]?s)?|him|homme|males?|gents?|lui|uomo|(?<!/)m(?![./&-]| [a-z&])",
+        r"\u0631\u062c\u0627\u0644|\u0631\u062c\u0627\u0644[\u064a\u0649][\u0629\u0647]?|\u0631\u062c\u0644",
+    ),
+    "women": _word(
+        r"wom[ae]n(?:['\u2019]?s)?|lad(?:y|ies)|hers?|femme|females?|elle|donna"
+        r"|(?<!/)[wf](?![./&-]| [a-z&])",
+        r"\u0646\u0633\u0627\u0621|\u0646\u0633\u0627\u0626[\u064a\u0649][\u0629\u0647]?|\u0633\u064a\u062f\u0627\u062a|\u062d\u0631\u064a\u0645\u064a|\u0645\u0631[\u0627\u0623][\u0629\u0647]",
+    ),
+    "unisex": _word(r"unisex", r"\u062c\u0646\u0633\u064a\u0646"),
+}
+#: more than one of something: a number of boxes, "one and one", a perfume and its spray; and a thing for
+#: another one: a spray for the bottle
+_MANY = re.compile(
+    r"(?:&|(?<![a-z])and) ?(?:(?:the|natural|refillable) )*(?:perfume|parfum|bottle|spray|one|[0-9])"
+    r"|(?<![a-z])(?:for|pour) (?:the )?(?:perfume|bottle|spray)"
+    r"|\u0644\u0644(?:\u0639\u0637\u0631|\u0632\u062c\u0627\u062c|\u0639\u0628\u0648)"
+    r"|(?<![\u0621-\u064a])\u0648 ?(?:\u0627\u0644)?(?:\u0639\u0637\u0631|\u0628\u062e\u0627\u062e|\u0632\u062c\u0627\u062c|\u0639\u0628\u0648|\u062d\u0628[\u0629\u0647]|\u0648\u0627\u062d\u062f|\u0628[\u0627\u064a]?\u0631\u0641|[0-9])"
+)
+#: a perfume, which on the page of a hair mist or a body lotion is another product
+_SCENT = _word(r"perfume|fragrance", r"\u0639\u0637\u0631")
+#: known too, but no words of a plain bottle
+_GIFT = _word(r"gift", r"\u0647\u062f\u064a[\u0629\u0647]")
+_SET = _word(r"sets?|of|pcs|pieces?|coffrets?", r"\u0637\u0642\u0645")
+#: what the box of a dozen is called too
+_BOX = re.compile(
+    r"box|carton|\u0639\u0644\u0628|\u0643\u0631\u062a\u0648\u0646|\u0628\u0648\u0643\u0633"
+)
+_ODD = re.compile(r"[^\W\d_]+|[%\u2600-\u27bf\u2b00-\u2bff\U0001f000-\U0001faff]")
+#: "1 bottle", "1 x" and "x1" tell nothing; "Bottle 1" and "Size 1" do
+_ONE = re.compile(
+    r"(?<![0-9])1 ?(?:x|bottle|piece|pc|unit|perfume|\u062d\u0628[\u0629\u0647]|\u0632\u062c\u0627\u062c[\u0629\u0647]|\u0639\u0628\u0648[\u0629\u0647]|\u0639\u0637\u0631)"
+    r"|x ?1"
+)
 #: two letters that a Persian keyboard writes in their own way
 _PERSIAN = str.maketrans("\u06cc\u06a9", "\u064a\u0643")
 
 
+@lru_cache(maxsize=4096)
 def _option_text(text: str) -> str:
     return _plain_text(text).translate(_PERSIAN)
+
+
+def _parts(text: str) -> str:
+    """``text`` where the slash that Shopify puts between an option's parts is no choice of sizes."""
+    return text.replace(" / ", " | ")
 
 
 def option_kinds(text: str) -> Tuple[str, ...]:
     """What ``text`` says besides a plain bottle: the names of KINDS that it holds, in their order."""
     plain = _option_text(text)
-    said = {
-        kind
-        for kind, words in _KIND_WORDS.items()
-        if any(
-            not _NOT.search(plain, 0, word.start()) for word in words.finditer(plain)
-        )
-    }
     left, cut = _STILL_ONE.subn(" ", plain)
-    why = one_size(left)[1]
+    said = set()
+    for kind, words in _KIND_WORDS.items():
+        read = left if kind == "sample" else plain  # 100ml with a free sample
+        if any(not _NOT.search(read, 0, m.start()) for m in words.finditer(read)):
+            said.add(kind)
+    why = one_size(_parts(left))[1]
     if why in ("several", "added") or (cut and why == "many"):  # 100ml + pouch 10ml
         said.add("set")
+    ml, oz = ({*map(_number, size.finditer(left))} - {0} for size in (_IN_ML, _IN_OZ))
+    # 100ml + 10ml too, and 100ml / 0.33 oz, which the reader takes for 10
+    if why == "many" or len(ml) > 1 or any(a > 45 * b for a in ml for b in oz):
+        said.add("sizes")
     return tuple(kind for kind in KINDS if kind in said)
 
 
-def says_more(text: str, title: str = "") -> bool:
+def _says_else(text: str, title: str, *lists: "re.Pattern[str]") -> bool:
+    """Whether an option holds a word of these lists that its page's title does not hold."""
+    known, plain = set(_ODD.findall(_option_text(title))), _option_text(text)
+    said = (m.group() for words in lists for m in words.finditer(plain))
+    return any(not known.issuperset(_ODD.findall(words)) for words in said)
+
+
+def _claims(text: str, title: bool = False) -> Tuple[Set[str], Set[str]]:
+    """The strengths that a text names, and for whom it says that the bottle is: men, women, both or
+    nobody. In a page's ``title`` "Parfum" or "Cologne" without more is no strength."""
+    plain = _option_text(text)
+    strengths, whom, alone = (
+        {name for name, words in lists.items() if words.search(plain)}
+        for lists in (_STRENGTHS, _WHOM, _ALONE)
+    )
+    return strengths or (set() if title else alone), whom
+
+
+def _names() -> Tuple["re.Pattern[str]", ...]:
+    """The words for a strength and for the people."""
+    return (*_STRENGTHS.values(), *_ALONE.values(), *_WHOM.values())
+
+
+def _without_extras(text: str) -> str:
+    """An option's text without "+ free delivery", "with a gift bag", "(+2 BD)" ..."""
+    return _STILL_ONE.sub(
+        lambda m: " " if _EXTRA.search(m.group()) else m.group(), _option_text(text)
+    )
+
+
+def _bare(text: str) -> List[str]:
+    """The words and numbers of a text without its extras, its strength and for whom it is."""
+    rest = _without_extras(text)
+    for words in (_WITHOUT, *_names()):
+        rest = words.sub(" ", rest)
+    return sorted(re.findall(r"\d+|[^\W\d_]+", rest))
+
+
+def _differ(one: Tuple[Set[str], Set[str]], two: Tuple[Set[str], Set[str]]) -> bool:
+    """Whether two texts name different strengths, or different people."""
+    return any(a and b and a != b for a, b in zip(one, two, strict=True))
+
+
+def says_more(text: str, title: str = "", stays: bool = False) -> bool:
     """Whether an option's text holds a word that no list knows: neither plain, nor one of the kinds'
-    own, nor in the page's title."""
-    return _left_over(text, title, (*_KIND_WORDS.values(), _KNOWN, _PLAIN_OPTION))
+    own, nor in the page's title. In one that stays, the words of a kind, gift, set, pcs ... are such
+    words too, and so is a number that is no size, or more than one of something.
+    """
+    lists = (_WITHOUT, *_names(), _PACKED, _PLAIN_OPTION)
+    text = _without_extras(text)
+    if not stays:
+        return _left_over(
+            text, title, (*lists, *_KIND_WORDS.values(), _GIFT, _SET, _BOX)
+        )
+    words, numbers = set(_ODD.findall(text)), _numbers(text)
+    # "24 Box" and "5" are no name of a page's perfume "24" or "No 5"; "212 Men" and "212 100ml" are
+    named = words.intersection(_ODD.findall(_option_text(title))) or _IN_ML.search(text)
+    if _MANY.search(text):
+        return True
+    if numbers and not (named and numbers <= _numbers(title)):
+        return True
+    return _left_over(text, title, lists)
+
+
+def _numbers(text: str) -> Set[str]:
+    """The numbers in a text that are no size and not the one of "1 bottle"."""
+    return set(re.findall(r"\d+", _unsized(text)))
+
+
+def _unsized(text: str) -> str:
+    """A text without its sizes and without "1 bottle", "1 x"."""
+    return _ONE.sub(" ", _IN_OZ.sub(" ", _IN_ML.sub(" ", _option_text(text))))
 
 
 def _left_over(text: str, title: str, lists: Sequence["re.Pattern[str]"]) -> bool:
     """Whether ``text`` holds a word that is in none of the lists and not in the page's title."""
-    rest = _option_text(text)
+    rest = _unsized(text)
     for words in lists:
         rest = words.sub(" ", rest)
-    return not set(_ODD.findall(_option_text(title))).issuperset(_ODD.findall(rest))
+    known = _ODD.findall(_unsized(_without_extras(title)))
+    return not set(known).issuperset(_ODD.findall(rest))
 
 
 def newest_readings(
@@ -442,7 +600,8 @@ COUNTS = (
     + CODE_COUNTS
     + ("size_same", "size_none", "size_other", "options_lost")
     + tuple("option_" + kind for kind in KINDS)
-    + ("option_alone", "option_back", "option_unknown", "option_page", "error")
+    + ("option_last", "option_extra", "option_alone", "option_back", "option_blocked")
+    + ("option_unknown", "option_page", "error")
 )
 
 
@@ -462,8 +621,10 @@ class RowRules:
         self.counts = dict.fromkeys(COUNTS, 0)
         self.skus: Dict[str, Set[Optional[str]]] = {}
         self.sets: Set[str] = set()
-        #: only in dry: (kind, text) of the options with a word that no list knows; the kind is - for one that stays
+        #: only in dry: (kind, text) of the options that a reader of the log has to see; the kind is - for one
+        #: that stays and last for one that goes because it may be other goods, with a title it stood under
         self.odd: Counter = Counter()
+        self.under: Dict[str, str] = {}
 
     def _ask(
         self, rule: str, today: Any, answer: Callable[..., Any], *given: Any
@@ -504,8 +665,13 @@ class RowRules:
     ) -> Tuple[List[Any], List[Any]]:
         """A page's options and their barcodes, without the options whose own title says that they are
         not the page's plain bottle: the page is then read as if they were not there. What the page's
-        title says too is no reason. The last of several options goes too when it would take the size
-        of the page's title and may be other goods (_is_title_bottle). ``size_of`` is the reader's own size of a text, for the counts.
+        title says too is no reason, but for two sizes. ``size_of`` is the reader's own size of a text.
+
+        No option gets a price that it has not today while a word of its text is unknown, or while it
+        names another strength than the title, or other people: it goes too, as ``last``. So does the only
+        one left when it names no size and is not surely the title's bottle (_is_title_bottle). And
+        ``extra`` is "100ml with a free sample" beside "100ml", the same text without it: today the two
+        of one size cost each other the price.
         """
         return self._ask(
             "option", (variants, gtins), self._options, title, variants, gtins, size_of
@@ -521,50 +687,157 @@ class RowRules:
         texts = [v.get("title") for v in variants]
         texts = [text[:TEXT_CUT] if isinstance(text, str) else "" for text in texts]
         kinds = [option_kinds(text) for text in texts]
-        if any(kinds):
-            own = option_kinds(title)
-            kinds = [tuple(kind for kind in said if kind not in own) for said in kinds]
-        stay = [n for n, said in enumerate(kinds) if not said]
+        extra = [_without_extras(text) != _option_text(text) for text in texts]
+        own = set(option_kinds(title))
+        # one that says itself tester, sample, set ... gets no new price, also where the title says it too
+        says_so = [bool({*said} - {"care"}) for said in kinds]
+        kinds = [
+            tuple(kind for kind in said if kind not in own - {"sizes"})
+            for said in kinds
+        ]
         before = self._sizes_of(title, texts, size_of)
-        after = self._sizes_of(title, [texts[n] for n in stay], size_of)
-        for said, size, text in zip(kinds, before, texts, strict=True):
+        # no size of its own today, or one that another option has too: no price in the app
+        shared = [size is None or before.count(size) > 1 for size in before]
+        if "care" in own:
+            # beside the hair mist that the title names a body lotion goes
+            care = _KIND_WORDS["care"]
+            kinds = [
+                said or (("care",) if alike and _says_else(text, title, care) else ())
+                for said, alike, text in zip(kinds, shared, texts, strict=True)
+            ]
+        named, claims = _claims(title, title=True), [_claims(text) for text in texts]
+        other = [
+            any(a - b and (b or len(a) > 1) for a, b in zip(its, named, strict=True))
+            for its in claims
+        ]
+        # what an option does not name it has from the title
+        claims = [
+            tuple(a or b for a, b in zip(its, named, strict=True)) for its in claims
+        ]
+        # on the page of a hair mist a perfume is another product
+        goods = (_SCENT, *_STRENGTHS.values(), *_ALONE.values())
+        goods = goods if "care" in own else ()
+        odd = [
+            other[n]
+            or says_more(text, title, stays=True)
+            or _says_else(text, title, *goods)
+            for n, text in enumerate(texts)
+        ]
+        if any(extra):
+            # the same text but for the extra, a strength, the people
+            same = [(_bare(text), its) for text, its in zip(texts, claims, strict=True)]
+            plain = [its for n, its in enumerate(same) if not (extra[n] or odd[n])]
+            for n, (words, its) in enumerate(same):
+                beside = [whose for of, whose in plain if of == words]
+                if extra[n] and not (kinds[n] or all(_differ(its, a) for a in beside)):
+                    kinds[n] = ("extra",)
+        if any(kinds):
+            kinds = [
+                said or (("last",) if alien and alike else ())
+                for said, alien, alike in zip(kinds, other, shared, strict=True)
+            ]
+        doubt = [-1]
+        while doubt:
+            stay = [n for n, said in enumerate(kinds) if not said]
+            after = self._sizes_of(title, [texts[n] for n in stay], size_of)
+            last = len(texts) > len(stay) == 1
+            # a price that is not in the app today: alone in its size now, or the last one of several
+            gains = [
+                shared[n] and after.count(size) == 1 and (last or size is not None)
+                for n, size in zip(stay, after, strict=True)
+            ]
+            doubtful = {n for n in stay if odd[n] or says_so[n]}
+            doubt = [
+                n for n, gain in zip(stay, gains, strict=True) if gain and n in doubtful
+            ]
+            if last and before[stay[0]] is None:
+                gone = {kind for said in kinds for kind in said}
+                text = texts[stay[0]]
+                if not self._is_title_bottle(text, title, after[0], gone):
+                    doubt = stay
+            for n in doubt:
+                kinds[n] = ("last",)
+        for n, said in enumerate(kinds):
             if said:
-                self._note(said[0], text, title)
-                self.counts["option_" + said[0]] += 1
                 # alone in its size: stored as the plain bottle today
-                self.counts["option_alone"] += (
-                    size is not None and before.count(size) == 1
-                )
-        for n, size in zip(stay, after, strict=True):
-            if size is None or after.count(size) > 1:
-                continue
-            if before[n] is None and not self._is_title_bottle(texts[n], title, size):
-                stay = []
-                continue
-            self.counts["option_unknown"] += self._note("-", texts[n], title)
-            # no size of its own today, or one that another option has too: no price in the app
-            self.counts["option_back"] += (
-                before[n] is None or before.count(before[n]) > 1
-            )
+                alone = not shared[n]
+                large = alone and said[0] == "sample" and before[n] >= 30
+                self._note(said[0], texts[n], title, large)
+                self.counts["option_" + said[0]] += 1
+                self.counts["option_alone"] += alone
+        for n, size, gain in zip(stay, after, gains, strict=True):
+            same = [odd[m] for m, its in zip(stay, after, strict=True) if its == size]
+            # an odd one beside a plain bottle of its size, or both without one: neither has a price
+            blocks = odd[n] and not all(same)
+            unknown = odd[n] and size is not None and len(same) == 1
+            if blocks or unknown:
+                self._note("-", texts[n], title)
+            # a new price: the title's size, or a text that says more than its size, strength and people
+            if gain and (before[n] is None or _left_over(texts[n], title, _names())):
+                self._note("new", texts[n], title)
+            self.counts["option_blocked"] += blocks
+            self.counts["option_unknown"] += unknown
+            self.counts["option_back"] += gain
         return [variants[n] for n in stay], [gtins[n] for n in stay]
 
-    def _is_title_bottle(self, text: str, title: str, size: int) -> bool:
-        """Whether the last of several options can take the size of the page's title: its own text
-        names that very size, or no number and plain words only. With the size rule at apply the
-        reader reads the size that the text names, whatever it is."""
+    def _is_title_bottle(
+        self, text: str, title: str, size: Optional[int], gone: Set[str]
+    ) -> bool:
+        """Whether the last of several options, whose size the reader takes from the page's title, is
+        the title's bottle. Its text names the title's size; or the title is one bottle, or names no
+        size, and the reader reads that size from it (59 in "60ml / 2 oz") or none. The size is the sample's
+        or the refill's when the title says that it is one, and under 20 ml when one of the others was one.
+        Beside a set a box is the box of a dozen (``gone``: what the others were). With the size rule at
+        apply the reader reads the size that the text names, whatever it is.
+        """
         own = one_size(text)[0]
+        whole, why = one_size(_STILL_ONE.sub(" ", _option_text(title)))
         if own is not None:
-            return own == size or self.modes["size"] == "apply"
-        return not any(map(str.isdigit, text)) and not _left_over(
-            text, title, (_PLAIN_OPTION,)
-        )
+            return own in (size, whole) or self.modes["size"] == "apply"
+        if why not in ("one", "no_size") or (
+            size and abs(size - (whole or 0)) * 20 > size
+        ):
+            return False
+        small = {"sample", "refill"}
+        if small & {*option_kinds(title)} or (gone & small and whole and whole < 20):
+            return False
+        return not ("set" in gone and _BOX.search(_option_text(text)))
 
-    def _note(self, kind: str, text: str, title: str) -> bool:
-        """Whether the text holds a word that no list knows; while the rule counts it is kept for the log."""
-        more = says_more(text, title)
-        if more and self.modes["option"] == "dry":
+    def _note(self, kind: str, text: str, title: str, large: bool = False) -> None:
+        """Keeps a text for the log while the rule counts: every one that stays and is odd or gets a new
+        price, every last one and every extra, and of those that go for what they say the ones with a word
+        that no list knows, with signs or sizes only, of a kind that the title says, or large.
+        """
+        if self.modes["option"] != "dry":
+            return
+        plain = _option_text(text)
+        signs = kind in ("set", "sizes") and not (
+            _SET.search(plain) or _KIND_WORDS["set"].search(plain)
+        )
+        always = ("-", "new", "last", "extra", *option_kinds(title))
+        if kind in always or signs or large or says_more(text, title):
             self.odd[kind, text] += 1
-        return more
+            self.under.setdefault(text, title)
+
+    def shown(self, most: int) -> List[Tuple[Tuple[str, str], int]]:
+        """At most ``most`` of the texts kept for the log, the frequent ones first: those that go, the
+        doubtful kinds before the others, then those that stay, which have half of the places when there
+        are as many. One with a new price comes first of these; it and a last one stand with the end of a
+        title they stood under."""
+        ranked = self.odd.most_common()
+        stay = [entry for entry in ranked if entry[0][0] in ("-", "new")]
+        stay.sort(key=lambda entry: entry[0][0] != "new")
+        go = [entry for entry in ranked if entry[0][0] not in ("-", "new")]
+        go.sort(key=lambda entry: entry[0][0] not in ("last", "sizes", "set"))
+        out = []
+        for (kind, text), count in (
+            go[: max(most - len(stay), (most + 1) // 2)] + stay
+        )[:most]:
+            if kind in ("last", "new"):
+                own = text[:60]
+                text = "%s | %s" % (own, self.under[text][len(own) - 77 :])
+            out.append(((kind, text), count))
+        return out
 
     @staticmethod
     def _sizes_of(
@@ -652,9 +925,7 @@ class RowRules:
         none = why == "several" or why == "added" and len(options) == 1
         new = []
         for text in options:
-            # the slash with which Shopify joins an option's parts is no choice of sizes
-            text = text.replace(" / ", " | ") if isinstance(text, str) else text
-            own, reason = one_size(text)
+            own, reason = one_size(_parts(text) if isinstance(text, str) else text)
             if reason == "no_size" and len(options) == 1:
                 own = whole
             new.append(None if none else own)
