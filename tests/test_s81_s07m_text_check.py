@@ -436,6 +436,7 @@ def test_r01_no_answer(monkeypatch, consent, cause):
     the reason of the cause, marked as no answer."""
     _ready(monkeypatch, consent)
     if cause == "paused":
+        s06._cache_in_time(monkeypatch)
         monkeypatch.setattr(budget, "_redis_get", lambda *_args, **_kwargs: s06._open_state(5))
     if cause == "spend_cap":
         s06.SpendRec(monkeypatch, refuse=True)
