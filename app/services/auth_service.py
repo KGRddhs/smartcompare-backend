@@ -42,6 +42,7 @@ from app.utils.async_utils import fire_and_forget
 from app.utils.db_guard import note_if_guard_refusal  # INC-T1c: a guard refusal made visible
 from app.utils.db_offload import run_db  # M13-05 ENABLE_SYNC_DB_OFFLOAD
 from app.services import apple_siwa_service  # B3-B ENABLE_APPLE_TOKEN_REVOCATION
+from app.services import auth_throttle  # LOCK-REF: account_code()
 
 logger = logging.getLogger(__name__)
 
@@ -1297,9 +1298,11 @@ async def complete_password_recovery(access_token: str, new_password: str) -> Di
 # ============================================
 
 def _login_attempt_key(email: str) -> str:
-    """Hash email for Redis key to avoid storing PII in cache."""
-    email_hash = hashlib.sha256(email.lower().encode()).hexdigest()[:16]
-    return f"failed_login:{email_hash}"
+    """The cache key of an account's failed sign-ins: it holds a code, never the email."""
+    code = auth_throttle.account_code(email)
+    if code is None:
+        code = hashlib.sha256(email.lower().encode()).hexdigest()[:16]
+    return f"failed_login:{code}"
 
 
 async def check_account_locked(email: str) -> dict:
