@@ -22,7 +22,8 @@ The rules, in their order:
   5. Strength, gender and kind of pack are read from what is left. Of two strengths
      both are written: "EDP+Parfum". The kind is bottle unless the title says tester,
      set, sample, refill or several of one (multi, "24 ml pack" too). "Gift for her"
-     is no set.
+     is no set. A gender letter in brackets leaves the text; a name that ends in front
+     of it with "Eau", "L'Eau" or "L" stays whole: "L'Eau (M) Parfum".
   6. The name is the rest in the title's order, written together. Sizes, the words of
      strength, of _MEN and _WOMEN (but see 7) and plain shop words (_DROPPED) leave it.
      Everything else stays: numbers ("one" is 1), single letters, other goods (hair
@@ -205,6 +206,13 @@ _WOMEN = frozenset("women woman womens femme femmes her ladies donna damen".spli
 _MEN_NAMED = frozenset("lhomme gentleman gentlemen male masculine masculin lui".split())
 _WOMEN_NAMED = frozenset("lady female feminine feminin elle".split())
 _LETTER = re.compile(r"\( ([mwfu]) \)")
+#: "L'Eau (M) Parfum", "L (W) Eau de Parfum": the end of a name in front of the letter,
+#: where a strength behind it would take that word too
+_PARTED = re.compile(
+    r"\b(?:(?:l ?)?eau(?=(?: \( [mwfu] \))+ parfum\b)|l(?=(?: \( [mwfu] \))+ (?:"
+    + "|".join(pattern.pattern for _label, pattern in _STRENGTHS)
+    + ")))"
+)
 #: Rule 7: in front of one other word these are part of the name ("Man Intense" is not
 #: "Intense for Men"). In front of more words shops write them in either place. The
 #: other words of _MEN and _WOMEN ("Men's", "Ladies") are a shop's word there too.
@@ -362,9 +370,10 @@ def _strength(text: str) -> Optional[str]:
 
 
 def _gender(text: str) -> Tuple[Optional[str], str]:
-    """The gender the text states, and the text without the letter that states it."""
+    """The gender the text states, and the text without the letter that states it. A bar
+    takes the letter's place where it parts a name from its strength."""
     words, letters = set(text.split()), set(_LETTER.findall(text))
-    text = " ".join(_LETTER.sub(" ", text).split())
+    text = " ".join(_LETTER.sub(" ", _PARTED.sub(r"\g<0> |", text)).split())
     men = bool(words & (_MEN | _MEN_NAMED) or "m" in letters)
     women = bool(words & (_WOMEN | _WOMEN_NAMED) or letters & {"w", "f"})
     if "unisex" in words or "u" in letters or (men and women):
