@@ -35,6 +35,7 @@ def _check(domain: str) -> tuple[str, str]:
 
 
 def main() -> int:
+    from app.services.deny_hosts import is_denied_host
     from app.services.source_router import SOURCE_REGISTRY
 
     for c in CONTROLS:
@@ -45,6 +46,8 @@ def main() -> int:
 
     dead = []
     for src in SOURCE_REGISTRY:
+        if is_denied_host(src.domain):
+            continue
         verdict, ev = _check(src.domain)
         print(f"{src.domain:32s} {verdict:8s} {ev}")
         if verdict == "dead":
