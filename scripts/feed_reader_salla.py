@@ -542,7 +542,11 @@ def _map_page(hw: Any, url: str, res: Any, row_cur: str, fw: Any, observed: Any)
     if code is None:
         code, rung = row_cur, "expected_missing"
     gtin = p["gtin"] if kb.gtin_check_digit_ok(p["gtin"]) else None
-    pid = fw._product(hw, p["brand"], name, [gtin], observed)
+    if getattr(hw, "copy_mode", common.MODE_OFF) != common.MODE_OFF:
+        # RDR-COPY, switch not off: the copy mark also reads the page's category and its address.
+        pid = fw._product(hw, p["brand"], name, [gtin], observed, kinds=[p["category"]], address=res.url or url)
+    else:
+        pid = fw._product(hw, p["brand"], name, [gtin], observed)
     if pid is None:
         return
     hw.kept += 1
