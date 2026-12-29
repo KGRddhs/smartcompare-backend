@@ -200,6 +200,17 @@ def test_a_text_of_exactly_the_bound_is_read_whole(unit):
     assert gate.normalize(text) == _earlier_normalize(text)
 
 
+def test_the_first_character_past_the_bound_is_not_read():
+    assert gate.normalize("a" * FOLD_MAX + "b") == ["a" * FOLD_MAX]
+
+
+def test_a_cut_among_the_accents_of_a_letter_keeps_the_letter():
+    text = "amber " * 682 + "e" + ACUTE * 6 + " rose"
+    assert text[FOLD_MAX - 1] == text[FOLD_MAX] == ACUTE, "the bound is among them"
+    assert gate.normalize(text) == _earlier_normalize(text[:FOLD_MAX])
+    assert gate.normalize(text)[-2:] == ["amber", "e"]
+
+
 @pytest.mark.parametrize(
     "value", [None, "", 7, 7.5, True, b"amber", ["amber"], {"name": "amber"}]
 )
