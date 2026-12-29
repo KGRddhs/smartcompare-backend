@@ -73,9 +73,12 @@ WALL_PAGE = ("<html><head><title>Just a moment...</title></head>"
 
 #: sha256 digests recorded at base by the RED probe over the helpers below (``_digest``).
 BASE_DIGEST_P1 = "2b547008b97e2dc698c7484b9bf7726b6d5e3429467d228b5bb295438ae28a5a"
+#: D03c: two values of P2 are taken again: a selection holds no row on a banned host.
+#: P2_NO_LIST is their value at base; test_hra_p02b names the whole difference.
+P2_NO_LIST = "be83e0948867ee5f2cf0e89f72dbee86f64850d9ae512e229fe783017c0da17e"
 BASE_DIGEST_P2 = {
-    ("off", "off"): "be83e0948867ee5f2cf0e89f72dbee86f64850d9ae512e229fe783017c0da17e",
-    ("off", "on"): "be83e0948867ee5f2cf0e89f72dbee86f64850d9ae512e229fe783017c0da17e",
+    ("off", "off"): "025e2a0daef9320e5cea9bfdebeef8d9d4df186a594dfa595e11d0b9276d1159",
+    ("off", "on"): "025e2a0daef9320e5cea9bfdebeef8d9d4df186a594dfa595e11d0b9276d1159",
     ("on", "off"): "aca1ad7e0a1ca55444e34de5f1bbc144f51fcb55c62a9e24b10f3f9cdf9e5893",
     ("on", "on"): "aca1ad7e0a1ca55444e34de5f1bbc144f51fcb55c62a9e24b10f3f9cdf9e5893",
 }
@@ -762,6 +765,21 @@ def test_hra_p02_routing_digest_catalog_on(monkeypatch):
     got = _p2_digests(monkeypatch)
     for state in STATES:
         assert got[state] == BASE_DIGEST_P2[state], "consumer snapshot moved in state %r" % (state,)
+
+
+def test_hra_p02b_the_banned_list_takes_only_banned_rows_out(monkeypatch):
+    """D03c: with the catalog on, a router that asks no list gives the base digest, and the list takes the
+    banned rows out and moves no other shop."""
+    import app.services.source_router as sr
+
+    s15 = importlib.import_module("tests.test_s81_s15_registry_robots")
+    _registry(monkeypatch, True)
+    with monkeypatch.context() as m:
+        m.setattr(sr, "is_denied_host", lambda host: False)
+        before = s15._consumer_snapshot()
+    assert _digest(before) == P2_NO_LIST
+    monkeypatch.setattr(sr, "_ROUTABLE_MEMO", None)
+    assert s15._consumer_snapshot() == s15._expected_with_the_list(before)
 
 
 def test_hra_p03_other_seed_rows_identical():
