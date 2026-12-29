@@ -68,10 +68,12 @@ than before.
   listings that state all that was asked answer. Those that say no more than that go first. Only where none
   of them has a price, also no older one, and none of their prices contradict each other, those of other
   shops are asked that say "unisex" besides: to a question that names no gender, and while no listing of the
-  perfume says men or women. A price which says that its listing is a pack, although no word does, is held
+  perfume in the asked strength, or without one, says men or women. A price whose address leaves out the
+  gender that was asked for is not shown: it speaks against others and settles no doubt between two of them.
+  A price which says that its listing is a pack, although no word does, is held
   back: size and price are the same whole multiple of a smaller size's, of the same perfume at the same
   shop. Which of the others is shown is decided as without this switch. A question that the key has no words
-  for, a house that it leaves open and a fault of the reading keep the word lists.
+  for, a house that it leaves open and a fault of the reading or of the steps by it keep the word lists.
 - ``apply_silent``: as ``apply``. Then, on the same two conditions, the silent listings of other shops are
   asked: those that leave out the gender, and after them those that leave out the strength. Such a price has
   a word of its own, ``served_silent``.
@@ -166,8 +168,8 @@ logger = logging.getLogger(__name__)
 
 #: what the rule against far prices asks: the price of each shop that speaks of the bottle; in the
 #: longer look of PRICE-LIFE its price of at most seven days; OLD-WITNESS: before that look the older
-#: prices that only speak against the others
-Voices = Tuple[Dict[str, float], Dict[str, float], Dict[str, float]]
+#: prices that only speak against the others; CK2b-P2-6: the prices that only warn
+Voices = Tuple[Dict[str, float], Dict[str, float], Dict[str, float], Dict[str, float]]
 
 # --------------------------------------------------------------------------- the switch
 SV0_SWITCH = "ENABLE_SV0_STORED_PRICE"
@@ -1124,9 +1126,10 @@ def _warns(ps: Any, dh: Any, offer: Dict[str, Any], shop: Optional[Dict[str, Any
 
 def _without(voices: Voices, hosts: Collection[str]) -> Voices:
     """What the shops say but for these. The young prices of PRICE-LIFE stay: each price that came
-    through the rules has been held against every one of them. So do the older ones of OLD-WITNESS."""
-    pool, young, old = voices
-    return {host: a for host, a in pool.items() if host not in hosts}, young, old
+    through the rules has been held against every one of them. So do the older ones of OLD-WITNESS and
+    those that only warn: they are no prices that came through."""
+    pool, young, old, aside = voices
+    return {host: a for host, a in pool.items() if host not in hosts}, young, old, aside
 
 
 def _far(amount: float, voices: Voices) -> bool:
@@ -1134,11 +1137,12 @@ def _far(amount: float, voices: Voices) -> bool:
     or from the middle price of three or more. In a longer look (PRICE-LIFE) also where it is too far from
     any shop's price of at most seven days, or where two of those are too far from each other. OLD-WITNESS:
     also where it is too far once the older prices speak beside the others. They are asked on top and not
-    instead: a middle price among them settles no doubt between two younger ones."""
-    pool, young, old = (list(part.values()) for part in voices)
+    instead: a middle price among them settles no doubt between two younger ones. CK2b-P2-6: the same for
+    the prices that only warn."""
+    pool, young, old, aside = (list(part.values()) for part in voices)
     if young and max(amount, *young) > SV0_FAR_RATIO * min(amount, *young):
         return True
-    return _apart(amount, pool) or (bool(old) and _apart(amount, pool + old))
+    return any(_apart(amount, pool + more) for more in ([], old, aside, old + aside))
 
 
 def _apart(amount: float, pool: List[float]) -> bool:
@@ -1154,12 +1158,17 @@ def _apart(amount: float, pool: List[float]) -> bool:
     return False
 
 
-def _that_speak(ps: Any, dh: Any, cands: List[Dict[str, Any]], shop: Any, ctx: Dict[str, Any]) -> List[Dict[str, Any]]:
-    """The offers of one walk that have a say in the rule against far prices."""
+def _that_speak(ps: Any, dh: Any, cands: List[Dict[str, Any]], shop: Any, ctx: Dict[str, Any]
+                ) -> Tuple[List[Dict[str, Any]], bool]:
+    """(The offers of one walk that have a say in the rule against far prices; whether they only warn.)
+    CK2b-P2-6: where the store key takes none of them, those that still speak of the bottle. They only
+    warn, unless the word lists take one: that one has the say that it has without the key."""
     said = [o for o in cands if _offer_reason(ps, dh, o, shop, ctx, False) is None]
-    if not said and ctx.get("plain") is not None:  # CK2b-P2-6
-        said = [o for o in cands if _warns(ps, dh, o, shop, ctx)]
-    return said
+    if said or ctx.get("plain") is None:
+        return said, False
+    by_words = {**ctx, "ask": ctx["plain"]}
+    return ([o for o in cands if _warns(ps, dh, o, shop, ctx)],
+            not any(_offer_reason(ps, dh, o, shop, by_words, False) is None for o in cands))
 
 
 def _one_look(ps: Any, dh: Any, offers: List[Dict[str, Any]], shops: Dict[str, Dict[str, Any]],
@@ -1180,6 +1189,7 @@ def _one_look(ps: Any, dh: Any, offers: List[Dict[str, Any]], shops: Dict[str, D
     longer = ctx.get("max_age", 0) > SV0_MAX_AGE_SECONDS  # PRICE-LIFE
     young: Dict[str, float] = {}
     old: Dict[str, float] = {}
+    aside: Dict[str, float] = {}  # CK2b-P2-6
     for host in sorted(by_host):
         rows = by_host[host]
         shop = shops.get(host)
@@ -1191,10 +1201,12 @@ def _one_look(ps: Any, dh: Any, offers: List[Dict[str, Any]], shops: Dict[str, D
         cands = [o for o in readable if o["seen"] >= newest - window]
         older = [o for o in rows if o not in cands]
         # pool (no rung, no stock, no terms): the newest walk only
-        pool_pass = _that_speak(ps, dh, cands, shop, ctx)
+        pool_pass, only_warn = _that_speak(ps, dh, cands, shop, ctx)
         if pool_pass:
             pk, _pr = _collision(pool_pass)
-            if pk is not None:
+            if pk is not None and only_warn:
+                aside[host] = pk["amount"]
+            elif pk is not None:
                 pool_kept[host] = pk
             speaking += [pk] if pk is not None else pool_pass
         elif ctx.get("plain") is not None:  # CK2b-P2-6: over the age limit it still speaks, not here
@@ -1209,7 +1221,7 @@ def _one_look(ps: Any, dh: Any, offers: List[Dict[str, Any]], shops: Dict[str, D
             continue
         if not longer and (ctx["now"] - newest).total_seconds() > SV0_MAX_AGE_SECONDS and _old_witness_on():
             aged = {**ctx, "max_age": SV0_LONG_AGE_SECONDS}  # OLD-WITNESS: the pool's checks, but for the age
-            wk, _wr = _collision(_that_speak(ps, dh, cands, shop, aged))
+            wk, _wr = _collision(_that_speak(ps, dh, cands, shop, aged)[0])
             if wk is not None:
                 old[host] = wk["amount"]
         reasons = {o["id"]: _offer_reason(ps, dh, o, shop, ctx, True) for o in cands}
@@ -1230,12 +1242,12 @@ def _one_look(ps: Any, dh: Any, offers: List[Dict[str, Any]], shops: Dict[str, D
             shop_reason[host] = "collision"
             continue
         serve_kept[host] = kept
-    voices = {h: o["amount"] for h, o in pool_kept.items()}, young, old
+    voices = {h: o["amount"] for h, o in pool_kept.items()}, young, old, aside
     passing_hosts, by_old = [], False
     for host in sorted(serve_kept):
         if _far(serve_kept[host]["amount"], voices):
             shop_reason[host] = "far_price"
-            by_old = by_old or not _far(serve_kept[host]["amount"], (voices[0], young, {}))  # OLD-WITNESS
+            by_old = by_old or not _far(serve_kept[host]["amount"], (voices[0], young, {}, aside))  # OLD-WITNESS
             continue
         passing_hosts.append(host)
     contradicted = not {"far_price", "collision"}.isdisjoint(shop_reason.values())
@@ -1265,7 +1277,8 @@ def _verdicts(ps: Any, dh: Any, offers: List[Dict[str, Any]], shops: Dict[str, D
               ) -> Tuple[List[Dict[str, Any]], str, Voices]:
     """Steps 0 to 8: (the offers that came through, one per shop; the reason; what _far asks)."""
     if "packs" in ctx:  # CK2b-P2-6
-        return _by_steps(ps, dh, offers, shops, shop_newest, ctx)
+        with _key_faults():
+            return _by_steps(ps, dh, offers, shops, shop_newest, ctx)
     passing, reason, _speaking, _contradicted, voices = _both_ages(ps, dh, offers, shops, shop_newest, ctx)
     return passing, reason, voices
 
@@ -1354,17 +1367,17 @@ def _by_steps(ps: Any, dh: Any, offers: List[Dict[str, Any]], shops: Dict[str, D
     too. Only where none of them has a price and none contradicts another, those join them that say "unisex"
     besides; then in the same way those that leave out the gender, and those that leave out the strength
     ("apply" has taken these two out). A price of a later step is one of a shop without an offer in the steps
-    before it, and near every price of theirs that speaks, also one over the age limit. What may be the price
+    before it, and near every price that spoke in them, also one over the age limit. What may be the price
     of a pack is held back, and no step follows it; where nothing is left, that is the reason. It settles no
     doubt between two others either."""
     word = "no_offer"
-    voices: Voices = ({}, {}, {})
+    voices: Voices = ({}, {}, {}, {})
+    before: List[float] = []
     for step in sorted({o.get("unsaid", 0) for o in offers}):
         joined = [o for o in offers if o.get("unsaid", 0) <= step]
         earlier = {o.get("shop") for o in joined if o.get("unsaid", 0) < step}
         passing, reason, speaking, contradicted, voices = _both_ages(ps, dh, joined, shops, shop_newest, ctx)
         added = [o for o in passing if o.get("shop") not in earlier]
-        before = [o["amount"] for o in speaking if o.get("unsaid", 0) < step]
         near = [o for o in added
                 if all(max(o["amount"], b) <= SV0_FAR_RATIO * min(o["amount"], b) for b in before)]
         if near:
@@ -1378,14 +1391,18 @@ def _by_steps(ps: Any, dh: Any, offers: List[Dict[str, Any]], shops: Dict[str, D
         word = word if passing else reason
         if contradicted:
             break
+        before += [o["amount"] for o in speaking]
     return [], word, voices
 
 
 @contextlib.contextmanager
 def _key_faults() -> Iterator[None]:
-    """A fault in here is one of the reading, not of the read: the slot goes back to the word lists."""
+    """A fault in here is one of the reading, not of the read: the slot goes back to the word lists. A
+    refusal is no fault."""
     try:
         yield
+    except _Refused:
+        raise
     except Exception as exc:  # noqa: BLE001 - whatever it was
         raise _KeyFault(type(exc).__name__) from exc
 
@@ -1630,7 +1647,8 @@ def _judge_slot(ps: Any, dh: Any, client: Any, slot: Dict[str, Any], now: dateti
         ctx = {"now": now, "ask": ask, "groups": groups, "rows_by_variant": matched,
                "no_house": no_house, "word_rule": word_rule, "word_unique": word_unique}
         if slot.get("by_key"):  # CK2b-P2-6
-            ctx.update(plain=None if reading is None else plain, packs=(slot, read, bottles))
+            if "key_fault" not in slot:  # after a fault nothing here goes by the key
+                ctx.update(plain=None if reading is None else plain, packs=(slot, read, bottles))
             # for a count's line; of a page under two titles the one that says more: its shop shows no other
             slot["said"] = {o["url"]: o.get("unsaid", 0) for o in sorted(offers, key=lambda o: -o.get("unsaid", 0))}
         winner, reason = _offer_verdict(ps, dh, offers, shops, shop_newest, ctx)

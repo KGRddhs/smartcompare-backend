@@ -1146,7 +1146,7 @@ def test_r55_first_serve_never_read_nor_touched(monkeypatch, caplog):
 
 
 def test_r57_one_environment_name_and_switch_free_match(monkeypatch, caplog):
-    """R57: exactly the module's seven environment literals and seven reads (its own switches);
+    """R57: exactly the module's eight environment literals and eight reads (its own switches);
     identical results with the empty-fix and the exact-gate switches each unset and "true"."""
     rule_r57(monkeypatch, caplog, _mod())
 

@@ -1,4 +1,4 @@
-"""CK2b-P2-6: the store key in the stored price step (rows H01 to H29).
+"""CK2b-P2-6: the store key in the stored price step (rows H01 to H30).
 
 ENABLE_KB_KEY_SERVE ("dry", "apply" or "apply_silent"; any other word is off; read per compare and
 only with the step's main switch on) says how app/services/stored_price_fallback.py compares a
@@ -181,6 +181,14 @@ LISTINGS = {
         "EDP",
         "men",
         MEN_PAGE,
+    ),
+    "menedt": (
+        BRAND_A,
+        "fragrances|alpha+testhouse|ember-nine|EDT|men",
+        "Testhouse Alpha Ember Nine for Men Eau de Toilette 100ml",
+        "EDT",
+        "men",
+        MEN_PAGE.replace("edp", "edt"),
     ),
     "women": (
         BRAND_A,
@@ -555,6 +563,48 @@ CASES = {
         ("-", "-"),
         (0, 1, 0),
     ),
+    # the reason is the first shop's, as for every price
+    "far from a silent address, behind a page of another size": (
+        ASK_MEN,
+        "men",
+        [
+            ("men", HOST_A, 25.0, 1.0, {"end": MEN_PAGE.replace("100", "50")}),
+            ("men", HOST_B, 25.0, 1.0),
+            ("men", HOST_C, 60.0, 1.0, {"end": SLUG}),
+        ],
+        ("served", 1),
+        ("slug_unverified", None),
+        ("-", "-"),
+        (0, 1, 0),
+    ),
+    # it speaks against a price and never for one: between two others it settles no doubt
+    "a silent address between two prices": (
+        ASK_MEN,
+        "men",
+        [
+            ("men", HOST_A, 24.0, 1.0),
+            ("men", HOST_B, 40.0, 1.0),
+            ("men", HOST_C, 30.0, 1.0, {"end": SLUG}),
+        ],
+        ("far_price", None),
+        ("far_price", None),
+        ("-", "-"),
+        (0, 1, 0),
+    ),
+    # the one of the word lists has the say that it has without the key
+    "a price of the word lists between two prices": (
+        ASK_A,
+        "full",
+        [
+            ("full", HOST_A, 24.0, 2.0),
+            ("full", HOST_B, 40.0, 1.0),
+            ("full", HOST_C, 30.0, 1.5, {"end": SLUG.replace("edp", "natural-edp")}),
+        ],
+        ("served", 1),
+        ("served", 1),
+        ("1", "0"),
+        (0, 0, 0),
+    ),
     "far from a price of the word lists": (
         ASK_A,
         "full",
@@ -605,6 +655,16 @@ CASES = {
         ("1", "0"),
         (0, 0, 0),
     ),
+    # also where one for men is there in another strength: beside the asked one stands "unisex" alone
+    "a listing without a gender before a unisex one, and another strength for men": (
+        ASK_A,
+        "full unisex menedt",
+        [("full", HOST_A, 30.0, 2.0), ("unisex", HOST_B, 60.0, 1.0)],
+        ("served", 0),
+        ("served", 0),
+        ("1", "0"),
+        (0, 0, 0),
+    ),
     # one page under both titles, read in either order: the price is that of the first listing
     "a page under two titles": (
         ASK_A,
@@ -639,6 +699,49 @@ CASES = {
         [("full", HOST_A, 40.0, 1.0, SOLD_OUT), ("unisex", HOST_B, 21.0, 1.0)],
         ("stock", None),
         ("stock", None),
+        ("-", "-"),
+        (0, 0, 0),
+    ),
+    # that price speaks whatever its shop asks for its unisex one: the same amount, read later ...
+    "unisex listings, one of them far from the sold-out price": (
+        ASK_A,
+        "full unisex",
+        [
+            ("full", HOST_A, 30.0, 2.0, SOLD_OUT),
+            ("unisex", HOST_A, 30.0, 1.9),
+            ("unisex", HOST_B, 40.0, 1.5),
+            ("unisex", HOST_C, 50.0, 1.0),
+        ],
+        ("stock", None),
+        ("served", 2),
+        ("-", "1"),
+        (0, 0, 0),
+    ),
+    # ... or another one, since the first is no longer listed
+    "a unisex listing far from the price that was there before": (
+        ASK_A,
+        "full unisex",
+        [
+            ("full", HOST_A, 30.0, 3.0),
+            ("unisex", HOST_A, 40.0, 1.0),
+            ("unisex", HOST_B, 46.0, 0.9),
+        ],
+        ("left_feed", None),
+        ("far_price", None),
+        ("-", "-"),
+        (0, 0, 0),
+    ),
+    # and it speaks at every later step, not only at the next one
+    "a silent listing far from the price that was there before": (
+        ASK_A,
+        "full unisex bare",
+        [
+            ("full", HOST_A, 30.0, 3.0),
+            ("unisex", HOST_A, 40.0, 1.0),
+            ("bare", HOST_B, 50.0, 0.9),
+        ],
+        ("left_feed", None),
+        ("far_price", None),
         ("-", "-"),
         (0, 0, 0),
     ),
@@ -955,7 +1058,8 @@ AGES = {
 }
 
 #: with ENABLE_SV0_OLD_WITNESS: a price of 8 to 14 days speaks at the step of its own listing, as a young
-#: one does. As above; the two answers of the store key are "apply_silent" and "apply"
+#: one does. As above; the two answers of the store key are "apply_silent" and "apply". Where an address
+#: is silent, the question is the one for men
 WARNED = {
     "as asked, far": (
         None,
@@ -1003,6 +1107,43 @@ WARNED = {
         ("far_price", None),
         ("only_silent", None),
     ),
+    # neither speaks for a price: not the silent address for one that is far from the older price ...
+    "a silent address between a price and an older one": (
+        None,
+        [
+            ("men", HOST_A, 21.0, 1.0),
+            ("men", HOST_B, 40.0, 9.0),
+            ("men", HOST_C, 30.0, 1.0, {"end": SLUG}),
+        ],
+        ("far_price", None),
+        ("far_price", None),
+        ("far_price", None),
+    ),
+    # ... nor the older price for one that is far from the silent address
+    "an older price between a price and a silent address": (
+        None,
+        [
+            ("men", HOST_A, 21.0, 1.0),
+            ("men", HOST_B, 30.0, 9.0),
+            ("men", HOST_C, 40.0, 1.0, {"end": SLUG}),
+        ],
+        ("served", 0),
+        ("far_price", None),
+        ("far_price", None),
+    ),
+    # both together may say more than each of them
+    "a silent address and an older price": (
+        None,
+        [
+            ("men", HOST_A, 30.0, 0.5),
+            ("men", HOST_B, 44.0, 1.0),
+            ("men", HOST_C, 62.0, 1.0, {"end": SLUG}),
+            ("men", SHOPS[3], 58.0, 9.0),
+        ],
+        ("served", 0),
+        ("served", 1),
+        ("served", 1),
+    ),
     # the listings of a later step say nothing against those of an earlier one, whatever their age
     "a unisex one against one that says no more than was asked": (
         None,
@@ -1049,6 +1190,7 @@ FULL_ONLY = {
     "silent on the gender": "only_silent",
     "a unisex listing without the strength": "only_silent",
     "silent on the gender, and unisex was asked for": "only_silent",
+    "a silent listing far from the price that was there before": "left_feed",
     "far from an old price": "age",
     "near an old price": "age",
     "an old silent listing": "only_silent",
@@ -1288,6 +1430,22 @@ def _faulty(mp, where, word="Ember"):
     if where != "__init__":
         setattr(_Faulty, where, _method)
     mp.setattr(reading, "KeyReading", _Faulty)
+
+
+#: where the step judges the offers by the key
+STEPS = ("_by_steps", "_held_back", "_warns")
+
+
+def _broken(mp, mod, name, word="Ember"):
+    """The step raises in this function for the question that holds ``word``."""
+    real = getattr(mod, name)
+
+    def _breaks(*args):
+        if word in repr(args):
+            raise RuntimeError(SAYS)
+        return real(*args)
+
+    mp.setattr(mod, name, _breaks)
 
 
 def _missing(mp):
@@ -1622,7 +1780,7 @@ def rule_h11(mp, caplog, mod):
     store, starts, real = _store_f(), [], mod._read_store
 
     def _held_up(client, plan):
-        time.sleep(0.3)
+        time.sleep(0.6)
         return real(client, plan)
 
     down = FakeClient(store, raising={("kb_products", 1): RuntimeError(SAYS)})
@@ -2238,12 +2396,14 @@ def rule_h29(mp, caplog, mod, case):
     mp.setenv(WITNESS_SWITCH, "true")
     if life:
         mp.setenv(LIFE_SWITCH, life)
-    store = _shelf("full bare unisex", *offers, now=LATE)
-    out = _go(mp, caplog, mod, "dry", store, now=LATE)
+    men = "address" in case
+    store = _shelf("men" if men else "full bare unisex", *offers, now=LATE)
+    ask = ASK_MEN if men else ASK_A
+    out = _go(mp, caplog, mod, "dry", store, now=LATE, **_no_house(ask))
     _answers(out, offers, by_words, LATE)
     assert [_fields(text)[:2] for text in out.keys] == [(by_words[0], by_key[0][0])]
     for word, want in zip(WORDS[::-1], by_key, strict=True):
-        out = _go(mp, caplog, mod, word, store, now=LATE)
+        out = _go(mp, caplog, mod, word, store, now=LATE, **_no_house(ask))
         _answers(out, offers, want, LATE)
 
 
@@ -2466,3 +2626,37 @@ def rule_h28(mp, caplog, mod):
 
 def test_h28_a_comparison_that_is_broken_off(monkeypatch, caplog):
     rule_h28(monkeypatch, caplog, _hook(monkeypatch))
+
+
+def rule_h30(mp, caplog, mod, name):
+    # as H18, for a fault where the offers are judged by the key. The third offer is too old to be
+    # shown: the step asks whether it warns
+    offers = [
+        ("full", HOST_A, 25.0, 2.0),
+        ("betatitled", HOST_B, 30.0, 1.0),
+        ("full", HOST_C, 26.0, 8.5),
+    ]
+    store = _shelf("full beta betatitled", *offers)
+    two = {"products": [_prod(ASK_A), _prod(QH_BETA)]}
+    two["explicit_pair"] = (ASK_A, QH_BETA)
+    _broken(mp, mod, name)
+    for word in (*WORDS, "dry"):
+        out = _go(mp, caplog, mod, word, store, pd=[_pd(ASK_A), _pd(QH_BETA)], **two)
+        _served(out, 0, _price(*offers[0]))
+        if word == "dry":
+            # the step answers by the word lists, its count as "apply_silent" would
+            assert out.r1 == "no_offer" and out.pd[1]["price"] is None
+            second = ("no_offer", "served", "-", "0")
+            same = ("served", "served", "1", "0", (0, 0, 0))
+            _counts(out, *same, "RuntimeError", 0, second)
+        else:
+            _served(out, 1, _price(*offers[1]))
+            assert out.keys == ["[SV0K] reading failed: RuntimeError"], out.keys
+            assert out.warnings == [] and out.errors == []
+        assert _places(mod) == (0, 0, False)
+
+
+@pytest.mark.parametrize("name", STEPS)
+def test_h30_a_fault_in_the_steps(monkeypatch, caplog, name):
+    """H30: it costs one question the store key too, with "apply" and in a count."""
+    rule_h30(monkeypatch, caplog, _hook(monkeypatch), name)

@@ -504,6 +504,24 @@ def test_ck2b_p2_6_p20_nor_with_an_older_price(monkeypatch, caplog, on, dear, sh
         assert (out.r0, out.pd[0]["retailer"]) == (reason, want), (word, out.lines)
 
 
+def test_ck2b_p2_6_p21_nor_with_a_silent_address(monkeypatch, caplog):
+    """A question for men, and the page address of the third price does not say so: that price only
+    speaks against the others. Once the one that may be a pack's is gone, 24.0 has to be near it.
+    """
+    pid, name = sv0.F_ID + "|men", "Testhouse Alpha Ember Nine for Men EDP 100ml"
+    men = {"pid": pid, "slug": name.lower().replace(" ", "-")}
+    store = sv0.Store()
+    store.product(pid, sv0.BRAND_A, name, audience="men")
+    _offer(store, 100, 30.0, **men)
+    _offer(store, 50, 15.0, **men)
+    _offer(store, 100, 24.0, **men, **SHOP_B)
+    _offer(store, 100, 40.0, pid, sv0.HOST_C)
+    for word in WORDS:
+        out = _step(monkeypatch, caplog, store, name, mode=word)
+        want = ("far_price", None) if word else ("served", sv0.HOST_B)
+        assert (out.r0, out.pd[0]["retailer"]) == want, (word, out.lines)
+
+
 def test_ck2b_p2_6_p17_a_shop_with_smaller_sizes_only(monkeypatch, caplog):
     """It is none of the five shops that a question may have, and it is not read."""
     hosts = [sv0.HOST_A, *("shop-%d.example" % n for n in range(1, 6))]

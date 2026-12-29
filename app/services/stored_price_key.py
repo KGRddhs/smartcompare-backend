@@ -24,7 +24,8 @@ value: a set, a copy, a title with Arabic letters or with a shop's description, 
 under another brand, any page address, also one of a product that may not answer itself. A
 broken row may state one too. Nor does it answer beside another bottle on a page of its own
 shop that states what it leaves unsaid. A listing without a gender does not answer when two
-are known, also where the question names none.
+are known, also where the question names none; there it does if "unisex" is stated beside
+the asked strength, or beside none, and neither men nor women is.
 
 Silent listings are the weaker answer. One that says "unisex" to a question without a
 gender is not silent: it states all that was asked, and one word more. rank() tells them
@@ -320,6 +321,8 @@ class KeyReading:
         if not strengths and known.strengths - {self._strength}:
             return "conc_mismatch"
         two = len(known.genders | ({self._wanted(listing)} - {None})) > 1
+        if known.here & self._moot(listing, known):
+            two = False  # "unisex" here, and men or women in another strength alone
         if not genders and (two or self._doubt):
             return "audience_doubt"
         unsaid = self._unsaid(listing, strengths, genders)

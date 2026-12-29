@@ -103,6 +103,7 @@ GENDER = (
     ("Ember Nine EDP", ("Ember Nine for Women EDP",), "audience_doubt"),
     ("Ember Nine EDP", ("Ember Nine for Men EDP", "Ember Nine for Women EDT"), "audience_doubt"),
     ("Ember Nine EDP", ("Ember Nine for Men EDP", "Ember Nine Unisex EDP"), "audience_doubt"),
+    ("Ember Nine EDP", ("Ember Nine Unisex EDP",), "audience_doubt"),
     # a bare letter or a title with Arabic letters can only refuse
     ("Ember Nine EDP", ("Ember Nine M EDP",), "gender_unknown"),
     ("Ember Nine EDP", ("Ember Nine for Men EDP", "Ember Nine W EDP"), "audience_doubt"),
@@ -140,7 +141,14 @@ NO_GENDER = (
     # one of another strength, or of another perfume, says nothing of it
     ("Ember Nine Unisex EDP", ("Ember Nine for Men EDT",), None),
     ("Ember Nine Unisex EDP", ("Ember Nine Intense for Men EDP",), None),
-    ("Ember Nine EDP", ("Ember Nine Unisex EDP", "Ember Nine for Men EDT"), "audience_doubt"),
+    # nor does it take the answer from the listing that names none: "unisex" would answer in its place
+    ("Ember Nine EDP", ("Ember Nine Unisex EDP", "Ember Nine for Men EDT"), None),
+    ("Ember Nine EDP", ("Ember Nine Unisex", "Ember Nine for Men EDT"), None),
+    ("Ember Nine EDP", ("Ember Nine Unisex EDP", "Ember Nine for Men EDT", "Ember Nine (W) EDT"), None),
+    # but two genders do where none of them, or not "unisex" alone, stands beside the asked strength
+    ("Ember Nine EDP", ("Ember Nine Unisex EDP", "Ember Nine for Men EDP"), "audience_doubt"),
+    ("Ember Nine EDP", ("Ember Nine Unisex EDT", "Ember Nine for Men EDT"), "audience_doubt"),
+    ("Ember Nine EDP", ("Ember Nine for Men EDT", "Ember Nine (W) EDT"), "audience_doubt"),
     ("Ember Nine Unisex EDT", (), "conc_mismatch"),
 )  # fmt: skip
 
@@ -363,6 +371,9 @@ OFFERS_NO_GENDER = (
     # a title that says it answers after the others, and before the silent ones
     (("Ember Nine Unisex EDP",), {"p0 ember-nine": 0, "p1 ember-nine-unisex": 1, "p1 ember-nine": 1}),
     (("Ember Nine Unisex EDP",), {"p0 ember-nine a": 0, "p1 ember-nine a": 1}),
+    # also beside one for men of another strength, and where the address alone says it
+    (("Ember Nine Unisex EDP", "Ember Nine for Men EDT"), {"p0 ember-nine": 0, "p1 ember-nine-unisex": 1}),
+    (("Ember Nine for Men EDT",), {"p0 ember-nine": 0, "p0 ember-nine-u": 0}),
     (("Ember Nine Unisex 50ml",), {"p1 ember-nine": 3, "p1 ember-nine-u-edp": 1}),
     # and not at all beside an address for men or for women
     (("Ember Nine Unisex EDP",), {"p0 ember-nine": None, "p1 ember-nine": None, "p0 ember-nine-m": 0}),
@@ -927,7 +938,7 @@ def test_ck2b_p2_6_18_every_small_store():
                     may = one[0] in (None, "EDP") and one[1] in {gender, *silent}
                     if one[0] is None:
                         may = may and strengths <= {"EDP"}
-                    if one[1] is None:
+                    if one[1] is None and not (moot and "unisex" in here):
                         may = may and len(genders | ({gender} - {None})) < 2
                     if one[0] is None or (gender and one[1] is None):
                         twins = {("EDP", word) for word in ({gender}, silent)[moot]}
