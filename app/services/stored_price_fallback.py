@@ -82,8 +82,20 @@ than before.
 - ``dry``: the step answers as before. After its last write a thread of its own judges the same question
   once more, as ``apply_silent`` would, for one line of fixed words and numbers, in which 0 and 1 at
   ``unsaid`` are what ``apply`` would show. Such a count runs one at a time in the process, does not start
-  beside two live reads, takes none of their places, has its own connection and, for each bottle, its own
-  time limit, and changes nothing.
+  beside two live reads, takes none of their places, has its own connection and 1.5 seconds for each bottle
+  that it asks for, added up: two bottles share three. It changes nothing.
+
+SV0-APOSTROPHE: ``ENABLE_SV0_APOSTROPHE`` (default OFF, the idiom of the first switch, read per question and
+only where the store key reads it, so never while ``ENABLE_KB_KEY_SERVE`` is off). Shops write a name with a
+straight apostrophe, a curly one, a page code or none, and phones type the curly one. The store key reads all
+of them alike, the search before it does not. On, each of them is the straight one, in the question and in the
+stored brands and titles, and the search asks for the part of a word that every spelling holds: "ember" for
+"l'ember" and for "lember". Where that matches too many products ("homme" does), it asks for the words as they
+are, and by the id also for that part with the typed house. What the store then says of the perfume counts as
+before, also a doubt that a listing in another spelling brings. After a refusal that says nothing of the
+perfume the slot is judged once more as without this switch: too many products or shops, a question that the
+key has no words for, a house or parsed fields that do not fit the text read so. A price is shown with the
+title that the shop wrote.
 
 What it does. For a Bahrain fragrance comparison, ONE step after the fairness
 reconcile and the two pre-scoring guards (and before scoring and any yield) looks
@@ -147,6 +159,7 @@ store key's; same: shop and price are the same; unsaid: the price's listing says
 prices that were held back). The other two words: one WARNING ``[SV0K] reading failed: <type name>`` where the
 word lists had to answer for it, or where the look at the packs failed and no price is shown; and one
 line ``[SV0K] refused: <pack_price|pack_unread>`` for each price that was held back as a pack's.
+SV0-APOSTROPHE has no line of its own; a fault of it is a failed reading, and the question goes on as typed.
 
 Seams for tests: ``_now``, ``_monotonic``, ``_admin_client``, ``_early_client``, ``_read_store``;
 ``SV0_PLACE_WORDS`` and ``SV0_EXTRA_HOUSES`` are read at call time.
@@ -204,6 +217,9 @@ SV0_KEY_SWITCH = "ENABLE_KB_KEY_SERVE"
 SV0_KEY_DRY = "dry"
 SV0_KEY_APPLY = "apply"
 SV0_KEY_SILENT = "apply_silent"
+#: SV0-APOSTROPHE: a name is found with whatever apostrophe it was typed or stored, also with none (default
+#: OFF; read per question, only where the store key reads it).
+SV0_APOSTROPHE_SWITCH = "ENABLE_SV0_APOSTROPHE"
 
 # --------------------------------------------------------------------------- the relations
 SV0_PRODUCTS_TABLE = "kb_products"
@@ -313,7 +329,14 @@ R_SERVED = "served"
 R_SERVED_OLD = "served_old"  # PRICE-LIFE: older than SV0_MAX_AGE_SECONDS
 R_SERVED_SILENT = "served_silent"  # CK2b-P2-6: of any age, by a listing that leaves something out
 R_ONLY_SILENT = "only_silent"  # CK2b-P2-6: "apply" has no other listing
+R_KEY_OPEN = "key_open"  # SV0-APOSTROPHE: the key has no words for the question; never a slot's answer
 R_SHOWN = "-"
+#: SV0-APOSTROPHE: the refusals after which a slot is judged once more as without that switch: where only the
+#: wider words find a product, and where a text reads otherwise. A second house, or a short name that another
+#: house has too, is a doubt that stands.
+SV0_BY_WORDS: FrozenSet[str] = frozenset({"too_many", "raw_slot_mismatch", R_KEY_OPEN})
+SV0_BY_TEXT: FrozenSet[str] = SV0_BY_WORDS | {
+    "asked_core_not_typed", "house_disagrees", "house_not_known", "named_house_not_stored"}
 #: CK2b-P2-6: a slot that ends so has no answer that a count could be compared with.
 SV0_NO_ANSWER: FrozenSet[str] = frozenset({"no_time", "busy", "timeout", "read_failed"})
 #: CK2b-P2-6: what the store key held back, as the count's line gives it.
@@ -324,6 +347,14 @@ _WORD_RE = re.compile(r"[a-z0-9]+")
 _SPACED_DASH_RE = re.compile("\\s[-\u2013]\\s")
 _DIGITS_TAIL_RE = re.compile(r"-\d+$")
 _VS_RE = re.compile(r" vs ", re.IGNORECASE)
+#: SV0-APOSTROPHE: the signs that people and shops type for one, and the codes that a page writes for them
+_APOSTROPHE_RE = re.compile("['`\u00b4\u02bb\u02bc\u2018\u2019\u201b\u2032\uff07]"
+                            "|&(?:#(?:0*39|x0*27|821[67]|x201[89])|apos|[lr]squo);", re.IGNORECASE)
+#: "Ember L'Eau de Parfum" states a strength: the letter in front is no part of the name
+_L_STRENGTH_RE = re.compile(r"\bl'(?=(?:eau\s+de\s+(?:parfum|toilette|cologne)|ed[ptc])\b)", re.IGNORECASE)
+#: a word typed with the sign inside, and the letters that a shop may part with a sign from the rest of a word
+_SIGNED_RE = re.compile(r"[^\W_]+(?:'[^\W_]+)+")
+_PARTED_RE = re.compile(r"^[ldj](?=[aeiouhy])|s$")
 
 _INFLIGHT: Dict[str, int] = {"n": 0}
 _INFLIGHT_LOCK = threading.Lock()
@@ -399,6 +430,12 @@ def _key_answers() -> str:
     """CK2b-P2-6: the switch's word where the store key answers, else ""."""
     mode = _key_mode()
     return mode if mode in (SV0_KEY_APPLY, SV0_KEY_SILENT) else ""
+
+
+def _apostrophe_on() -> bool:
+    """SV0-APOSTROPHE: True iff the switch is truthy. Read per question, and only where the store key reads
+    it (never with the main switch off)."""
+    return os.getenv(SV0_APOSTROPHE_SWITCH, "").strip().lower() in _TRUTHY
 
 
 def _now() -> datetime:
@@ -814,6 +851,55 @@ def _ask(ps: Any, product: Dict[str, Any], raw: str, own_text: bool, query: Any)
         "core_src": core_src, "filter": flt, "raw_run": raw_run, "name_words": _name_words(ps, raw),
         "qtok": set(_tokens(ps, query)),
     }
+
+
+def _alike(text: Any) -> Any:
+    """SV0-APOSTROPHE: the text with every apostrophe as the straight one; anything else as it is."""
+    if not isinstance(text, str):
+        return text
+    return _L_STRENGTH_RE.sub("", _APOSTROPHE_RE.sub("'", text))
+
+
+def _wide(ps: Any, ask: Dict[str, Any]) -> List[str]:
+    """SV0-APOSTROPHE: the part of each search word that every spelling of it holds: the longest one between its
+    signs, without a leading l, d or j before a vowel or an h, and without a last s."""
+    typed = {"".join(_tokens(ps, word)): [part for side in word.split("'") for part in _tokens(ps, side)]
+             for word in _SIGNED_RE.findall(ask["core_src"])}
+    return [max((_PARTED_RE.sub("", part) for part in typed.get(word) or [word]), key=len) for word in ask["filter"]]
+
+
+def _ask_or_why(*question: Any) -> Any:
+    """What _ask returns, or the word of its refusal."""
+    try:
+        return _ask(*question)
+    except _Refused as refusal:
+        return refusal.reason
+
+
+def _asked_alike(ps: Any, product: Dict[str, Any], raw: str, own_text: bool, query: Any) -> Dict[str, Any]:
+    """SV0-APOSTROPHE: the question with one sign for all of them, and ``wide``, its wider search words. Where
+    its text then reads otherwise, ``typed`` is the one without this switch, or the word that refuses it."""
+    typed = ask = _ask_or_why(ps, product, raw, own_text, query)
+    alike = {key: _alike(value) for key, value in product.items()}, _alike(raw), own_text, _alike(query)
+    if alike != (product, raw, own_text, query):
+        ask = _ask_or_why(ps, *alike)
+    if isinstance(ask, str):
+        if isinstance(typed, str):
+            raise _Refused(typed)
+        return {"ask": typed}
+    slot = {"ask": dict(ask, wide=_wide(ps, ask))}
+    return slot if ask == typed else dict(slot, typed=typed)
+
+
+def _question(ps: Any, product: Dict[str, Any], raw: str, own_text: bool, query: Any, by_key: str) -> Dict[str, Any]:
+    """What a slot asks: its ``ask``, and what _asked_alike adds to it; raises _Refused."""
+    if by_key and _apostrophe_on():
+        try:
+            with _key_faults():
+                return _asked_alike(ps, product, raw, own_text, query)
+        except _KeyFault as fault:
+            logger.warning("[SV0K] reading failed: %s", fault)
+    return {"ask": _ask(ps, product, raw, own_text, query)}
 
 
 # --------------------------------------------------------------------------- 3c the match
@@ -1476,6 +1562,40 @@ def _q_products(client: Any, column: str, tokens: Sequence[str]) -> List[Any]:
     return _data(query.limit(SV0_PRODUCT_ROWS_LIMIT).execute())
 
 
+def _few(client: Any, column: str, words: Sequence[str]) -> Optional[List[Any]]:
+    """The products with these search words; None where they match too many to read them all."""
+    rows = _q_products(client, column, words)
+    return rows if len(rows) < SV0_PRODUCT_ROWS_LIMIT else None
+
+
+def _found(client: Any, column: str, ask: Dict[str, Any], one_sign: bool) -> Optional[List[Any]]:
+    """The products with the search words of the question, or None. SV0-APOSTROPHE: with its wider ones; where
+    these match too many, with the words as they are, and by the id also with the wider ones and the typed house."""
+    if not one_sign or ask["wide"] == ask["filter"]:
+        return _few(client, column, ask["filter"])
+    rows = _few(client, column, ask["wide"])
+    if rows is None:
+        rows = _few(client, column, ask["filter"])
+        house = sorted({word for run in ask["named"] for word in run})
+        if rows is not None and house and column == "id":
+            rows = rows + (_few(client, column, ask["wide"] + house) or [])
+    return rows
+
+
+def _one_sign(rows: List[Dict[str, Any]], words: Sequence[str]) -> FrozenSet[str]:
+    """SV0-APOSTROPHE: the stored texts with one sign, the title also as it is. Returns the refusals that may come
+    of a text that reads otherwise so, and of a product that the search does not find with these words."""
+    of_it: FrozenSet[str] = frozenset()
+    for row in rows:
+        alike = {key: _alike(row[key]) for key in ("brand", "name")}
+        if any(alike[key] != row[key] for key in alike):
+            of_it |= SV0_BY_TEXT
+        if not any(all(word in row[key].lower() for word in words) for key in ("id", "name")):
+            of_it |= SV0_BY_WORDS
+        row.update(alike, title=row["name"])
+    return of_it
+
+
 def _parse_offer(raw: Any) -> Optional[Dict[str, Any]]:
     if not isinstance(raw, dict):
         return None
@@ -1526,14 +1646,22 @@ def _live_refused(dh: Any, slot: Dict[str, Any], host: str) -> bool:
 def _judge_slot(ps: Any, dh: Any, client: Any, slot: Dict[str, Any], now: datetime) -> Tuple[Optional[Dict[str, Any]], str]:
     """One eligible slot: the queries Q1 to Q6 and the rules. (the price or None,
     the reason). A malformed response raises (the whole read is then a fault)."""
-    ask = slot["ask"]
+    # SV0-APOSTROPHE: the second time, and after a fault of the key, as without that switch
+    one_sign = "wide" in slot["ask"] and not {"again", "key_fault"} & slot.keys()
+    ask = slot["ask"] if one_sign else slot.get("typed", slot["ask"])
+    if isinstance(ask, str):
+        return None, ask
+    again = SV0_BY_TEXT if one_sign and "typed" in slot else frozenset()  # the refusals that a second time follows
     groups = _alias_groups(ps)
     try:
-        q1 = _q_products(client, "name", ask["filter"])
-        q2 = _q_products(client, "id", ask["filter"])
-        if len(q1) >= SV0_PRODUCT_ROWS_LIMIT or len(q2) >= SV0_PRODUCT_ROWS_LIMIT:
+        q1 = _found(client, "name", ask, one_sign)
+        q2 = _found(client, "id", ask, one_sign)
+        if q1 is None or q2 is None:
             raise _Refused("too_many")
         rows, bad_rows = _parse_rows(q1 + q2)
+        if one_sign:
+            with _key_faults():
+                again |= _one_sign(rows, ask["filter"])
         for row in rows:
             whole, head, group = _brand_parts(ps, row["brand"])
             row.update(whole=whole, head=head, group=group, name_run=_tokens(ps, row["name"]))
@@ -1544,6 +1672,8 @@ def _judge_slot(ps: Any, dh: Any, client: Any, slot: Dict[str, Any], now: dateti
             if "key_fault" not in slot:
                 ask = _by_key(ask, rows, bad_rows)
             reading, keys, slot["held"] = ask.get("reading"), ask.get("keys", {}), ask.get("held", {})
+            if again and reading is None:
+                raise _Refused(R_KEY_OPEN)
         try:
             chosen, no_house, word_rule = _choose(ps, rows, ask)
         except _Refused as refusal:
@@ -1681,6 +1811,9 @@ def _judge_slot(ps: Any, dh: Any, client: Any, slot: Dict[str, Any], now: dateti
             raise _Refused("live_refused_same_shop")
         return _last_checks(ps, slot, winner, ctx)  # never a fallback to another shop
     except _Refused as refusal:
+        if refusal.reason in again:
+            slot["again"] = True
+            return _judge_slot(ps, dh, client, slot, now)
         return None, refusal.reason
     except _KeyFault as fault:  # CK2b-P2-6: this slot once more, by the word lists
         _key_failed(slot, str(fault))
@@ -1764,7 +1897,7 @@ def _shape(offer: Dict[str, Any], row: Dict[str, Any], size: int) -> Dict[str, A
     return {
         "amount": float(offer["amount"]), "currency": SV0_CURRENCY, "retailer": offer["host"],
         "url": offer["url"], "source_method": SV0_SOURCE_METHOD, "estimated": False,
-        "title": row["name"], "size": "%dml" % size, "in_stock": True,
+        "title": row.get("title", row["name"]), "size": "%dml" % size, "in_stock": True,
         "as_of": _iso_z(offer["seen"]), "_cached": True, "_cache_source": SV0_CACHE_SOURCE,
     }
 
@@ -1799,16 +1932,17 @@ def _early_slot(ps: Any, i: int, product: Any, query: Any, explicit_pair: Any) -
     raw, own_text, _why = _raw_text(i, product, query, explicit_pair)
     if raw is None:
         return None
+    by_key = _key_answers()
     try:
-        ask = _ask(ps, product, raw, own_text, query)
+        question = _question(ps, product, raw, own_text, query, by_key)
     except _Refused:
         return None
     from app.services.text_sanitize import dedup_brand_name
 
     name = product.get("name", "")
     full_name = dedup_brand_name(product.get("brand", ""), f"{name} {product.get('variant') or ''}".strip())
-    return {"i": i, "ask": ask, "live_host": "", "oos_host": "", "full_name": full_name or name or "",
-            "category": SV0_CATEGORY, "by_key": _key_answers()}
+    return {"i": i, **question, "live_host": "", "oos_host": "", "full_name": full_name or name or "",
+            "category": SV0_CATEGORY, "by_key": by_key}
 
 
 def _early_done(place: Dict[str, bool]) -> None:
@@ -1919,7 +2053,8 @@ def _from_early(dh: Any, early: Dict[str, Any], slots: List[Dict[str, Any]], eli
     for slot in slots:
         i = slot["i"]
         job = early["jobs"].get(i)
-        if job is not None and any(job["slot"][key] != slot[key] for key in ("ask", "full_name", "category", "by_key")):
+        if job is not None and any(job["slot"].get(key) != slot.get(key)
+                                   for key in ("ask", "typed", "full_name", "category", "by_key")):
             job["state"], job = "other", None  # another question
         if job is not None and _take_early(dh, slot, job, reasons, served):
             del rest[i]
@@ -2024,11 +2159,9 @@ def _count(plan: Dict[str, Any]) -> None:
     slots, got, fault = [], {}, R_SHOWN
     try:
         slots = _slots(_ps(), _dh(), plan["eligible"], plan["products"], plan["product_data"], plan["query"],
-                       plan["explicit_pair"], [R_SHOWN, R_SHOWN])
+                       plan["explicit_pair"], [R_SHOWN, R_SHOWN], SV0_KEY_SILENT)
         if not slots:
             return  # the question is not clear: the step has read nothing either
-        for slot in slots:
-            slot["by_key"] = SV0_KEY_SILENT
         until = plan["t0"] + SV0_COUNT_SECONDS * len(slots)
         got = _read_store(_Timed(_early_client(), until), {"now": plan["now"], "slots": slots})
         if _monotonic() > until:
@@ -2082,8 +2215,9 @@ async def fill_missing_prices(product_data: Any, products: Any, *, query: Any, e
 
 
 def _slots(ps: Any, dh: Any, eligible: Dict[int, str], products: Any, product_data: Any, query: Any,
-           explicit_pair: Any, reasons: List[str]) -> List[Dict[str, Any]]:
-    """The eligible slots with one clear question; the others get their reason."""
+           explicit_pair: Any, reasons: List[str], counts: str = "") -> List[Dict[str, Any]]:
+    """The eligible slots with one clear question; the others get their reason. counts: the word by which a
+    count judges them, else the switch's."""
     slots = []
     for i, live_host in sorted(eligible.items()):
         product, pd = products[i], product_data[i]
@@ -2091,18 +2225,19 @@ def _slots(ps: Any, dh: Any, eligible: Dict[int, str], products: Any, product_da
         if raw is None:
             reasons[i] = why or "no_text"
             continue
+        by_key = counts or _key_answers()
         try:
-            ask = _ask(ps, product, raw, own_text, query)
+            question = _question(ps, product, raw, own_text, query, by_key)
         except _Refused as refusal:
             reasons[i] = refusal.reason
             continue
-        oos_host, why = _stock_evidence(dh, pd, ask)  # SV0c
+        oos_host, why = _stock_evidence(dh, pd, question["ask"])  # SV0c
         if why:
             reasons[i] = why
             continue
-        slots.append({"i": i, "ask": ask, "live_host": live_host, "oos_host": oos_host,
+        slots.append({"i": i, **question, "live_host": live_host, "oos_host": oos_host,
                       "full_name": pd.get("full_name") or pd.get("name") or "",
-                      "category": pd.get("category"), "by_key": _key_answers()})
+                      "category": pd.get("category"), "by_key": by_key})
     return slots
 
 
