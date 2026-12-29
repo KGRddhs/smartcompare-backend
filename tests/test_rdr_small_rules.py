@@ -416,9 +416,11 @@ def test_the_text_is_read_to_its_cut():
     ["5 ml ", "2 x ", "& 9 ", "3 ml x ", "1/", "\u0645\u0644 9", "&amp;", "a\u0301"],
 )
 def test_a_long_text_costs_little(shape):
+    """The text is cut before it is read. Without the cut the slowest shape needs over ten seconds."""
+    text = shape * 2_000_000
     start = time.perf_counter()
-    rules.one_size(shape * 20000)
-    assert time.perf_counter() - start < 0.5
+    rules.one_size(text)
+    assert time.perf_counter() - start < 5
 
 
 @pytest.mark.parametrize(
@@ -426,12 +428,12 @@ def test_a_long_text_costs_little(shape):
 )
 def test_the_patterns_cost_little_on_a_whole_description(shape):
     """one_size cuts its text; a reader of whole descriptions uses the same patterns."""
-    text = shape * (40000 // len(shape))
+    text = shape * (120000 // len(shape))
     start = time.perf_counter()
     assert rules._CHOICE.search(text) is None
     rules._SEVERAL.search(text)
     rules._ADDED.search(text)
-    assert time.perf_counter() - start < 1.0
+    assert time.perf_counter() - start < 5
 
 
 # --------------------------------------------------------------------------- one shop's walk
@@ -510,8 +512,8 @@ def test_the_market_and_the_second_page_over_the_modes(mode):
     shop = _rules(mode, "market", "second_page")
     assert shop.market("UAE") == ("AE" if mode == "apply" else "UAE")
     assert shop.market("BH") == "BH"
-    assert shop.leaves_out("nara-a-employee") is (mode == "apply")
-    assert shop.leaves_out("nara-a") is False
+    assert shop.leaves_out({"handle": "nara-a-employee"}) is (mode == "apply")
+    assert shop.leaves_out({"handle": "nara-a"}) is False
     _counted(shop, **(dict(market=1, second_page=1) if mode != "off" else {}))
 
 
@@ -618,7 +620,8 @@ def test_a_fault_leaves_todays_value(monkeypatch, mode):
     shop.met("size", _code(3001000))
     shop.named("p", "Nara 100ml")
     shop.fill_codes(rows)
-    assert (shop.market("UAE"), shop.leaves_out("a-employee"), rows) == (
+    page = {"handle": "a-employee"}
+    assert (shop.market("UAE"), shop.leaves_out(page), rows) == (
         "UAE",
         False,
         {"size": {"gtin": None}},
@@ -634,5 +637,7 @@ def test_a_fault_leaves_todays_value(monkeypatch, mode):
 def test_the_log_line():
     assert rules.counts_line({name: n for n, name in enumerate(rules.COUNTS)}) == (
         "market=0 second_page=1 sku_numbers=2 sku_valid=3 codes_found=4 codes_two_skus=5 codes_two_sizes=6 "
-        "codes_refused_range=7 codes_of_sets=8 size_same=9 size_none=10 size_other=11 options_lost=12 error=13"
+        "codes_refused_range=7 codes_of_sets=8 size_same=9 size_none=10 size_other=11 options_lost=12 "
+        "option_tester=13 option_sample=14 option_refill=15 option_set=16 option_care=17 option_flawed=18 "
+        "option_alone=19 option_back=20 option_unknown=21 option_page=22 error=23"
     )

@@ -54,6 +54,7 @@ from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 from urllib.parse import quote_plus, urljoin, urlsplit
 
 import scripts.kb_seed_common as common
+from scripts import feed_row_rules
 
 logger = logging.getLogger("cron_kb_enrich")
 
@@ -314,6 +315,12 @@ class EnrichRun:
         self.run_id = uuid.uuid4().hex
         self.fetcher = common.PoliteFetcher(require_tos=True)
         self._merchants: Optional[List[Dict[str, Any]]] = None
+        # RDR-SMALL: the nightly reader's switches, read on this service too. With market at apply an offer's market is
+        # the two-letter code here as well; with market, size or option at apply a refresh leaves the rows alone that
+        # a newer reading of their page has replaced.
+        at_apply = {rule for rule, flag in feed_row_rules.FLAGS.items() if common.run_mode(flag) == common.MODE_APPLY}
+        self.market_code = feed_row_rules.market_code if "market" in at_apply else lambda market: market
+        self.only_newest = bool(at_apply & {"market", "size", "option"})
 
     # -- registry --------------------------------------------------------------
     def merchants(self) -> List[Dict[str, Any]]:
@@ -399,7 +406,7 @@ class EnrichRun:
         price = price_service.extract_price_from_html(
             res.body, "%s %s" % (product.get("brand") or "", product.get("name") or ""),
             common.row_currency(row), host, url, category=kb.KB_CATEGORY, final_url=final_url)
-        market = str(row.get("country") or "").strip().upper()
+        market = self.market_code(str(row.get("country") or "").strip().upper())
         amount = price.get("amount") if isinstance(price, dict) else None
         rung = kb_ingest.rung_for(price.get("source_method")) if isinstance(price, dict) else None
         if (not isinstance(amount, (int, float)) or isinstance(amount, bool) or amount <= 0
@@ -579,7 +586,10 @@ class EnrichRun:
                     prev = _ts(latest[k].get("last_seen")) if k in latest else None
                     if k not in latest or (seen is not None and (prev is None or seen > prev)):
                         latest[k] = offer
-                for offer in latest.values():
+                offers = list(latest.values())
+                if self.only_newest:
+                    offers = feed_row_rules.newest_readings(offers, _ts)
+                for offer in offers:
                     row = common.merchant_for_host(by_host, offer.get("merchant_id"))
                     url = offer.get("canonical_url")
                     outcome, res = await self.fetch("refresh", url, row)

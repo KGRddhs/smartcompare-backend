@@ -69,6 +69,7 @@ tests/test_s81_s05_request_context.py
 tests/test_sv0_early_read.py
 app/services/llm_router.py
 tests/test_s81_s06_router_gate_rows.py
+tests/test_time_room.py
 app/services/llm_credential_health.py
 app/services/llm_credential_probe.py
 tests/test_inc_mon1_credential_health.py
@@ -119,6 +120,9 @@ scripts/feed_text_read.py
 scripts/feed_shop_words.py
 tests/test_rdr_text_read.py
 tests/test_rdr_shop_words.py
+tests/test_rdr_small_night.py
+tests/test_rdr_list_end.py
+tests/test_rdr_option_word.py
 tests/test_sv0_price_life.py
 scripts/gate_count.py
 tests/test_gate_count.py

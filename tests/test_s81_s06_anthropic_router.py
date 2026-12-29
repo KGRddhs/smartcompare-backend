@@ -1722,11 +1722,19 @@ def _open_state(tripped_ago):
     return json.dumps({"state": abs_.CB_OPEN, "failure_count": 3, "tripped_at": time.time() - tripped_ago})
 
 
+def _cache_in_time(monkeypatch):
+    """For a row that needs the breaker's stored state but does not test the 0.5 s limit on its read (R20b does):
+    when the test process stands still for a moment, a read that costs nothing runs out of time and the call
+    fails open."""
+    monkeypatch.setattr(_router(), "BREAKER_IO_TIMEOUT_SECONDS", 5.0)
+
+
 def test_r20_anthropic_breaker(monkeypatch, consent, redis_fake):
     """R20 RED: OPEN inside the cooldown -> AnthropicBreakerOpenError with 0 calls; after the
     cooldown the half-open probe -> is_circuit_closed('anthropic') once; a success after a failure
     streak -> record_success('anthropic'); circuit:openai is never read."""
     _knobs(monkeypatch)
+    _cache_in_time(monkeypatch)
     consent.set(3)
     monkeypatch.setenv("ENABLE_ANTHROPIC_TEXT", "true")
     key = abs_._circuit_key("anthropic")
@@ -1782,6 +1790,7 @@ def test_r21_cancel_releases_probe(monkeypatch, consent, redis_fake):
     """R21 RED: a cancellation during the call is re-raised unchanged, no record_failure, and the
     held half-open probe is released (the next request can probe)."""
     _knobs(monkeypatch)
+    _cache_in_time(monkeypatch)
     consent.set(3)
     monkeypatch.setenv("ENABLE_ANTHROPIC_TEXT", "true")
     key = abs_._circuit_key("anthropic")

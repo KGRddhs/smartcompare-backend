@@ -1314,12 +1314,16 @@ def test_rdr_perf_r24_committed_exclusion_entries_are_words():
 
 def test_rdr_perf_r19_deploy_file_watches_the_list():
     """R13, through json: the watch list is base's with data/perfume_shops.json right after the brand spellings
-    file, then the host list (D03b), the three modules of RDR-TEXT and scripts/copy_marks.py, and before the deploy
+    file, then the host list (D03b), the three modules of RDR-TEXT, scripts/copy_marks.py and three modules of the
+    app, and before the deploy
     file's own name; the start command unchanged."""
     data = json.loads((ROOT / "railway.feedwalker.json").read_text(encoding="utf-8"))
     watch = data["build"]["watchPatterns"]
     added = ["data/perfume_shops.json", "app/services/deny_hosts.py", "scripts/feed_row_rules.py"]
     added += ["scripts/feed_text_read.py", "scripts/feed_shop_words.py", "scripts/copy_marks.py"]
+    added.append("app/services/robots_eval.py")
+    added.append("app/services/robots_registry.py")
+    added.append("app/services/stored_price_fallback.py")
     want = BASE_WATCH[:9] + added + BASE_WATCH[9:]
     assert watch == want, "r19: the watch list (%d entries)" % len(watch)
     assert data["deploy"]["startCommand"] == "python -m scripts.cron_feed_walker", "r19: the start command"
@@ -1350,8 +1354,8 @@ def test_rdr_perf_r20_readers_cap_and_size_call(name):
 
 def test_rdr_perf_r21_walker_size_calls_go_through_the_helper():
     """R9, through ast: every extract_size_ml_any call of the walker stands in _size_ml (one), and the size calls
-    of _strict_sizes (two), map_shopify (one) and map_woo (one) are _size_ml calls with the walk and today's
-    argument."""
+    of _strict_sizes (two), map_shopify (one, and one for the option rule's counts) and map_woo (one) are _size_ml
+    calls with the walk and today's argument."""
     tree = _walker_tree()
     funcs = {n.name: n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)}
     for name in ("_size_ml", "_strict_sizes", "map_shopify", "map_woo"):
@@ -1368,7 +1372,7 @@ def test_rdr_perf_r21_walker_size_calls_go_through_the_helper():
         return sorted(out)
 
     assert sized("_strict_sizes") == [("walk", "title"), ("walk", "vtitle")], "r21: _strict_sizes"
-    assert sized("map_shopify") == [("walk", "title + ' ' + vtitle")], "r21: map_shopify"
+    assert sized("map_shopify") == [("walk", "text"), ("walk", "title + ' ' + vtitle")], "r21: map_shopify"
     assert sized("map_woo") == [("walk", "name")], "r21: map_woo"
     strict_calls = [n for n in ast.walk(funcs["_map_variants_strict"]) if isinstance(n, ast.Call)
                     and isinstance(n.func, ast.Name) and n.func.id == "_strict_sizes"]
