@@ -1,11 +1,12 @@
-"""PRICE-LIFE: a stored price may be 14 days old where no younger one answers (rows L01 to L23).
+"""PRICE-LIFE: a stored price may be 14 days old where no younger one answers (rows L01 to L25).
 
 ENABLE_SV0_PRICE_LIFE (default OFF, the house boolean idiom, read per call and only where no
 shop's price of at most seven days came through the offer rules): the same rows are then asked
 once more with 14 days as the age limit. No read is added and every rule stays; one comes on top:
-where two shops' prices of at most seven days are more than one and a half times apart, that look
-refuses. A slot that is filled without the switch is filled with the same price with it. The
-reason word of a shown price older than seven days is served_old.
+an older price that is more than one and a half times away from any shop's price of at most seven
+days is refused, and all are where two of those are so far from each other. A slot that is filled
+without the switch is filled with the same price with it. The reason word of a shown price older
+than seven days is served_old.
 
 RED rows fail at the base on an assertion (the base refuses age); CONTROL rows pass at the base
 and after the build. Each row is a module-level ``rule_<row>(mp, caplog, mod)`` called by its
@@ -291,8 +292,9 @@ BESIDE = (  # an older price at shop A beside the others; the word with the swit
     (((HOST_B, 2, 60.0, GONE),), "far_price"),
     (((HOST_B, 2, 60.0, PENDING),), "far_price"),
     (((HOST_B, 2, 27.0, GONE),), OLD),
-    # beside two others or more the middle price counts, as between young ones
-    (((HOST_B, 11, 26.0), (HOST_X, 2, 60.0, GONE)), OLD),
+    # beside two others or more the middle price counts, and each young one for itself (L24)
+    (((HOST_B, 11, 26.0), (HOST_X, 11, 60.0)), OLD),
+    (((HOST_B, 11, 26.0), (HOST_X, 2, 60.0, GONE)), "far_price"),
     (((HOST_B, 2, 60.0, GONE), (HOST_X, 2, 61.0, GONE)), "far_price"),
     (
         ((HOST_B, 11, 26.0), (HOST_C, 2, 60.0, GONE), (HOST_X, 2, 61.0, GONE)),
@@ -305,7 +307,7 @@ BESIDE = (  # an older price at shop A beside the others; the word with the swit
             (HOST_X, 2, 61.0, GONE),
             (HOST_Y, 11, 27.0),
         ),
-        OLD,
+        "far_price",
     ),
     # a shop whose newest list holds two prices for the bottle does not count, as between young ones
     (((HOST_B, 2, 60.0), (HOST_B, 2, 95.0)), OLD),
@@ -515,26 +517,31 @@ def rule_l15(mp, caplog, mod):
             assert got == word, (days, serve, got)
 
 
-def _model(shops, limit):
-    """The shop to show and whether no two shops' prices of that age are too far apart, written by
-    hand: ``shops`` maps a host to (days, amount, in stock, read again since)."""
+def _apart(a, b):
+    return max(a, b) > 1.5 * min(a, b)
+
+
+def _model(shops, limit, young_say=True):
+    """The shop to show, written by hand: ``shops`` maps a host to (days, amount, in stock, read
+    again since). young_say: whether each young price is asked for itself in the longer look.
+    """
     pool = {
         host: amount for host, (days, amount, _s, _r) in shops.items() if days <= limit
     }
-    agree = not pool or max(pool.values()) <= 1.5 * min(pool.values())
+    young = [pool[h] for h in pool if shops[h][0] <= 7 < limit and young_say]
     fine = []
     for host in pool:
         if not shops[host][2] or shops[host][3]:
             continue
+        far = any(_apart(a, b) for a in [pool[host], *young] for b in young)
         if len(pool) == 2:
-            low, high = sorted(pool.values())
-            far = high > 1.5 * low
-        else:
+            far = far or _apart(*pool.values())
+        elif len(pool) > 2:
             ratio = pool[host] / statistics.median(pool.values())
-            far = len(pool) > 2 and not 1 / 1.5 <= ratio <= 1.5
+            far = far or not 1 / 1.5 <= ratio <= 1.5
         if not far:
             fine.append((shops[host][0], pool[host], host))
-    return (min(fine) if fine else None), agree
+    return min(fine) if fine else None
 
 
 def rule_l16(mp, caplog, mod):
@@ -558,8 +565,8 @@ def rule_l16(mp, caplog, mod):
         for host, facts in shops.items():
             if facts[3]:
                 _read_since(store, host, 0.5)
-        best, agree = _model(shops, 7)
-        longer = best if best or not agree else _model(shops, 14)[0]
+        best = _model(shops, 7)
+        longer = best or _model(shops, 14)
         for life, want in ((None, best), (ON, longer)):
             out = _ask(mp, caplog, mod, store, life)
             if want is None:
@@ -567,7 +574,7 @@ def rule_l16(mp, caplog, mod):
                 continue
             days, amount, host = want
             _shown(out, _price(host, days, amount), "served" if days <= 7 else OLD)
-        settled = not best and not agree and _model(shops, 14)[0]
+        settled = not best and longer != _model(shops, 14, young_say=False)
         kind = "young" if best else "doubt" if settled else "old" if longer else "none"
         seen[kind] += 1
     assert min(seen.values()) >= 5, seen
@@ -637,6 +644,75 @@ def rule_l20(mp, caplog, mod):
             _shown(out, _price(HOST_X, 10, 25.0), OLD)
         else:
             _refused(out, word)
+
+
+AGAINST_ONE = (  # older prices that the middle price lets through, beside young ones that cannot
+    # be shown; the one that is shown, or the word
+    (  # three shops of last week against two of this week
+        ((HOST_A, 2, 60.0, GONE), (HOST_B, 1, 61.0, GONE), (HOST_C, 8, 25.0))
+        + ((HOST_X, 10, 26.0), (HOST_Y, 13, 27.0)),
+        "stock",
+    ),
+    (((HOST_A, 2, 60.0, GONE), (HOST_B, 9, 25.0), (HOST_X, 10, 26.0)), "stock"),
+    (((HOST_A, 2, 60.0, PENDING), (HOST_B, 9, 25.0), (HOST_X, 10, 26.0)), "shop_terms"),
+    (((HOST_A, 2, 16.0, GONE), (HOST_B, 9, 25.0), (HOST_X, 10, 26.0)), "stock"),
+    # only the nearer one stands beside it
+    (((HOST_A, 2, 37.6, GONE), (HOST_B, 9, 25.0), (HOST_X, 10, 26.0)), 2),
+    (((HOST_A, 2, 17.0, GONE), (HOST_B, 10, 25.0), (HOST_X, 9, 26.0)), 1),
+    # exactly one and a half times
+    (((HOST_A, 2, 37.5, GONE), (HOST_B, 9, 25.0), (HOST_X, 10, 26.0)), 1),
+    # each young one counts, not only the newest
+    (
+        ((HOST_A, 1, 30.0, GONE), (HOST_B, 6, 40.0, GONE), (HOST_C, 9, 26.0))
+        + ((HOST_X, 10, 28.0),),
+        3,
+    ),
+)
+
+
+def rule_l24(mp, caplog, mod):
+    """An older price is held against every young one, whatever the middle price says."""
+    for offers, best in AGAINST_ONE:
+        for life in (None, ON):
+            out = _ask(mp, caplog, mod, _store(*offers), life)
+            if life is None:
+                assert out.pd[0]["price"] is None, (offers, out.lines)
+            elif isinstance(best, str):
+                _refused(out, best)
+            else:
+                _shown(out, _price(*offers[best]), OLD)
+    # the young one has left its shop's list
+    left = _store((HOST_A, 5, 60.0), (HOST_B, 9, 25.0), (HOST_X, 10, 26.0))
+    _read_since(left, HOST_A, 1)
+    _refused(_ask(mp, caplog, mod, left, ON), "left_feed")
+    # to the second: a price of exactly seven days is a young one
+    week = LATE - timedelta(days=7)
+    for seen, word in ((week, "stock"), (week - timedelta(seconds=1), OLD)):
+        first = (HOST_A, 7, 60.0, {"seen": _iso(seen), **GONE})
+        store = _store(first, (HOST_B, 9, 25.0), (HOST_X, 10, 26.0))
+        out = _ask(mp, caplog, mod, store, ON)
+        if word == OLD:
+            _shown(out, _price(HOST_B, 9, 25.0), OLD)
+        else:
+            _refused(out, word)
+
+
+NO_SAY = (  # facts of a price of another market or of a shop that is out; the word without the switch
+    ({"market": "AE"}, "market"),
+    ({"currency": "AED"}, "market"),
+    ({"shop": {"country": "QA"}}, "market"),
+    ({"shop": {"status": "blocked"}}, "shop_status"),
+    ({"shop": {"deny": True}}, "shop_status"),
+)
+
+
+def rule_l25(mp, caplog, mod):
+    """A young price of another market or of a blocked shop says nothing against an older one."""
+    for facts, word in NO_SAY:
+        for others in ((), ((HOST_X, 10, 26.0),)):
+            store = _store((HOST_A, 2, 60.0, dict(facts)), (HOST_B, 9, 25.0), *others)
+            _refused(_ask(mp, caplog, mod, store, None), word)
+            _shown(_ask(mp, caplog, mod, store, ON), _price(HOST_B, 9, 25.0), OLD)
 
 
 class _Later:
@@ -858,3 +934,13 @@ def test_l22_a_sale_price_of_an_older_list(monkeypatch, caplog):
 def test_l23_a_limit_handed_in_is_one_look(monkeypatch, caplog):
     """L23 RED: an ordering step may hand in the age limit: that limit counts and no other."""
     rule_l23(monkeypatch, caplog, _mod())
+
+
+def test_l24_an_older_price_outvotes_no_young_one(monkeypatch, caplog):
+    """L24 RED: more than one and a half times away from any young price: refused."""
+    rule_l24(monkeypatch, caplog, _mod())
+
+
+def test_l25_a_young_price_that_has_no_say(monkeypatch, caplog):
+    """L25 RED: of another market or of a blocked shop: the older price is shown."""
+    rule_l25(monkeypatch, caplog, _mod())

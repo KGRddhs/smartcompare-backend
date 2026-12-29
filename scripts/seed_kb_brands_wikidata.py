@@ -84,7 +84,8 @@ def wdqs_exemption_check(robots_body: str, url: str) -> Optional[str]:
     """S81-16c: None = the exemption applies; else the FIRST check that refused:
     "url" (not exactly the SPARQL endpoint), "named_group" (a group whose token
     occurs in the production agent string, the token rule rules_for_agent
-    applies) or "rule_set" (the rules for the agent or for '*' differ from
+    applies, or that names us beside another agent) or "rule_set" (the rules for
+    the agent or for '*' differ from
     WDQS_EXEMPT_RULES as a multiset; any error fails closed here)."""
     try:
         parts = urlsplit(url)
@@ -98,7 +99,8 @@ def wdqs_exemption_check(robots_body: str, url: str) -> Optional[str]:
         groups = re_.parse_groups(robots_body)
         agent = re_.QARENBOT_UA.lower()
         for tokens, _rules in groups:
-            if any(tok != "*" and tok in agent for tok in tokens):
+            named = any(tok != "*" and tok in agent for tok in tokens)
+            if named or re_._names_us_beside(tokens):
                 return "named_group"
         want = sorted(WDQS_EXEMPT_RULES)
         for who in (re_.QARENBOT_UA, "*"):

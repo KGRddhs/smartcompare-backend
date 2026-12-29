@@ -83,6 +83,7 @@
    },
    "body": "{\"success\":true,\"products\":[{\"brand\":\"Dior\",\"name\":\"Sauvage\"},{\"brand\":\"Chanel\",\"name\":\"Bleu de Chanel\"}],\"metadata\":{\"total_cost\":0.01},\"category\":\"fragrances\"}",
    "logs": [
+    "[COMPARE_KEY] q=typed_q:19bcc46b0ee8 q_len=30 request=none",
     "Text comparison request: query_hash=19bcc46b0ee8 length=30"
    ]
   },
@@ -166,6 +167,7 @@
    },
    "body": "{\"success\":true,\"products\":[{\"brand\":\"Dior\",\"name\":\"Sauvage\"},{\"brand\":\"Chanel\",\"name\":\"Bleu de Chanel\"}],\"metadata\":{\"total_cost\":0.01},\"category\":\"fragrances\"}",
    "logs": [
+    "[COMPARE_KEY] a=typed_a:5e0441c67089 a_len=18 b=typed_b:62fb09d35431 b_len=15 q=typed_q:65738c850394 q_len=37 request=none",
     "Text comparison request: query_hash=65738c850394 length=37"
    ]
   },
@@ -235,7 +237,9 @@
     "content-type": "application/json"
    },
    "body": "{\"success\":false,\"error\":\"Comparison data was incomplete - choose different products.\",\"code\":\"INSUFFICIENT_DATA\",\"request_id\":\"s10-rid\"}",
-   "logs": []
+   "logs": [
+    "[COMPARE_KEY] q=typed_q:20e703d29d93 q_len=23 request=none"
+   ]
   },
   "G04": {
    "calls": [
@@ -318,7 +322,9 @@
     "content-type": "application/json"
    },
    "body": "{\"success\":true,\"products\":[{\"brand\":\"Dior\",\"name\":\"Sauvage\"},{\"brand\":\"Chanel\",\"name\":\"Bleu de Chanel\"}],\"metadata\":{\"total_cost\":0.01},\"category\":\"fragrances\"}",
-   "logs": []
+   "logs": [
+    "[COMPARE_KEY] a=typed_a:8eea8d468ecf a_len=11 b=typed_b:74ce68c8113a b_len=10 q=typed_q:774096c048ec q_len=25 request=none"
+   ]
   },
   "G05": {
    "calls": [
@@ -398,7 +404,9 @@
     "content-type": "text/event-stream; charset=utf-8"
    },
    "body": "event: status\ndata: {\"message\": \"Parsing query...\", \"progress\": 10}\n\nevent: settle_complete\ndata: {\"success\": true, \"products\": [{\"brand\": \"Dior\", \"name\": \"Sauvage\"}, {\"brand\": \"Chanel\", \"name\": \"Bleu de Chanel\"}], \"metadata\": {\"total_cost\": 0.01}, \"category\": \"fragrances\"}\n\nevent: complete\ndata: {\"success\": true, \"products\": [{\"brand\": \"Dior\", \"name\": \"Sauvage\"}, {\"brand\": \"Chanel\", \"name\": \"Bleu de Chanel\"}], \"metadata\": {\"total_cost\": 0.01}, \"category\": \"fragrances\"}\n\n",
-   "logs": []
+   "logs": [
+    "[COMPARE_KEY] q=typed_q:19bcc46b0ee8 q_len=30 request=none"
+   ]
   },
   "G06": {
    "calls": [
@@ -469,7 +477,9 @@
     "content-type": "text/event-stream; charset=utf-8"
    },
    "body": "event: status\ndata: {\"message\": \"Parsing query...\", \"progress\": 10}\n\nevent: error\ndata: {\"success\": false, \"error\": \"We don't compare this category\", \"code\": \"CONTENT_UNAVAILABLE\", \"layer\": \"query_prefilter\", \"request_id\": \"s10-rid\"}\n\n",
-   "logs": []
+   "logs": [
+    "[COMPARE_KEY] a=typed_a:d088cb97a4aa a_len=8 b=typed_b:424542fad50c b_len=8 q=typed_q:68f80401af5c q_len=20 request=none"
+   ]
   },
   "G07": {
    "calls": [
@@ -488,6 +498,7 @@
    },
    "body": "{\"success\":false,\"error\":\"Comparison limit reached (daily_limit)\",\"code\":\"USAGE_LIMIT\",\"request_id\":\"s10-rid\"}",
    "logs": [
+    "[COMPARE_KEY] q=typed_q:19bcc46b0ee8 q_len=30 request=none",
     "Text comparison request: query_hash=19bcc46b0ee8 length=30"
    ]
   },
@@ -567,7 +578,8 @@
     "[IMAGE]   Image 1: 66 bytes, image/jpeg",
     "[IMAGE]   Image 2: 66 bytes, image/jpeg",
     "[IMAGE] Identified 2 product(s): ['Nivea Soft Cream', 'Dove Body Cream']",
-    "[IMAGE] Auto-comparing: query_hash=4cd2c656bfc6 length=35"
+    "[COMPARE_KEY] a=typed_a:7cd1f1374948 a_len=16 b=typed_b:b477baa28239 b_len=15 q=typed_q:2500d16cee14 q_len=35 request=none",
+    "[IMAGE] Auto-comparing: query_hash=2500d16cee14 length=35"
    ]
   },
   "G09": {
@@ -744,6 +756,7 @@
    "body": "{\"success\":true,\"products\":[{\"brand\":\"Dior\",\"name\":\"Sauvage\"},{\"brand\":\"Chanel\",\"name\":\"Bleu de Chanel\"}],\"metadata\":{\"total_cost\":0.01},\"category\":\"fragrances\"}",
    "logs": [
     "[paid-auth] admin credential accepted route=POST /api/v1/text/compare",
+    "[COMPARE_KEY] q=typed_q:9b1afe0e4688 q_len=26 request=none",
     "Text comparison request: query_hash=9b1afe0e4688 length=26"
    ]
   }

@@ -11,6 +11,7 @@ import logging
 import re
 import sys
 import time
+from collections import Counter
 from urllib.parse import quote
 
 import pytest
@@ -1343,7 +1344,8 @@ GROUPS = {
 def test_every_group_of_samples_has_its_own_places(group):
     title, term, text, *held = GROUPS[group]
     texts = ftr.HostTexts(True)
-    for n in range(30):
+    most = {"field": 250}.get(group, ftr.SAMPLES[group])
+    for n in range(most + 6):
         texts.woo(
             {
                 "permalink": "p%d" % n,
@@ -1357,7 +1359,56 @@ def test_every_group_of_samples_has_its_own_places(group):
     assert {line.split(" title=")[0] for line in lines} == {
         "text_sample host=h axis=strength group=" + group
     }
-    assert len(lines) == ftr.SAMPLES[group]
+    assert len(lines) == most
+
+
+def _full_host(count):
+    """A host with more products than places in every group of both axes."""
+    texts = ftr.HostTexts(True)
+    silent = [("EDP", "A calm sea."), ("Woody", "An eau de parfum, 90 ml.")]
+    silent += [("EDP", "An eau de toilette."), ("Woody", "As EDP and EDT.")]
+    silent += [("Woody", "Extract de parfum.")]
+    known = [("EDP", "A calm sea."), ("EDT", "An eau de parfum.")]
+    kinds = [("Orvelle Tide", *pair, None) for pair in silent]
+    kinds += [("Orvelle Tide EDT", *pair, None) for pair in known]
+    kinds += [("Orvelle Tide", "EDP", "A calm sea.", "EDT")]
+    for kind, (title, term, text, held) in enumerate(kinds):
+        for n in range(count):
+            texts.woo(
+                {
+                    "permalink": "p%d-%d" % (kind, n),
+                    "attributes": _a(("Type", term), ("Size", "100 ml")),
+                    "description": text,
+                },
+                title,
+                *([held] if held else []),
+            )
+    return texts
+
+
+def test_the_strengths_of_a_list_are_written_whole_and_a_host_fits_in_the_log():
+    """What only a shop's list could name is looked at one by one, not drawn. The log takes 500 lines in a second and
+    the lines of a host are written in one go, so all its groups together stay under that.
+    """
+    texts = _full_host(260)
+    lines = texts.sample_lines("h")
+    count = Counter(tuple(line.split()[2:4]) for line in lines)
+    assert count["axis=strength", "group=field"] == 250
+    assert count["axis=size", "group=field"] == 24
+    others = [n for key, n in count.items() if key != ("axis=strength", "group=field")]
+    assert max(others) == 24
+    assert {key[1] for key in count if key[0] == "axis=strength"} == {
+        "group=" + group for group in ftr.SAMPLES
+    }
+    # every group full on both axes, the one written whole in place of its small number
+    assert 250 + 2 * sum(ftr.SAMPLES.values()) - ftr.SAMPLES["field"] < 480
+    assert len(ftr.RunTexts().take(texts, "h", "BH", "ok", 1)) < 480
+
+
+def test_a_list_of_the_usual_length_is_written_whole():
+    texts = _full_host(240)
+    lines = [m for m in texts.sample_lines("h") if "axis=strength group=field" in m]
+    assert len({m.split(" at=")[1] for m in lines}) == 240
 
 
 def test_a_run_writes_no_more_samples_than_its_cap(monkeypatch):

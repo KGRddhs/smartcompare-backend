@@ -128,6 +128,7 @@ from datetime import timedelta
 from typing import Any, Dict, FrozenSet, List, Optional, Tuple
 from urllib.parse import urlsplit
 
+from scripts import feed_row_rules
 from scripts import kb_seed_common as common
 
 logger = logging.getLogger("cron_feed_walker")
@@ -200,13 +201,17 @@ CLEAN_LOG_KEYS = tuple("clean_%s_%s" % (side, kind) for side in ("title", "brand
     "changed", "entity", "entity_unknown", "entity_invalid", "line_break", "control", "format",
     "space", "nfc", "entity_left", "emptied", "over_bound")) + ("clean_error",)
 #: RDR-WHY: the fourteen drop counts the host line carries after no_brand, in line order (fixed words,
-#: integers only): why a product read was not kept (no_jsonld to refused_product; with no_brand they add up
+#: integers only): why a product read was not kept (no_jsonld to refused_product; with no_brand, with copy while
+#: the copy mark is at apply, and with the second_page count of RDR-SMALL while that rule is at apply, they add up
 #: to products minus kept), why a kept product has no offer (no_variant to refused_row, per variant or offer
 #: attempt), and page_cap (1 when the Shopify or Woo page loop stopped at FEED_WALKER_MAX_PAGES after a full
-#: page). Log only: no count key, no row and no request comes of them.
+#: page). Log only: no count key, no row and no request comes of them. An option that the option rule leaves out
+#: counts in the line row_rules alone.
 DROP_LOG_KEYS = ("no_jsonld", "multi_offer", "non_fragrance", "counterfeit", "accessory", "variable_spread",
                  "no_identity", "refused_product", "no_variant", "no_price", "price_disagrees", "off_host",
                  "refused_row", "page_cap")
+#: OPTION-WORD, only while the option rule counts: how many odd option texts of one host and of one run are logged.
+OPTION_TEXTS_HOST, OPTION_TEXTS_RUN = 10, 300
 #: RDR-THROTTLE: the throttle stop's switch (common.run_mode: unset / blank / garbage / "dry" OFF, nothing below
 #: runs; a truthy word DRY logs the throttle line and the stop's decisions and walks every host as before; apply
 #: skips), read once per run at the top of _run.
@@ -263,6 +268,9 @@ _FOLD_RUN = re.compile(r"[\W_]+")
 #: CAT-1: the category counts' switch (the house boolean), read once per run at the top of _run. Log only: the counts
 #: live in HostWalk.cat and HostWalk.cat_kinds, never in a host's counts, the totals or the report.
 CATEGORY_COUNT_FLAG = "ENABLE_FEED_WALKER_CATEGORY_COUNT"
+#: RDR-SMALL: the switch of the line on how a host's list ended (the house boolean), read once per run at the top
+#: of _run. Log only: one line after the host's own, made of the answer in hand, never of an address or a text.
+LIST_END_FLAG = "ENABLE_FEED_WALKER_LIST_END"
 #: CAT-1: the category_gate groups counted on their own, in precedence order (any other group counts as other).
 CAT_GROUPS = ("makeup", "haircare", "skincare")
 #: CAT-1: the sixteen integers of the cat and cat_total lines, in line order.
@@ -391,6 +399,29 @@ NEG_OTHER_GROUPS = ("skincare",)
 NEG_HELD = ("followed", "followed_size", "at_end", "strong", "set", "mixed", "tag_only")
 #: RDR-NEG: the integers of the neg_total line after hosts and turned, in line order.
 NEG_LOG_KEYS = tuple(name for name, _forms in NEG_FAMILIES) + NEG_HELD + ("error",)
+#: RDR-COPY: the copy mark's switch (common.run_mode), read once per run at the top of _run. Off (unset, blank,
+#: garbage, false, 0, no, off and the word dry): no rule is built, the own-brand setting is not read, no product
+#: field is read for the unit, no other function of it is called and no line of it is logged. A truthy word (dry) only
+#: counts and samples: every product is kept or dropped as before. The word apply drops, before any id or row, a
+#: product whose title, brand field, option text or address marks it as a copy of another brand's perfume and a
+#: product of a host of the own-brand setting that stands under another brand: it counts as copy on its host's
+#: line (a second format, at apply only), in the report and in the totals (a title that an earlier guard drops stays
+#: counted there). One marked option drops the whole product. A mark that stands only in a kind is
+#: noted (counted and sampled, never dropped). The words live in scripts/copy_marks.py, imported inside functions.
+COPY_MARK_FLAG = "ENABLE_FEED_WALKER_COPY_MARK"
+#: RDR-COPY: the operator's own-brand setting: JSON text of an object, host -> list of brand texts. A host of it is
+#: read for its own-brand products only (an empty list: every product of it counts as listed). Read once per run
+#: and only while the copy mark is not off; no line prints the setting's text; a host of it is named only as the
+#: walked host it is, a brand of it only as a product's own stored brand in a dry sample; the list line holds its
+#: host count only.
+OWN_BRAND_HOSTS_SETTING = "FEED_WALKER_OWN_BRAND_HOSTS"
+#: RDR-COPY: the integers of the copy and copy_total lines, in line order (copy = title + address + brand + option +
+#: brand_type + listed; kind counts the noted products).
+COPY_LOG_KEYS = ("copy", "title", "kind", "address", "brand", "option", "brand_type", "listed", "noted", "stopped",
+                 "genuine", "error")
+#: RDR-COPY, dry mode: at most this many copy_sample lines per host and outcome (held: stopped and genuine together),
+#: each title and seen text folded to one line and cut as a perf sample's title.
+COPY_SAMPLE_CAPS = {"copy": 12, "noted": 4, "held": 4}
 
 
 def feed_walker_mode() -> str:
@@ -465,6 +496,11 @@ def category_count_enabled() -> bool:
     return common.house_flag(CATEGORY_COUNT_FLAG)
 
 
+def list_end_enabled() -> bool:
+    """ENABLE_FEED_WALKER_LIST_END with the house idiom, read once per run at the top of _run (RDR-SMALL: log only)."""
+    return common.house_flag(LIST_END_FLAG)
+
+
 def perfume_test_mode() -> str:
     """ENABLE_FEED_WALKER_PERFUME_TEST with common.run_mode, read once per run at the top of _run (RDR-PERF: dry
     counts and samples, apply lets the two added rules keep a product)."""
@@ -475,6 +511,32 @@ def scent_denial_mode() -> str:
     """ENABLE_FEED_WALKER_SCENT_DENIAL with common.run_mode, read once per run at the top of _run (RDR-NEG: dry
     counts, apply drops a product whose title denies a scent)."""
     return common.run_mode(SCENT_DENIAL_FLAG)
+
+
+def copy_mark_mode() -> str:
+    """ENABLE_FEED_WALKER_COPY_MARK with common.run_mode, read once per run at the top of _run (RDR-COPY: dry
+    counts and samples, apply drops a marked copy)."""
+    return common.run_mode(COPY_MARK_FLAG)
+
+
+def own_brand_hosts() -> Dict[str, Tuple[str, ...]]:
+    """RDR-COPY: the own-brand setting, read with one lookup: {} when unset or blank; else a JSON object whose keys
+    are hosts (stripped and lower-cased here) and whose values are lists of brand texts. Raises on bad JSON or any
+    other shape; the caller logs the type's name only, never the value."""
+    import os
+
+    raw = os.getenv(OWN_BRAND_HOSTS_SETTING)
+    if raw is None or not raw.strip():
+        return {}
+    data = json.loads(raw)
+    if not isinstance(data, dict):
+        raise TypeError("own_brand_hosts")
+    out: Dict[str, Tuple[str, ...]] = {}
+    for host, brands in data.items():
+        if not isinstance(host, str) or not isinstance(brands, list) or not all(isinstance(b, str) for b in brands):
+            raise TypeError("own_brand_hosts")
+        out[host.strip().lower()] = tuple(brands)
+    return out
 
 
 def text_read_mode() -> str:
@@ -949,6 +1011,10 @@ class HostWalk:
         self.keep_on = False
         self.cut = ""
         self.asks = 0
+        # RDR-SMALL, set by _run only while the list end's switch is on: list_end_on for the page loop, which then
+        # keeps in list_end what kind of answer ended the list, see _note_list_end.
+        self.list_end_on = False
+        self.list_end: Any = None
         self.product_rows: Dict[str, Dict[str, Any]] = {}
         self.variant_rows: Dict[str, Dict[str, Any]] = {}
         self.offer_rows: List[Dict[str, Any]] = []
@@ -986,6 +1052,16 @@ class HostWalk:
         self.neg_mode = common.MODE_OFF
         self.neg_rules: Optional[NegRules] = None
         self.neg: Dict[str, int] = {}
+        # RDR-SMALL: the four row rules, all off until _run gives the run's modes.
+        self.rules = feed_row_rules.RowRules(feed_row_rules.ALL_OFF)
+        # RDR-COPY: the copy mark's mode, rules and own brands (None: not a host of the own-brand setting), set by
+        # _run only while the switch is not off; its own counts and dry samples (never in self.counts but copy at
+        # apply).
+        self.copy_mode = common.MODE_OFF
+        self.copy_rules: Any = None
+        self.copy_own: Optional[Tuple[str, ...]] = None
+        self.copy: Dict[str, int] = {}
+        self.copy_samples: List[Tuple[Any, ...]] = []
         # RDR-TEXT, set by _run only while the text read's switch is not off, its module loaded and the host is read by
         # one of READERS (else it stays None and no hook of the unit runs): the host's HostTexts, which holds its
         # counts and its samples.
@@ -1293,11 +1369,98 @@ def _count_clean(walk: HostWalk, brand: str, title: str) -> None:
         walk.bump(key)
 
 
-def _product(walk: HostWalk, brand: Any, title: str, gtins: List[Optional[str]], observed: Any) -> Optional[str]:
+def _copy_start(mode: str) -> Tuple[str, Any, Dict[str, Tuple[str, ...]]]:
+    """RDR-COPY, switch not off, once per run: the rules (a fault, copy_rules_skipped, runs the walk as off; the
+    setting is then not read) and the own-brand setting (a fault, copy_list_skipped, leaves it empty and the marks
+    still act), a fault logged once with its type's name only; then the copy_list line with the setting's host
+    count. Returns (mode, rules, hosts)."""
+    rules: Any = None
+    hosts: Dict[str, Tuple[str, ...]] = {}
+    fault: Optional[BaseException] = None
+    version = 0
+    try:
+        from scripts import copy_marks as cm
+
+        rules = cm.rules()
+        version = cm.COPY_MARKS_VERSION
+        try:
+            hosts = own_brand_hosts()
+        except Exception as exc:  # noqa: BLE001 - a bad setting leaves the list empty
+            fault = exc
+    except Exception as exc:  # noqa: BLE001 - rules that do not build run the walk as off
+        logger.warning("%s copy_rules_skipped (%s)", PREFIX, type(exc).__name__)
+        return common.MODE_OFF, None, {}
+    if fault is not None:
+        logger.warning("%s copy_list_skipped (%s)", PREFIX, type(fault).__name__)
+    logger.info("%s copy_list mode=%s hosts=%d version=%d", PREFIX, mode, len(hosts), version)
+    return mode, rules, hosts
+
+
+def _copy_note(walk: HostWalk, title: str, kinds: Optional[List[Any]], address: Optional[str], brand: str,
+               options: Optional[List[Any]] = None) -> bool:
+    """RDR-COPY, switch not off: the copy mark's verdict of one product into walk.copy (copy and its place or
+    brand_type, noted and kind, stopped, genuine), and in the dry mode a sample within COPY_SAMPLE_CAPS (outcome,
+    place, word, brand, title, seen; title and seen cut as a perf sample's title). Every count is applied after the
+    verdict is whole. True only in the apply mode for the outcome copy. Never raises: a fault counts error."""
+    try:
+        from scripts import copy_marks as cm
+
+        got = cm.verdict(walk.copy_rules, title, kinds, address, brand, own_brands=walk.copy_own, options=options)
+        outcome = got.outcome
+        if outcome == "copy":
+            keys = ["copy", "brand_type" if got.family == "brand_type" else got.place]
+        elif outcome == "noted":
+            keys = ["noted", "kind"]
+        else:
+            keys = [outcome] if outcome is not None else []
+        sample = None
+        if walk.copy_mode == common.MODE_DRY and outcome is not None:
+            cap = outcome if outcome in COPY_SAMPLE_CAPS else "held"
+            taken = sum(1 for s in walk.copy_samples if (s[0] if s[0] in COPY_SAMPLE_CAPS else "held") == cap)
+            if taken < COPY_SAMPLE_CAPS[cap]:
+                sample = (outcome, got.place, got.family, _perf_title(brand), _perf_title(title),
+                          _perf_title(got.seen))
+        for key in keys:
+            common.bump(walk.copy, key)
+        if sample is not None:
+            walk.copy_samples.append(sample)
+        return walk.copy_mode == common.MODE_APPLY and outcome == "copy"
+    except Exception:  # noqa: BLE001 - a fault in the unit never changes a walk
+        common.bump(walk.copy, "error")
+        return False
+
+
+def _log_copy(walk: HostWalk, perf: str) -> List[int]:
+    """RDR-COPY, switch not off, right after a host's host line: its copy line (the host, the perfume test's mode
+    and counts only), then its dry samples. Returns the line's integers."""
+    values = [walk.copy.get(key, 0) for key in COPY_LOG_KEYS]
+    logger.info("%s copy host=%s perf=%s copy=%d title=%d kind=%d address=%d brand=%d option=%d brand_type=%d "
+                "listed=%d noted=%d stopped=%d genuine=%d error=%d", PREFIX, walk.host, perf, *values)
+    for outcome, place, word, brand, title, seen in walk.copy_samples:
+        logger.info("%s copy_sample host=%s outcome=%s place=%s word=%s brand=%s title=%s seen=%s", PREFIX,
+                    walk.host, outcome, place, word, brand, title, seen)
+    return values
+
+
+def _log_copy_total(mode: str, hosts: int, totals: Dict[str, int]) -> None:
+    """RDR-COPY, switch not off, once per run after the totals line (and the neg line): the copy_total line (the
+    hosts with a copy, then each field summed over the run's hosts). Fixed words and integers only."""
+    values = [totals.get(key, 0) for key in COPY_LOG_KEYS]
+    logger.info("%s copy_total mode=%s hosts=%d copy=%d title=%d kind=%d address=%d brand=%d option=%d brand_type=%d "
+                "listed=%d noted=%d stopped=%d genuine=%d error=%d", PREFIX, mode, hosts, *values)
+
+
+def _product(walk: HostWalk, brand: Any, title: str, gtins: List[Optional[str]], observed: Any, *,
+             kinds: Optional[List[Any]] = None, address: Optional[str] = None,
+             options: Optional[List[Any]] = None) -> Optional[str]:
     """The juice id through the S81-14 identity helper; never a guessed brand."""
     kb = common.kb_leaf()
     if not isinstance(brand, str) or not brand.strip():
         walk.bump("no_brand")
+        return None
+    # RDR-COPY, switch not off: the copy mark asked of the brand to be stored, before any id or row.
+    if walk.copy_mode != common.MODE_OFF and _copy_note(walk, title, kinds, address, brand.strip(), options):
+        walk.bump("copy")
         return None
     pid = kb.kb_product_id(brand.strip(), title)
     if pid is None:
@@ -1311,6 +1474,7 @@ def _product(walk: HostWalk, brand: Any, title: str, gtins: List[Optional[str]],
         return None
     walk.product_rows.setdefault(pid, row)
     walk.pids.add(pid)
+    walk.rules.named(pid, title)
     if walk.clean_mode != common.MODE_OFF:
         _count_clean(walk, brand.strip(), title)
     return pid
@@ -1331,6 +1495,7 @@ def _variant(walk: HostWalk, pid: str, ml: Any, gtin: Optional[str], sku: Any, o
         walk.bump("refused_by_builder")
         return None
     walk.variant_rows.setdefault(vid, row)
+    walk.rules.met(vid, sku)
     return vid
 
 
@@ -1348,8 +1513,9 @@ def _offers(walk: HostWalk, vid: str, ml: Any, amount: Any, list_amount: Any, cu
         pairs = [("sale", amount), ("list", list_amount)]
     else:
         pairs = [("unknown", amount)]
+    market = walk.rules.market(walk.row.get("country"))
     for kind, value in pairs:
-        row = kb.build_offer_row(variant_id=vid, merchant_id=walk.host, market=walk.row.get("country"),
+        row = kb.build_offer_row(variant_id=vid, merchant_id=walk.host, market=market,
                                  amount=value, observed_currency=currency, evidence_rung=rung,
                                  canonical_url=url, captured_at=observed, size_ml=ml, list_vs_sale=kind,
                                  in_stock=in_stock if isinstance(in_stock, bool) else None)
@@ -1369,7 +1535,7 @@ def _strict_sizes(title: str, variants: List[Dict[str, Any]], walk: Optional[Hos
         if ml is None and len(variants) == 1:
             ml = _size_ml(walk, title)
         sizes.append(_ml(ml))
-    return sizes
+    return sizes if walk is None else walk.rules.sizes(title, [v.get("title") for v in variants], sizes)
 
 
 def _map_variants_strict(walk: HostWalk, pid: str, title: str, variants: List[Dict[str, Any]],
@@ -1412,10 +1578,26 @@ def map_shopify(walk: HostWalk, origin: str, product: Any, currency: str, observ
     ptype = product.get("product_type") if isinstance(product.get("product_type"), str) else ""
     if not _guards(walk, title, " ".join((title, ptype, tags)), product=product, kinds=[ptype]):
         return
+    if walk.rules.leaves_out(product):
+        return
     variants = [v for v in (product.get("variants") or []) if isinstance(v, dict)]
     gtins = [str(v.get("barcode")) if kb.gtin_check_digit_ok(str(v.get("barcode") or "")) else None
              for v in variants]
-    pid = _product(walk, product.get("vendor"), title, gtins, observed)
+    copy_kinds: Optional[List[Any]] = None
+    copy_address: Optional[str] = None
+    copy_options: Optional[List[Any]] = None
+    if walk.copy_mode != common.MODE_OFF:
+        # RDR-COPY: the kinds are the product type and each tag, the address is the handle, the options are the
+        # variants' titles (switch not off only).
+        raw_tags = product.get("tags")
+        tags_list = raw_tags.split(",") if isinstance(raw_tags, str) else raw_tags
+        copy_kinds = [ptype] + ([t.strip() for t in tags_list if isinstance(t, str)] if isinstance(tags_list, list)
+                                else [])
+        copy_address = product.get("handle") if isinstance(product.get("handle"), str) else None
+        copy_options = [v.get("title") for v in variants]
+    variants, gtins = walk.rules.options(title, variants, gtins, lambda text: _ml(_size_ml(walk, text)))
+    pid = _product(walk, product.get("vendor"), title, gtins, observed, kinds=copy_kinds, address=copy_address,
+                   options=copy_options)
     if pid is None:
         return
     walk.kept += 1
@@ -1841,7 +2023,16 @@ def map_woo(walk: HostWalk, product: Any, row_cur: Optional[str], observed: Any)
              if isinstance(brands, list) and brands and isinstance(brands[0], dict) else None)
     if walk.woo_attr and not (isinstance(brand, str) and brand.strip()):
         brand = _take_attr_brand(walk, product, name)
-    pid = _product(walk, brand, name, [], observed)
+    copy_kinds: Optional[List[Any]] = None
+    copy_address: Optional[str] = None
+    if walk.copy_mode != common.MODE_OFF:
+        # RDR-COPY: the kinds are the category names and each tag name (dict items only), the address is the
+        # permalink (switch not off only).
+        tags = product.get("tags")
+        tag_dicts = tags if isinstance(tags, list) else []
+        copy_kinds = cat_names + [t.get("name", "") for t in tag_dicts if isinstance(t, dict)]
+        copy_address = product.get("permalink") if isinstance(product.get("permalink"), str) else None
+    pid = _product(walk, brand, name, [], observed, kinds=copy_kinds, address=copy_address)
     if pid is None:
         return
     walk.kept += 1
@@ -1850,7 +2041,8 @@ def map_woo(walk: HostWalk, product: Any, row_cur: Optional[str], observed: Any)
         walk.text.woo(product, name, _conc(pid))
     if walk.words is not None:
         walk.words.take(pid, product)
-    ml = _size_ml(walk, name)
+    ml = walk.rules.size(name, _size_ml(walk, name))
+    walk.rules.page(name, product, ml)
     vid = _variant(walk, pid, ml, None, product.get("sku"), observed)
     if vid is None:
         return
@@ -1924,6 +2116,22 @@ def _body_word(body: Any) -> str:
     if not text:
         return "empty"
     return "html" if text.startswith("<") or _PAGE_TAG.search(text) else "plain"
+
+
+def _note_list_end(walk: HostWalk, res: Any, url: str) -> None:
+    """RDR-SMALL: what kind of answer ended the list asked at ``url`` (called only while walk.list_end_on): its status
+    (0: no answer), _body_word of its body, whether a redirect had sent the reading on, and at a WooCommerce host
+    feed_row_rules.front_mark (0: not seen). For a bad_feed, at a WooCommerce host for throttled and challenge too.
+    Never a request, never an address or a text; a fault is one WARNING with its type name, and the reason stays."""
+    try:
+        woo = walk.entry.get("mechanism") == "woo_store_json"
+        if walk.reason != "bad_feed" and not (woo and walk.reason in ("throttled", "challenge")):
+            return
+        status = res.status if isinstance(res.status, int) else 0
+        mark = woo and feed_row_rules.front_mark(res.body)
+        walk.list_end = (status, _body_word(res.body), int(res.url != url), int(mark))
+    except Exception as exc:  # noqa: BLE001 - a line for the log never changes a reading
+        logger.warning("%s list_end_skipped host=%s (%s)", PREFIX, walk.host, type(exc).__name__)
 
 
 def _note_throttle(walk: HostWalk, res: Any, at: str) -> None:
@@ -2228,11 +2436,15 @@ async def walk_host(walk: HostWalk, fetcher: Any, now: Any) -> None:
             walk.reason = reason
             if walk.keep_on:
                 walk.cut = _cut_short(walk, res, _feed_url(mech, origin, page))
+            if walk.list_end_on:
+                _note_list_end(walk, res, _feed_url(mech, origin, page))
             return
         data = _json(res.body)
         items = data.get("products") if (mech == "shopify" and isinstance(data, dict)) else data
         if not isinstance(items, list):
             walk.reason = "bad_feed"
+            if walk.list_end_on:
+                _note_list_end(walk, res, _feed_url(mech, origin, page))
             return
         walk.pages += 1
         observed = common._now()
@@ -2249,6 +2461,7 @@ async def walk_host(walk: HostWalk, fetcher: Any, now: Any) -> None:
             else:
                 map_woo(walk, product, row_cur, observed)
         if len(items) < page_size:
+            walk.rules.fill_codes(walk.variant_rows)
             return
     # RDR-WHY: every page up to FEED_WALKER_MAX_PAGES was full, so the walk stopped at the cap; the host stays
     # ok, its rows are written as before, and only the host line says so.
@@ -2404,6 +2617,8 @@ async def _run(args: argparse.Namespace, mode: str, client: Any) -> int:
     keep_totals = {"hosts": 0, "gain": 0, "holds": 0}
     if keep_mode != common.MODE_OFF:
         logger.info("%s keep_cut mode=%s", PREFIX, keep_mode)
+    # RDR-SMALL: the list end's switch, read once per run; while it is off no hook of the part runs.
+    list_end_on = list_end_enabled()
     # CAT-1: the category counts' switch, read once per run; while it is off no hook of the unit runs and no line of
     # it is logged. The run's tables: each field summed over the hosts, and fold -> [drops, hosts].
     cat_on = category_count_enabled()
@@ -2439,6 +2654,22 @@ async def _run(args: argparse.Namespace, mode: str, client: Any) -> int:
         except Exception as exc:  # noqa: BLE001 - rules that do not build run the walk as off
             logger.warning("%s neg_rules_skipped (%s)", PREFIX, type(exc).__name__)
             neg_mode = common.MODE_OFF
+    # RDR-SMALL: the row rules' switches, read once per run; while all five are off no rule is asked and no line of the
+    # unit is logged. The run's totals: the counts of the hosts whose rows stand.
+    rule_modes = {rule: common.run_mode(flag) for rule, flag in feed_row_rules.FLAGS.items()}
+    rules_on = any(value != common.MODE_OFF for value in rule_modes.values())
+    rule_totals = dict.fromkeys(feed_row_rules.COUNTS, 0)
+    if rules_on:
+        logger.info("%s row_rules market=%s second_page=%s codes=%s size=%s option=%s", PREFIX, *rule_modes.values())
+    option_texts = OPTION_TEXTS_RUN
+    # RDR-COPY: the copy mark's mode, once per run; off: no rule built, no setting read, no line.
+    copy_mode = copy_mark_mode()
+    copy_rules: Any = None
+    copy_hosts: Dict[str, Tuple[str, ...]] = {}
+    copy_totals: Dict[str, int] = {}
+    copy_marked = 0
+    if copy_mode != common.MODE_OFF:
+        copy_mode, copy_rules, copy_hosts = _copy_start(copy_mode)
     # RDR-TEXT: the text read's switch, read once per run; while it is off, or its module does not load (one WARNING
     # with the type name, then the run goes on as off), no hook of the unit runs and no other line of it is logged.
     text_mode = text_read_mode()
@@ -2464,6 +2695,12 @@ async def _run(args: argparse.Namespace, mode: str, client: Any) -> int:
             logger.warning("%s shop_words_setting_skipped (%s)", PREFIX, type(exc).__name__)
     for row, entry in select_hosts(rows):
         walk = HostWalk(row, entry)
+        if list_end_on:
+            walk.list_end_on = True
+        if copy_mode != common.MODE_OFF:
+            walk.copy_mode = copy_mode
+            walk.copy_rules = copy_rules
+            walk.copy_own = copy_hosts.get(str(walk.host).strip().lower())
         if cat_on:
             walk.cat_on = True
         if perf_mode != common.MODE_OFF:
@@ -2472,6 +2709,7 @@ async def _run(args: argparse.Namespace, mode: str, client: Any) -> int:
         if neg_mode != common.MODE_OFF:
             walk.neg_mode = neg_mode
             walk.neg_rules = neg_rules
+        walk.rules = feed_row_rules.RowRules(rule_modes)
         if text_total is not None and entry.get("mechanism") in READERS:
             walk.text = text_class(text_mode == common.MODE_DRY)
         walk.words = shop_words.pop(walk.host, None)
@@ -2492,12 +2730,34 @@ async def _run(args: argparse.Namespace, mode: str, client: Any) -> int:
             _write_host(writer, walk)
         for pid in walk.pids if stands else ():
             carriers.setdefault(pid, set()).add(walk.host)
-        logger.info("%s host=%s reason=%s pages=%d products=%d kept=%d offers=%d no_brand=%d no_jsonld=%d "
-                    "multi_offer=%d non_fragrance=%d counterfeit=%d accessory=%d variable_spread=%d "
-                    "no_identity=%d refused_product=%d no_variant=%d no_price=%d price_disagrees=%d "
-                    "off_host=%d refused_row=%d page_cap=%d", PREFIX, walk.host, walk.reason, walk.pages,
-                    walk.products, walk.kept, len(walk.offer_rows), walk.counts.get("no_brand", 0),
-                    *_drop_counts(walk))
+        if copy_mode == common.MODE_APPLY:
+            # RDR-COPY, apply only: the host line with the copy count at its end.
+            logger.info("%s host=%s reason=%s pages=%d products=%d kept=%d offers=%d no_brand=%d no_jsonld=%d "
+                        "multi_offer=%d non_fragrance=%d counterfeit=%d accessory=%d variable_spread=%d "
+                        "no_identity=%d refused_product=%d no_variant=%d no_price=%d price_disagrees=%d "
+                        "off_host=%d refused_row=%d page_cap=%d copy=%d", PREFIX, walk.host, walk.reason, walk.pages,
+                        walk.products, walk.kept, len(walk.offer_rows), walk.counts.get("no_brand", 0),
+                        *_drop_counts(walk), walk.counts.get("copy", 0))
+            common.bump(totals, "copy", walk.counts.get("copy", 0))
+        else:
+            logger.info("%s host=%s reason=%s pages=%d products=%d kept=%d offers=%d no_brand=%d no_jsonld=%d "
+                        "multi_offer=%d non_fragrance=%d counterfeit=%d accessory=%d variable_spread=%d "
+                        "no_identity=%d refused_product=%d no_variant=%d no_price=%d price_disagrees=%d "
+                        "off_host=%d refused_row=%d page_cap=%d", PREFIX, walk.host, walk.reason, walk.pages,
+                        walk.products, walk.kept, len(walk.offer_rows), walk.counts.get("no_brand", 0),
+                        *_drop_counts(walk))
+        if walk.list_end is not None:
+            logger.info("%s list_end host=%s reason=%s status=%d body=%s moved=%d front_mark=%d", PREFIX, walk.host,
+                        walk.reason, *walk.list_end)
+        if copy_mode != common.MODE_OFF:
+            try:
+                values = _log_copy(walk, perf_mode)
+                for key, value in zip(COPY_LOG_KEYS, values, strict=True):
+                    common.bump(copy_totals, key, value)
+                if walk.copy.get("copy", 0) > 0:
+                    copy_marked += 1
+            except Exception as exc:  # noqa: BLE001 - one host's copy lines never end the run
+                logger.warning("%s copy_skipped host=%s (%s)", PREFIX, walk.host, type(exc).__name__)
         if cat_on:
             # CAT-1: the host's cat line, then its counts into the run's tables; a fault is one WARNING with its type
             # name and never ends the run.
@@ -2540,6 +2800,19 @@ async def _run(args: argparse.Namespace, mode: str, client: Any) -> int:
                     neg_hosts += 1
             except Exception as exc:  # noqa: BLE001 - one host's neg counts never end the run
                 logger.warning("%s neg_skipped (%s)", PREFIX, type(exc).__name__)
+        if any(walk.rules.counts.values()):
+            # RDR-SMALL: a line for a host with a count, then its counts into the run's totals.
+            logger.info("%s row_rules host=%s reason=%s %s", PREFIX, walk.host, walk.reason,
+                        feed_row_rules.counts_line(walk.rules.counts))
+            for name, count in walk.rules.counts.items() if stands else ():
+                common.bump(rule_totals, name, count)
+        if walk.rules.odd:
+            shown = walk.rules.odd.most_common(min(OPTION_TEXTS_HOST, option_texts))
+            option_texts -= len(shown)
+            logger.info("%s option_texts host=%s logged %d of %d", PREFIX, walk.host, len(shown), len(walk.rules.odd))
+            for (kind, text), options in shown:
+                logger.info("%s option_text host=%s options=%d kind=%s text=%s", PREFIX, walk.host, options, kind,
+                            _perf_title(text))
         if text_total is not None and walk.text is not None:
             # RDR-TEXT: the host's lines, its counts join the run's; a fault is one WARNING with its type name
             # and never ends the run.
@@ -2609,6 +2882,13 @@ async def _run(args: argparse.Namespace, mode: str, client: Any) -> int:
             _log_neg(neg_mode, perf_mode, neg_hosts, neg_totals)
         except Exception as exc:  # noqa: BLE001 - the neg line never ends the run
             logger.warning("%s neg_lines_skipped (%s)", PREFIX, type(exc).__name__)
+    if rules_on:
+        logger.info("%s row_rules total %s", PREFIX, feed_row_rules.counts_line(rule_totals))
+    if copy_mode != common.MODE_OFF:
+        try:
+            _log_copy_total(copy_mode, copy_marked, copy_totals)
+        except Exception as exc:  # noqa: BLE001 - the copy line never ends the run
+            logger.warning("%s copy_lines_skipped (%s)", PREFIX, type(exc).__name__)
     if term_dry:
         _log_terms(terms)
     if cat_on:

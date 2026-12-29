@@ -11,7 +11,12 @@ import logging
 import httpx
 from typing import Optional
 
+from app.services.log_scrub import exc_summary
+from app.utils import http_line
+
 logger = logging.getLogger(__name__)
+
+http_line.keep_out()  # one form for the request line, see http_line
 
 SCRAPEDO_API_URL = "https://api.scrape.do"
 # seconds — render=true needs time. Env-driven (Genuine-BH bundle WS3/D5): the
@@ -159,7 +164,7 @@ async def render_page(url: str) -> Optional[str]:
         logger.warning(f"[SCRAPEDO] Timeout ({SCRAPEDO_TIMEOUT}s) for {url}")
         return None
     except Exception as e:
-        logger.warning(f"[SCRAPEDO] Error: {e}")
+        logger.warning(f"[SCRAPEDO] Error: {http_line.no_query(exc_summary(e))}")
         return None
 
 
@@ -215,5 +220,5 @@ async def render_page_with_status(url: str) -> tuple[Optional[str], int, int]:
         logger.warning(f"[SCRAPEDO] Timeout ({SCRAPEDO_TIMEOUT}s) for {url}")
         return None, 0, 0
     except Exception as e:
-        logger.warning(f"[SCRAPEDO] Error: {e}")
+        logger.warning(f"[SCRAPEDO] Error: {http_line.no_query(exc_summary(e))}")
         return None, 0, 0

@@ -22,6 +22,7 @@ from tests.test_s81_s06_anthropic_router import (
     RedisFake,
     APIConnectionError,
     _base_dispatch_kwargs,
+    _cache_in_time,
     _capture,
     _knobs,
     _open_state,
@@ -136,6 +137,7 @@ def test_pin_switch_off_is_today(monkeypatch, slow, value):
 
 @pytest.mark.parametrize("value", [None, "true"])
 def test_pin_a_fast_cache_is_today(monkeypatch, slow, value):
+    _cache_in_time(monkeypatch)
     _switch(monkeypatch, value)
     assert _calls(2) == ["ok", "ok"]
     assert _state(slow) == abs_.CB_CLOSED
@@ -167,6 +169,7 @@ def test_pin_only_the_anthropic_key_is_read(monkeypatch, slow, value):
 
 def test_pin_the_switch_is_read_in_the_admission_step_only(monkeypatch, slow):
     """A call with the breaker closed, or inside the cooldown, never reads the switch."""
+    _cache_in_time(monkeypatch)
     import app.services.llm_router as router
 
     read = []

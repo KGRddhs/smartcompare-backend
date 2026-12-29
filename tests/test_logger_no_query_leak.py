@@ -73,30 +73,12 @@ class TestRawQueryNeverLeaksToLogs:
         hash_messages = [r for r in caplog.records if "query_hash=" in r.getMessage()]
         assert hash_messages, "Expected a query_hash=... record on DB failure path"
 
-    def test_image_routes_hashlib_imported_and_hash_format_used(self):
-        """Static check: image_routes.py uses query_hash format for auto-compare log."""
-        import ast
+    def test_image_routes_auto_compare_line_has_the_tag(self):
+        """Static check: the auto-compare line carries the keyed tag, and no plain hash is made."""
         import inspect
         from app.api import image_routes
 
         source = inspect.getsource(image_routes)
-
-        # The audit replacement must be present.
-        assert "query_hash = hashlib.sha256(query.encode" in source, (
-            "Expected query_hash = hashlib.sha256(...) replacement in image_routes"
-        )
-        assert "[IMAGE] Auto-comparing: query_hash=" in source, (
-            "Expected hashed log format in image_routes auto-compare path"
-        )
-
-        # The old leak format must be gone.
-        assert "[IMAGE] Auto-comparing: {query}" not in source, (
-            "Raw `Auto-comparing: {query}` log line still present — leak not patched"
-        )
-
-        # Parse to verify hashlib import.
-        tree = ast.parse(source)
-        imports = {
-            n.name for node in ast.walk(tree) if isinstance(node, ast.Import) for n in node.names
-        }
-        assert "hashlib" in imports, "hashlib not imported in image_routes"
+        line = 'logger.info("[IMAGE] Auto-comparing: %s", typed_text.typed_text_tag(query))'
+        assert source.count("[IMAGE] Auto-comparing") == source.count(line) == 1
+        assert "hashlib" not in source

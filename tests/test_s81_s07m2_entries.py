@@ -38,7 +38,6 @@ Every brand, product, shop and word below is made up.
 """
 import tests.test_inc_u1_link_result as u1  # noqa: I001  (first: it imports the app first)
 
-import hashlib
 import logging
 import re
 
@@ -49,6 +48,7 @@ import tests.test_s81_s07m_text_check as m07
 from app.api import image_routes, url_routes
 from app.services import audit_service
 from app.utils import async_utils
+from app.utils.typed_text import typed_text_code
 from tests.test_inc_u1_link_result import _u1_env, client  # noqa: F401  (the fixtures)
 from tests.test_s81_s06_anthropic_router import (  # noqa: F401  (the fixtures)
     _s06_env,
@@ -296,12 +296,14 @@ def test_r03_link_all_clear_one_check_of_the_write_up_and_names(monkeypatch, cli
 
 @pytest.mark.parametrize("verb", ["POST", "GET"])
 def test_r04_link_flagged_gives_the_refusal_audit_row_and_refund(monkeypatch, client, consent, verb):
-    """Link, the write-up is flagged: HTTP 200 with the refusal of a comparison, one audit row with the hash of
-    the two shown names, written in the background under its own label, the credit refunded, no write-up word."""
+    """Link, the write-up is flagged: HTTP 200 with the refusal of a comparison, one audit row with the keyed code
+    of the two shown names, written in the background under its own label, the credit refunded, no write-up word."""
     h, _checks, audit = _link(monkeypatch, consent, provider=m07.Provider(write_up="flagged"))
+    monkeypatch.setenv("DEVICE_KEY_PEPPER", "synthetic")
     response = _send(client, verb)
     assert (response.status_code, response.json()) == (200, REFUSAL), (response.status_code, response.text[:300])
-    query_hash = hashlib.sha256((SHOWN[0] + " vs " + SHOWN[1]).encode("utf-8")).hexdigest()
+    query_hash = typed_text_code(SHOWN[0] + " vs " + SHOWN[1])
+    assert query_hash and len(query_hash) == 64
     assert audit.rows == [("moderation_api", query_hash)], audit.rows
     assert audit.labels == ["audit.url_moderation_blocked"], audit.labels
     assert h.ledger.refunds == [h.user["id"]], h.ledger.refunds
@@ -451,9 +453,11 @@ def test_p01b_switch_off_photo_flagged_by_the_older_provider(monkeypatch, consen
 def test_p02_photo_names_flagged_gives_the_refusal(monkeypatch, consent):
     """The switch on, the names are flagged: the refusal of a photo, one audit row, one request."""
     m07._ready(monkeypatch, consent)
+    monkeypatch.setenv("DEVICE_KEY_PEPPER", "synthetic")
     status, body, audit, _asked = _photo(monkeypatch, ONE, provider=m07.Provider(names="flagged"))
     assert (status, body) == (200, PHOTO_REFUSAL), (status, body)
-    assert [layer for layer, _hash in audit.rows] == ["vision_moderation"]
+    code = typed_text_code("Brandone Bottle nmphoto")
+    assert code and audit.rows == [("vision_moderation", code)], audit.rows
     assert len(ANTH.calls) == 1
 
 

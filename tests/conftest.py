@@ -1,5 +1,7 @@
 """Shared test configuration — loads .env before any test modules import."""
 import asyncio
+import gc
+import itertools
 import os
 
 import pytest
@@ -84,6 +86,35 @@ def pytest_collection_modifyitems(config, items):
     for item in items:
         if any(item.get_closest_marker(name) for name in LIVE_TIER_MARKERS):
             item.add_marker(skip_marker)
+
+
+# TIME-ROOM -- GitHub runs the whole suite in ONE process, and a full pass of Python's
+# garbage collector walks every object that stands in it. With the 43,000 collected tests
+# that holds the process for about half a second (0.40 to 0.46 s on a fast PC, longer on a
+# public runner and longer as the reports pile up), and a row with a real-time limit goes
+# red when such a pass falls into it. So what stands after the collection and after every
+# tenth test file is set aside: a pass then walks only what came since. Not after every
+# file: the open event loop that _ensure_event_loop_present leaves is set aside with the
+# rest, and then nobody closes it.
+_FILES_RUN = itertools.count(1)
+
+
+def _set_aside_what_stands():
+    gc.collect()
+    gc.freeze()
+
+
+def pytest_collection_finish(session):
+    _set_aside_what_stands()
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_protocol(item, nextitem):
+    result = yield
+    if nextitem is not None and nextitem.path != item.path:
+        if next(_FILES_RUN) % 10 == 0:
+            _set_aside_what_stands()
+    return result
 
 
 @pytest.fixture(autouse=True)

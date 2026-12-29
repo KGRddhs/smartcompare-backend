@@ -53,12 +53,13 @@ PATH MATCHING. Longest-match wins, ``*`` is any run of characters, a trailing
 BOUNDS. A hostile host can serve a multi-megabyte robots body or a pattern
 with hundreds of wildcards; both are bounded here (``MAX_ROBOTS_CHARS``,
 ``MAX_PATTERN_CHARS``, ``MAX_RULES``) so an evaluation is O(small) no matter
-what arrives on the wire.
+what arrives on the wire. A file with more than ``MAX_RULES`` rules reads as one
+that refuses everything: what its unread rules say is not known.
 """
 from __future__ import annotations
 
 import re
-from typing import Dict, List, Sequence, Tuple
+from typing import Dict, Iterable, List, Sequence, Tuple
 from urllib.parse import urlparse
 
 __all__ = [
@@ -86,7 +87,7 @@ QARENBOT_UA = "%s/1.0 (+https://getmyez.com/bot; contact: support@getmyez.com)" 
 MAX_ROBOTS_CHARS = 512_000
 #: A single rule pattern longer than this is ignored rather than compiled.
 MAX_PATTERN_CHARS = 2_048
-#: Upper bound on rules kept from one file.
+#: Upper bound on rules kept from one file; one more, and the file refuses everything.
 MAX_RULES = 4_000
 
 _Group = Tuple[frozenset, List[Tuple[bool, str]]]
@@ -108,16 +109,31 @@ def _clean_lines(txt: object) -> List[str]:
     return [line[mark.end() :] if mark else line for line, mark in zip(lines, marks)]
 
 
-#: Our name as a word of its own. Letters, hyphens and underscores make up a name (RFC 9309
-#: sec 2.2.1), so ``QarenBot/1.0`` holds ours, and ``QarenBot-Image`` is another one.
-_OUR_NAME = re.compile("(?<![a-z_-])%s(?![a-z_-])" % NAMED_AGENT, re.IGNORECASE)
+#: Our name as a ``User-agent`` token.
+_US = NAMED_AGENT.lower()
+#: Our name as a word of its own, and the version behind it: digits and dots. Letters, hyphens
+#: and underscores make up a name (RFC 9309 sec 2.2.1), so ``QarenBot/1.0`` holds ours, and
+#: ``QarenBot-Image`` is another one.
+_OUR_NAME = re.compile(
+    "(?<![a-z_-])%s(?![a-z_-])(?:[/ ]v?[0-9]+(?:[.][0-9]+)*(?![a-z0-9_-]))?" % NAMED_AGENT,
+    re.IGNORECASE,
+)
+#: A remark in brackets; one that is never closed goes on to the end of the line.
+_REMARK = re.compile("[(][^()]*(?:[)]|$)")
 
 
 def _agent_name(value: str) -> str:
-    """The name in a ``User-agent`` line, in lower case. A value that holds our name as a
-    word of its own, such as ``QarenBot/1.0`` or all that we send, means us and is read as
-    that name; every other one stays as written."""
-    return NAMED_AGENT.lower() if _OUR_NAME.search(value) else value.lower()
+    """The name in a ``User-agent`` line, in lower case. A value that names us and nobody
+    else, such as ``QarenBot/1.0`` or all that we send, is read as our name; every other one
+    stays as written. What stands in brackets is a remark and names nobody."""
+    rest, found = _OUR_NAME.subn("", _REMARK.sub(" ", value))
+    return _US if found and not any(map(str.isalnum, rest)) else value.lower()
+
+
+def _names_us_beside(tokens: Iterable[str]) -> bool:
+    """Whether a group's lines name us beside another agent only, as ``OtherBot/2.0 (like
+    QarenBot)`` does. That line permits us nothing; what the group refuses counts."""
+    return _US not in tokens and any(map(_OUR_NAME.search, tokens))
 
 
 def parse_groups(txt: object) -> List[_Group]:
@@ -125,7 +141,8 @@ def parse_groups(txt: object) -> List[_Group]:
 
     Consecutive ``User-agent`` lines share one rule block (sec 2.2.1). A
     ``User-agent`` line that follows a rule line STARTS a new record — the
-    grouping ``can_fetch`` then merges across, which is bug (1) above.
+    grouping ``can_fetch`` then merges across, which is bug (1) above. A file with
+    more than ``MAX_RULES`` rules is one group that refuses everything to everyone.
     """
     groups: List[_Group] = []
     agents: set = set()
@@ -147,8 +164,10 @@ def parse_groups(txt: object) -> List[_Group]:
         elif key in ("allow", "disallow"):
             if not agents:
                 continue  # a rule with no group above it is not addressed to anyone
-            if len(value) > MAX_PATTERN_CHARS or total >= MAX_RULES:
+            if len(value) > MAX_PATTERN_CHARS:
                 continue
+            if total >= MAX_RULES:
+                return [(frozenset(("*", _US)), [(False, "/")])]
             # An EMPTY `Disallow:` means "nothing is disallowed" and is kept as
             # a rule that matches nothing (`_match_len` returns -1 for "").
             rules.append((key == "allow", value))
@@ -213,6 +232,11 @@ def _rules_for_agent(groups: Sequence[_Group], agent: str) -> List[Tuple[bool, s
     The most specific matching product token wins (longest token that occurs in
     the agent string); every group carrying that token contributes its rules.
     With no named match, every ``*`` group contributes — that MERGE is bug (1).
+
+    When we ask for ourselves, a group that names us beside another agent adds what it
+    refuses, and all that it says when it is ours for another reason too, such as a line for
+    ``*``. In a file without a group of our own, no permission of another group stands
+    against such a refusal: they are left out then, the refusals stay.
     """
     low = (agent or "").lower()
     best_token = None
@@ -222,14 +246,19 @@ def _rules_for_agent(groups: Sequence[_Group], agent: str) -> List[Tuple[bool, s
                 continue
             if token in low and (best_token is None or len(token) > len(best_token)):
                 best_token = token
+    wanted = "*" if best_token is None else best_token
+    for_us = _OUR_NAME.search(low) is not None
     rules: List[Tuple[bool, str]] = []
+    beside: List[Tuple[bool, str]] = []
     for tokens, group_rules in groups:
-        if best_token is not None:
-            if best_token in tokens:
-                rules.extend(group_rules)
-        elif "*" in tokens:
-            rules.extend(group_rules)
-    return rules
+        named = for_us and _names_us_beside(tokens)
+        if wanted in tokens:
+            (beside if named else rules).extend(group_rules)
+        elif named:
+            beside.extend(rule for rule in group_rules if rule[1] and not rule[0])
+    if wanted != _US and any(path and not allowed for allowed, path in beside):
+        rules = [rule for rule in rules if not rule[0]]
+    return rules + beside
 
 
 #: S81-15 (RULINGS_FIX1_S81_15 F1-22): the public name of the merged rule selection

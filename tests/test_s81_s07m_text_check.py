@@ -30,6 +30,7 @@ import pytest
 import tests.test_s81_s06_anthropic_router as s06
 from app.services import audit_service, scoring_service
 from app.services import llm_router as lr
+from app.utils.typed_text import typed_text_code
 from tests.test_s81_s06_anthropic_router import (  # noqa: F401  (the fixtures)
     _s06_env,
     consent,
@@ -435,6 +436,7 @@ def test_r01_no_answer(monkeypatch, consent, cause):
     the reason of the cause, marked as no answer."""
     _ready(monkeypatch, consent)
     if cause == "paused":
+        s06._cache_in_time(monkeypatch)
         monkeypatch.setattr(budget, "_redis_get", lambda *_args, **_kwargs: s06._open_state(5))
     if cause == "spend_cap":
         s06.SpendRec(monkeypatch, refuse=True)
@@ -675,13 +677,15 @@ def test_p01_switch_off(monkeypatch, consent, value, kind):
 
 
 def test_p03_rest_flagged_refusal(monkeypatch, consent, caplog):
-    """The write-up is flagged: the refusal and one audit row with the hash of the query."""
+    """The write-up is flagged: the refusal and one audit row with the keyed code of the query."""
     _ready(monkeypatch, consent)
+    monkeypatch.setenv("DEVICE_KEY_PEPPER", "synthetic")
     caplog.set_level(logging.INFO)
     run = _compare(monkeypatch, provider=Provider(write_up="flagged"))
     assert run.result == REFUSAL
     assert _found(caplog.text, VW + RW) == []
-    digest = hashlib.sha256(QUERY.encode("utf-8")).hexdigest()
+    digest = typed_text_code(QUERY)
+    assert digest and len(digest) == 64
     assert run.audit_rows == [("content_blocked", {"query_hash": digest, "layer": "moderation_api"})]
 
 
