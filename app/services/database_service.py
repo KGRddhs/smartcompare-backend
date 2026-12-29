@@ -498,7 +498,9 @@ async def save_comparison(
         return response.data[0] if response.data else None
     except Exception as e:
         # Fire-and-forget — never break the comparison response
-        logger.warning(f"Error saving comparison: {e}", exc_info=True)
+        # LOG-RED-2: the type, the code and the line only; the message can hold the row.
+        logger.warning("Error saving comparison: type=%s code=%s line=%d", type(e).__name__,
+                       postgrest_error_code(e), e.__traceback__.tb_lineno)
         return None
 
 
