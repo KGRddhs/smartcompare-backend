@@ -9,7 +9,7 @@ import logging
 from datetime import datetime, timedelta, timezone
 from typing import Optional, Dict, Any
 
-from app.services.database_service import get_admin_supabase_client
+from app.services.database_service import get_admin_supabase_client, postgrest_error_code
 from app.utils.db_offload import run_db  # M13-05 / #115 ENABLE_SYNC_DB_OFFLOAD
 
 logger = logging.getLogger(__name__)
@@ -218,7 +218,7 @@ async def get_cached_specs(product_key: str) -> Optional[Dict[str, Any]]:
             return None
         return response.data["specs"]
     except Exception as e:
-        logger.debug(f"L2 specs miss for {product_key}: {e}")
+        logger.debug("L2 specs miss: type=%s code=%s", type(e).__name__, postgrest_error_code(e))
         return None
 
 
@@ -243,7 +243,8 @@ async def save_specs(
             on_conflict="product_key",
         ).execute())
     except Exception as e:
-        logger.warning(f"Failed to save specs for {product_key}: {e}")
+        logger.warning("Failed to save specs: type=%s code=%s line=%d", type(e).__name__,
+                       postgrest_error_code(e), e.__traceback__.tb_lineno)
 
 
 async def get_cached_price(product_key: str, region: str) -> Optional[Dict[str, Any]]:
@@ -322,7 +323,7 @@ async def get_cached_price(product_key: str, region: str) -> Optional[Dict[str, 
                 result["_l2_age_seconds"] = _age_seconds
         return result
     except Exception as e:
-        logger.debug(f"L2 price miss for {product_key}/{region}: {e}")
+        logger.debug("L2 price miss (%s): type=%s code=%s", region, type(e).__name__, postgrest_error_code(e))
         return None
 
 
@@ -361,7 +362,8 @@ async def save_price(
                 row["in_stock"] = _in_stock
         await run_db(lambda: client.table("product_prices").insert(row).execute())
     except Exception as e:
-        logger.warning(f"Failed to save price for {product_key}/{region}: {e}")
+        logger.warning("Failed to save price (%s): type=%s code=%s line=%d", region, type(e).__name__,
+                       postgrest_error_code(e), e.__traceback__.tb_lineno)
 
 
 async def get_cached_reviews(product_key: str) -> Optional[Dict[str, Any]]:
@@ -382,7 +384,7 @@ async def get_cached_reviews(product_key: str) -> Optional[Dict[str, Any]]:
             return None
         return response.data["reviews"]
     except Exception as e:
-        logger.debug(f"L2 reviews miss for {product_key}: {e}")
+        logger.debug("L2 reviews miss: type=%s code=%s", type(e).__name__, postgrest_error_code(e))
         return None
 
 
@@ -406,4 +408,5 @@ async def save_reviews(
             on_conflict="product_key",
         ).execute())
     except Exception as e:
-        logger.warning(f"Failed to save reviews for {product_key}: {e}")
+        logger.warning("Failed to save reviews: type=%s code=%s line=%d", type(e).__name__,
+                       postgrest_error_code(e), e.__traceback__.tb_lineno)

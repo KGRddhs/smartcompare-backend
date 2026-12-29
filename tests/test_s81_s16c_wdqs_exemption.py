@@ -24,7 +24,7 @@ from tests import test_s81_s16_kb_seed as s16
 ROOT = Path(__file__).resolve().parents[1]
 RULING_DATE = "2026-11-07"
 RULING_DOC = "docs/policies/2026-11-07-wdqs-robots-exemption.md"
-ROBOTS_EVAL_LF_SHA = "b4bea10175be1b248008934911cda51092519a40ff663198a730c47f5e6ac29e"
+ROBOTS_EVAL_LF_SHA = "bc9af2d08e9b77ba42740dcf1ed9608bbfc50d9c1d3d6e80136ac74be9003107"
 SEED_COMMON_LF_SHA = "885a731234d66640b95928519bd1cddf503d3e4b2d16816b399f0fdb719c01f2"
 COMMENT = ("# synthetic query service robots comment" + "." * 10)[:43] + "\n"
 PAIR = "User-agent: *\nDisallow: /sparql\nDisallow: /bigdata\n"

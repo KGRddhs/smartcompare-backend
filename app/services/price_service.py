@@ -19,7 +19,7 @@ from dataclasses import dataclass
 # shadow the module inside those bodies (Wave C C2 entity-decode).
 from html import unescape as html_unescape
 from typing import Optional, List, Dict, Any, FrozenSet, Tuple
-from urllib.parse import urlparse, quote_plus, urljoin, urlsplit
+from urllib.parse import urlparse, quote_plus, unquote, urljoin, urlsplit
 
 import httpx
 
@@ -1019,11 +1019,16 @@ def validate_scrape_url(url: str) -> bool:
     """Reject URLs that waste rendering credits (search/category pages)."""
     if not url:
         return False
-    # D03: the ONE never-fetched chokepoint (ruling B2). Every escalation /
+    # D03, D03c: the ONE never-fetched chokepoint (ruling B2). Every escalation /
     # harvest candidate passes here, so a banned host is never scraped or
-    # rendered whatever its registry tier reads "as if absent". Flag read FIRST.
-    if data_guards_v2_enabled() and is_denied_url(url):
+    # rendered whatever its registry tier reads "as if absent".
+    if is_denied_url(url):
         return False
+    return is_product_url(url)
+
+
+def is_product_url(url: str) -> bool:
+    """The shape half of ``validate_scrape_url``: a web address that is no search or category page."""
     try:
         parsed = urlparse(url)
         if parsed.scheme not in ("http", "https"):
@@ -1930,8 +1935,11 @@ def is_price_showable(
     # exact SKU, so the 25/100ml floor is a false positive there. The floor still
     # runs on the loose Serper-shopping path (unaffected). Flag OFF / non-genuine /
     # listing-URL / expensive-oil-line -> the floor applies unchanged.
+    # A second one, dark behind ENABLE_SHOP_PAGE_PRICE_FLOOR: a STORED shop price of a listed
+    # house, at that house's own lower limit (PRICE-FLOOR, _stored_price_floor_passes).
     if is_implausible_low_fragrance_price(product_name, amount, title=title) and not (
         _budget_house_trusted_price(product_name, price)
+        or _stored_price_floor_passes(product_name, price, enforce_correctness)
     ):
         return False
     # F1.2b — premium haircare wrong-cheap leak (K18 4.51 BHD).
@@ -5016,6 +5024,177 @@ def _budget_house_trusted_price(
     if not (isinstance(url, str) and url.strip()) or _is_listing_url(url):
         return False
     return True
+
+
+# --- PRICE-FLOOR: a stored shop price under today's fragrance floor -----------------
+# is_implausible_low_fragrance_price was made for loose search results. It also hides real
+# prices that our own reader took from a shop's product page and that the stored-price step
+# (stored_price_fallback) serves. For the houses below such a price may pass at this lower
+# limit: BHD for 100 ml, scaled by the size. Every other house keeps today's floor, and a
+# live price never passes, it is only counted.
+# How a house enters: at least three of its prices under today's floor, from at least two
+# shops, were judged right by title AND page address. Its limit is a round number, at the
+# lowest of those prices or under it.
+_STORED_FLOOR_HOUSES = {
+    "burberry": 10.0, "versace": 10.0, "calvin klein": 10.0, "paco rabanne": 10.0,
+    "givenchy": 10.0, "carolina herrera": 10.0, "ferragamo": 10.0, "bentley": 10.0,
+    "dunhill": 10.0, "mancera": 20.0, "montale": 20.0, "tom ford": 35.0,
+}
+_STORED_FLOOR_MIN_ML = 75
+_STORED_FLOOR_STRENGTHS = frozenset({"edp", "edt", "edc", "parfum", "extrait"})
+# The rule is CLOSED: without these words, the house and the size, the title and the page
+# address must each say exactly the words of the asked name. So a tester, a body mist, a refill
+# or another line stays hidden, and so does every word that nobody thought of.
+_STORED_FLOOR_PLAIN_WORDS = _STORED_FLOOR_STRENGTHS | frozenset(
+    "perfume perfumes natural spray sp ml by for pour the of and ck salvatore "
+    "men man mens homme him gents m women woman womens femme her ladies w unisex u".split()
+)
+# Beside the module's own gender words: what shops write, and names that state it (kb_store_key).
+_STORED_FLOOR_MEN = frozenset(
+    "him gents m lhomme gentleman gentlemen male masculine masculin lui".split()
+)
+_STORED_FLOOR_WOMEN = frozenset("her ladies w lady female feminine feminin elle".split())
+# Beside plain letters and digits a text may hold these signs. With any other one (Arabic, a
+# letter in a box, an invisible sign) it is not read.
+_STORED_FLOOR_UNREAD_RE = re.compile(r'[^a-z0-9\s.,:;|/&()"“”–—_-]')
+# The address of ONE product page: https://shop/product(s)/<its name>, nothing beside it. The
+# name is words with one dash between them: a dash too many can stand for a word left out.
+_STORED_FLOOR_PAGE_RE = re.compile(r"https://[^/?#]+/products?/([^/?#-]+(?:-[^/?#-]+)*)/?")
+
+
+def _stored_price_floor_mode() -> str:
+    """ENABLE_SHOP_PAGE_PRICE_FLOOR, read FRESH per call: "apply" shows what the rule lets
+    through; "dry" (also true, 1, yes, on) only counts; anything else is today."""
+    value = os.getenv("ENABLE_SHOP_PAGE_PRICE_FLOOR", "").strip().lower()
+    if value == "apply":
+        return "apply"
+    return "dry" if value in ("dry", "true", "1", "yes", "on") else ""
+
+
+def _stored_floor_words(text: Any) -> List[str]:
+    """`text` as plain lower-case words, each strength as its one short word ("eau de parfum" ->
+    "edp"); no word at all when it holds a sign that is not read here."""
+    text = re.sub("['‘’™]", "", html_unescape(str(text or ""))).lower()
+    text = "".join(c for c in unicodedata.normalize("NFKD", text) if not unicodedata.combining(c))
+    if _STORED_FLOOR_UNREAD_RE.search(text):
+        return []
+    words = " ".join(re.findall(r"\d+|[a-z][a-z0-9]*", text))
+    # "l homme" and "lhomme" are one word, "d italie" and "ditalie" too.
+    return re.sub(r"\b([ld]) (?=[a-z])", r"\1", _collapse_concentration(words).lower()).split()
+
+
+def _stored_floor_side(words: List[str]) -> Optional[str]:
+    """"men" or "women" when the words state exactly one of the two."""
+    men = not (_GENDER_MEN_TOKENS | _STORED_FLOOR_MEN).isdisjoint(words)
+    women = not (_GENDER_WOMEN_TOKENS | _STORED_FLOOR_WOMEN).isdisjoint(words)
+    return None if men == women else "men" if men else "women"
+
+
+def _stored_floor_reason(product_name: str, price: Dict[str, Any]) -> Optional[str]:
+    """None when a price under today's floor may be shown at the lower limit of its house;
+    else the first condition that fails, as the fixed word of the count line. The caller has
+    checked that the amount is a positive number."""
+    if not exact_gate_enabled():
+        return "gate_off"
+    # The product card (kb_serve) sets the stored mark too, by checks of its own: while it is
+    # on, the mark does not say that the stored step judged this price.
+    if os.getenv("ENABLE_KB_FIRST_SERVE", "false").strip().lower() in ("true", "1", "yes", "on"):
+        return "card_road"
+    if price.get("currency") != "BHD":
+        return "currency"
+    if any(brand in product_name.lower() for brand in BUDGET_FRAGRANCE_BRAND_KEYWORDS):
+        return "budget_house"
+    asked = _stored_floor_words(product_name)
+    name = " ".join(asked)
+    houses = {*_STORED_FLOOR_HOUSES, *FRAGRANCE_BRAND_KEYWORDS}
+    named = [house for house in houses if f" {house} " in f" {name} "]
+    if len(named) != 1 or named[0] not in _STORED_FLOOR_HOUSES:
+        return "house"
+    # The limits were judged for bottles: a question for another form or a tester, as far as the
+    # older functions know it, keeps today's floor.
+    if (
+        _extract_product_form(name)
+        or is_counterfeit_listing(name)
+        or _SAMPLE_LISTING_RE.search(name)
+        or _P2_FLOOR_WORDS_RE.search(name)
+    ):
+        return "other_goods"
+    if price.get("in_stock") is not True:
+        return "stock"
+    # A folder, a query or a part behind it could name other goods or another size.
+    page = _STORED_FLOOR_PAGE_RE.fullmatch(str(price.get("url") or "").strip())
+    if not page:
+        return "address"
+    sizes = extract_sizes_ml(str(price.get("size") or ""))
+    if len(sizes) != 1:
+        return "size_unknown"
+    size = next(iter(sizes))
+    if int(size) < _STORED_FLOOR_MIN_ML:
+        return "small"
+    if extract_sizes_ml(name) - sizes:
+        return "other_size"
+    plain = {size, *named[0].split(), *_STORED_FLOOR_PLAIN_WORDS}
+    own = set(asked) - plain
+    if not own:  # a house, a word for a gender and a size name no perfume
+        return "name"
+    title = _stored_floor_words(price.get("title"))
+    address = _stored_floor_words(unquote(page[1]))
+    for part, words in (("title", title), ("address", address)):
+        if not words:
+            return f"{part}_unread"
+        if set(words) - plain != own:
+            return f"{part}_words"
+        if _stored_floor_side(words) != _stored_floor_side(asked):
+            return f"{part}_gender"
+    # Shop systems put a number behind the address of a second page. The name may hold it too.
+    if address[-1].isdigit() and address[-1] != size:
+        return "address_words"
+    # The stored step itself writes the title, the size and the stock mark. The address is the
+    # only text of the shop here, so its silence proves nothing: it must name the house, the
+    # size (once, or as often as the asked name does), and the strength that the asked name or
+    # the title states; no text may name another.
+    if not set(address).issuperset(named[0].split()):
+        return "address_house"
+    if address.count(size) != max(1, asked.count(size)):
+        return "address_size"
+    strengths = _STORED_FLOOR_STRENGTHS.intersection(asked + title + address)
+    if len(strengths) > 1 or not strengths.issubset(address):
+        return "strength"
+    limit = _STORED_FLOOR_HOUSES[named[0]] * int(size) / 100
+    return None if price["amount"] >= limit else "too_low"
+
+
+def _stored_price_floor_passes(
+    product_name: str, price: Dict[str, Any], enforce_correctness: bool
+) -> bool:
+    """PRICE-FLOOR, asked only for a price under today's floor that the budget rule does not
+    help. True iff the switch says apply, the price is the stored step's, and every condition
+    of _stored_floor_reason holds. dry and apply write one line of fixed words per check (for a
+    live price: what the rule would say): no product, no shop, no typed word, no amount.
+    "pass" there means that this rule lets the price through, not that it would be shown: the
+    checks after it in is_price_showable still judge it. A fault leaves today's answer."""
+    mode = _stored_price_floor_mode()
+    if not mode:
+        return False
+    try:
+        stored = price.get("_cache_source") == "kb"
+        reason = _stored_floor_reason(product_name, price)
+        name = product_name.lower()
+        niche = any(brand in name for brand in PREMIUM_FRAGRANCE_BRAND_KEYWORDS)
+        budget = any(brand in name for brand in BUDGET_FRAGRANCE_BRAND_KEYWORDS)
+        full = PREMIUM_FRAGRANCE_FULL_SIZE_FLOOR_BHD if niche else FRAGRANCE_FULL_SIZE_FLOOR_BHD
+        size_ml = _effective_fragrance_size_ml(product_name, price.get("title"))
+        floor = max(full * size_ml / _FRAGRANCE_FLAGSHIP_SIZE_ML, _FRAGRANCE_MIN_FLOOR_BHD)
+        logger.info(
+            "price_floor check=%s house=%s source=%s result=%s pct=%d",
+            "answer" if enforce_correctness else "page",
+            "budget" if budget else "niche" if niche else "designer",
+            "stored" if stored else "live", reason or "pass", 100 * price["amount"] / floor,
+        )
+        return mode == "apply" and stored and reason is None
+    except Exception as exc:  # noqa: BLE001 - a fault in this rule leaves today's answer
+        logger.warning("price_floor fault=%s", type(exc).__name__)
+        return False
 
 
 def frag_reconcile_fix_enabled() -> bool:
@@ -17283,8 +17462,21 @@ def shopify_named_read_observe(url: Any, resp: Any) -> None:
         return
 
 
+def _shopify_named_base(domain: str) -> str:
+    """INC-SH1d: where the named read asks a shop: ``https://www.<domain>`` when the
+    shop's stored robots record was made for that address, else ``https://<domain>``
+    as before; the admit rule then decides. Never raises."""
+    base = f"https://{domain}"
+    try:
+        origin = live_robots.row_for_host(domain)["robots"]["origin"]
+    except Exception:  # noqa: BLE001 - no row, no record or a fault: the bare address
+        return base
+    return origin if origin == f"https://www.{domain}" else base
+
+
 async def _fetch_shopify_catalog(domain: str) -> Optional[Dict[str, Any]]:
-    """Fetch + JSON-parse `https://{domain}/products.json` via curl_cffi.
+    """Fetch + JSON-parse `https://{domain}/products.json` via curl_cffi (the named read
+    asks at `_shopify_named_base`).
 
     Returns the parsed dict (``{"products": [...]}``) or ``None`` on any
     failure (non-Shopify store, non-200, non-JSON, network error). Cached in
@@ -17312,6 +17504,8 @@ async def _fetch_shopify_catalog(domain: str) -> Optional[Dict[str, Any]]:
 
     url = f"https://{domain}{SHOPIFY_PRODUCTS_PATH}"
     named = shopify_named_live_read_enabled()
+    if named:
+        url = _shopify_named_base(domain) + SHOPIFY_PRODUCTS_PATH
     if named and not shopify_named_read_admit(url):
         return None
     if not await host_stop.admit(url):
@@ -17372,6 +17566,8 @@ async def _fetch_shopify_currency(domain: str) -> Optional[str]:
     stamping a fabricated currency (M1 Decision-F)."""
     named = shopify_named_live_read_enabled()
     meta_url = f"https://{domain}/meta.json"
+    if named:
+        meta_url = _shopify_named_base(domain) + "/meta.json"
     if named and not shopify_named_read_admit(meta_url):
         return None
     if not await host_stop.admit(meta_url):
@@ -19003,6 +19199,8 @@ async def _try_pharmacy_urls(
 
     async with httpx.AsyncClient(timeout=10.0) as client:
         for url, retailer_name in pharmacy_urls[:3]:
+            if is_denied_url(url):  # D03c: no listed host here either
+                continue
             try:
                 resp = await client.get(url, follow_redirects=True)
                 if resp.status_code != 200:

@@ -747,7 +747,7 @@ async def get_reviews(
     else:
         cached = (await run_redis_offloop(get_cached, cache_key)) if not nocache else None
     if cached:
-        logger.info(f"Reviews cache hit: {cache_key}")
+        logger.info("Reviews cache hit")
         cached["_cached"] = True
         return cached
 

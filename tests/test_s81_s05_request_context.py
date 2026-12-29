@@ -1369,7 +1369,7 @@ _CTX_CONSUMER_ATTRS = {
     "app/services/category_gate.py": _GATE_CTX_ATTRS,
     "app/services/database_service.py": _LOG_SEARCH_CTX_ATTRS,
     "app/services/compare_runs.py": _RUNS_CTX_ATTRS,
-    "app/utils/typed_text.py": {"PEPPER_ENV"},
+    "app/utils/typed_text.py": {"PEPPER_ENV", "compare_request_id"},
 }
 
 

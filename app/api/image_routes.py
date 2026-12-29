@@ -6,7 +6,6 @@ Endpoints:
     - 1 product found: returns product info, frontend asks for second
     - 2+ products found: auto-runs full comparison via structured_comparison_service
 """
-import hashlib
 import logging
 import os
 import time
@@ -77,6 +76,7 @@ from app.api.text_routes import (
     _partial_log_note,
     _search_log_synthetic_kwargs,
 )
+from app.utils import typed_text
 from app.utils.async_utils import fire_and_forget
 # S81-10 FRAGRANCE-ONLY-GATE (ENABLE_FRAGRANCE_ONLY_GATE): the camera's budget read and
 # the rules on the identified names (a stdlib-only module, module attribute access).
@@ -467,6 +467,7 @@ async def identify_and_compare(
             )
         raise HTTPException(status_code=500, detail="Image analysis failed. Please try again.")
 
+    typed_text.note_names(vision_result.get("products"))  # LOG-RED-2: the photos' names
     if vision_result.get("error"):
         # U8d R8: an ERROR line outside any except arm is a Sentry event the
         # hook cannot match -- a constant template, no model output.
@@ -489,7 +490,6 @@ async def identify_and_compare(
     # renders "Sharper match coming up" copy. Failing open on moderation API
     # exception per Build Principle #4.
     # Spec ref: docs/superpowers/specs/2026-05-17-bundle-b-two-input-ux-design.md sec 5.2.
-    import hashlib as _hashlib
     from app.services.content_safety_service import get_content_safety_service
     from app.services.audit_service import log_content_blocked
 
@@ -519,7 +519,7 @@ async def identify_and_compare(
         fire_and_forget(
             log_content_blocked(
                 layer="vision_moderation",
-                query_hash=_hashlib.sha256(_hash_input.encode("utf-8")).hexdigest(),
+                query_hash=typed_text.typed_text_code(_hash_input),
             ),
             label="audit.vision_moderation_blocked",
         )
@@ -606,6 +606,8 @@ async def identify_and_compare(
     p1 = products[0]
     p2 = products[1]
     query = f"{product_names[0]} vs {product_names[1]}"
+    typed_text.note("q", query)  # LOG-RED-2
+    logger.info("[COMPARE_KEY] %s", typed_text.compare_key())
     # S81-10: the rules on the two identified names BEFORE any compare work (and before
     # the VISION_IDENTITY_V2 preferences read); a rule-1 pair is refunded and counted.
     _gate_decision = None
@@ -617,8 +619,7 @@ async def identify_and_compare(
             await _category_gate.record_refusal_async(_gate_subject)
             _category_gate.log_refused("post_vision", _gate_decision.category, "image")
             return _category_gate.camera_refusal_body(_gate_decision.category, vision_cost)
-    query_hash = hashlib.sha256(query.encode("utf-8")).hexdigest()[:12]
-    logger.info(f"[IMAGE] Auto-comparing: query_hash={query_hash} length={len(query)}")
+    logger.info("[IMAGE] Auto-comparing: %s", typed_text.typed_text_tag(query))
 
     _truth = search_log_truth_enabled()
     _syn = _search_log_synthetic_kwargs(request)

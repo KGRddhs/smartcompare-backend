@@ -1314,12 +1314,13 @@ def test_rdr_perf_r24_committed_exclusion_entries_are_words():
 
 def test_rdr_perf_r19_deploy_file_watches_the_list():
     """R13, through json: the watch list is base's with data/perfume_shops.json right after the brand spellings
-    file, then the host list (D03b), the three modules of RDR-TEXT and three modules of the app, and before the deploy
+    file, then the host list (D03b), the three modules of RDR-TEXT, scripts/copy_marks.py and three modules of the
+    app, and before the deploy
     file's own name; the start command unchanged."""
     data = json.loads((ROOT / "railway.feedwalker.json").read_text(encoding="utf-8"))
     watch = data["build"]["watchPatterns"]
     added = ["data/perfume_shops.json", "app/services/deny_hosts.py", "scripts/feed_row_rules.py"]
-    added += ["scripts/feed_text_read.py", "scripts/feed_shop_words.py"]
+    added += ["scripts/feed_text_read.py", "scripts/feed_shop_words.py", "scripts/copy_marks.py"]
     added.append("app/services/robots_eval.py")
     added.append("app/services/robots_registry.py")
     added.append("app/services/stored_price_fallback.py")
