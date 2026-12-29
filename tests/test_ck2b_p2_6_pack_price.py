@@ -22,6 +22,7 @@ import pytest
 from tests import test_sv0_early_read as early
 from tests import test_sv0_offer as sv0
 from tests.test_sv0_lowest_first import LOWEST_SWITCH
+from tests.test_sv0_old_witness import WITNESS_SWITCH
 from tests.test_sv0_price_life import LATE, LIFE_SWITCH, OLD
 
 KEY_SWITCH = "ENABLE_KB_KEY_SERVE"
@@ -41,7 +42,7 @@ def _env(monkeypatch, _loop):
     import app.main  # noqa: F401  (first, as in tests/test_sv0_offer.py)
 
     names = {KEY_SWITCH, early.EARLY_SWITCH, early.SIZE_SWITCH, early.STASH_SWITCH}
-    names |= {LIFE_SWITCH, LOWEST_SWITCH, "ENABLE_SV0_MARKET_BOUND"}
+    names |= {LIFE_SWITCH, LOWEST_SWITCH, WITNESS_SWITCH, "ENABLE_SV0_MARKET_BOUND"}
     for name in sorted({*names, *sv0.CLEARED_ENV}):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(asyncio, "run", _loop)
@@ -441,6 +442,66 @@ def test_ck2b_p2_6_p16_a_held_back_price_still_speaks(monkeypatch, caplog, one, 
     store = _store((100, one), (100, two, SHOP_B), (50, two / 2, SHOP_B))
     for word in WORDS:
         _ends(_step(monkeypatch, caplog, store, mode=word), "far_price")
+
+
+@pytest.mark.parametrize("dear, shop", ((40.0, None), (35.0, sv0.HOST_C)))
+def test_ck2b_p2_6_p18_a_held_back_price_settles_no_doubt(
+    monkeypatch, caplog, dear, shop
+):
+    """Three shops, each near the middle price, and that one may be a pack's: the two others
+    are shown only if they are near each other too."""
+    store = _store(
+        (100, 30.0),
+        (50, 15.0),
+        (100, 24.0, SHOP_B),
+        (100, dear, {"host": sv0.HOST_C, "days": 1.0}),
+    )
+    for word in WORDS:
+        out = _step(monkeypatch, caplog, store, mode=word)
+        want = shop if word else sv0.HOST_C
+        reason = "served" if want else "far_price"
+        assert (out.r0, out.pd[0]["retailer"]) == (reason, want), (word, out.lines)
+        assert _key_lines(caplog) == (["[SV0K] refused: pack_price"] if word else [])
+
+
+def test_ck2b_p2_6_p19_nor_together_with_a_refused_one(monkeypatch, caplog):
+    """With the lowest price first (ENABLE_SV0_LOWEST_FIRST): the display check refuses the price at
+    35.0. Then neither that one nor the one that may be a pack's makes 24.0 and 40.0 agree.
+    """
+    monkeypatch.setenv(LOWEST_SWITCH, "apply")
+    store = _store(
+        (100, 30.0),
+        (50, 15.0),
+        (100, 24.0, SHOP_B),
+        (100, 35.0, {"host": sv0.HOST_C, "days": 1.0, "path": "collections"}),
+        (100, 40.0, {"host": "shop-d.example"}),
+    )
+    for word in WORDS:
+        out = _step(monkeypatch, caplog, store, mode=word)
+        want = ("far_price", None) if word else ("served", sv0.HOST_B)
+        assert (out.r0, out.pd[0]["retailer"]) == want, (word, out.lines)
+
+
+@pytest.mark.parametrize(
+    "on, dear, shown", (("true", 40.0, False), ("true", 35.0, True), ("", 40.0, True))
+)
+def test_ck2b_p2_6_p20_nor_with_an_older_price(monkeypatch, caplog, on, dear, shown):
+    """The third price is ten days old and only speaks against the others (ENABLE_SV0_OLD_WITNESS):
+    once the price that may be a pack's is gone, the other young one has to be near it.
+    """
+    monkeypatch.setenv(WITNESS_SWITCH, on)
+    at = {"now": LATE}
+    store = _store(
+        (100, 30.0, at),
+        (50, 15.0, at),
+        (100, 24.0, {**SHOP_B, **at}),
+        (100, dear, {"host": sv0.HOST_C, "days": 10.0, **at}),
+    )
+    for word in WORDS:
+        out = _step(monkeypatch, caplog, store, mode=word, now=LATE)
+        want = sv0.HOST_B if shown or not word else None
+        reason = "served" if want else "far_price"
+        assert (out.r0, out.pd[0]["retailer"]) == (reason, want), (word, out.lines)
 
 
 def test_ck2b_p2_6_p17_a_shop_with_smaller_sizes_only(monkeypatch, caplog):

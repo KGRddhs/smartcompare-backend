@@ -119,3 +119,4 @@ app/services/stored_price_key.py
 tests/test_ck2b_p2_6_key_reading.py
 tests/test_ck2b_p2_6_hook.py
 tests/test_ck2b_p2_6_pack_price.py
+tests/test_sv0_old_witness.py

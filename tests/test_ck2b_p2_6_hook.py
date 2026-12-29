@@ -1,4 +1,4 @@
-"""CK2b-P2-6: the store key in the stored price step (rows H01 to H28).
+"""CK2b-P2-6: the store key in the stored price step (rows H01 to H29).
 
 ENABLE_KB_KEY_SERVE ("dry", "apply" or "apply_silent"; any other word is off; read per compare and
 only with the step's main switch on) says how app/services/stored_price_fallback.py compares a
@@ -90,6 +90,7 @@ from tests.test_sv0_match import (  # the step's harness (invented rows only)
     _vision,
 )
 from tests.test_sv0_lowest_first import LOWEST_SWITCH
+from tests.test_sv0_old_witness import WITNESS_SWITCH
 from tests.test_sv0_price_life import LATE, LIFE_SWITCH, OLD
 
 HOOK_SWITCH = "ENABLE_KB_KEY_SERVE"
@@ -863,6 +864,90 @@ AGES = {
     ),
 }
 
+#: with ENABLE_SV0_OLD_WITNESS: a price of 8 to 14 days speaks at the step of its own listing, as a young
+#: one does. As above; the two answers of the store key are "apply_silent" and "apply"
+WARNED = {
+    "as asked, far": (
+        None,
+        [("full", HOST_A, 40.0, 9.0), ("full", HOST_B, 21.0, 1.0)],
+        ("far_price", None),
+        ("far_price", None),
+        ("far_price", None),
+    ),
+    "as asked, near": (
+        None,
+        [("full", HOST_A, 30.0, 9.0), ("full", HOST_B, 21.0, 1.0)],
+        ("served", 1),
+        ("served", 1),
+        ("served", 1),
+    ),
+    # one that only the word lists take ("natural")
+    "by the word lists, far": (
+        None,
+        [
+            ("full", HOST_A, 25.0, 1.0),
+            ("full", HOST_B, 60.0, 9.0, {"end": SLUG.replace("edp", "natural-edp")}),
+        ],
+        ("far_price", None),
+        ("far_price", None),
+        ("far_price", None),
+    ),
+    "unisex, far": (
+        None,
+        [("unisex", HOST_A, 40.0, 9.0), ("unisex", HOST_B, 21.0, 1.0)],
+        ("no_offer", None),
+        ("far_price", None),
+        ("only_silent", None),
+    ),
+    "unisex, near": (
+        None,
+        [("unisex", HOST_A, 30.0, 9.0), ("unisex", HOST_B, 21.0, 1.0)],
+        ("no_offer", None),
+        ("served_silent", 1),
+        ("only_silent", None),
+    ),
+    "silent, far": (
+        None,
+        [("bare", HOST_A, 40.0, 9.0), ("bare", HOST_B, 21.0, 1.0)],
+        ("no_offer", None),
+        ("far_price", None),
+        ("only_silent", None),
+    ),
+    # the listings of a later step say nothing against those of an earlier one, whatever their age
+    "a unisex one against one that says no more than was asked": (
+        None,
+        [("unisex", HOST_A, 40.0, 9.0), ("full", HOST_B, 21.0, 1.0)],
+        ("served", 1),
+        ("served", 1),
+        ("served", 1),
+    ),
+    # what is held back ends the steps, as every doubt does
+    "no later step after it": (
+        None,
+        [
+            ("full", HOST_A, 30.0, 1.0),
+            ("full", HOST_B, 46.0, 9.0),
+            ("unisex", HOST_C, 32.0, 1.0),
+        ],
+        ("far_price", None),
+        ("far_price", None),
+        ("far_price", None),
+    ),
+    # and it opens no longer look, in which an older price could be shown
+    "no longer look after it": (
+        "true",
+        [
+            ("unisex", HOST_A, 20.0, 1.0),
+            ("unisex", HOST_B, 29.0, 9.0),
+            ("unisex", HOST_C, 45.0, 10.0),
+            ("unisex", SHOPS[3], 44.0, 11.0),
+        ],
+        ("no_offer", None),
+        ("far_price", None),
+        ("only_silent", None),
+    ),
+}
+
 #: what "apply" says in the cases where "apply_silent" asks a listing that leaves something out: it
 #: shows no price there. In all the others the two say the same
 FULL_ONLY = {
@@ -903,7 +988,7 @@ def _env(monkeypatch, _loop):
     import app.main  # noqa: F401  (FIRST: the dotenv-override hazard, as tests/test_sv0_match.py)
 
     switches = {HOOK_SWITCH, EARLY_SWITCH, SIZE_SWITCH, STASH_SWITCH}
-    switches |= {LIFE_SWITCH, LOWEST_SWITCH}
+    switches |= {LIFE_SWITCH, LOWEST_SWITCH, WITNESS_SWITCH}
     for name in sorted(switches.union(CLEARED_ENV)):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(asyncio, "run", _loop)
@@ -1782,7 +1867,10 @@ def _early_and_step(mp, caplog, mod, store, pd, ask=ASK_A):
     kw = {"products": [_prod(ask), _vision()], "pair": (ask, OTHER), "store": store}
     out, step = _same_as_today(mp, caplog, mod, pd=pd, **kw)
     assert out.early == [(0,)] and out.step == [] and step.step == [(0,)]
-    assert out.warnings == step.warnings == []
+    assert out.warnings == step.warnings, (out.warnings, step.warnings)
+    # the line of numbers of PRICE-LOWEST and nothing else
+    numbers = [text for text in out.warnings if text.startswith("[SV0L] changed=")]
+    assert out.warnings == (numbers if os.getenv(LOWEST_SWITCH) else [])
     return out.reasons[0], out.pd[0]["retailer"]
 
 
@@ -2028,6 +2116,25 @@ def test_h22_the_rules_of_the_step_hold_with_dry(monkeypatch, caplog, row):
 def test_h23_the_rules_of_the_step_hold_with_the_key(monkeypatch, caplog, row, word):
     """H23 CONTROL: the same files, but for the rows of CHANGED, TOWNS and OTHERWISE."""
     assert _older_rule(monkeypatch, caplog, row, word) == []
+
+
+def rule_h29(mp, caplog, mod, case):
+    life, offers, by_words, *by_key = WARNED[case]
+    mp.setenv(WITNESS_SWITCH, "true")
+    if life:
+        mp.setenv(LIFE_SWITCH, life)
+    store = _shelf("full bare unisex", *offers, now=LATE)
+    out = _go(mp, caplog, mod, "dry", store, now=LATE)
+    _answers(out, offers, by_words, LATE)
+    assert [_fields(text)[:2] for text in out.keys] == [(by_words[0], by_key[0][0])]
+    for word, want in zip(WORDS[::-1], by_key, strict=True):
+        out = _go(mp, caplog, mod, word, store, now=LATE)
+        _answers(out, offers, want, LATE)
+
+
+@pytest.mark.parametrize("case", sorted(WARNED))
+def test_h29_an_older_price_speaks_against(monkeypatch, caplog, case):
+    rule_h29(monkeypatch, caplog, _hook(monkeypatch), case)
 
 
 def _heard(mp, caplog, row, word, told=None):
