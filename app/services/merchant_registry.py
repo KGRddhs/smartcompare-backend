@@ -8,7 +8,8 @@ the ``kb_merchants`` table (migration 045, S81-14) instead of the in-code
 TWO SETS (ruling R-S15-1). ``registry_rows`` is the SELECTION set: the entries of
 rows with status ``live``, ``deny`` false and a host that
 ``deny_hosts.is_denied_host`` does not match (a flag-free belt, so a mis-seeded
-banned host never routes). Only ``source_router._routable_registry`` reads it:
+banned host never routes). Only ``source_router._routable_registry`` and
+``_counted_registry`` read it:
 the category selectors, the fan-out selectors and ``score_source`` /
 ``source_usage`` / ``is_render_only_domain`` (a cron-blocked host scores as
 off-registry, which is the point of blocking it). ``registry_lookup_rows`` is the
