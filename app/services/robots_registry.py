@@ -365,7 +365,8 @@ def parse_crawl_delay(body: Any, agent: str) -> Optional[float]:
     """The ``Crawl-delay`` addressed to ``agent``: the most specific named token,
     else every ``*`` group (same-token records merge); the LARGEST value of the
     selected groups, capped at 60 s; a non-number, nan, inf or a negative value
-    is ignored; None when nothing applies. Never raises."""
+    is ignored; None when nothing applies. For ourselves, the waits of a group
+    that names us beside another agent count too. Never raises."""
     try:
         groups = _delay_groups(body)
         low = (agent or "").lower()
@@ -376,12 +377,11 @@ def parse_crawl_delay(body: Any, agent: str) -> Optional[float]:
                     continue
                 if token in low and (best is None or len(token) > len(best)):
                     best = token
+        wanted = "*" if best is None else best
+        for_us = robots_eval._OUR_NAME.search(low) is not None
         values: List[float] = []
         for tokens, delays in groups:
-            if best is not None:
-                if best in tokens:
-                    values.extend(delays)
-            elif "*" in tokens:
+            if wanted in tokens or (for_us and robots_eval._names_us_beside(tokens)):
                 values.extend(delays)
         if not values:
             return None

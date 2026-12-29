@@ -60,6 +60,7 @@ tests/test_inc_sh1d_named_read_address.py
 tests/test_inc_sh1d_refusal_stop.py
 tests/test_rdr_first.py
 tests/test_registry_ounass_bh_l12.py
+tests/test_robots_limits.py
 tests/test_route_introspection.py
 tests/test_s81_d03_deny_and_guards.py
 tests/test_s81_s05_request_context.py
