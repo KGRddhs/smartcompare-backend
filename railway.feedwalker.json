@@ -16,6 +16,7 @@
       "scripts/feed_row_rules.py",
       "scripts/feed_text_read.py",
       "scripts/feed_shop_words.py",
+      "scripts/copy_marks.py",
       "railway.feedwalker.json"
     ]
   },
