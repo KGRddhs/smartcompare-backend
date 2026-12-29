@@ -28,20 +28,35 @@ called as before.
 PRICE-LIFE: ``ENABLE_SV0_PRICE_LIFE`` (default OFF, the same idiom, read PER CALL and only where no
 shop's price of at most seven days came through the offer rules). On, the same rows are then asked
 once more with fourteen days as the age limit. No read is added and every rule stays; one comes on
-top: where two shops' prices of at most seven days are more than one and a half times apart, the
-longer look refuses, also when none of them could be shown itself: an older price settles no doubt.
+top: an older price that is more than one and a half times away from any shop's price of at most seven
+days is refused, and all of them are where two of those are so far from each other, also when none of
+the younger ones could be shown itself: an older price settles no doubt and outvotes no younger one.
 A slot that is filled without the switch is filled with the same price with it. The reason word of a
 shown price older than seven days is ``served_old``.
 
-PRICE-LOWEST: ``ENABLE_SV0_LOWEST_FIRST`` (two words, "dry" and "apply"; absent or any other word:
-off; read PER CALL and only where a shop's price came through the offer rules). Off, the price read
+PRICE-LOWEST: ``ENABLE_SV0_LOWEST_FIRST`` (two words, "dry" and "apply"; absent or any other word,
+"true" too: off; read PER CALL and only where a shop's price came through the offer rules). Off, the price read
 last is shown or, where one of the last three checks refuses it (the shop of the live result, the
 stored title's size, the display check), none. "apply": the prices read at most 60 hours before the
 newest one that came through go first, the lowest at the top; the others follow, the lowest at the
-top; and the first one that no check refuses is shown. Only these three checks pass a price over: the
-longer look of PRICE-LIFE is taken, as before, where no younger price came through the offer rules. An
-early read hands over the whole order, and the step picks from it with the live result. "dry": the
-price of today is shown, and a line of numbers says what "apply" would change. No word adds a read.
+top; and the first one that no check refuses is shown. A price that one of these checks refuses settles
+no doubt between two others: the rule against far prices is then asked again without it, and a price
+that is too far from the rest is passed over too, unless it is the one that is shown without the switch.
+No check opens the longer look of PRICE-LIFE: it is taken, as before, where no younger price came through
+the offer rules. An early read hands over the whole order, and the step picks from it with the live
+result. "dry": the price of today is shown, and a line of numbers says what "apply" would change; "apply"
+writes the same line of what it changed. No word adds a read or a run of the offer rules. The lowest of
+several prices is the first to be a smaller bottle or a tester that no word tells apart: "apply" is meant
+for a service on which the other checks against those are on.
+
+OLD-WITNESS: ``ENABLE_SV0_OLD_WITNESS`` (default OFF, the same idiom, read PER CALL and only where the
+newest price of the bottle at a shop is older than seven days). On, such a price of at most fourteen days
+speaks against the younger ones, unless the shop itself was read since: then it is known to be over. A
+price then has to stand in the rule against far prices twice: among the prices of at most seven days, as
+before, and once more with these older ones beside them. So an older price only holds a younger one back:
+it settles no doubt between two of them and is not shown for it. Where the older ones hold back all that
+would be shown, the word is ``far_price`` and PRICE-LIFE's longer look is not taken; that look itself
+stays as it is. No read is added.
 
 What it does. For a Bahrain fragrance comparison, ONE step after the fairness
 reconcile and the two pre-scoring guards (and before scoring and any yield) looks
@@ -91,7 +106,7 @@ address, amount or query is ever logged. No ERROR line. SV0-EARLY: one INFO line
 ``[SV0E] started=<n> used=<n> unused=<n> late=<n> other=<n> full=<n> fault=<n>`` per compare
 that wanted an early read and reached the step (late: still running; other: the step asked another
 question; full: no place was free, so not started), and one WARNING ``[SV0E] read failed: <type
-name>`` per fault. A compare that ends before the step leaves no line. PRICE-LOWEST, "dry": one
+name>`` per fault. A compare that ends before the step leaves no line. PRICE-LOWEST, both words: one
 INFO line ``[SV0L] changed=<0 or 1> drop=<n> gained=<0 or 1> late=<n>`` per slot where a price came
 through the offer rules (changed: "apply" shows another price; drop: how much lower it is, in whole
 steps of ten percent; gained: it shows one where today shows none; late: the prices it passed over),
@@ -113,10 +128,15 @@ import re
 import threading
 import time
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, FrozenSet, Iterator, List, Optional, Sequence, Tuple
+from typing import Any, Collection, Dict, FrozenSet, Iterator, List, Optional, Sequence, Tuple
 from urllib.parse import urlsplit
 
 logger = logging.getLogger(__name__)
+
+#: what the rule against far prices asks: the price of each shop that speaks of the bottle; in the
+#: longer look of PRICE-LIFE its price of at most seven days; OLD-WITNESS: before that look the older
+#: prices that only speak against the others
+Voices = Tuple[Dict[str, float], Dict[str, float], Dict[str, float]]
 
 # --------------------------------------------------------------------------- the switch
 SV0_SWITCH = "ENABLE_SV0_STORED_PRICE"
@@ -133,11 +153,14 @@ SV0_EARLY_READ_SWITCH = "ENABLE_SV0_EARLY_READ"
 #: PRICE-LIFE: where no price of at most seven days came through, one of at most fourteen days may
 #: (default OFF; read per call, only there).
 SV0_PRICE_LIFE_SWITCH = "ENABLE_SV0_PRICE_LIFE"
-#: PRICE-LOWEST: the lowest of the prices read lately goes first (default OFF; read per call, only
-#: where a shop's price came through).
+#: PRICE-LOWEST: the lowest of the prices read lately goes first ("dry" or "apply"; default and any
+#: other word: off; read per call, only where a shop's price came through).
 SV0_LOWEST_SWITCH = "ENABLE_SV0_LOWEST_FIRST"
 SV0_LOWEST_DRY = "dry"
 SV0_LOWEST_APPLY = "apply"
+#: OLD-WITNESS: a shop's price of more than seven and at most fourteen days may speak against the younger
+#: ones (default OFF; read per call, only where a shop's newest price of the bottle is that old).
+SV0_OLD_WITNESS_SWITCH = "ENABLE_SV0_OLD_WITNESS"
 
 # --------------------------------------------------------------------------- the relations
 SV0_PRODUCTS_TABLE = "kb_products"
@@ -293,6 +316,12 @@ def _price_life_on() -> bool:
     """PRICE-LIFE: True iff the price life switch is truthy. Read PER CALL, and only where no
     shop's price came through the offer rules (never with the main switch off)."""
     return os.getenv(SV0_PRICE_LIFE_SWITCH, "").strip().lower() in _TRUTHY
+
+
+def _old_witness_on() -> bool:
+    """OLD-WITNESS: True iff the old witness switch is truthy. Read PER CALL, and only where a shop's
+    newest price of the bottle is older than seven days (never with the main switch off)."""
+    return os.getenv(SV0_OLD_WITNESS_SWITCH, "").strip().lower() in _TRUTHY
 
 
 def _lowest_mode() -> str:
@@ -1008,9 +1037,42 @@ def _median(values: List[float]) -> float:
     return vals[mid] if n % 2 else (vals[mid - 1] + vals[mid]) / 2.0
 
 
+def _without(voices: Voices, hosts: Collection[str]) -> Voices:
+    """What the shops say but for these. The young prices of PRICE-LIFE stay: each price that came
+    through the rules has been held against every one of them. So do the older ones of OLD-WITNESS."""
+    pool, young, old = voices
+    return {host: a for host, a in pool.items() if host not in hosts}, young, old
+
+
+def _far(amount: float, voices: Voices) -> bool:
+    """Step 8: True where this price is too far from what the other shops say: from the one other price,
+    or from the middle price of three or more. In a longer look (PRICE-LIFE) also where it is too far from
+    any shop's price of at most seven days, or where two of those are too far from each other. OLD-WITNESS:
+    also where it is too far once the older prices speak beside the others. They are asked on top and not
+    instead: a middle price among them settles no doubt between two younger ones."""
+    pool, young, old = (list(part.values()) for part in voices)
+    if young and max(amount, *young) > SV0_FAR_RATIO * min(amount, *young):
+        return True
+    return _apart(amount, pool) or (bool(old) and _apart(amount, pool + old))
+
+
+def _apart(amount: float, pool: List[float]) -> bool:
+    """Whether this one of the prices is too far from the other one, or from the middle one of three
+    or more."""
+    if len(pool) == 2:
+        a, b = sorted(pool)
+        return b > SV0_FAR_RATIO * a
+    if len(pool) >= 3:
+        m = _median(pool)
+        ratio = amount / m if m > 0 else float("inf")
+        return ratio > SV0_FAR_RATIO or ratio < 1.0 / SV0_FAR_RATIO
+    return False
+
+
 def _verdicts(ps: Any, dh: Any, offers: List[Dict[str, Any]], shops: Dict[str, Dict[str, Any]],
-              shop_newest: Dict[str, Optional[datetime]], ctx: Dict[str, Any]) -> Tuple[List[Dict[str, Any]], str]:
-    """Steps 0 to 8: (the offers that came through, one per shop; the reason)."""
+              shop_newest: Dict[str, Optional[datetime]], ctx: Dict[str, Any]
+              ) -> Tuple[List[Dict[str, Any]], str, Voices]:
+    """Steps 0 to 8: (the offers that came through, one per shop; the reason; what _far asks)."""
     window = timedelta(seconds=SV0_WALK_WINDOW_SECONDS)
     by_host: Dict[str, List[Dict[str, Any]]] = {}
     for o in offers:
@@ -1018,7 +1080,9 @@ def _verdicts(ps: Any, dh: Any, offers: List[Dict[str, Any]], shops: Dict[str, D
     serve_kept: Dict[str, Dict[str, Any]] = {}
     pool_kept: Dict[str, Dict[str, Any]] = {}
     shop_reason: Dict[str, str] = {}
-    longer, young = ctx.get("max_age", 0) > SV0_MAX_AGE_SECONDS, []  # PRICE-LIFE
+    longer = ctx.get("max_age", 0) > SV0_MAX_AGE_SECONDS  # PRICE-LIFE
+    young: Dict[str, float] = {}
+    old: Dict[str, float] = {}
     for host in sorted(by_host):
         rows = by_host[host]
         shop = shops.get(host)
@@ -1038,11 +1102,16 @@ def _verdicts(ps: Any, dh: Any, offers: List[Dict[str, Any]], shops: Dict[str, D
         if longer:  # PRICE-LIFE: the shop's price in the pool of the seven days
             yk, _yr = _collision([o for o in pool_pass if (ctx["now"] - o["seen"]).total_seconds() <= SV0_MAX_AGE_SECONDS])
             if yk is not None:
-                young.append(yk["amount"])
+                young[host] = yk["amount"]
         sn = shop_newest.get(host)
         if sn is None or (sn - newest) > window:
             shop_reason[host] = "left_feed"
             continue
+        if not longer and (ctx["now"] - newest).total_seconds() > SV0_MAX_AGE_SECONDS and _old_witness_on():
+            aged = {**ctx, "max_age": SV0_LONG_AGE_SECONDS}  # OLD-WITNESS: the pool's checks, but for the age
+            wk, _wr = _collision([o for o in cands if _offer_reason(ps, dh, o, shop, aged, False) is None])
+            if wk is not None:
+                old[host] = wk["amount"]
         reasons = {o["id"]: _offer_reason(ps, dh, o, shop, ctx, True) for o in cands}
         passing = [o for o in cands if reasons[o["id"]] is None]
         if not passing:
@@ -1061,44 +1130,33 @@ def _verdicts(ps: Any, dh: Any, offers: List[Dict[str, Any]], shops: Dict[str, D
             shop_reason[host] = "collision"
             continue
         serve_kept[host] = kept
-    pool = {h: o["amount"] for h, o in pool_kept.items()}
-    # PRICE-LIFE: in a longer look an older price settles no doubt between two shops' young ones
-    doubt = max(young, default=0) > SV0_FAR_RATIO * min(young, default=0)
-    passing_hosts = []
+    voices = {h: o["amount"] for h, o in pool_kept.items()}, young, old
+    passing_hosts, by_old = [], False
     for host in sorted(serve_kept):
-        amount = serve_kept[host]["amount"]
-        if doubt:
+        if _far(serve_kept[host]["amount"], voices):
             shop_reason[host] = "far_price"
+            by_old = by_old or not _far(serve_kept[host]["amount"], (voices[0], young, {}))  # OLD-WITNESS
             continue
-        if len(pool) == 2:
-            a, b = sorted(pool.values())
-            if b > SV0_FAR_RATIO * a:
-                shop_reason[host] = "far_price"
-                continue
-        elif len(pool) >= 3:
-            m = _median(list(pool.values()))
-            ratio = amount / m if m > 0 else float("inf")
-            if ratio > SV0_FAR_RATIO or ratio < 1.0 / SV0_FAR_RATIO:
-                shop_reason[host] = "far_price"
-                continue
         passing_hosts.append(host)
     if not passing_hosts:
+        if by_old:  # OLD-WITNESS: no longer look, one of them could be shown there
+            return [], "far_price", voices
         if "max_age" not in ctx and _price_life_on():  # PRICE-LIFE
             ctx = {**ctx, "max_age": SV0_LONG_AGE_SECONDS}
             return _verdicts(ps, dh, offers, shops, shop_newest, ctx)
         for host in sorted(shop_reason):
-            return [], shop_reason[host]
-        return [], "no_offer"
-    return [serve_kept[h] for h in passing_hosts], R_SERVED
+            return [], shop_reason[host], voices
+        return [], "no_offer", voices
+    return [serve_kept[h] for h in passing_hosts], R_SERVED, voices
 
 
 def _offer_verdict(ps: Any, dh: Any, offers: List[Dict[str, Any]], shops: Dict[str, Dict[str, Any]],
                    shop_newest: Dict[str, Optional[datetime]], ctx: Dict[str, Any]) -> Tuple[Optional[Dict[str, Any]], str]:
-    """Steps 0 to 9: (the winning offer or None, the reason). The price read last wins."""
-    passing, reason = _verdicts(ps, dh, offers, shops, shop_newest, ctx)
-    if not passing:
-        return None, reason
-    return sorted(passing, key=lambda o: (-o["seen"].timestamp(), o["amount"], o["host"]))[0], reason
+    """Steps 0 to 9: (the winning offer or None, the reason). The price read last wins. ctx keeps what
+    came through, the winner first: PRICE-LOWEST orders the same prices, without a second run of the rules."""
+    passing, reason, voices = _verdicts(ps, dh, offers, shops, shop_newest, ctx)
+    ctx["through"] = sorted(passing, key=lambda o: (-o["seen"].timestamp(), o["amount"], o["host"])), voices
+    return (ctx["through"][0][0] if passing else None), reason
 
 
 # --------------------------------------------------------------------------- PRICE-LOWEST: the order
@@ -1113,49 +1171,57 @@ def _lowest_first(offers: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return sorted(offers, key=lambda o: (o["seen"] < lately, o["amount"], -o["seen"].timestamp(), o["host"]))
 
 
-def _tried(ps: Any, dh: Any, slot: Dict[str, Any], offers: List[Dict[str, Any]], shops: Dict[str, Dict[str, Any]],
-           shop_newest: Dict[str, Optional[datetime]], ctx: Dict[str, Any]
-           ) -> List[Tuple[str, Optional[Dict[str, Any]], str]]:
-    """Every price that came through the offer rules, in the order in which they are tried: (its shop,
-    the price or None, the word). All of them, so that the order of an early read is whole whatever
-    the live result rules out."""
-    passing, _reason = _verdicts(ps, dh, offers, shops, shop_newest, ctx)
-    return [(o["host"], *_last_checks(ps, slot, o, ctx)) for o in _lowest_first(passing)]
+def _tried(ps: Any, slot: Dict[str, Any], ctx: Dict[str, Any]) -> Tuple[List[Tuple[str, float, Any, str]], str, Voices]:
+    """(Every price that came through the offer rules, in the order in which they are tried: its shop, its
+    amount, the price as it is shown or None, the word; the shop whose price was read last; what _far
+    asks.) All of them, so that the order of an early read is whole whatever the live result rules out."""
+    passing, voices = ctx["through"]
+    order = [(o["host"], o["amount"], *_last_checks(ps, slot, o, ctx)) for o in _lowest_first(passing)]
+    return order, passing[0]["host"], voices
 
 
-def _first_shown(dh: Any, slot: Dict[str, Any], tried: List[Tuple[str, Optional[Dict[str, Any]], str]]
+def _first_shown(dh: Any, slot: Dict[str, Any], tried: Tuple[List[Tuple[str, float, Any, str]], str, Voices]
                  ) -> Tuple[Optional[Dict[str, Any]], str, int]:
     """(the first price of the order that may be shown, its word, how many were passed over before
-    it); where none may, the reason of the first one. The live result has its say here, so that a price
-    comes out the same from an early read and from a read at the step."""
+    it); where none may, the reason of the first one. A price that one of the last checks refuses settles
+    no doubt between two others: where there is one, a price stands only if it is not too far from the rest
+    without it, or if it is the one of today. The live result has its say here, so that a price comes out
+    the same from an early read and from a read at the step."""
+    order, today, voices = tried
+    live = {host for host, *_rest in order if _live_refused(dh, slot, host)}
+    rest = _without(voices, live | {host for host, _amount, price, _word in order if price is None})
     words: List[str] = []
-    for host, price, word in tried:
-        if _live_refused(dh, slot, host):
-            price, word = None, "live_refused_same_shop"
-        if price is not None:
-            return price, word, len(words)
+    for host, amount, price, word in order:
+        if host in live:
+            word = "live_refused_same_shop"
+        elif price is not None:
+            if host == today or not _far(amount, rest):
+                return price, word, len(words)
+            word = "far_price"
         words.append(word)
     return None, words[0], len(words)
 
 
 @contextlib.contextmanager
 def _only_counted() -> Iterator[None]:
-    """"dry": a fault in here is named in one line and never touches the price of today."""
+    """A fault in here is one of the count: it is named in one line and never touches a price."""
     try:
         yield
     except Exception as exc:  # noqa: BLE001 - whatever it was
         logger.warning("[SV0L] not counted: %s", type(exc).__name__)
 
 
-def _log_lowest(dh: Any, slot: Dict[str, Any], tried: Any, got: Any) -> None:
-    """"dry": what "apply" would change for a slot that got its answer of today."""
+def _log_lowest(dh: Any, slot: Dict[str, Any], tried: Any) -> None:
+    """One line of numbers for a slot where a price came through the offer rules: what the order makes of
+    the price of today ("dry": what it would make of it)."""
     if not tried:
         return
     with _only_counted():
         price, _word, late = _first_shown(dh, slot, tried)
-        shown, drop = got[0], 0
-        if price and shown:
-            drop = int(10 * (1 - price["amount"] / shown["amount"]) + 1e-9) * 10
+        shown = next(shown for host, _amount, shown, _word in tried[0] if host == tried[1])
+        if _live_refused(dh, slot, tried[1]):
+            shown = None
+        drop = int(10 * (1 - price["amount"] / shown["amount"]) + 1e-9) * 10 if price and shown else 0
         logger.info("[SV0L] changed=%d drop=%d gained=%d late=%d", bool(price and shown and price != shown), drop,
                     bool(price and not shown), late)
 
@@ -1305,11 +1371,11 @@ def _judge_slot(ps: Any, dh: Any, client: Any, slot: Dict[str, Any], now: dateti
             raise _Refused(reason)
         mode = _lowest_mode()
         if mode == SV0_LOWEST_APPLY:  # PRICE-LOWEST; SV0-EARLY: the step picks from the same order
-            slot["tried"] = _tried(ps, dh, slot, offers, shops, shop_newest, ctx)
+            slot["tried"] = _tried(ps, slot, ctx)
             return _first_shown(dh, slot, slot["tried"])[:2]
         if mode == SV0_LOWEST_DRY:
             with _only_counted():
-                slot["counted"] = _tried(ps, dh, slot, offers, shops, shop_newest, ctx)
+                slot["counted"] = _tried(ps, slot, ctx)
         slot["winner_host"] = winner["host"]  # SV0-EARLY: the step asks _live_refused with it
         if _live_refused(dh, slot, winner["host"]):
             raise _Refused("live_refused_same_shop")
@@ -1482,7 +1548,7 @@ def _take_early(dh: Any, slot: Dict[str, Any], job: Dict[str, Any], reasons: Lis
     elif host and _live_refused(dh, slot, host):
         got = (None, "live_refused_same_shop")
     _settle(slot["i"], got, reasons, served)
-    _log_lowest(dh, slot, job["slot"].get("counted"), got)
+    _log_lowest(dh, slot, tried or job["slot"].get("counted"))
     job["state"] = "used"
     return True
 
@@ -1719,4 +1785,4 @@ async def _read_now(ps: Any, dh: Any, eligible: Dict[int, str], waits: Dict[int,
     for slot in slots:
         got = payload.get(slot["i"])
         _settle(slot["i"], got, reasons, served)
-        _log_lowest(dh, slot, slot.get("counted"), got)
+        _log_lowest(dh, slot, slot.get("tried") or slot.get("counted"))
