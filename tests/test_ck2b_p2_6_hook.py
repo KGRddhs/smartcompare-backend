@@ -32,6 +32,7 @@ import re
 import sys
 import threading
 import time
+from unittest.mock import ANY
 
 import pytest
 
@@ -111,13 +112,15 @@ OFF = (
 #: silent ones as well
 WORDS = ("apply", "apply_silent")
 #: the count's line: fixed words, counts, the type name of a fault. No field can hold a name, a
-#: shop, an address or a price
+#: shop, an address or a price. The two words at its end, whether a price was asked a second time,
+#: stand in front of the time among its fields
 COUNTED = re.compile(
     r"^\[SV0K\] r0=([a-z_]+|-) k0=([a-z_]+|-) same0=([01-]) unsaid0=([0-3-])"
     r" r1=([a-z_]+|-) k1=([a-z_]+|-) same1=([01-]) unsaid1=([0-3-])"
     r" gender_not_asked=(\d+) address_silent=(\d+) strength_by_gender=(\d+)"
     r" pack_price=(\d+) pack_unread=(\d+)"
-    r" fault=([A-Za-z_]+|-) ms=(\d+)$"
+    r" fault=([A-Za-z_]+|-)"
+    r"(?= ms=\d+ twice0=(-|kept|hidden) twice1=(-|kept|hidden)$) ms=(\d+)"
 )
 PRIVATE = (
     "testhouse",
@@ -1418,7 +1421,11 @@ def _lines(caplog):
         fault = record.getMessage().startswith(FAULTS)
         assert record.levelno == (logging.WARNING if fault else logging.INFO), record
     lines = [record.getMessage() for record in mine]
-    return [text for text in lines if not text.startswith(SHOWN)]
+    numbers = [text for text in lines if text.startswith(SHOWN)]
+    # only a price by the store key has such a line: with any other word there is none
+    word = os.getenv(HOOK_SWITCH, "").strip().lower()
+    assert word in WORDS or not numbers, (word, numbers)
+    return [text for text in lines if text not in numbers]
 
 
 def _go(mp, caplog, mod, mode, store=None, *, own=None, wait=True, **kw):
@@ -1473,11 +1480,13 @@ def _says(
     fault="-",
     ms=0,
     second=CAMERA,
+    twice=(ANY, ANY),
 ):
     """The fields that a count's line should have. No row here holds a pack: see
-    tests/test_ck2b_p2_6_pack_price.py."""
+    tests/test_ck2b_p2_6_pack_price.py. ``twice``: see tests/test_sv0_before_apply.py.
+    """
     counts = map(str, (*held, 0, 0))
-    return (today, by_key, same, unsaid, *second, *counts, fault, str(ms))
+    return (today, by_key, same, unsaid, *second, *counts, fault, *twice, str(ms))
 
 
 def _counts(out, *want):
@@ -1614,6 +1623,8 @@ def rule_h01(mp, caplog, mod):
         "_Timed",
         "_smaller",
         "_pack",
+        "_asked_twice",
+        "_say_hidden",
     ):
         mp.setattr(mod, name, _Loud(fired, name))
     for value in OFF:
@@ -2243,7 +2254,10 @@ def _early_and_step(mp, caplog, mod, store, pd, ask=ASK_A):
     assert out.early == [(0,)] and out.step == [] and step.step == [(0,)]
     assert out.warnings == step.warnings, (out.warnings, step.warnings)
     # the line of numbers of PRICE-LOWEST and nothing else
-    lines = [text for text in out.warnings if not text.startswith(SHOWN)]
+    said = [text for text in out.warnings if text.startswith(SHOWN)]
+    word = os.getenv(HOOK_SWITCH, "").strip().lower()
+    assert word in WORDS or not said, (word, said)
+    lines = [text for text in out.warnings if text not in said]
     numbers = [text for text in lines if text.startswith("[SV0L] changed=")]
     assert lines == (numbers if os.getenv(LOWEST_SWITCH) else [])
     return out.reasons[0], out.pd[0]["retailer"]
