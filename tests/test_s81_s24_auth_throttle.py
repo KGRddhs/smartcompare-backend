@@ -33,6 +33,7 @@ import importlib
 import importlib.util
 import logging
 import math
+import os
 import re
 import sys
 import threading
@@ -193,6 +194,11 @@ def _lift_lockout(fake, email=E1):
 
 
 def _lock_key(email):
+    """The lockout's counter, made by hand: with a pepper the account's reference (LOCK-REF)."""
+    pepper = (os.environ.get(PEPPER_ENV_NAME) or "").strip()
+    if pepper:
+        ref = hmac.new(pepper.encode(), ("lock:" + email.strip().lower()).encode(), hashlib.sha256)
+        return "failed_login:" + ref.hexdigest()[:32]
     return "failed_login:" + hashlib.sha256(email.lower().encode()).hexdigest()[:16]
 
 

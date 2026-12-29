@@ -221,6 +221,14 @@ async def _log_typed_text_key() -> None:
     _logging.getLogger(__name__).info("[typed-text] keyed=%s", keyed)
 
 
+# LOCK-REF -- whether account_code() has a key: true or false, nothing more.
+@app.on_event("startup")
+async def _log_account_code_key() -> None:
+    from app.services.auth_throttle import account_code_keyed
+    keyed = "true" if account_code_keyed() else "false"
+    _logging.getLogger(__name__).info("[account-code] keyed=%s", keyed)
+
+
 # W1-10 (LS-FAILURE-MODES-COST-13 / #81) -- event-loop lag heartbeat.
 #
 # /health returned a static two-key dict, so nothing reported whether the single
