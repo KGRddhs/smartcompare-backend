@@ -2,7 +2,6 @@
 Auth Routes - Authentication endpoints
 """
 import base64
-import hashlib
 import json
 import logging
 import os
@@ -22,7 +21,7 @@ from app.services.consent_service import (
     consent_rejection,
     consent_required_enabled,
 )
-from app.services import auth_throttle  # S81-24 ENABLE_AUTH_THROTTLE_V2 (dark)
+from app.services import auth_throttle  # S81-24 ENABLE_AUTH_THROTTLE_V2 (dark); LOCK-REF: account_code()
 
 # Bundle A §1.1 — invite-code format. QR-XXXXXX with unambiguous alphabet
 # matching app/services/referral_service.py::_CODE_ALPHABET (no 0/1/I/L/O).
@@ -822,7 +821,7 @@ async def login(request: Request, body: LoginRequest):
                 event_type="brute_force_lockout",
                 ip_address=audit_client_ip(request),
                 endpoint="/api/v1/auth/login",
-                details={"email_hash": hashlib.sha256(body.email.lower().encode()).hexdigest()[:16]},
+                details={"account_code": auth_throttle.account_code(body.email)},
             ),
             label="audit.brute_force_lockout",
         )
@@ -1205,7 +1204,7 @@ def _account_locked_response(email: str, retry_after: int, request: Request, end
             event_type="brute_force_lockout",
             ip_address=audit_client_ip(request),
             endpoint=endpoint,
-            details={"email_hash": hashlib.sha256(email.lower().encode()).hexdigest()[:16]},
+            details={"account_code": auth_throttle.account_code(email)},
         ),
         label="audit.brute_force_lockout",
     )

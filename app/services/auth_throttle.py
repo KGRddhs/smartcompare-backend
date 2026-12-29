@@ -3,7 +3,8 @@
 Dark behind ENABLE_AUTH_THROTTLE_V2 (default OFF). The routes in
 app/api/auth_routes.py read the flag per call as the FIRST statement of each
 guard; gate() and the two record functions never re-read it, so a route with
-the flag OFF touches nothing in this module.
+the flag OFF touches nothing in this module but account_code(), the reference
+for an account in the sign-in lockout, which is used with the flag ON and OFF.
 
 Every decision is ONE Lua EVAL (the six frozen scripts below) run on a
 dedicated 4-thread pool under asyncio.wait_for. Keys are
@@ -213,22 +214,28 @@ def _reset_pepper_warning() -> None:
         _PEPPER_WARNED = False
 
 
+def _code(text: str) -> Optional[str]:
+    """HMAC-SHA256(pepper, text) as 32 lower-case hex, or None when the pepper is
+    unset or blank or one of the two cannot be encoded. It logs nothing."""
+    try:
+        pepper = (os.getenv(PEPPER_ENV) or "").strip().encode("utf-8")
+        message = text.encode("utf-8")
+    except UnicodeError:
+        return None
+    if not pepper:
+        return None
+    return hmac.new(pepper, message, hashlib.sha256).hexdigest()[:DIGEST_HEX_CHARS]
+
+
 def digest(ident: object) -> Optional[str]:
     """HMAC-SHA256(pepper, ident) as 32 lower-case hex, or None. An unset,
     blank or non-encodable pepper is ONE WARNING per process (V2 inactive)."""
     if not isinstance(ident, str):
         return None
-    pepper = os.getenv(PEPPER_ENV)
-    if pepper is None or not pepper.strip():
+    code = _code(ident)
+    if code is None:
         _warn_pepper_once()
-        return None
-    try:
-        pepper_bytes = pepper.strip().encode("utf-8")
-        message = ident.encode("utf-8")
-    except UnicodeError:
-        _warn_pepper_once()
-        return None
-    return hmac.new(pepper_bytes, message, hashlib.sha256).hexdigest()[:DIGEST_HEX_CHARS]
+    return code
 
 
 def email_ident(raw: object) -> Optional[str]:
@@ -245,6 +252,19 @@ def account_ident(raw: object) -> Optional[str]:
         return None
     value = raw.strip()
     return value if value else None
+
+
+def account_code(email: object) -> Optional[str]:
+    """The reference for an account in the sign-in lockout (its counter and its
+    audit rows): 32 lower-case hex, or None without an email or a pepper.
+    The label keeps it apart from digest(). It never raises and logs nothing."""
+    ident = email_ident(email)
+    return None if ident is None else _code("lock:" + ident)
+
+
+def account_code_keyed() -> bool:
+    """Whether account_code() has a pepper that it can use (the start line)."""
+    return _code("") is not None
 
 
 def throttle_key(endpoint: str, kind: str, dig: str) -> str:
