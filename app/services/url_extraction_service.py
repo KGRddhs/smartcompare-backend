@@ -140,6 +140,15 @@ def url_link_result_enabled() -> bool:
     )
 
 
+def link_house_truth_enabled() -> bool:
+    """LINK-2 (ENABLE_LINK_HOUSE_TRUTH, default OFF), the house idiom, read PER CALL and
+    only for a page without a brand field: its house is a listed name only when the title
+    begins with it, never a piece of a word."""
+    return os.getenv("ENABLE_LINK_HOUSE_TRUTH", "false").strip().lower() in (
+        "true", "1", "yes", "on",
+    )
+
+
 def _link_foreign_history_ok() -> bool:
     """INC-U1b LIFT-RULE-F (no new flag): ENABLE_SMART_PICK_BHD_ONLY by the house
     idiom (the value set of the Home smart-pick guard reader), read PER CALL: once
@@ -1661,6 +1670,14 @@ def _bounded_page_text(value: Any) -> Any:
     return value
 
 
+def _title_begins_with(title: str, name: str) -> bool:
+    """LINK-2: the title's first word is ``name``, any letter case; an apostrophe, a hyphen
+    or an ampersand right after it (any of their forms) is part of the word."""
+    head = title.strip().lower()
+    return head.startswith(name.lower()) and not re.match(
+        r"[\w'\u2018\u2019\u00b4&\u2010-\u2013-]", head[len(name):])
+
+
 def normalize_product_data(raw: Dict, retailer: Dict, url: str, url_mode_v2: bool = False,
                            final_url: Optional[str] = None) -> Dict[str, Any]:
     """Normalize extracted data to our standard schema.
@@ -1683,8 +1700,10 @@ def normalize_product_data(raw: Dict, retailer: Dict, url: str, url_mode_v2: boo
             "OnePlus", "OPPO", "Vivo", "Nokia", "Motorola", "Dell", "HP",
             "Lenovo", "ASUS", "Acer", "Microsoft", "Nike", "Adidas", "Puma"
         ]
+        whole = link_house_truth_enabled()
         for b in known_brands:
-            if b.lower() in title.lower():
+            found = _title_begins_with(title, b) if whole else b.lower() in title.lower()
+            if found:
                 brand = b
                 break
     
