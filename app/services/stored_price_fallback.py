@@ -42,11 +42,14 @@ newest one that came through go first, the lowest at the top; the others follow,
 top; and the first one that no check refuses is shown. A price that one of these checks refuses settles
 no doubt between two others: the rule against far prices is then asked again without it, and a price
 that is too far from the rest is passed over too, unless it is the one that is shown without the switch.
+That one is asked too where the older prices of OLD-WITNESS, or those that only warn (CK2b-P2-6), have held
+back the price read last before it: they settle no doubt for the next one either.
 No check opens the longer look of PRICE-LIFE: it is taken, as before, where no younger price came through
 the offer rules. An early read hands over the whole order, and the step picks from it with the live
 result. "dry": the price of today is shown, and a line of numbers says what "apply" would change; "apply"
 writes the same line of what it changed. A fault in the order is named in one line, and the price of today
-is shown. No word adds a read or a run of the offer rules. The lowest of
+is shown, also out of an early read. No word adds a read; the offer rules run once more only where such older
+prices or the store key had a say. The lowest of
 several prices is the first to be a smaller bottle or a tester that no word tells apart: "apply" is meant
 for a service on which the other checks against those are on.
 
@@ -74,16 +77,31 @@ than before.
   gender that was asked for is not shown: it speaks against others and settles no doubt between two of them.
   A price which says that its listing is a pack, although no word does, is held
   back: size and price are the same whole multiple of a smaller size's, of the same perfume at the same
-  shop. Which of the others is shown is decided as without this switch. A question that the key has no words
-  for, a house that it leaves open and a fault of the reading or of the steps by it keep the word lists.
+  shop. Which of the others is shown is decided as without this switch, with one question more: where the one
+  read last is that only because the prices that warn, or older ones, held back another, the rule against far
+  prices is asked again without those that one of the last checks refuses (see PRICE-LOWEST). A question that
+  the key has no words for, a house that it leaves open and a fault of the reading or of the steps by it keep
+  the word lists.
 - ``apply_silent``: as ``apply``. Then, on the same two conditions, the silent listings of other shops are
   asked: those that leave out the gender, and after them those that leave out the strength. Such a price has
   a word of its own, ``served_silent``.
 - ``dry``: the step answers as before. After its last write a thread of its own judges the same question
   once more, as ``apply_silent`` would, for one line of fixed words and numbers, in which 0 and 1 at
   ``unsaid`` are what ``apply`` would show. Such a count runs one at a time in the process, does not start
-  beside two live reads, takes none of their places, has its own connection and, for each bottle, its own
-  time limit, and changes nothing.
+  beside two live reads, takes none of their places, has its own connection and 1.5 seconds for each bottle
+  that it asks for, added up: two bottles share three. It changes nothing.
+
+SV0-APOSTROPHE: ``ENABLE_SV0_APOSTROPHE`` (default OFF, the idiom of the first switch, read per question and
+only where the store key reads it, so never while ``ENABLE_KB_KEY_SERVE`` is off). Shops write a name with a
+straight apostrophe, a curly one, a page code or none, and phones type the curly one. The store key reads all
+of them alike, the search before it does not. On, each of them is the straight one, in the question and in the
+stored brands and titles, and the search asks for the part of a word that every spelling holds: "ember" for
+"l'ember" and for "lember". Where that matches too many products ("homme" does), it asks for the words as they
+are, and by the id also for that part with the typed house. What the store then says of the perfume counts as
+before, also a doubt that a listing in another spelling brings. After a refusal that says nothing of the
+perfume the slot is judged once more as without this switch: too many products or shops, a question that the
+key has no words for, a house or parsed fields that do not fit the text read so. A price is shown with the
+title that the shop wrote.
 
 What it does. For a Bahrain fragrance comparison, ONE step after the fairness
 reconcile and the two pre-scoring guards (and before scoring and any yield) looks
@@ -134,11 +152,13 @@ address, amount or query is ever logged. No ERROR line. SV0-EARLY: one INFO line
 that wanted an early read and reached the step (late: still running; other: the step asked another
 question; full: no place was free, so not started), and one WARNING ``[SV0E] read failed: <type
 name>`` per fault. A compare that ends before the step leaves no line. PRICE-LOWEST, both words: one
-INFO line ``[SV0L] changed=<0 or 1> drop=<n> gained=<0 or 1> late=<n>`` per slot where a price came
-through the offer rules (changed: "apply" shows another price; drop: how much lower it is, in whole
-steps of ten percent; gained: it shows one where today shows none; late: the prices it passed over),
+INFO line ``[SV0L] changed=<0 or 1> drop=<n> gained=<0 or 1> late=<n> lost=<0 or 1>`` per slot where a price
+came through the offer rules (changed: "apply" shows another price; drop: how much lower it is, in whole
+steps of ten percent; gained: it shows one where today shows none; late: the prices it passed over; lost:
+it shows none where today shows one),
 and one WARNING ``[SV0L] not counted: <type name>`` on a fault of the count, ``[SV0L] not ordered: <type
-name>`` on one of the order. CK2b-P2-6, ``dry``: one
+name>`` on one of the order, ``[SV0L] not asked twice: <type name>`` on one of the second question by the
+store key (the price then stands as it came). CK2b-P2-6, ``dry``: one
 INFO line ``[SV0K] r0=<reason> k0=<reason> same0=<1|0|-> unsaid0=<0|1|2|3|-> r1= k1= same1= unsaid1=
 gender_not_asked=<n> address_silent=<n> strength_by_gender=<n> pack_price=<n> pack_unread=<n>
 fault=<type name|-> ms=<int>`` per compare with something to count (r: the word lists' reason; k: the
@@ -146,7 +166,9 @@ store key's; same: shop and price are the same; unsaid: the price's listing says
 "unisex" besides, leaves out the gender, leaves out the strength; then the rows, addresses and
 prices that were held back). The other two words: one WARNING ``[SV0K] reading failed: <type name>`` where the
 word lists had to answer for it, or where the look at the packs failed and no price is shown; and one
-line ``[SV0K] refused: <pack_price|pack_unread>`` for each price that was held back as a pack's.
+line ``[SV0K] refused: <pack_price|pack_unread>`` for each price that was held back as a pack's; and one line
+``[SV0K] shown: unsaid=<1|2|3>`` for each shown price whose listing does not say just what was asked (as above).
+SV0-APOSTROPHE has no line of its own; a fault of it is a failed reading, and the question goes on as typed.
 
 Seams for tests: ``_now``, ``_monotonic``, ``_admin_client``, ``_early_client``, ``_read_store``;
 ``SV0_PLACE_WORDS`` and ``SV0_EXTRA_HOUSES`` are read at call time.
@@ -173,6 +195,8 @@ logger = logging.getLogger(__name__)
 #: longer look of PRICE-LIFE its price of at most seven days; OLD-WITNESS: before that look the older
 #: prices that only speak against the others; CK2b-P2-6: the prices that only warn, and the older ones of these
 Voices = Tuple[Dict[str, float], Dict[str, float], Dict[str, float], Dict[str, float], Dict[str, float]]
+#: what the order of PRICE-LOWEST hands on, see _tried
+Tried = Tuple[List[Tuple[str, float, Any, str]], str, Voices, str, bool]
 
 # --------------------------------------------------------------------------- the switch
 SV0_SWITCH = "ENABLE_SV0_STORED_PRICE"
@@ -204,6 +228,9 @@ SV0_KEY_SWITCH = "ENABLE_KB_KEY_SERVE"
 SV0_KEY_DRY = "dry"
 SV0_KEY_APPLY = "apply"
 SV0_KEY_SILENT = "apply_silent"
+#: SV0-APOSTROPHE: a name is found with whatever apostrophe it was typed or stored, also with none (default
+#: OFF; read per question, only where the store key reads it).
+SV0_APOSTROPHE_SWITCH = "ENABLE_SV0_APOSTROPHE"
 
 # --------------------------------------------------------------------------- the relations
 SV0_PRODUCTS_TABLE = "kb_products"
@@ -313,7 +340,14 @@ R_SERVED = "served"
 R_SERVED_OLD = "served_old"  # PRICE-LIFE: older than SV0_MAX_AGE_SECONDS
 R_SERVED_SILENT = "served_silent"  # CK2b-P2-6: of any age, by a listing that leaves something out
 R_ONLY_SILENT = "only_silent"  # CK2b-P2-6: "apply" has no other listing
+R_KEY_OPEN = "key_open"  # SV0-APOSTROPHE: the key has no words for the question; never a slot's answer
 R_SHOWN = "-"
+#: SV0-APOSTROPHE: the refusals after which a slot is judged once more as without that switch: where only the
+#: wider words find a product, and where a text reads otherwise. A second house, or a short name that another
+#: house has too, is a doubt that stands.
+SV0_BY_WORDS: FrozenSet[str] = frozenset({"too_many", "raw_slot_mismatch", R_KEY_OPEN})
+SV0_BY_TEXT: FrozenSet[str] = SV0_BY_WORDS | {
+    "asked_core_not_typed", "house_disagrees", "house_not_known", "named_house_not_stored"}
 #: CK2b-P2-6: a slot that ends so has no answer that a count could be compared with.
 SV0_NO_ANSWER: FrozenSet[str] = frozenset({"no_time", "busy", "timeout", "read_failed"})
 #: CK2b-P2-6: what the store key held back, as the count's line gives it.
@@ -324,6 +358,14 @@ _WORD_RE = re.compile(r"[a-z0-9]+")
 _SPACED_DASH_RE = re.compile("\\s[-\u2013]\\s")
 _DIGITS_TAIL_RE = re.compile(r"-\d+$")
 _VS_RE = re.compile(r" vs ", re.IGNORECASE)
+#: SV0-APOSTROPHE: the signs that people and shops type for one, and the codes that a page writes for them
+_APOSTROPHE_RE = re.compile("['`\u00b4\u02bb\u02bc\u2018\u2019\u201b\u2032\uff07]"
+                            "|&(?:#(?:0*39|x0*27|821[67]|x201[89])|apos|[lr]squo);", re.IGNORECASE)
+#: "Ember L'Eau de Parfum" states a strength: the letter in front is no part of the name
+_L_STRENGTH_RE = re.compile(r"\bl'(?=(?:eau\s+de\s+(?:parfum|toilette|cologne)|ed[ptc])\b)", re.IGNORECASE)
+#: a word typed with the sign inside, and the letters that a shop may part with a sign from the rest of a word
+_SIGNED_RE = re.compile(r"[^\W_]+(?:'[^\W_]+)+")
+_PARTED_RE = re.compile(r"^[ldj](?=[aeiouhy])|s$")
 
 _INFLIGHT: Dict[str, int] = {"n": 0}
 _INFLIGHT_LOCK = threading.Lock()
@@ -399,6 +441,12 @@ def _key_answers() -> str:
     """CK2b-P2-6: the switch's word where the store key answers, else ""."""
     mode = _key_mode()
     return mode if mode in (SV0_KEY_APPLY, SV0_KEY_SILENT) else ""
+
+
+def _apostrophe_on() -> bool:
+    """SV0-APOSTROPHE: True iff the switch is truthy. Read per question, and only where the store key reads
+    it (never with the main switch off)."""
+    return os.getenv(SV0_APOSTROPHE_SWITCH, "").strip().lower() in _TRUTHY
 
 
 def _now() -> datetime:
@@ -816,6 +864,55 @@ def _ask(ps: Any, product: Dict[str, Any], raw: str, own_text: bool, query: Any)
     }
 
 
+def _alike(text: Any) -> Any:
+    """SV0-APOSTROPHE: the text with every apostrophe as the straight one; anything else as it is."""
+    if not isinstance(text, str):
+        return text
+    return _L_STRENGTH_RE.sub("", _APOSTROPHE_RE.sub("'", text))
+
+
+def _wide(ps: Any, ask: Dict[str, Any]) -> List[str]:
+    """SV0-APOSTROPHE: the part of each search word that every spelling of it holds: the longest one between its
+    signs, without a leading l, d or j before a vowel or an h, and without a last s."""
+    typed = {"".join(_tokens(ps, word)): [part for side in word.split("'") for part in _tokens(ps, side)]
+             for word in _SIGNED_RE.findall(ask["core_src"])}
+    return [max((_PARTED_RE.sub("", part) for part in typed.get(word) or [word]), key=len) for word in ask["filter"]]
+
+
+def _ask_or_why(*question: Any) -> Any:
+    """What _ask returns, or the word of its refusal."""
+    try:
+        return _ask(*question)
+    except _Refused as refusal:
+        return refusal.reason
+
+
+def _asked_alike(ps: Any, product: Dict[str, Any], raw: str, own_text: bool, query: Any) -> Dict[str, Any]:
+    """SV0-APOSTROPHE: the question with one sign for all of them, and ``wide``, its wider search words. Where
+    its text then reads otherwise, ``typed`` is the one without this switch, or the word that refuses it."""
+    typed = ask = _ask_or_why(ps, product, raw, own_text, query)
+    alike = {key: _alike(value) for key, value in product.items()}, _alike(raw), own_text, _alike(query)
+    if alike != (product, raw, own_text, query):
+        ask = _ask_or_why(ps, *alike)
+    if isinstance(ask, str):
+        if isinstance(typed, str):
+            raise _Refused(typed)
+        return {"ask": typed}
+    slot = {"ask": dict(ask, wide=_wide(ps, ask))}
+    return slot if ask == typed else dict(slot, typed=typed)
+
+
+def _question(ps: Any, product: Dict[str, Any], raw: str, own_text: bool, query: Any, by_key: str) -> Dict[str, Any]:
+    """What a slot asks: its ``ask``, and what _asked_alike adds to it; raises _Refused."""
+    if by_key and _apostrophe_on():
+        try:
+            with _key_faults():
+                return _asked_alike(ps, product, raw, own_text, query)
+        except _KeyFault as fault:
+            logger.warning("[SV0K] reading failed: %s", fault)
+    return {"ask": _ask(ps, product, raw, own_text, query)}
+
+
 # --------------------------------------------------------------------------- 3c the match
 def _extra_reason(ps: Any, run: Sequence[str], text: str, ask: Dict[str, Any], row: Dict[str, Any],
                   groups: Sequence[FrozenSet[str]]) -> Optional[str]:
@@ -1174,8 +1271,10 @@ def _that_speak(ps: Any, dh: Any, cands: List[Dict[str, Any]], shop: Any, ctx: D
     if said or ctx.get("plain") is None:
         return said, False
     by_words = {**ctx, "ask": ctx["plain"]}
-    return ([o for o in cands if _warns(ps, dh, o, shop, ctx)],
-            not any(_offer_reason(ps, dh, o, shop, by_words, False) is None for o in cands))
+    only_warn = not any(_offer_reason(ps, dh, o, shop, by_words, False) is None for o in cands)
+    if only_warn and "alone" in ctx:  # PRICE-LOWEST asks which price comes first without them
+        return [], False
+    return [o for o in cands if _warns(ps, dh, o, shop, ctx)], only_warn
 
 
 def _one_look(ps: Any, dh: Any, offers: List[Dict[str, Any]], shops: Dict[str, Dict[str, Any]],
@@ -1217,7 +1316,8 @@ def _one_look(ps: Any, dh: Any, offers: List[Dict[str, Any]], shops: Dict[str, D
             elif pk is not None:
                 pool_kept[host] = pk
             speaking += [pk] if pk is not None else pool_pass
-        elif ctx.get("plain") is not None:  # CK2b-P2-6: over the age limit it still speaks, not here
+        elif ctx.get("plain") is not None and "alone" not in ctx:
+            # CK2b-P2-6: over the age limit it still speaks, not here
             late = [o for o in cands if _warns(ps, dh, o, shop, {**ctx, "now": o["seen"]})]
             lk, _lr = _collision(late)  # its price, not the one that is crossed out beside it
             speaking += [lk] if lk is not None else late
@@ -1229,7 +1329,8 @@ def _one_look(ps: Any, dh: Any, offers: List[Dict[str, Any]], shops: Dict[str, D
         if sn is None or (sn - newest) > window:
             shop_reason[host] = "left_feed"
             continue
-        if not longer and (ctx["now"] - newest).total_seconds() > SV0_MAX_AGE_SECONDS and _old_witness_on():
+        if (not longer and "alone" not in ctx and (ctx["now"] - newest).total_seconds() > SV0_MAX_AGE_SECONDS
+                and _old_witness_on()):
             aged = {**ctx, "max_age": SV0_LONG_AGE_SECONDS}  # OLD-WITNESS: the pool's checks, but for the age
             spoke, warns = _that_speak(ps, dh, cands, shop, aged)
             wk, _wr = _collision(spoke)
@@ -1294,12 +1395,17 @@ def _verdicts(ps: Any, dh: Any, offers: List[Dict[str, Any]], shops: Dict[str, D
     return passing, reason, voices
 
 
+def _read_last(offer: Dict[str, Any]) -> Tuple[float, float, str]:
+    """The order of today: the price read last; of two, the lower one."""
+    return -offer["seen"].timestamp(), offer["amount"], offer["host"]
+
+
 def _offer_verdict(ps: Any, dh: Any, offers: List[Dict[str, Any]], shops: Dict[str, Dict[str, Any]],
                    shop_newest: Dict[str, Optional[datetime]], ctx: Dict[str, Any]) -> Tuple[Optional[Dict[str, Any]], str]:
     """Steps 0 to 9: (the winning offer or None, the reason). The price read last wins. ctx keeps what
     came through, the winner first: PRICE-LOWEST orders the same prices, without a second run of the rules."""
     passing, reason, voices = _verdicts(ps, dh, offers, shops, shop_newest, ctx)
-    ctx["through"] = sorted(passing, key=lambda o: (-o["seen"].timestamp(), o["amount"], o["host"])), voices
+    ctx["through"] = sorted(passing, key=_read_last), voices
     return (ctx["through"][0][0] if passing else None), reason
 
 
@@ -1315,31 +1421,58 @@ def _lowest_first(offers: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return sorted(offers, key=lambda o: (o["seen"] < lately, o["amount"], -o["seen"].timestamp(), o["host"]))
 
 
-def _tried(ps: Any, slot: Dict[str, Any], ctx: Dict[str, Any]) -> Tuple[List[Tuple[str, float, Any, str]], str, Voices]:
+def _tried(ps: Any, dh: Any, slot: Dict[str, Any], read: Tuple[Any, Any, Any], ctx: Dict[str, Any]) -> Tried:
     """(Every price that came through the offer rules, in the order in which they are tried: its shop, its
     amount, the price as it is shown or None, the word; the shop whose price was read last; what _far
-    asks.) All of them, so that the order of an early read is whole whatever the live result rules out."""
+    asks; that shop again, or "" where its price would not be the one read last if the older prices and
+    those that only warn had no say; whether the store key reads.) All of them, so that the order of an
+    early read is whole whatever the live result rules out. read: the offers, the shops and when each of
+    them was read last."""
     passing, voices = ctx["through"]
     order = [(o["host"], o["amount"], *_last_checks(ps, slot, o, ctx)) for o in _lowest_first(passing)]
-    return order, passing[0]["host"], voices
+    today, by_key = passing[0]["host"], ctx.get("plain") is not None
+    if len(passing) == 1 or not (by_key or any(voices[2:])):
+        return order, today, voices, today, by_key
+    alone, _reason, _voices = _verdicts(ps, dh, *read, {**ctx, "alone": True})
+    first = min(alone, key=_read_last)["host"] if alone else ""
+    return order, today, voices, today if first == today else "", by_key
 
 
-def _first_shown(dh: Any, slot: Dict[str, Any], tried: Tuple[List[Tuple[str, float, Any, str]], str, Voices]
-                 ) -> Tuple[Optional[Dict[str, Any]], str, int]:
+def _left(dh: Any, slot: Dict[str, Any], tried: Tried) -> Tuple[Collection[str], Voices]:
+    """(The shops that the live result rules out; what the shops say without them and without the prices
+    that one of the last checks refuses.)"""
+    live = {host for host, *_rest in tried[0] if _live_refused(dh, slot, host)}
+    return live, _without(tried[2], live | {host for host, _amount, price, _word in tried[0] if price is None})
+
+
+def _of_today(dh: Any, slot: Dict[str, Any], tried: Tried) -> Tuple[Optional[Dict[str, Any]], str]:
+    """(The price that is shown without the order, or None; its word): the one read last. Where the store
+    key reads it is asked twice too, unless it is spared (see _first_shown)."""
+    order, today, _voices, spared, by_key = tried
+    live, rest = _left(dh, slot, tried)
+    if today in live:
+        return None, "live_refused_same_shop"
+    amount, price, word = next(one for host, *one in order if host == today)
+    if price is not None and by_key and today != spared and _far(amount, rest):
+        return None, "far_price"
+    return price, word
+
+
+def _first_shown(dh: Any, slot: Dict[str, Any], tried: Tried) -> Tuple[Optional[Dict[str, Any]], str, int]:
     """(the first price of the order that may be shown, its word, how many were passed over before
     it); where none may, the reason of the first one. A price that one of the last checks refuses settles
     no doubt between two others: where there is one, a price stands only if it is not too far from the rest
-    without it, or if it is the one of today. The live result has its say here, so that a price comes out
-    the same from an early read and from a read at the step."""
-    order, today, voices = tried
-    live = {host for host, *_rest in order if _live_refused(dh, slot, host)}
-    rest = _without(voices, live | {host for host, _amount, price, _word in order if price is None})
+    without it, or if it is the one of today and no older price or one that only warns has made it that.
+    The live result has its say here, so that a price comes out the same from an early read and from a read
+    at the step."""
+    order, _today, _voices, spared, _by_key = tried
+    live, rest = _left(dh, slot, tried)
     words: List[str] = []
     for host, amount, price, word in order:
         if host in live:
             word = "live_refused_same_shop"
         elif price is not None:
-            if host == today or not _far(amount, rest):
+            if host == spared or not _far(amount, rest):
                 return price, word, len(words)
             word = "far_price"
         words.append(word)
@@ -1348,12 +1481,12 @@ def _first_shown(dh: Any, slot: Dict[str, Any], tried: Tuple[List[Tuple[str, flo
 
 @contextlib.contextmanager
 def _on_its_own(what: str) -> Iterator[None]:
-    """A fault in here is one of the count ("not counted") or of the order ("not ordered"): it is named in
-    one line, and the price of today stands."""
+    """A fault in here is one of the count ("not counted"), of the order ("not ordered") or of the second
+    question by the store key ("not asked twice"): it is named in one line, and the price of today stands."""
     try:
         yield
     except Exception as exc:  # noqa: BLE001 - whatever it was
-        logger.warning("[SV0L] %s: %s", what, type(exc).__name__)
+        logger.warning("[SV0L] %s: %s", what, exc if isinstance(exc, _KeyFault) else type(exc).__name__)
 
 
 def _log_lowest(dh: Any, slot: Dict[str, Any], tried: Any) -> None:
@@ -1363,12 +1496,10 @@ def _log_lowest(dh: Any, slot: Dict[str, Any], tried: Any) -> None:
         return
     with _on_its_own("not counted"):
         price, _word, late = _first_shown(dh, slot, tried)
-        shown = next(shown for host, _amount, shown, _word in tried[0] if host == tried[1])
-        if _live_refused(dh, slot, tried[1]):
-            shown = None
+        shown, _why = _of_today(dh, slot, tried)
         drop = int(10 * (1 - price["amount"] / shown["amount"]) + 1e-9) * 10 if price and shown else 0
-        logger.info("[SV0L] changed=%d drop=%d gained=%d late=%d", bool(price and shown and price != shown), drop,
-                    bool(price and not shown), late)
+        logger.info("[SV0L] changed=%d drop=%d gained=%d late=%d lost=%d", bool(price and shown and price != shown),
+                    drop, bool(price and not shown), late, bool(shown and not price))
 
 
 # --------------------------------------------------------------------------- CK2b-P2-6: by the store key
@@ -1393,7 +1524,8 @@ def _by_steps(ps: Any, dh: Any, offers: List[Dict[str, Any]], shops: Dict[str, D
         near = [o for o in added
                 if all(max(o["amount"], b) <= SV0_FAR_RATIO * min(o["amount"], b) for b in before)]
         if near:
-            held = {o["host"]: _held_back(o, *ctx["packs"]) for o in near}
+            held = {o["host"]: _pack(o, *ctx["packs"][1:]) if "alone" in ctx else _held_back(o, *ctx["packs"])
+                    for o in near}
             voices = _without(voices, {host for host, why in held.items() if why is not None})
             single = [o for o in near if held[o["host"]] is None]
             kept = [o for o in single if not _far(o["amount"], voices)]
@@ -1476,6 +1608,40 @@ def _q_products(client: Any, column: str, tokens: Sequence[str]) -> List[Any]:
     return _data(query.limit(SV0_PRODUCT_ROWS_LIMIT).execute())
 
 
+def _few(client: Any, column: str, words: Sequence[str]) -> Optional[List[Any]]:
+    """The products with these search words; None where they match too many to read them all."""
+    rows = _q_products(client, column, words)
+    return rows if len(rows) < SV0_PRODUCT_ROWS_LIMIT else None
+
+
+def _found(client: Any, column: str, ask: Dict[str, Any], one_sign: bool) -> Optional[List[Any]]:
+    """The products with the search words of the question, or None. SV0-APOSTROPHE: with its wider ones; where
+    these match too many, with the words as they are, and by the id also with the wider ones and the typed house."""
+    if not one_sign or ask["wide"] == ask["filter"]:
+        return _few(client, column, ask["filter"])
+    rows = _few(client, column, ask["wide"])
+    if rows is None:
+        rows = _few(client, column, ask["filter"])
+        house = sorted({word for run in ask["named"] for word in run})
+        if rows is not None and house and column == "id":
+            rows = rows + (_few(client, column, ask["wide"] + house) or [])
+    return rows
+
+
+def _one_sign(rows: List[Dict[str, Any]], words: Sequence[str]) -> FrozenSet[str]:
+    """SV0-APOSTROPHE: the stored texts with one sign, the title also as it is. Returns the refusals that may come
+    of a text that reads otherwise so, and of a product that the search does not find with these words."""
+    of_it: FrozenSet[str] = frozenset()
+    for row in rows:
+        alike = {key: _alike(row[key]) for key in ("brand", "name")}
+        if any(alike[key] != row[key] for key in alike):
+            of_it |= SV0_BY_TEXT
+        if not any(all(word in row[key].lower() for word in words) for key in ("id", "name")):
+            of_it |= SV0_BY_WORDS
+        row.update(alike, title=row["name"])
+    return of_it
+
+
 def _parse_offer(raw: Any) -> Optional[Dict[str, Any]]:
     if not isinstance(raw, dict):
         return None
@@ -1526,14 +1692,22 @@ def _live_refused(dh: Any, slot: Dict[str, Any], host: str) -> bool:
 def _judge_slot(ps: Any, dh: Any, client: Any, slot: Dict[str, Any], now: datetime) -> Tuple[Optional[Dict[str, Any]], str]:
     """One eligible slot: the queries Q1 to Q6 and the rules. (the price or None,
     the reason). A malformed response raises (the whole read is then a fault)."""
-    ask = slot["ask"]
+    # SV0-APOSTROPHE: the second time, and after a fault of the key, as without that switch
+    one_sign = "wide" in slot["ask"] and not {"again", "key_fault"} & slot.keys()
+    ask = slot["ask"] if one_sign else slot.get("typed", slot["ask"])
+    if isinstance(ask, str):
+        return None, ask
+    again = SV0_BY_TEXT if one_sign and "typed" in slot else frozenset()  # the refusals that a second time follows
     groups = _alias_groups(ps)
     try:
-        q1 = _q_products(client, "name", ask["filter"])
-        q2 = _q_products(client, "id", ask["filter"])
-        if len(q1) >= SV0_PRODUCT_ROWS_LIMIT or len(q2) >= SV0_PRODUCT_ROWS_LIMIT:
+        q1 = _found(client, "name", ask, one_sign)
+        q2 = _found(client, "id", ask, one_sign)
+        if q1 is None or q2 is None:
             raise _Refused("too_many")
         rows, bad_rows = _parse_rows(q1 + q2)
+        if one_sign:
+            with _key_faults():
+                again |= _one_sign(rows, ask["filter"])
         for row in rows:
             whole, head, group = _brand_parts(ps, row["brand"])
             row.update(whole=whole, head=head, group=group, name_run=_tokens(ps, row["name"]))
@@ -1544,6 +1718,8 @@ def _judge_slot(ps: Any, dh: Any, client: Any, slot: Dict[str, Any], now: dateti
             if "key_fault" not in slot:
                 ask = _by_key(ask, rows, bad_rows)
             reading, keys, slot["held"] = ask.get("reading"), ask.get("keys", {}), ask.get("held", {})
+            if again and reading is None:
+                raise _Refused(R_KEY_OPEN)
         try:
             chosen, no_house, word_rule = _choose(ps, rows, ask)
         except _Refused as refusal:
@@ -1669,18 +1845,27 @@ def _judge_slot(ps: Any, dh: Any, client: Any, slot: Dict[str, Any], now: dateti
         mode = _lowest_mode()
         if mode == SV0_LOWEST_APPLY:  # PRICE-LOWEST
             with _on_its_own("not ordered"):  # then on to the price of today
-                tried = _tried(ps, slot, ctx)
+                tried = _tried(ps, dh, slot, (offers, shops, shop_newest), ctx)
                 first = _first_shown(dh, slot, tried)[:2]
                 slot["tried"] = tried  # SV0-EARLY: the step picks from the same order
                 return first
         if mode == SV0_LOWEST_DRY:
             with _on_its_own("not counted"):
-                slot["counted"] = _tried(ps, slot, ctx)
+                slot["counted"] = _tried(ps, dh, slot, (offers, shops, shop_newest), ctx)
         slot["winner_host"] = winner["host"]  # SV0-EARLY: the step asks _live_refused with it
+        if ctx.get("plain") is not None:  # CK2b-P2-6
+            with _on_its_own("not asked twice"):  # then on to the price as it came
+                asked = slot.get("counted") or _tried(ps, dh, slot, (offers, shops, shop_newest), ctx)
+                today = _of_today(dh, slot, asked)
+                slot["asked"] = asked  # SV0-EARLY: the step asks again
+                return today
         if _live_refused(dh, slot, winner["host"]):
             raise _Refused("live_refused_same_shop")
         return _last_checks(ps, slot, winner, ctx)  # never a fallback to another shop
     except _Refused as refusal:
+        if refusal.reason in again:
+            slot["again"] = True
+            return _judge_slot(ps, dh, client, slot, now)
         return None, refusal.reason
     except _KeyFault as fault:  # CK2b-P2-6: this slot once more, by the word lists
         _key_failed(slot, str(fault))
@@ -1764,7 +1949,7 @@ def _shape(offer: Dict[str, Any], row: Dict[str, Any], size: int) -> Dict[str, A
     return {
         "amount": float(offer["amount"]), "currency": SV0_CURRENCY, "retailer": offer["host"],
         "url": offer["url"], "source_method": SV0_SOURCE_METHOD, "estimated": False,
-        "title": row["name"], "size": "%dml" % size, "in_stock": True,
+        "title": row.get("title", row["name"]), "size": "%dml" % size, "in_stock": True,
         "as_of": _iso_z(offer["seen"]), "_cached": True, "_cache_source": SV0_CACHE_SOURCE,
     }
 
@@ -1799,16 +1984,17 @@ def _early_slot(ps: Any, i: int, product: Any, query: Any, explicit_pair: Any) -
     raw, own_text, _why = _raw_text(i, product, query, explicit_pair)
     if raw is None:
         return None
+    by_key = _key_answers()
     try:
-        ask = _ask(ps, product, raw, own_text, query)
+        question = _question(ps, product, raw, own_text, query, by_key)
     except _Refused:
         return None
     from app.services.text_sanitize import dedup_brand_name
 
     name = product.get("name", "")
     full_name = dedup_brand_name(product.get("brand", ""), f"{name} {product.get('variant') or ''}".strip())
-    return {"i": i, "ask": ask, "live_host": "", "oos_host": "", "full_name": full_name or name or "",
-            "category": SV0_CATEGORY, "by_key": _key_answers()}
+    return {"i": i, **question, "live_host": "", "oos_host": "", "full_name": full_name or name or "",
+            "category": SV0_CATEGORY, "by_key": by_key}
 
 
 def _early_done(place: Dict[str, bool]) -> None:
@@ -1900,11 +2086,18 @@ def _take_early(dh: Any, slot: Dict[str, Any], job: Dict[str, Any], reasons: Lis
         got = None
         with _on_its_own("not ordered"):
             got = _first_shown(dh, slot, tried)[:2]
+        if got is None:  # then the price of today, as after such a fault in the step's own read
+            with _on_its_own("not ordered"):
+                got = _of_today(dh, slot, tried)
+            tried = None
         if got is None:
             return False  # the step reads itself
     elif host and _live_refused(dh, slot, host):
         got = (None, "live_refused_same_shop")
-    _settle(slot["i"], got, reasons, served)
+    elif job["slot"].get("asked"):  # CK2b-P2-6: now that the live result is known
+        with _on_its_own("not asked twice"):
+            got = _of_today(dh, slot, job["slot"]["asked"])
+    _settle(slot["i"], got, reasons, served, job["slot"].get("said"))
     _log_lowest(dh, slot, tried or job["slot"].get("counted"))
     job["state"] = "used"
     return True
@@ -1919,7 +2112,8 @@ def _from_early(dh: Any, early: Dict[str, Any], slots: List[Dict[str, Any]], eli
     for slot in slots:
         i = slot["i"]
         job = early["jobs"].get(i)
-        if job is not None and any(job["slot"][key] != slot[key] for key in ("ask", "full_name", "category", "by_key")):
+        if job is not None and any(job["slot"].get(key) != slot.get(key)
+                                   for key in ("ask", "typed", "full_name", "category", "by_key")):
             job["state"], job = "other", None  # another question
         if job is not None and _take_early(dh, slot, job, reasons, served):
             del rest[i]
@@ -2024,11 +2218,9 @@ def _count(plan: Dict[str, Any]) -> None:
     slots, got, fault = [], {}, R_SHOWN
     try:
         slots = _slots(_ps(), _dh(), plan["eligible"], plan["products"], plan["product_data"], plan["query"],
-                       plan["explicit_pair"], [R_SHOWN, R_SHOWN])
+                       plan["explicit_pair"], [R_SHOWN, R_SHOWN], SV0_KEY_SILENT)
         if not slots:
             return  # the question is not clear: the step has read nothing either
-        for slot in slots:
-            slot["by_key"] = SV0_KEY_SILENT
         until = plan["t0"] + SV0_COUNT_SECONDS * len(slots)
         got = _read_store(_Timed(_early_client(), until), {"now": plan["now"], "slots": slots})
         if _monotonic() > until:
@@ -2082,8 +2274,9 @@ async def fill_missing_prices(product_data: Any, products: Any, *, query: Any, e
 
 
 def _slots(ps: Any, dh: Any, eligible: Dict[int, str], products: Any, product_data: Any, query: Any,
-           explicit_pair: Any, reasons: List[str]) -> List[Dict[str, Any]]:
-    """The eligible slots with one clear question; the others get their reason."""
+           explicit_pair: Any, reasons: List[str], counts: str = "") -> List[Dict[str, Any]]:
+    """The eligible slots with one clear question; the others get their reason. counts: the word by which a
+    count judges them, else the switch's."""
     slots = []
     for i, live_host in sorted(eligible.items()):
         product, pd = products[i], product_data[i]
@@ -2091,29 +2284,35 @@ def _slots(ps: Any, dh: Any, eligible: Dict[int, str], products: Any, product_da
         if raw is None:
             reasons[i] = why or "no_text"
             continue
+        by_key = counts or _key_answers()
         try:
-            ask = _ask(ps, product, raw, own_text, query)
+            question = _question(ps, product, raw, own_text, query, by_key)
         except _Refused as refusal:
             reasons[i] = refusal.reason
             continue
-        oos_host, why = _stock_evidence(dh, pd, ask)  # SV0c
+        oos_host, why = _stock_evidence(dh, pd, question["ask"])  # SV0c
         if why:
             reasons[i] = why
             continue
-        slots.append({"i": i, "ask": ask, "live_host": live_host, "oos_host": oos_host,
+        slots.append({"i": i, **question, "live_host": live_host, "oos_host": oos_host,
                       "full_name": pd.get("full_name") or pd.get("name") or "",
-                      "category": pd.get("category"), "by_key": _key_answers()})
+                      "category": pd.get("category"), "by_key": by_key})
     return slots
 
 
-def _settle(i: int, got: Any, reasons: List[str], served: Dict[int, Dict[str, Any]]) -> None:
-    """One slot's answer: its reason, and its price when it is served."""
+def _settle(i: int, got: Any, reasons: List[str], served: Dict[int, Dict[str, Any]],
+            said: Optional[Dict[str, int]] = None) -> None:
+    """One slot's answer: its reason, and its price when it is served. said: how each listing answers the
+    question by the store key (CK2b-P2-6)."""
     if not (isinstance(got, tuple) and len(got) == 2 and isinstance(got[1], str)):
         reasons[i] = "read_failed"
         return
     price, why = got
     if isinstance(price, dict) and why in (R_SERVED, R_SERVED_OLD, R_SERVED_SILENT):
         served[i] = price
+        unsaid = (said or {}).get(price["url"], 0)
+        if unsaid:
+            logger.info("[SV0K] shown: unsaid=%d", unsaid)
     reasons[i] = why
 
 
@@ -2246,5 +2445,5 @@ async def _read_now(ps: Any, dh: Any, eligible: Dict[int, str], waits: Dict[int,
         return
     for slot in slots:
         got = payload.get(slot["i"])
-        _settle(slot["i"], got, reasons, served)
+        _settle(slot["i"], got, reasons, served, slot.get("said"))
         _log_lowest(dh, slot, slot.get("tried") or slot.get("counted"))

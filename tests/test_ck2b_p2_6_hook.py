@@ -1404,8 +1404,12 @@ def _counting():
     return [t for t in threading.enumerate() if t.name == "sv0-count"]
 
 
+#: the line of a price whose listing does not say just what was asked (tests/test_sv0_before_apply.py)
+SHOWN = "[SV0K] shown: unsaid="
+
+
 def _lines(caplog):
-    """Every line of the hook, once the count has ended. A fault is a warning, no other line is."""
+    """Every other line of the hook, once the count has ended. A fault is a warning, no other line is."""
     for thread in _counting():
         thread.join(10.0)
         assert not thread.is_alive(), "the count never ended"
@@ -1413,7 +1417,8 @@ def _lines(caplog):
     for record in mine:
         fault = record.getMessage().startswith(FAULTS)
         assert record.levelno == (logging.WARNING if fault else logging.INFO), record
-    return [record.getMessage() for record in mine]
+    lines = [record.getMessage() for record in mine]
+    return [text for text in lines if not text.startswith(SHOWN)]
 
 
 def _go(mp, caplog, mod, mode, store=None, *, own=None, wait=True, **kw):
@@ -2238,8 +2243,9 @@ def _early_and_step(mp, caplog, mod, store, pd, ask=ASK_A):
     assert out.early == [(0,)] and out.step == [] and step.step == [(0,)]
     assert out.warnings == step.warnings, (out.warnings, step.warnings)
     # the line of numbers of PRICE-LOWEST and nothing else
-    numbers = [text for text in out.warnings if text.startswith("[SV0L] changed=")]
-    assert out.warnings == (numbers if os.getenv(LOWEST_SWITCH) else [])
+    lines = [text for text in out.warnings if not text.startswith(SHOWN)]
+    numbers = [text for text in lines if text.startswith("[SV0L] changed=")]
+    assert lines == (numbers if os.getenv(LOWEST_SWITCH) else [])
     return out.reasons[0], out.pd[0]["retailer"]
 
 
