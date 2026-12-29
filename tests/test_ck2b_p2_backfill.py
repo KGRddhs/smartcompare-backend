@@ -28,6 +28,7 @@ MIG_REL = "migrations/058_ck2b_store_key.sql"
 FLAG = "ENABLE_KB_KEY_ROWS"
 PRODUCTS = "kb_products"
 KEYS = "kb_product_keys"
+OFFERS = "kb_offers"
 LOGGERS = ("kb_key_backfill", "kb_seed_common")
 FIVE = ("product_id", "key_version", "outcome", "store_key", "key_prefix")
 
@@ -42,7 +43,7 @@ UNREAD_ID = "fragrances|testhouse|quelssan|EDP"  # a present row whose product i
 REASONS_058 = ("not_text", "placeholder", "non_latin_title", "no_house", "no_core", "fault")
 #: migration 058's outcome list, as the belt of the test reads it
 TABLE_058 = ("keyed", "copy_waits", "too_long") + REASONS_058
-#: spec 3.2's 31 count keys, in their order
+#: spec 3.2's 31 count keys, rows_present_pack and rows_held_out
 COUNT_KEYS = (
     "rows_read",
     "skipped_bad_id", "skipped_duplicate_id", "skipped_not_text", "skipped_unknown_reason",
@@ -52,7 +53,7 @@ COUNT_KEYS = (
     "refused_no_core", "refused_fault",
     "keys_distinct", "join_groups", "join_rows", "join_largest", "prefix_groups",
     "key_table_missing", "rows_present", "rows_present_same", "rows_present_changed",
-    "rows_present_unread", "rows_to_insert",
+    "rows_present_unread", "rows_present_pack", "rows_held_out", "rows_to_insert",
     "mode_apply", "rows_sent", "rows_inserted", "rows_insert_ignored", "write_failed",
 )
 OUTCOME_KEYS = COUNT_KEYS[6:15]
@@ -63,13 +64,14 @@ MODE_TABLE = [(None, "off"), ("", "off"), ("false", "off"), ("0", "off"), ("no",
               ("garbage", "off"), ("true", "dry"), ("1", "dry"), ("yes", "dry"), ("on", "dry"),
               (" TRUE ", "dry"), ("apply", "apply"), (" APPLY ", "apply"), ("dry", "off")]
 OFF_VALUES = (None, "", "false", "0", "no", " OFF ", "garbage", "dry")
-TOP_IMPORTS = {"__future__", "argparse", "json", "logging", "sys", "collections", "typing", "scripts"}
+TOP_IMPORTS = {"__future__", "argparse", "itertools", "json", "logging", "sys", "collections", "pathlib",
+               "typing", "scripts"}
 #: the step's area (the relay's REPLY, answer 1), as repository paths
 AREA = ("scripts/kb_key_backfill.py", "tests/test_ck2b_p2_backfill.py", "tests/test_ck2b_p2_store.py")
 
 #: spec 3.9's log lines (byte for byte)
 OFF_LINE = "[KB_KEY_ROWS] mode=off ENABLE_KB_KEY_ROWS not set; skipping run"
-MODE_LINE = "[KB_KEY_ROWS] mode=%s (apply inserts missing key rows; dry writes nothing)"
+MODE_LINE = "[KB_KEY_ROWS] mode=%s (apply inserts missing key rows; dry writes no row)"
 NO_CLIENT_LINE = "[KB_KEY_ROWS] no service-role client (%s)"
 
 #: the invented rows P0 to P5 (spec 5.1) and what the parser makes of them (the test author's trace)
@@ -172,7 +174,7 @@ def _run(mod, capsys, argv, client):
 
 
 def _line(mod, out):
-    """The one stdout line: 31 int counts in COUNT_KEYS order."""
+    """The one stdout line: 33 int counts in COUNT_KEYS order."""
     assert out.count("\n") == 1, "not exactly one stdout line"
     c = json.loads(out)
     assert isinstance(c, dict) and list(c) == list(mod.COUNT_KEYS), "the keys are not COUNT_KEYS in order"
@@ -199,11 +201,13 @@ def _identities(c):
     skipped = (c["skipped_bad_id"] + c["skipped_duplicate_id"] + c["skipped_not_text"]
                + c["skipped_unknown_reason"] + c["skipped_table_check"])
     assert c["rows_read"] == skipped + built, "I1"
-    assert built == c["rows_present_same"] + c["rows_present_changed"] + c["rows_to_insert"], "I2"
+    assert built == (c["rows_present_same"] + c["rows_present_changed"] + c["rows_held_out"]
+                     + c["rows_to_insert"]), "I2"
     assert c["rows_present"] == (c["rows_present_same"] + c["rows_present_changed"]
                                  + c["rows_present_unread"]), "I3"
+    assert c["rows_present_pack"] <= c["rows_present"], "I3 pack"
     if c["key_table_missing"] == 1:
-        assert c["rows_present"] == 0 and c["rows_to_insert"] == built, "I4"
+        assert c["rows_present"] == 0 and c["rows_held_out"] + c["rows_to_insert"] == built, "I4"
     assert c["keys_distinct"] <= c["keyed"], "I5 keys_distinct"
     assert c["join_rows"] >= 2 * c["join_groups"], "I5 join_rows"
     assert c["join_largest"] <= c["join_rows"], "I5 join_largest"
@@ -261,8 +265,15 @@ def _b11_rows():
     return rows
 
 
-def _tables(products, keys=()):
-    return {PRODUCTS: copy.deepcopy(list(products)), KEYS: copy.deepcopy(list(keys))}
+def _tables(products, keys=(), offers=()):
+    offers = [dict(offer, id=n) for n, offer in enumerate(offers)]
+    return {PRODUCTS: copy.deepcopy(list(products)), KEYS: copy.deepcopy(list(keys)), OFFERS: offers}
+
+
+def _offer(pid, size, amount, shop="shop-a.example", currency="BHD", kind="unknown"):
+    return {"variant_id": "%s|%s" % (pid, size), "merchant_id": shop, "observed_currency": currency,
+            "amount": amount, "list_vs_sale": kind, "last_seen": "2026-12-23T09:0%d:00Z" % (int(amount) % 10),
+            "canonical_url": "https://%s/p/%s-%s" % (shop, pid.split("|")[2], size)}
 
 
 def _upserts(client, since=0):
@@ -886,7 +897,7 @@ def test_ck2b_p2_b16_script_text():
     late = [node for node in ast.walk(tree)
             if isinstance(node, ast.ImportFrom) and (node.module or "").startswith("app.services")]
     assert all(id(node) in inside for node in late), "b16: an app.services import outside a function"
-    assert tuple(mod.COUNT_KEYS) == COUNT_KEYS and len(COUNT_KEYS) == 31, "b16: COUNT_KEYS"
+    assert tuple(mod.COUNT_KEYS) == COUNT_KEYS and len(COUNT_KEYS) == 33, "b16: COUNT_KEYS"
     raw = (ROOT / MIG_REL).read_text(encoding="utf-8")
     assert tuple(mod.TABLE_OUTCOMES) == _outcomes(raw), "b16: TABLE_OUTCOMES differs from 058's list"
     assert tuple(mod.TABLE_OUTCOMES[3:]) == REASONS_058 == tuple(kp.REASONS), "b16: the reasons"
@@ -910,6 +921,227 @@ def test_ck2b_p2_b18_no_client_exits_two(monkeypatch, caplog, capsys):
         want = [("kb_key_backfill", logging.INFO, MODE_LINE % mode),
                 ("kb_seed_common", logging.WARNING, NO_CLIENT_LINE % type_name)]
         assert recs == want, "%s: %d records" % (tag, len(recs))
+
+
+# ---------------------------------------------------------------------------
+# a pack whose title does not say so: "Ember Nine 24 ml" at exactly twice the price of the 12 ml
+# bottle. A bottle's key holds no price, so the script reads the offers and holds the row out.
+# ---------------------------------------------------------------------------
+
+ONE, TWO, COPY = (P_ROWS[n][0] for n in (0, 1, 2))  # ONE and TWO have one key, COPY has none
+OTHER = "fragrances|testhouse|ember-ten|EDP"         # a key of its own
+TOILETTE = "fragrances|testhouse|ember-nine|EDT"     # its key differs in the strength alone
+SINGLE, PACK = _offer(ONE, 12, 7.25), _offer(TWO, 24, 14.5)
+
+
+def _held_products():
+    return _products() + [{"id": OTHER, "brand": TH, "name": "Ember Ten EDP"},
+                          {"id": TOILETTE, "brand": TH, "name": "Ember Nine EDT"}]
+
+
+def test_ck2b_p2_b19_the_write_skips_an_unsaid_pack(monkeypatch, caplog, capsys):
+    mod = _mod()
+    p = _products()
+    for value, apply in (("true", 0), ("apply", 1)):
+        _setup(monkeypatch, caplog, value)
+        fake = _Client(_tables(p, offers=[SINGLE, PACK]))
+        rc, out, _err = _run(mod, capsys, [], fake)
+        assert rc == 0, "b19.%d: exit %r" % (apply, rc)
+        c = _line(mod, out)
+        _want("b19.%d" % apply, c, {"keyed": 2, "join_rows": 2, "rows_held_out": 1, "rows_to_insert": 5,
+                                    "rows_sent": 5 * apply, "mode_apply": apply})
+        want = {r["id"] for r in p} - {TWO} if apply else set()
+        assert {_pid(r) for r in _sent(fake)} == want, "b19.%d: the sent rows" % apply
+        _identities(c)
+
+
+def test_ck2b_p2_b19b_the_next_run_skips_it_too(monkeypatch, caplog, capsys):
+    """The single bottle's row stands in the table by then."""
+    mod = _mod()
+    _setup(monkeypatch, caplog, "apply")
+    fake = _Client(_tables(_products(), [_row(ONE, "keyed", KEY0, PFX0)], [SINGLE, PACK]))
+    rc, out, _err = _run(mod, capsys, [], fake)
+    assert rc == 0, "b19b: exit %r" % rc
+    c = _line(mod, out)
+    _want("b19b", c, {"rows_present_same": 1, "rows_present_pack": 0, "rows_held_out": 1, "rows_sent": 4})
+    assert TWO not in {_pid(r) for r in _sent(fake)}, "b19b: the pack was sent"
+    _identities(c)
+
+
+@pytest.mark.parametrize("case, offers, held", (
+    ("one row sells both sizes", [SINGLE, _offer(ONE, 24, 14.5)], {ONE}),
+    ("the larger one is read first", [PACK, SINGLE], {TWO}),
+    ("three times, with decimals", [_offer(ONE, 10, 1.1), _offer(TWO, 30, 3.3)], {TWO}),
+    ("three times, with three decimals", [_offer(ONE, 10, 1.125), _offer(TWO, 30, 3.375)], {TWO}),
+    ("an older price counts too", [_offer(ONE, 12, 8), SINGLE, PACK], {TWO}),
+    ("an older price behind it", [SINGLE, _offer(ONE, 12, 8), PACK], {TWO}),
+    ("beside a price that fits nothing", [SINGLE, _offer(TWO, 50, 20), PACK], {TWO}),
+    ("ten times", [_offer(ONE, 10, 1), _offer(TWO, 100, 10)], {TWO}),
+    ("two list prices", [_offer(ONE, 12, 7.25, kind="list"), _offer(TWO, 24, 14.5, kind="list")], {TWO}),
+    ("two sale prices", [_offer(ONE, 12, 7.25, kind="sale"), _offer(TWO, 24, 14.5, kind="sale")], {TWO}),
+    ("one price of an unknown kind", [_offer(ONE, 12, 7.25, kind="list"), PACK], {TWO}),
+    ("a list price beside a sale price", [_offer(ONE, 12, 7.25, kind="sale"), _offer(TWO, 24, 14.5, kind="list")], set()),
+    ("a sale price beside a list price", [_offer(ONE, 12, 7.25, kind="list"), _offer(TWO, 24, 14.5, kind="sale")], set()),
+    ("sizes that are none", [_offer(ONE, 0, 7.25), _offer(ONE, chr(178), 7.25), PACK], set()),
+    ("two strengths", [SINGLE, _offer(TOILETTE, 24, 14.5)], set()),
+    ("in two shops", [SINGLE, PACK, _offer(ONE, 12, 5, "shop-b.example"), _offer(TWO, 24, 10, "shop-b.example")],
+     {TWO}),
+    ("in one shop of three", [SINGLE, _offer(TWO, 24, 10.5), _offer(ONE, 12, 5, "shop-b.example"),
+                               _offer(TWO, 24, 10, "shop-b.example"), _offer(ONE, 24, 9, "shop-c.example")], {TWO}),
+    ("both rows", [SINGLE, _offer(ONE, 36, 21.75), PACK], {ONE, TWO}),
+    ("almost twice the price", [SINGLE, _offer(TWO, 24, 14.499)], set()),
+    ("a little over twice the price", [SINGLE, _offer(TWO, 24, 14.501)], set()),
+    ("twice the price, not the size", [_offer(ONE, 30, 10), _offer(TWO, 50, 20)], {TWO}),
+    ("twice the size at three times the price", [SINGLE, _offer(TWO, 24, 21.75)], {TWO}),
+    ("two and a half times", [_offer(ONE, 30, 4), _offer(TWO, 75, 10)], set()),
+    ("two and a half times the size at twice the price", [_offer(ONE, 30, 4), _offer(TWO, 75, 8)], {TWO}),
+    ("both sizes at one price", [SINGLE, _offer(TWO, 24, 7.25)], set()),
+    ("one size at two prices", [SINGLE, _offer(TWO, 12, 14.5)], set()),
+    ("one size at one price", [SINGLE, _offer(TWO, 12, 7.25)], set()),
+    ("the larger one costs half", [_offer(ONE, 12, 14.5), _offer(TWO, 24, 7.25)], set()),
+    ("two shops", [SINGLE, _offer(TWO, 24, 14.5, "shop-b.example")], set()),
+    ("two currencies", [SINGLE, _offer(TWO, 24, 14.5, currency="AED")], set()),
+    ("two keys", [SINGLE, _offer(OTHER, 24, 14.5)], set()),
+    ("the larger one states no size", [SINGLE, _offer(TWO, "-", 14.5)], set()),
+    ("the smaller one states no size", [_offer(ONE, "-", 7.25), PACK], set()),
+    ("a row without a key", [_offer(COPY, 12, 7.25), _offer(COPY, 24, 14.5)], set()),
+    ("a product that was not read", [_offer(UNREAD_ID, 12, 7.25), _offer(UNREAD_ID, 24, 14.5)], set()),
+))
+def test_ck2b_p2_b20_what_is_held_out(monkeypatch, caplog, capsys, case, offers, held):
+    mod = _mod()
+    _setup(monkeypatch, caplog, "apply")
+    p = _held_products()
+    fake = _Client(_tables(p, offers=offers))
+    rc, out, _err = _run(mod, capsys, [], fake)
+    assert rc == 0, "b20: exit %r (%s)" % (rc, case)
+    c = _line(mod, out)
+    assert {r["id"] for r in p} - {_pid(r) for r in _sent(fake)} == held, "b20: %s" % case
+    assert c["rows_held_out"] == len(held), "b20: the count (%s)" % case
+    _identities(c)
+
+
+@pytest.mark.parametrize("row", ((TWO, "keyed", KEY0, PFX0), (TWO, "copy_waits")))
+def test_ck2b_p2_b21_a_pack_whose_row_is_in_the_table(monkeypatch, caplog, capsys, tmp_path, row):
+    """It is not held out, for this script never deletes; it is counted and listed with a mark."""
+    mod = _mod()
+    _setup(monkeypatch, caplog, "apply")
+    fake = _Client(_tables(_products(), [_row(*row)], [SINGLE, PACK, _offer(ONE, 36, 21.75)]))
+    rc, out, _err = _run(mod, capsys, ["--held-out", str(tmp_path / "held.txt")], fake)
+    assert rc == 0, "b21: exit %r" % rc
+    c = _line(mod, out)
+    _want("b21", c, {"rows_present": 1, "rows_present_pack": 1, "rows_held_out": 1, "rows_sent": 4})
+    found = [json.loads(line) for line in (tmp_path / "held.txt").read_text(encoding="utf-8").splitlines()]
+    assert [(pair["product_id"], pair["row_present"]) for pair in found] == [(ONE, False), (TWO, True)], "b21: the list"
+    _identities(c)
+
+
+def test_ck2b_p2_b22_the_list_for_a_person(monkeypatch, caplog, capsys, tmp_path):
+    """--held-out writes the pairs of offers to a new file, never over one. No other output names them."""
+    mod = _mod()
+    offers = [PACK, SINGLE, _offer(ONE, 36, 21.75), _offer(OTHER, 24, 14.5)]
+    small = {"of_product_id": ONE, "of_size_ml": 12, "of_amount": 7.25, "of_list_vs_sale": "unknown",
+             "of_last_seen": "2026-12-23T09:07:00Z", "of_canonical_url": "https://shop-a.example/p/ember-nine-12"}
+    want = [
+        {"shop": "shop-a.example", "currency": "BHD", "product_id": ONE, "size_ml": 36, "amount": 21.75,
+         "list_vs_sale": "unknown", "last_seen": "2026-12-23T09:01:00Z",
+         "canonical_url": "https://shop-a.example/p/ember-nine-36", **small, "row_present": False},
+        {"shop": "shop-a.example", "currency": "BHD", "product_id": TWO, "size_ml": 24, "amount": 14.5,
+         "list_vs_sale": "unknown", "last_seen": "2026-12-23T09:04:00Z",
+         "canonical_url": "https://shop-a.example/p/nine-ember-24", **small, "row_present": False},
+    ]
+    for value in ("true", "apply"):
+        _setup(monkeypatch, caplog, value)
+        caplog.clear()
+        path = tmp_path / value
+        fake = _Client(_tables(_held_products(), offers=offers))
+        rc, out, err = _run(mod, capsys, ["--held-out", str(path)], fake)
+        assert rc == 0, "b22.%s: exit %r" % (value, rc)
+        assert _line(mod, out)["rows_held_out"] == 2, "b22.%s: the count" % value
+        text = path.read_text(encoding="utf-8")
+        assert [json.loads(line) for line in text.splitlines()] == want, "b22.%s: the list" % value
+        said = "\n".join([out, err] + [r.getMessage() for r in caplog.records])
+        for name in ("ember", "shop-a", str(path)):
+            assert name not in said, "b22.%s: a name in an output" % value
+        # a list that stands there, a folder that does not and no name at all: nothing is sent
+        for other, kind in ((path, "FileExistsError"), (tmp_path / "none" / "x", "FileNotFoundError"), ("", "FileNotFoundError")):
+            caplog.clear()
+            fake = _Client(_tables(_held_products(), offers=offers))
+            rc, out, _err = _run(mod, capsys, ["--held-out", str(other)], fake)
+            assert rc == 2 and out == "", "b22.%s: exit %r or a stdout line (%s)" % (value, rc, kind)
+            assert fake.writes() == [] and path.read_text(encoding="utf-8") == text, "b22.%s: a write" % value
+            assert _warnings(caplog) == ["[KB_KEY_ROWS] held-out list failed (%s)" % kind], "b22.%s" % value
+
+
+def test_ck2b_p2_b22b_the_first_dry_run(monkeypatch, caplog, capsys, tmp_path):
+    """The key table does not stand yet: the pairs are found and listed all the same."""
+    mod = _mod()
+    _setup(monkeypatch, caplog, "true")
+    fake = _Client(_tables(_products(), offers=[SINGLE, PACK]), raise_on={KEYS: lambda: _PgErr("42P01")})
+    rc, out, _err = _run(mod, capsys, ["--held-out", str(tmp_path / "held.txt")], fake)
+    assert rc == 0, "b22b: exit %r" % rc
+    c = _line(mod, out)
+    _want("b22b", c, {"key_table_missing": 1, "rows_present_pack": 0, "rows_held_out": 1, "rows_to_insert": 5})
+    assert len((tmp_path / "held.txt").read_text(encoding="utf-8").splitlines()) == 1, "b22b: the list"
+    _identities(c)
+
+
+def test_ck2b_p2_b23_the_offer_read(monkeypatch, caplog, capsys):
+    mod = _mod()
+    common = _common()
+    _setup(monkeypatch, caplog, "apply")
+    monkeypatch.setattr(common, "PAGE_SIZE", 2)
+    offers = [_offer(OTHER, 50, 20), _offer(OTHER, 100, 30), SINGLE, _offer(COPY, 50, 20), PACK]
+    fake = _Client(_tables(_held_products(), offers=offers))
+    rc, out, _err = _run(mod, capsys, [], fake)
+    assert rc == 0 and _line(mod, out)["rows_held_out"] == 1, "b23.1: exit %r or the count" % rc
+    pages = [(o["columns"], o["filters"], o["orders"], o["rng"]) for o in fake.selects(OFFERS)]
+    columns = "variant_id,merchant_id,observed_currency,amount,list_vs_sale,last_seen,canonical_url"
+    assert pages == [(columns, [], [("id", False)], rng) for rng in ((0, 1), (2, 3), (4, 5))], "b23.1: the pages"
+    caplog.clear()
+    fake = _Client(_tables(_products(), offers=offers), raise_on={OFFERS: RuntimeError})
+    rc, out, _err = _run(mod, capsys, [], fake)
+    assert rc == 2 and out == "" and fake.writes() == [], "b23.2: exit %r, a stdout line or a write" % rc
+    assert _warnings(caplog) == ["[KB_KEY_ROWS] read=offers failed (RuntimeError)"], "b23.2: the warnings"
+    caplog.clear()
+    monkeypatch.setattr(common, "MAX_PAGES", 2)
+    fake = _Client(_tables(_products()[:3], offers=offers))
+    rc, out, _err = _run(mod, capsys, [], fake)
+    assert rc == 2 and out == "" and fake.writes() == [], "b23.3: exit %r, a stdout line or a write" % rc
+    assert _warnings(caplog) == ["[KB_KEY_ROWS] read=offers truncated rows=4"], "b23.3: the warnings"
+
+
+def test_ck2b_p2_b24_the_reviewed_rows_are_sent(monkeypatch, caplog, capsys, tmp_path):
+    """A person has read them: they are no packs. They leave the list, and the others stay held out."""
+    mod = _mod()
+    _setup(monkeypatch, caplog, "apply")
+    offers = [SINGLE, PACK, _offer(OTHER, 12, 7.25), _offer(OTHER, 24, 14.5)]
+    done = tmp_path / "read.txt"
+    done.write_text("\n%s\n%s\n" % (TWO, COPY), encoding="utf-8")
+    fake = _Client(_tables(_held_products(), offers=offers))
+    argv = ["--reviewed", str(done), "--held-out", str(tmp_path / "held.txt")]
+    rc, out, _err = _run(mod, capsys, argv, fake)
+    assert rc == 0, "b24: exit %r" % rc
+    assert _line(mod, out)["rows_held_out"] == 1, "b24: the count"
+    assert {r["id"] for r in _held_products()} - {_pid(r) for r in _sent(fake)} == {OTHER}, "b24: the sent rows"
+    found = [json.loads(line) for line in (tmp_path / "held.txt").read_text(encoding="utf-8").splitlines()]
+    assert [pair["product_id"] for pair in found] == [OTHER], "b24: the list"
+
+
+def test_ck2b_p2_b25_where_the_two_files_may_stand(monkeypatch, caplog, capsys, tmp_path):
+    """Not in the repository, for they name products; and a file of --reviewed must be there. The folder
+    "none" does not stand there: a script without the check leaves no file behind."""
+    mod = _mod()
+    here = Path(mod.__file__).resolve()
+    _setup(monkeypatch, caplog, "apply")
+    for argv, said in ((["--held-out", str(here.parents[1] / "none" / "x")], "outside the repository"),
+                       (["--held-out", str(here.parent / "none" / "x")], "outside the repository"),
+                       (["--reviewed", str(here)], "outside the repository"),
+                       (["--reviewed", str(tmp_path / "none")], "FileNotFoundError")):
+        fake = _Client(_tables(_products()))
+        with pytest.raises(SystemExit) as stop:
+            mod.main(argv, client=fake)
+        assert stop.value.code == 2 and fake.ops == [], "b25: %r" % argv
+        assert said in capsys.readouterr().err, "b25: %r" % argv
 
 
 # ---------------------------------------------------------------------------
