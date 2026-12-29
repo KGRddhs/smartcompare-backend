@@ -24,22 +24,39 @@ The rules, in their order:
      set, sample, refill or several of one (multi, "24 ml pack" too). "Gift for her"
      is no set.
   6. The name is the rest in the title's order, written together. Sizes, the words of
-     strength and gender and plain shop words (_DROPPED) leave it. Everything else
-     stays: numbers, single letters, other goods (hair mist, oil, candle), "coffret"
-     or "miniature", and a shop's description, where goods or another name may stand.
-     "Man Intense", "Pour Homme Intense": a gender word in front of one other word
-     stays too. A gift set carries the millilitres and the ounces of its parts, a pack
-     or set of several carries xN.
-  7. A gender word alone is the name where it opens the title ("Pour Homme EDT"), not
-     in "EDP for Women". No name, or one general word ("oud") with neither strength
-     nor gender, gives no key (no_core).
+     strength, of _MEN and _WOMEN (but see 7) and plain shop words (_DROPPED) leave it.
+     Everything else stays: numbers ("one" is 1), single letters, other goods (hair
+     mist, oil, candle), "coffret" or "miniature", and a shop's description, where goods
+     or another name may stand. A gift set carries the millilitres and the ounces of its
+     parts, a pack or set of several carries xN.
+     Only sales text leaves the name: "Ember EDP | Luxury Woody Perfume for Men". It is
+     what stands behind the last bar, in words of _SALES_TEXT alone, and says perfume,
+     fragrance or scent; one kind of scent without a word that sells may be a variety
+     and stays ("Citrus Perfume"). A strength stands between that bar and the one before
+     it, and in front of the title's first strength or size, behind a line's name if
+     there is one ("Ember Collection"), a word that can name a perfume: none of
+     _DROPPED, _PACK, _GOODS and _NO_NAME ("Oud").
+  7. A gender word that opens the title can belong to the name; it is written first.
+     Words for the pack and goods in front of it are passed over, in brackets too:
+     "Tester", "Shower Gel Pour Homme", "(Limited Edition) Uomo", not "Shower Gel for
+     Him". What stands up to the first strength or size decides, whatever follows.
+     Alone there the gender word stays ("Men EDT - Ash").
+     Beside goods and at most one other word it stays if it is one of _LEADING: "Uomo
+     Shower Gel", "Man Intense", not "Men's Intense". Where no gender word stands there,
+     all of the title decides: "EDT Man Intense", not "EDT for Him - Intense".
+     A title with nothing else in it is named by the gender word that opens it ("Pour
+     Homme EDT", "Men EDT"), behind a word for the pack only by one of _LEADING ("Tester
+     Pour Homme"). "For Her EDP" and "EDT Pour Homme" name nothing.
+     No name, or one general word ("oud") with neither strength nor gender, gives no key
+     (no_core).
 
 Two equal keys with a "-" in them do not yet prove one product: whoever joins rows by
 the key decides that with the other keys of the same prefix in view.
 
-Frozen: a stored key is compared with keys made later. Every change that moves a key,
-in this file or in what it uses of kb_parse and kb_text_clean, needs a new KEY_VERSION
-and a new run of scripts/kb_key_backfill.py. tests/test_ck2b_k3_key.py pins the keys.
+Frozen from the first stored key on: it is compared with keys made later. Every change
+that moves a key, in this file or in what it uses of kb_parse and kb_text_clean, then
+needs a new KEY_VERSION and a new run of scripts/kb_key_backfill.py.
+tests/test_ck2b_k3_key.py pins the keys.
 """
 
 from __future__ import annotations
@@ -188,24 +205,39 @@ _WOMEN = frozenset("women woman womens femme femmes her ladies donna damen".spli
 _MEN_NAMED = frozenset("lhomme gentleman gentlemen male masculine masculin lui".split())
 _WOMEN_NAMED = frozenset("lady female feminine feminin elle".split())
 _LETTER = re.compile(r"\( ([mwfu]) \)")
-#: Rule 6: in front of one other word these are part of the name ("Man Intense" is not
+#: Rule 7: in front of one other word these are part of the name ("Man Intense" is not
 #: "Intense for Men"). In front of more words shops write them in either place. The
 #: other words of _MEN and _WOMEN ("Men's", "Ladies") are a shop's word there too.
 _LEADING = frozenset(
     "man homme hommes him uomo herren woman femme femmes her donna damen".split()
 )
-#: ... with "pour" or "for" before it, not in brackets: "(For Him) Ember" is "Ember"
-_FRONT = re.compile(r"(?:\( \) |\| )*(?:(?:pour|for) )?([a-z]+)\b")
 
 #: Rule 5, kind of pack
 _TESTER = re.compile(r"\btester\b")
 _SAMPLE = re.compile(r"\b(?:vials?|samples?|decants?|minis?|miniatures?)\b")
+_SET_WORDS = r"\b(?:gift(?! for\b)|giftset|coffret|sets?|kit|duo|trio)\b"
 _SET = re.compile(
-    r"\b(?:gift(?! for\b)|giftset|coffret|sets?|kit|duo|trio)\b"
-    r"|(?:ml|oz) \+|\+ \d+(?:\.\d+)? ?(?:ml|(?:fl )?oz)\b"
+    _SET_WORDS + r"|(?:ml|oz) \+|\+ \d+(?:\.\d+)? ?(?:ml|(?:fl )?oz)\b"
     r"|[a-z)] \+ "  # "perfume + oil", not "spf 50 + ..."
 )
 _REFILL = re.compile(r"\b(?:refill|refil)\b")
+#: Rules 6 and 7: words for the pack do not count in what opens the title ...
+_PACK = re.compile(
+    "|".join((_SET_WORDS, _TESTER.pattern, _SAMPLE.pattern, _REFILL.pattern))
+)
+#: ... nor do goods, formats and editions
+_GOODS = re.compile(
+    r"\b(?:hair|body|hand|mist|milk|lotion|cream|oil|shower|bath|gel|wash|soap|foam"
+    r"|balm|(?:after ?)?shave|shaving|deodorant|deo|stick|roll(?: ?on)?|bottle|box"
+    r"|discovery|travel|size|limited|special|edition|collection)\b"
+)
+#: Rule 7: the word that opens the title, with "pour" or "for" (group 1) before it.
+#: "Body Mist for Her" and "(For Him) Ember" do not open with the gender word.
+_OVER = r"(?:\||" + _GOODS.pattern + r") "
+_FRONT = re.compile(
+    r"(?:\( \) |\| )*(?:(for )|(?:\( (?:" + _OVER + r")*\) |" + _OVER + r")*(?:pour )?)"
+    r"([a-z]+)\b"
+)
 _COUNT = re.compile(
     r"\b(?:pack|set) of (\d{1,2})\b|\b(\d{1,2}) ?(?:packs?(?! of\b)|pcs?|pieces?)\b"
 )
@@ -214,7 +246,13 @@ _ML_PACK = re.compile(r"\d ?ml pack\b")
 #: Rule 6: sizes, grams (they stay as a word: grams are no size of a variant), words
 _ML = re.compile(r"\b(\d{1,4}(?:\.\d{1,2})?) ?(?:ml)+\b")
 _OZ = re.compile(r"\b(\d{1,4}(?:\.\d{1,2})?) ?(?:fl )?oz\b")
-_GRAMS = re.compile(r"\b(\d{1,4}(?:\.\d{1,2})?) ?(?:gr|gms?|grms?|grams?)\b")
+_GRAMS = re.compile(r"\b(\d{1,4}(?:\.\d{1,2})?) ?(?:gr?|gms?|grms?|grams?)\b")
+#: Rules 6 and 7: the first of these ends what opens the title
+_STATED = re.compile(
+    "|".join(
+        p.pattern for p in (*(p for _, p in _STRENGTHS), _PARFUM, _ML, _OZ, _GRAMS)
+    )
+)
 _DROPPED = (
     _MEN
     | _WOMEN
@@ -225,10 +263,31 @@ _DROPPED = (
     )
 )
 
-#: Rule 7
+#: Rule 6, sales text: words that sell, and kinds of scent. A word stands here only
+#: while it alone tells no two perfumes of one house apart. Floral, oriental, fresh and
+#: premium do that: they stay in the name.
+_SALES = frozenset("luxury niche long lasting elegant refreshing".split())
+_KINDS = frozenset(
+    "woody aromatic fruity spicy citrus gourmand chypre musky aquatic fougere"
+    " sweet".split()
+)
+_SCENT = frozenset("perfume fragrance scent".split())
+_SALES_TEXT = (
+    _SALES | _KINDS | _SCENT | _MEN | _WOMEN | frozenset("unisex for and".split())
+)
+
+#: Rule 7: alone, with neither strength nor gender, these are no name
 _GENERAL = frozenset(
     "oud oudh aoud musk amber rose vanilla saffron sandal sandalwood jasmine leather"
     " white black gold silver red blue bakhoor dehn attar cologne".split()
+)
+#: Rule 6: sales text stays where only a line's name or these words stand in front of it
+_LINE = re.compile(r".*\b(?:collection|line|series)\b")
+_NO_NAME = (
+    _GENERAL
+    | _SALES
+    | _KINDS
+    | frozenset("exclusive private premium new kids pocket paris london dubai".split())
 )
 
 
@@ -325,19 +384,67 @@ def _pack_kind(text: str, count: int) -> str:
     return "multi" if count > 1 or _ML_PACK.search(text) else "bottle"
 
 
+def _named(text: str) -> List[str]:
+    """The words that can be part of a name."""
+    return [word for word in _words(text) if word not in _DROPPED]
+
+
+def _others(text: str) -> AbstractSet[str]:
+    """The words that can name a perfume: none for the pack, no goods."""
+    return set(_named(_GOODS.sub(" ", _PACK.sub(" ", text))))
+
+
+def _opening(text: str) -> str:
+    """The text up to its first strength or size."""
+    stated = _STATED.search(text)
+    return text[: stated.start()] if stated else text
+
+
+def _without_sales_text(text: str) -> str:
+    """Rule 6: the text without its sales text."""
+    head, _bar, tail = text.rpartition("|")
+    words = set(tail.split())
+    if (
+        words <= _SALES_TEXT
+        and words & _SCENT
+        and (words & _SALES or len(words & _KINDS) != 1)
+        and _strength(head.rpartition("|")[2])
+        and _others(_LINE.sub("", _opening(head))) - _NO_NAME
+    ):
+        return head
+    return text
+
+
+def _first(text: str) -> AbstractSet[str]:
+    """The word that opens the text, "pour" passed over."""
+    return set([word for word in _words(text) if word != "pour"][:1])
+
+
 def _name_words(text: str) -> List[str]:
-    """Rule 6 on the title without the house, the gender letter and the count."""
-    opening = [word for word in _words(text) if word != "pour"][:1]
+    """Rules 6 and 7 on the title without the house, the gender letter and the count."""
+    text = _GRAMS.sub(r" \1g ", _without_sales_text(text))
+    # "Tester - Pour Homme", but "Tester Men's" names nothing
+    alone = _first(text) & (_MEN | _WOMEN) or _first(_PACK.sub(" ", text)) & _LEADING
+    front = _opening(text)
     for _label, pattern in _STRENGTHS:
         text = pattern.sub(" ", text)
-    text = _GRAMS.sub(r" \1g ", _OZ.sub(" ", _ML.sub(" ", text)))
-    named = [word for word in _words(text) if word not in _DROPPED]
-    named = ["1" if word == "one" else word for word in named]
-    front = _FRONT.match(" ".join(text.split()))
-    if len(named) == 1 and front and front.group(1) in _LEADING:
-        return [front.group(1)] + named
+    text = _OZ.sub(" ", _ML.sub(" ", text))
+    named = ["1" if word == "one" else word for word in _named(text)]
+    # no gender word in front: "EDT Man Intense", "EDT for Him - Intense"
+    whole = not set(front.split()) & (_MEN | _WOMEN)
+    front = " ".join(_PACK.sub(" ", text if whole else front).split())
+    lead = _FRONT.match(front)
+    stays = _LEADING if _named(front) else _MEN | _WOMEN
+    if (
+        named
+        and len(_others(front)) < 2
+        and lead
+        and lead.group(2) in stays
+        and not (whole and lead.group(1))
+    ):
+        return [lead.group(2)] + named
     # "Pour Homme", "Her": the gender word is the whole name
-    return named or [word for word in opening if word in _MEN | _WOMEN]
+    return named or list(alone)
 
 
 def _parse(brand, title) -> Parsed:
