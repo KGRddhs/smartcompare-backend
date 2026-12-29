@@ -10,7 +10,7 @@ from typing import Optional
 # PO-prompts-04), so both sides of the boundary neutralize the literals.
 # Case-insensitive and whitespace-tolerant: "</ user_input >" is as dangerous
 # as "</USER_INPUT>" to a model doing fuzzy tag matching.
-_PROMPT_REGION_TAG_RE = re.compile(r'(?i)<\s*(/?)\s*(USER_INPUT|SEARCH_RESULTS)\s*>')
+_PROMPT_REGION_TAG_RE = re.compile(r'(?i)<\s*(?:(/)\s*)?(USER_INPUT|SEARCH_RESULTS)\s*>')
 
 
 def neutralize_prompt_tags(text: str) -> str:
@@ -23,7 +23,7 @@ def neutralize_prompt_tags(text: str) -> str:
     """
     if not text:
         return ""
-    return _PROMPT_REGION_TAG_RE.sub(lambda m: f'[{m.group(1)}{m.group(2)}]', text)
+    return _PROMPT_REGION_TAG_RE.sub(lambda m: f'[{m.group(1) or ""}{m.group(2)}]', text)
 
 
 def sanitize_prompt_input(text: Optional[str], max_length: int = 200) -> str:
@@ -85,7 +85,7 @@ _INJECTION_PATTERNS = [
     r'(?i)disregard\s+(all\s+)?(previous\s+)?instructions',
     # Literal prompt-region tags (M18 PO-prompts-04): angle-bracket tag syntax
     # only, so plain prose like "user input" or "search results" never flags.
-    r'(?i)<\s*/?\s*(user_input|search_results)\s*>',
+    r'(?i)<\s*(?:/\s*)?(user_input|search_results)\s*>',
 ]
 
 

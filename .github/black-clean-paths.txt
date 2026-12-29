@@ -65,10 +65,13 @@ tests/test_registry_ounass_bh_l12.py
 tests/test_robots_limits.py
 tests/test_route_introspection.py
 tests/test_s81_d03_deny_and_guards.py
+tests/test_first_place.py
 tests/test_s81_s05_request_context.py
 tests/test_sv0_early_read.py
 app/services/llm_router.py
 tests/test_s81_s06_router_gate_rows.py
+tests/test_answer_fence.py
+tests/test_time_room.py
 app/services/llm_credential_health.py
 app/services/llm_credential_probe.py
 tests/test_inc_mon1_credential_health.py
@@ -87,9 +90,12 @@ tests/test_inc_i2b_addenda.py
 tests/test_inc_i2b_fix1.py
 tests/test_inc_sec1_app_user_access.py
 tests/test_inc_u1b_lift_rule_f.py
+tests/test_link2_house_truth.py
 tests/test_photo2_reader_words.py
+tests/test_fold_length.py
 tests/test_inc_i2c_guard_recall.py
 tests/test_inc_i2c_fix1.py
+tests/test_log_red3_error_lines.py
 tests/test_link_bound_text_length.py
 app/services/robots_linear.py
 scripts/kb_import_plan.py
@@ -131,4 +137,8 @@ scripts/gate_count.py
 tests/test_gate_count.py
 tests/test_price_floor_stored.py
 tests/test_sv0_lowest_first.py
+app/services/stored_price_key.py
+tests/test_ck2b_p2_6_key_reading.py
+tests/test_ck2b_p2_6_hook.py
+tests/test_ck2b_p2_6_pack_price.py
 tests/test_sv0_old_witness.py

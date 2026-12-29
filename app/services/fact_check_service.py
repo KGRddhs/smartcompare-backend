@@ -123,10 +123,10 @@ _UNIT_CORE = r"gb|tb|mb|ml|oz|mm|hz|mah|inch(?:es)?|kg|mcg|mg|g|iu|l|w"
 # only ever says "in" degrades that pair to "unverified" — absent, never a
 # manufactured contradiction.
 _VALUE_NUM_UNIT_RE = re.compile(
-    r"(\d+(?:\.\d+)?)\s*(" + _UNIT_CORE + r"|in|\")(?![a-z0-9])", re.I
+    r"(?<!\d)(\d+(?:\.\d+)?)\s*(" + _UNIT_CORE + r"|in|\")(?![a-z0-9])", re.I
 )
 _SNIPPET_NUM_UNIT_RE = re.compile(
-    r"(\d+(?:\.\d+)?)\s*(" + _UNIT_CORE + r"|\")(?![a-z0-9])", re.I
+    r"(?<!\d)(\d+(?:\.\d+)?)\s*(" + _UNIT_CORE + r"|\")(?![a-z0-9])", re.I
 )
 _UNIT_ALIASES = {"inches": "inch", "in": "inch", '"': "inch"}
 
@@ -148,8 +148,11 @@ def _extract_number_units(text: str, *, value_side: bool):
             continue
         spans.append(m.span(1))
     loose = []
+    at = 0  # the first pair that ends behind the number
     for m in re.finditer(r"\d+(?:\.\d+)?", text):
-        if any(s <= m.start() < e for (s, e) in spans):
+        while at < len(spans) and spans[at][1] <= m.start():
+            at += 1
+        if at < len(spans) and spans[at][0] <= m.start():
             continue
         loose.append(m.group(0))
     return pairs, loose

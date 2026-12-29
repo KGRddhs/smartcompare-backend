@@ -9997,10 +9997,9 @@ class StructuredComparisonService:
                         )
                     else:
                         logger.info(
-                            "[PRICE] nogenuine sentinel NOT planted for %s: the clobber "
+                            "[PRICE] nogenuine sentinel NOT planted: the clobber "
                             "guard kept a genuine L1 price, so this Tier-3 estimate is "
-                            "the OPPOSITE of a structural dead-end (#54 x #53)",
-                            cache_key,
+                            "the OPPOSITE of a structural dead-end (#54 x #53)"
                         )
                 price["_cached"] = False
                 return price
@@ -10527,16 +10526,16 @@ class StructuredComparisonService:
                     _identity_ok = True
                 if _identity_ok:
                     logger.info(
-                        "[PRICE] tier-3 estimate NOT cached for %s: L1 already holds a "
+                        "[PRICE] tier-3 estimate NOT cached: L1 already holds a "
                         "genuine %s price (concurrent write protected)",
-                        cache_key, (existing or {}).get("source_method"),
+                        (existing or {}).get("source_method"),
                     )
                     return False
                 logger.info(
-                    "[PRICE] tier-3 clobber guard STOOD DOWN for %s: the genuine %s L1 "
-                    "entry FAILS identity revalidation (cat=%s), so the read path "
+                    "[PRICE] tier-3 clobber guard STOOD DOWN for a genuine %s L1 "
+                    "entry: it FAILS identity revalidation (cat=%s), so the read path "
                     "discards it on every read — writing the estimate",
-                    cache_key, (existing or {}).get("source_method"), category,
+                    (existing or {}).get("source_method"), category,
                 )
         await _cache_set_async(cache_key, price, PRICE_CACHE_TTL // 2)
         self._save_price_to_db(cache_key, brand, name, variant, region, price)

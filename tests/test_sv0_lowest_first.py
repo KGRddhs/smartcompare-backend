@@ -1,4 +1,4 @@
-"""PRICE-LOWEST: of the prices read lately, the lowest goes first (rows W01 to W19).
+"""PRICE-LOWEST: of the prices read lately, the lowest goes first (rows W01 to W20).
 
 ENABLE_SV0_LOWEST_FIRST has two words, "dry" and "apply" (absent or any other word: off; read
 per call and only where a shop's price came through the offer rules). Off, the stored price
@@ -8,7 +8,8 @@ the others follow in the same way; the first one that no check refuses is shown.
 such a check refuses settles no doubt between two others: the rule against far prices is asked
 again without it, and only the price of today stands in any case. The rules that let a price
 through stay as they are and run once; no read is added. "dry" shows the price of today; both
-words write one line of numbers.
+words write one line of numbers. A fault in the order is named in one line instead, and the price
+of today is shown.
 
 RED rows fail at the base on an assertion; CONTROL rows pass at the base and after the build.
 Each row is a module-level ``rule_<row>(mp, caplog, mod)`` called by its test (the pattern of the
@@ -621,6 +622,10 @@ def rule_w08(mp, caplog, mod):
         assert len(out.numbers) == lines, (value, out.numbers)
 
 
+UNCOUNTED = "[SV0L] not counted: RuntimeError"
+UNORDERED = "[SV0L] not ordered: RuntimeError"
+
+
 def _broken(*args, **kw):
     raise RuntimeError("Testhouse")
 
@@ -628,17 +633,95 @@ def _broken(*args, **kw):
 def rule_w09(mp, caplog, mod):
     offers = SHELVES["a dearer shop read last"][0]
     for name in ("_lowest_first", "_first_shown"):
+        for word, said in ((DRY, UNCOUNTED), (APPLY, UNORDERED)):
+            with mp.context() as m:
+                m.setattr(mod, name, _broken, raising=False)
+                # a fault of the count or of the order is named, and the price of today is shown
+                out = _ask(m, caplog, mod, offers, word)
+                _answer(out, offers, 0, (name, word))
+                assert out.numbers == [said], (name, word)
+                assert out.warnings == [] and out.errors == [], (name, word)
+                own, early = _both(m, caplog, mod, offers, word, None)
+                assert own == early, (name, word, own, early)
+                assert (own[0], own[2]) == (_snap(out.pd), [said]), (name, word)
+
+
+def _fails_at(mod, *calls):
+    """The choice of the price, but for these calls of it (from one on; the last one: and all after
+    it, where it is None)."""
+    count, real = [0], mod._first_shown
+    since = calls[-2] if calls[-1] is None else 99
+
+    def _first(*args):
+        count[0] += 1
+        if count[0] in calls or count[0] > since:
+            raise RuntimeError("Testhouse")
+        return real(*args)
+
+    return _first
+
+
+def _fails_for(mod, *hosts):
+    """The last checks, but for the offers of these shops."""
+    real = mod._last_checks
+
+    def _checks(ps, slot, offer, ctx):
+        if offer["host"] in hosts:
+            raise RuntimeError("Testhouse")
+        return real(ps, slot, offer, ctx)
+
+    return _checks
+
+
+# the offers, the shops whose last checks fail, the answer without the switch
+FAULTY = {
+    "the lowest one": (((A, 1, 25.0), (B, 1.4, 22.0)), (B,), 0),
+    "one that would be passed over": (((A, 1, 22.0), (B, 1.4, 25.0)), (B,), 0),
+    "the shop of the live result is the one of today": (
+        ((A, 1, 25.0, LIVE), (B, 1.4, 22.0)),
+        (B,),
+        SAME_SHOP,
+    ),
+    "the one of today has a title of another size": (
+        ((A, 1, 25.0, TITLE), (B, 1.4, 22.0)),
+        (B,),
+        "title_size",
+    ),
+    "the one of today": (((A, 1, 25.0), (B, 1.4, 22.0)), (A,), "read_failed"),
+}
+# the calls of the choice that fail while an early read is taken; the place of the price that is shown,
+# the early read's own line of numbers, and the lines of the order
+USED, UNUSED = "1 1 0 0 0 0 0", "1 0 1 0 0 0 0"  # (unused: the step reads itself)
+TAKEN = (
+    ((1,), 0, USED, lambda line: [UNORDERED]),  # in the early read: today's price
+    ((2,), 1, UNUSED, lambda line: [UNORDERED, line]),  # as it is taken: read again
+    ((2, None), 0, UNUSED, lambda line: [UNORDERED, UNORDERED]),
+    ((3,), 1, USED, lambda line: [UNCOUNTED]),
+)
+
+
+def rule_w20(mp, caplog, mod):
+    """A fault at one place of the order."""
+    for name, (offers, hosts, today) in FAULTY.items():
         with mp.context() as m:
-            m.setattr(mod, name, _broken, raising=False)
-            # a fault of the count is named, and the price of today is shown
-            out = _ask(m, caplog, mod, offers, DRY)
-            _answer(out, offers, 0, name)
-            assert out.numbers == ["[SV0L] not counted: RuntimeError"], name
-            assert out.warnings == [] and out.errors == [], name
+            m.setattr(mod, "_last_checks", _fails_for(mod, *hosts))
+            off = _ask(m, caplog, mod, offers, None)
+            _answer(off, offers, today, name)
+            out = _ask(m, caplog, mod, offers, APPLY)
+            assert _snap(out.pd) == _snap(off.pd) and out.r0 == off.r0, (name, out.r0)
+            assert out.numbers == [UNORDERED], (name, out.numbers)
+            assert out.warnings == off.warnings and out.errors == [], name
+            if today != "read_failed":
+                own, early = _both(m, caplog, mod, offers, APPLY, None)
+                assert own == early and own[1][0] == out.r0, (name, own, early)
+                assert own[0] == _snap(out.pd), name
+    offers, _today, _lowest, line = SHELVES["a dearer shop read last"]
+    for calls, place, count, lines in TAKEN:
+        with mp.context() as m:
             store, data = _scene(m, offers)
-            m.setenv(LOWEST_SWITCH, DRY)
-            clock = {"t": MONO + (LATE - NOW).total_seconds()}
-            early = _flow(
+            _set(m, LOWEST_SWITCH, APPLY)
+            m.setattr(mod, "_first_shown", _fails_at(mod, *calls))
+            out = _flow(
                 m,
                 caplog,
                 mod,
@@ -646,13 +729,13 @@ def rule_w09(mp, caplog, mod):
                 products=[_prod(ASK_A), _vision()],
                 pair=(ASK_A, OTHER),
                 store=store,
-                clock=clock,
+                clock={"t": MONO + (LATE - NOW).total_seconds()},
             )
-            assert early.step == [] and _snap(early.pd) == _snap(out.pd), name
-            # a fault of the order is one of the read: the slot stays as it was
-            out = _ask(m, caplog, mod, offers, APPLY)
-            _answer(out, offers, "read_failed", name)
-            assert out.warnings == ["[SV0] read failed: RuntimeError"], name
+        shown = out.pd[0]["price"]
+        assert (shown["retailer"], shown["amount"]) == offers[place][::2], calls
+        assert out.reasons[0] == "served" and out.count == count, (calls, out.counts)
+        assert out.step == ([(0,)] if count == UNUSED else []), (calls, out.step)
+        assert _numbers(caplog) == out.warnings == lines(*_line(line)), calls
 
 
 def rule_w10(mp, caplog, mod):
@@ -822,7 +905,7 @@ TWO = (  # two bottles asked: the offers of each, the numbers of its line
 )
 
 
-def rule_w16(mp, caplog, mod):
+def _two_bottles():
     names = ((F_ID, BRAND_A, F_NAME), (QH_BETA_ID, "Testhouse Beta", QH_BETA))
     store = Store()
     for name, (offers, _four) in zip(names, TWO, strict=True):
@@ -832,6 +915,11 @@ def rule_w16(mp, caplog, mod):
             if name[0] != F_ID:
                 url = url.replace("alpha-ember-nine", "beta-quiet-harbour")
             store.offer(size, host, url, amount=amount, days=days, now=LATE)
+    return store
+
+
+def rule_w16(mp, caplog, mod):
+    store = _two_bottles()
     clock = {"t": MONO + (LATE - NOW).total_seconds()}
     for word in (None, DRY, APPLY):
         for early in (None, "true"):
@@ -845,6 +933,15 @@ def rule_w16(mp, caplog, mod):
             want = _line(*[numbers for _offers, numbers in TWO])
             assert _numbers(caplog) == (want if word else []), (word, early)
             assert out.step == ([] if early else [(0, 1)]), (word, early, out.step)
+    # a fault in the order of one bottle leaves the other one as it is
+    for early in (None, "true"):
+        with mp.context() as m:
+            m.setattr(mod, "_last_checks", _fails_for(mod, B))
+            m.setenv(LOWEST_SWITCH, APPLY)
+            out = _flow(m, caplog, mod, store=store, early=early, clock=clock)
+        got = [(pd["price"]["retailer"], pd["price"]["amount"]) for pd in out.pd]
+        assert got == [(A, 25.0), (Y, 20.0)], (early, got, out.lines)
+        assert _numbers(caplog) == [UNORDERED, *_line(TWO[1][1])], early
 
 
 FIVE = tuple((host, 1 + n / 10, 25.0 - n) for n, host in enumerate((A, B, C, X, Y)))
@@ -1014,7 +1111,7 @@ def test_w08_the_words_of_the_switch(monkeypatch, caplog):
 
 
 def test_w09_a_fault(monkeypatch, caplog):
-    """W09 RED: of the count: today's price and a warning; of the order: the read failed."""
+    """W09 RED: of the count or of the order: today's price and one line."""
     _hold(rule_w09, monkeypatch, caplog)
 
 
@@ -1083,3 +1180,8 @@ def test_w18_an_early_read_that_is_late_or_fails(monkeypatch, caplog):
 def test_w19_the_display_check_refuses_an_amount(monkeypatch, caplog):
     """W19 RED: the next price is shown; the check is asked with the asked name."""
     _hold(rule_w19, monkeypatch, caplog)
+
+
+def test_w20_a_fault_at_one_place(monkeypatch, caplog):
+    """W20 RED: of one shop's last checks, or of one choice while an early read is taken."""
+    _hold(rule_w20, monkeypatch, caplog)

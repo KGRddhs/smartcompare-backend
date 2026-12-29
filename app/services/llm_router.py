@@ -100,7 +100,7 @@ _ACCEPTED_KWARGS = frozenset(
 # R-S06-1 (b): the no-format JSON sites get this line and the Claude-branch
 # fence strip; the base parsers stay untouched.
 JSON_ONLY_INSTRUCTION = "Return only the JSON value, with no prose and no code fences."
-_FENCE_RE = re.compile(r"^\s*```[A-Za-z0-9_-]*[ \t]*\r?\n?(.*?)\r?\n?\s*```\s*$", re.S)
+_FENCE_OPEN_RE = re.compile(r"\s*```[A-Za-z0-9_-]*[ \t]*\r?\n?")
 _DATA_URL_RE = re.compile(r"^data:([^;,]+);base64,(.*)$", re.S)
 
 # ---------------------------------------------------------------------------
@@ -1119,6 +1119,15 @@ async def guarded_anthropic_create(
 # ---------------------------------------------------------------------------
 # route(): the one entry every site calls
 # ---------------------------------------------------------------------------
+def _without_fence(text: str) -> str:
+    """What stands inside the code fence around ``text``; without one, ``text``."""
+    opening = _FENCE_OPEN_RE.match(text)
+    end = text.rstrip()
+    if opening and end.endswith("```") and len(end) - 3 >= opening.end():
+        return text[opening.end() : len(end) - 3].rstrip()
+    return text
+
+
 def _normalise(site: str, spec: SiteSpec, result: ClaudeChatResult) -> ClaudeChatResult:
     """The Claude branch only: strip a code fence at a no-format JSON site
     (R-S06-1 (b)) and unwrap vision_v1's {"products": [...]} to the array string
@@ -1126,9 +1135,7 @@ def _normalise(site: str, spec: SiteSpec, result: ClaudeChatResult) -> ClaudeCha
     message = result.choices[0].message
     content = message.content
     if spec.expects_json and spec.output_schema is None and isinstance(content, str):
-        match = _FENCE_RE.match(content)
-        if match:
-            content = match.group(1)
+        content = _without_fence(content)
     if site == "vision_v1" and isinstance(content, str):
         try:
             obj = json.loads(content)
