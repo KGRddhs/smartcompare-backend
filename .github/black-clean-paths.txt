@@ -140,3 +140,10 @@ tests/test_ck2b_p2_6_key_reading.py
 tests/test_ck2b_p2_6_hook.py
 tests/test_ck2b_p2_6_pack_price.py
 tests/test_sv0_old_witness.py
+app/services/category_rules/__init__.py
+app/services/category_rules/lists.py
+app/services/category_rules/readers.py
+app/services/category_rules/keys.py
+app/services/category_rules/pairs.py
+tests/test_category_rules.py
+tests/test_category_rules_cases.py
