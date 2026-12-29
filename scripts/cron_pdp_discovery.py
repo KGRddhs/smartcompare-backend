@@ -8,6 +8,10 @@ true / 1 / yes / on -> DRY RUN (reads robots.txt and the declared sitemaps under
 the named agent, counts per host, writes nothing); apply -> one queued kb_gaps
 row per (juice, host) match (field ``pdp_<sha256(host)[:16]>``, demand_count 0,
 the canonical PDP URL as the hint; a re-discovery updates last_seen only).
+Only a shop whose recorded terms verdict is ``allowed`` is asked for anything,
+its robots.txt and its CDX pages included; the others are counted as ``tos``,
+or as ``no_record`` when their robots.txt was never read. A robots.txt that has
+moved to another host is not followed.
 ENABLE_CC_CDX (house boolean) + a valid KB_CC_INDEX: the CDX leg, inert
 otherwise; it follows the parent's mode.
 
@@ -196,7 +200,7 @@ async def _cdx(run: HostRun, fetcher: Any, index: str, state: Dict[str, Any]) ->
 
 
 async def discover_host(run: HostRun, fetcher: Any, now: Any, state: Dict[str, Any]) -> None:
-    """The host's origin gate, its robots.txt, then at most MAX_DECLARED
+    """The host's terms and origin gate, its robots.txt, then at most MAX_DECLARED
     same-site, robots-allowed declared sitemaps through the channel's collector."""
     from app.services import robots_eval as re_
     from app.services import sitemap_discovery_service as sds
@@ -206,11 +210,11 @@ async def discover_host(run: HostRun, fetcher: Any, now: Any, state: Dict[str, A
     if not isinstance(origin, str) or not origin:
         run.reason = "no_record"
         return
-    reason = common.url_gate(run.row, origin + "/", now)
+    reason = common.url_gate(run.row, origin + "/", now, require_tos=True)
     if reason is not None:
         run.reason = reason
         return
-    res = await fetcher.get(origin + "/robots.txt", run.row, now, gate=False, timeout=20.0)
+    res = await fetcher.get(origin + "/robots.txt", run.row, now, timeout=20.0)
     if res.refused is None and common.ok_status(res.status):
         body: Optional[str] = res.body
     elif res.refused is None and res.status in (404, 410):
@@ -222,7 +226,8 @@ async def discover_host(run: HostRun, fetcher: Any, now: Any, state: Dict[str, A
     if body is not None:
         bare = sds._bare_host(origin)
         kept = [u for u in re_.sitemaps(body)
-                if sds._same_site(u, bare) and common.url_gate(run.row, u, now) is None][:MAX_DECLARED]
+                if sds._same_site(u, bare)
+                and common.url_gate(run.row, u, now, require_tos=True) is None][:MAX_DECLARED]
         run.sitemaps = len(kept)
         netloc = (urlsplit(origin).netloc or "").lower()
 
@@ -305,7 +310,7 @@ async def _run(args: argparse.Namespace, mode: str, client: Any) -> int:
         logger.warning("%s KB read failed (%s)", PREFIX, type(exc).__name__)
         return 0
     observed = common._now()
-    fetcher = common.PoliteFetcher()
+    fetcher = common.PoliteFetcher(require_tos=True)
     writer = common.KbWriter(client)
     state: Dict[str, Any] = {}
     report: Dict[str, Any] = {"hosts": []}
