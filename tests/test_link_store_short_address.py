@@ -271,7 +271,16 @@ def test_the_short_form_of_an_address(address):
     )
 
 
-@pytest.mark.parametrize("value", [None, 7, b"https://shop-a.example/p?a=1", ["x"], {}])
+class _Speaks:
+    """No text, though its text form is an address."""
+
+    def __str__(self):
+        return "https://shop-a.example/p?a=1"
+
+
+@pytest.mark.parametrize(
+    "value", [None, 7, b"https://shop-a.example/p?a=1", ["x"], {}, _Speaks()]
+)
 def test_the_short_form_of_no_address(value):
     assert _need("short_address")(value) == ""
 
