@@ -665,6 +665,16 @@ CASES = {
         ("1", "0"),
         (0, 0, 0),
     ),
+    # where one for men is there in the asked strength, neither of the two answers
+    "a listing without a gender before a unisex one, and one for men": (
+        ASK_A,
+        "full unisex men",
+        [("full", HOST_A, 30.0, 2.0), ("unisex", HOST_B, 60.0, 1.0)],
+        ("served", 0),
+        ("audience_doubt", None),
+        ("-", "-"),
+        (2, 0, 0),
+    ),
     # one page under both titles, read in either order: the price is that of the first listing
     "a page under two titles": (
         ASK_A,
@@ -1006,6 +1016,31 @@ AGES = {
         ("age", None),
         ("served", 1),
         ("-", "1"),
+    ),
+    # what speaks is the price that its shop asked, and not the crossed-out one beside it
+    "unisex listings near an old price beside a crossed-out one": (
+        None,
+        [
+            ("full", HOST_A, 44.0, 8.0, {"lvs": "sale"}),
+            ("full", HOST_A, 84.0, 8.0, {"lvs": "list"}),
+            ("unisex", HOST_B, 35.0, 1.0),
+            ("unisex", HOST_C, 36.0, 0.5),
+        ],
+        ("age", None),
+        ("served", 3),
+        ("-", "1"),
+    ),
+    # where nobody knows which of its two prices it is, both speak
+    "a unisex listing near one of two old prices of a shop": (
+        None,
+        [
+            ("full", HOST_A, 44.0, 8.0),
+            ("full", HOST_A, 84.0, 8.0, {"end": SLUG + "-1"}),
+            ("unisex", HOST_B, 36.0, 1.0),
+        ],
+        ("age", None),
+        ("far_price", None),
+        ("-", "-"),
     ),
     "an old price before a young unisex listing": (
         "true",

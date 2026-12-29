@@ -1210,7 +1210,9 @@ def _one_look(ps: Any, dh: Any, offers: List[Dict[str, Any]], shops: Dict[str, D
                 pool_kept[host] = pk
             speaking += [pk] if pk is not None else pool_pass
         elif ctx.get("plain") is not None:  # CK2b-P2-6: over the age limit it still speaks, not here
-            speaking += [o for o in cands if _warns(ps, dh, o, shop, {**ctx, "now": o["seen"]})]
+            late = [o for o in cands if _warns(ps, dh, o, shop, {**ctx, "now": o["seen"]})]
+            lk, _lr = _collision(late)  # its price, not the one that is crossed out beside it
+            speaking += [lk] if lk is not None else late
         if longer:  # PRICE-LIFE: the shop's price in the pool of the seven days
             yk, _yr = _collision([o for o in pool_pass if (ctx["now"] - o["seen"]).total_seconds() <= SV0_MAX_AGE_SECONDS])
             if yk is not None:

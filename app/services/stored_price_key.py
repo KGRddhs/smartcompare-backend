@@ -141,9 +141,10 @@ class _Listing:
 
     product_id: str
     brand: str
-    # as the key writes it, and in a name: "Parfums de Velmora". "" where no word is left of
-    # the brand, or where the key cannot read the title
-    houses: FrozenSet[str]
+    # as the key writes it, and as the brand of any of its listings stands in a name:
+    # "Parfums de Velmora". "" where no word is left of the brand, or where the key cannot
+    # read the title
+    houses: AbstractSet[str]
     asked: store_key.Parsed
     title: store_key.Parsed
     signs: FrozenSet[str]
@@ -185,6 +186,9 @@ class KeyReading:
         self._listings: Dict[str, _Listing] = {}
         # the same listings, and once more the ones that _loosely or _head reads otherwise
         self._heard: List[_Listing] = []
+        # one set for all listings of a house: what one of them hears of men or women in
+        # the title of another brand, each of them hears
+        spelled: Dict[str, Set[str]] = {}
         self.applies = (
             strength in STRENGTHS
             and not kb_parse.has_arabic_letter(name + typed)
@@ -196,10 +200,12 @@ class KeyReading:
             in_names = "".join(store_key._name_words(store_key._plain(brand)))
             for text in dict.fromkeys((stored, _loosely(stored), _head(stored))):
                 title = self._read(brand, text)
+                houses = spelled.setdefault(title.house, {title.house})
+                houses.add(in_names)
                 listing = _Listing(
                     product_id=row["id"],
                     brand=brand,
-                    houses=frozenset({title.house, in_names}),
+                    houses=houses,
                     asked=self._read(brand, name),
                     title=title,
                     signs=_signs(text),

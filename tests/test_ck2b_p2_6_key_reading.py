@@ -590,6 +590,36 @@ def test_ck2b_p2_6_09c_a_house_as_names_write_it(monkeypatch):
         assert _reading(rows, "Ember Nine EDP").product("p0") == "conc_mismatch", title
 
 
+@pytest.mark.parametrize(
+    "exact, unisex", ((TH, "TH"), ("TH", TH), ("TH", "TH"), (TH + " London", "TH"))
+)
+def test_ck2b_p2_6_09f_one_house_hears_the_same(monkeypatch, exact, unisex):
+    """A title under a shop's own brand names the house as one of its listings does. What
+    it says of men is a doubt for all of them, also for the one that says "unisex".
+    """
+    key = importlib.import_module("app.services.kb_store_key")
+    others = ("th", "testhouselondon")
+    monkeypatch.setitem(key._HOUSES, "testhouse", others)
+    for other in others:
+        monkeypatch.setitem(key._HOUSE_OF, other, "testhouse")
+    rows = [_row("Ember Nine EDP", 0, exact), _row("Ember Nine Unisex EDP", 1, unisex)]
+    reading = _reading(rows, "Ember Nine EDP")
+    assert reading.product("p0") is None and reading.product("p1") is None
+    doubt = ["audience_doubt", "gender_not_asked"]
+    for title in ("TH Ember Nine for Men EDP", "Ember Nine by TH for Men EDP 50ml"):
+        reading = _reading([*rows, _row(title, 2, "Scent Corner")], "Ember Nine EDP")
+        assert [reading.product(i) for i in ("p0", "p1")] == doubt, title
+        assert reading.beside("p0") == reading.beside("p1") == {"p0", "p1", "p2"}
+    # and where only the page address of that listing says it
+    rows.append(_row("TH Ember Nine EDP", 2, "Scent Corner"))
+    reading = _reading(rows, "Ember Nine EDP")
+    assert reading.beside("p0") == reading.beside("p1") == {"p2"}
+    offers = {0: ("p0", "a", "ember-nine-edp"), 1: ("p1", "b", "ember-nine-edp")}
+    assert reading.rank(offers, {"p0", "p1"}) == {0: 0, 1: 1}
+    offers[2] = ("p2", "c", "th-ember-nine-for-men-edp")
+    assert reading.rank(offers, {"p0", "p1"}) == {}
+
+
 def test_ck2b_p2_6_09d_a_brand_that_is_no_house():
     """No word is left of it. In a title such a word may be the strength: the key takes it
     out as the house, and a "Parfum" would answer as a bottle that says nothing."""
@@ -945,9 +975,13 @@ def test_ck2b_p2_6_18_every_small_store():
                         if one[1] and genders == {gender}:
                             twins.add(("EDP", None))
                         may = may and bool(twins & set(others))
-                    got = _reading(rows, name, gender=gender).product("p0")
-                    assert (got is None) == may, (one, others, gender, got)
+                    reading = _reading(rows, name, gender=gender)
+                    said = [reading.product("p%d" % n) for n in range(len(stated))]
+                    assert (said[0] is None) == may, (stated, gender, said)
                     answered += may
+                    # what is open between men and women is open for "unisex" too
+                    if gender is None and "audience_doubt" in said:
+                        assert None not in said, (stated, said)
     assert answered > 200
 
 
