@@ -484,7 +484,7 @@ def _life(name):
 
 def _line(*numbers):
     """The lines of numbers as they are written (None: none)."""
-    text = "[SV0L] changed=%d drop=%d gained=%d late=%d"
+    text = "[SV0L] changed=%d drop=%d gained=%d late=%d lost=0"
     return [text % four for four in numbers if four is not None]
 
 
@@ -691,11 +691,11 @@ FAULTY = {
 }
 # the calls of the choice that fail while an early read is taken; the place of the price that is shown,
 # the early read's own line of numbers, and the lines of the order
-USED, UNUSED = "1 1 0 0 0 0 0", "1 0 1 0 0 0 0"  # (unused: the step reads itself)
+USED = "1 1 0 0 0 0 0"
 TAKEN = (
     ((1,), 0, USED, lambda line: [UNORDERED]),  # in the early read: today's price
-    ((2,), 1, UNUSED, lambda line: [UNORDERED, line]),  # as it is taken: read again
-    ((2, None), 0, UNUSED, lambda line: [UNORDERED, UNORDERED]),
+    ((2,), 0, USED, lambda line: [UNORDERED]),  # as it is taken: the same
+    ((2, None), 0, USED, lambda line: [UNORDERED]),
     ((3,), 1, USED, lambda line: [UNCOUNTED]),
 )
 
@@ -734,7 +734,7 @@ def rule_w20(mp, caplog, mod):
         shown = out.pd[0]["price"]
         assert (shown["retailer"], shown["amount"]) == offers[place][::2], calls
         assert out.reasons[0] == "served" and out.count == count, (calls, out.counts)
-        assert out.step == ([(0,)] if count == UNUSED else []), (calls, out.step)
+        assert out.step == [], (calls, out.step)
         assert _numbers(caplog) == out.warnings == lines(*_line(line)), calls
 
 
