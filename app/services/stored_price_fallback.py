@@ -49,6 +49,15 @@ writes the same line of what it changed. No word adds a read or a run of the off
 several prices is the first to be a smaller bottle or a tester that no word tells apart: "apply" is meant
 for a service on which the other checks against those are on.
 
+OLD-WITNESS: ``ENABLE_SV0_OLD_WITNESS`` (default OFF, the same idiom, read PER CALL and only where the
+newest price of the bottle at a shop is older than seven days). On, such a price of at most fourteen days
+speaks against the younger ones, unless the shop itself was read since: then it is known to be over. A
+price then has to stand in the rule against far prices twice: among the prices of at most seven days, as
+before, and once more with these older ones beside them. So an older price only holds a younger one back:
+it settles no doubt between two of them and is not shown for it. Where the older ones hold back all that
+would be shown, the word is ``far_price`` and PRICE-LIFE's longer look is not taken; that look itself
+stays as it is. No read is added.
+
 What it does. For a Bahrain fragrance comparison, ONE step after the fairness
 reconcile and the two pre-scoring guards (and before scoring and any yield) looks
 at each product slot whose price the user would NOT see, decided by the builder's
@@ -124,9 +133,10 @@ from urllib.parse import urlsplit
 
 logger = logging.getLogger(__name__)
 
-#: what the rule against far prices asks: the price of each shop that speaks of the bottle, and in the
-#: longer look of PRICE-LIFE its price of at most seven days
-Voices = Tuple[Dict[str, float], Dict[str, float]]
+#: what the rule against far prices asks: the price of each shop that speaks of the bottle; in the
+#: longer look of PRICE-LIFE its price of at most seven days; OLD-WITNESS: before that look the older
+#: prices that only speak against the others
+Voices = Tuple[Dict[str, float], Dict[str, float], Dict[str, float]]
 
 # --------------------------------------------------------------------------- the switch
 SV0_SWITCH = "ENABLE_SV0_STORED_PRICE"
@@ -148,6 +158,9 @@ SV0_PRICE_LIFE_SWITCH = "ENABLE_SV0_PRICE_LIFE"
 SV0_LOWEST_SWITCH = "ENABLE_SV0_LOWEST_FIRST"
 SV0_LOWEST_DRY = "dry"
 SV0_LOWEST_APPLY = "apply"
+#: OLD-WITNESS: a shop's price of more than seven and at most fourteen days may speak against the younger
+#: ones (default OFF; read per call, only where a shop's newest price of the bottle is that old).
+SV0_OLD_WITNESS_SWITCH = "ENABLE_SV0_OLD_WITNESS"
 
 # --------------------------------------------------------------------------- the relations
 SV0_PRODUCTS_TABLE = "kb_products"
@@ -303,6 +316,12 @@ def _price_life_on() -> bool:
     """PRICE-LIFE: True iff the price life switch is truthy. Read PER CALL, and only where no
     shop's price came through the offer rules (never with the main switch off)."""
     return os.getenv(SV0_PRICE_LIFE_SWITCH, "").strip().lower() in _TRUTHY
+
+
+def _old_witness_on() -> bool:
+    """OLD-WITNESS: True iff the old witness switch is truthy. Read PER CALL, and only where a shop's
+    newest price of the bottle is older than seven days (never with the main switch off)."""
+    return os.getenv(SV0_OLD_WITNESS_SWITCH, "").strip().lower() in _TRUTHY
 
 
 def _lowest_mode() -> str:
@@ -1020,18 +1039,26 @@ def _median(values: List[float]) -> float:
 
 def _without(voices: Voices, hosts: Collection[str]) -> Voices:
     """What the shops say but for these. The young prices of PRICE-LIFE stay: each price that came
-    through the rules has been held against every one of them."""
-    pool, young = voices
-    return {host: a for host, a in pool.items() if host not in hosts}, young
+    through the rules has been held against every one of them. So do the older ones of OLD-WITNESS."""
+    pool, young, old = voices
+    return {host: a for host, a in pool.items() if host not in hosts}, young, old
 
 
 def _far(amount: float, voices: Voices) -> bool:
     """Step 8: True where this price is too far from what the other shops say: from the one other price,
     or from the middle price of three or more. In a longer look (PRICE-LIFE) also where it is too far from
-    any shop's price of at most seven days, or where two of those are too far from each other."""
-    pool, young = (list(part.values()) for part in voices)
+    any shop's price of at most seven days, or where two of those are too far from each other. OLD-WITNESS:
+    also where it is too far once the older prices speak beside the others. They are asked on top and not
+    instead: a middle price among them settles no doubt between two younger ones."""
+    pool, young, old = (list(part.values()) for part in voices)
     if young and max(amount, *young) > SV0_FAR_RATIO * min(amount, *young):
         return True
+    return _apart(amount, pool) or (bool(old) and _apart(amount, pool + old))
+
+
+def _apart(amount: float, pool: List[float]) -> bool:
+    """Whether this one of the prices is too far from the other one, or from the middle one of three
+    or more."""
     if len(pool) == 2:
         a, b = sorted(pool)
         return b > SV0_FAR_RATIO * a
@@ -1055,6 +1082,7 @@ def _verdicts(ps: Any, dh: Any, offers: List[Dict[str, Any]], shops: Dict[str, D
     shop_reason: Dict[str, str] = {}
     longer = ctx.get("max_age", 0) > SV0_MAX_AGE_SECONDS  # PRICE-LIFE
     young: Dict[str, float] = {}
+    old: Dict[str, float] = {}
     for host in sorted(by_host):
         rows = by_host[host]
         shop = shops.get(host)
@@ -1079,6 +1107,11 @@ def _verdicts(ps: Any, dh: Any, offers: List[Dict[str, Any]], shops: Dict[str, D
         if sn is None or (sn - newest) > window:
             shop_reason[host] = "left_feed"
             continue
+        if not longer and (ctx["now"] - newest).total_seconds() > SV0_MAX_AGE_SECONDS and _old_witness_on():
+            aged = {**ctx, "max_age": SV0_LONG_AGE_SECONDS}  # OLD-WITNESS: the pool's checks, but for the age
+            wk, _wr = _collision([o for o in cands if _offer_reason(ps, dh, o, shop, aged, False) is None])
+            if wk is not None:
+                old[host] = wk["amount"]
         reasons = {o["id"]: _offer_reason(ps, dh, o, shop, ctx, True) for o in cands}
         passing = [o for o in cands if reasons[o["id"]] is None]
         if not passing:
@@ -1097,14 +1130,17 @@ def _verdicts(ps: Any, dh: Any, offers: List[Dict[str, Any]], shops: Dict[str, D
             shop_reason[host] = "collision"
             continue
         serve_kept[host] = kept
-    voices = {h: o["amount"] for h, o in pool_kept.items()}, young
-    passing_hosts = []
+    voices = {h: o["amount"] for h, o in pool_kept.items()}, young, old
+    passing_hosts, by_old = [], False
     for host in sorted(serve_kept):
         if _far(serve_kept[host]["amount"], voices):
             shop_reason[host] = "far_price"
+            by_old = by_old or not _far(serve_kept[host]["amount"], (voices[0], young, {}))  # OLD-WITNESS
             continue
         passing_hosts.append(host)
     if not passing_hosts:
+        if by_old:  # OLD-WITNESS: no longer look, one of them could be shown there
+            return [], "far_price", voices
         if "max_age" not in ctx and _price_life_on():  # PRICE-LIFE
             ctx = {**ctx, "max_age": SV0_LONG_AGE_SECONDS}
             return _verdicts(ps, dh, offers, shops, shop_newest, ctx)

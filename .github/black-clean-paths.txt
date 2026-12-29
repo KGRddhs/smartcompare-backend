@@ -124,3 +124,4 @@ scripts/gate_count.py
 tests/test_gate_count.py
 tests/test_price_floor_stored.py
 tests/test_sv0_lowest_first.py
+tests/test_sv0_old_witness.py
