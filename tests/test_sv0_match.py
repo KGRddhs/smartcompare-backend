@@ -666,17 +666,19 @@ def rule_r57(mp, caplog, mod):
     tree = ast.parse(src)
     env_consts = [n.value for n in ast.walk(tree) if isinstance(n, ast.Constant) and isinstance(n.value, str)
                   and re.fullmatch(r"ENABLE_[A-Z0-9_]+", n.value)]
-    # SV0b (tests/test_sv0b_size_pend.py), SV0-MKT (tests/test_sv0_mkt_market_bound.py) and SV0-EARLY
-    # (tests/test_sv0_early_read.py): the module reads its own four switches and no other.
+    # SV0b (tests/test_sv0b_size_pend.py), SV0-MKT (tests/test_sv0_mkt_market_bound.py), SV0-EARLY
+    # (tests/test_sv0_early_read.py) and PRICE-LIFE (tests/test_sv0_price_life.py): the module reads
+    # its own five switches and no other.
     size_pend_switch = "ENABLE_SV0_SIZE_PEND"
     market_bound_switch = "ENABLE_SV0_MARKET_BOUND"
     early_read_switch = "ENABLE_SV0_EARLY_READ"
-    switches = [SWITCH, size_pend_switch, market_bound_switch, early_read_switch]
+    price_life_switch = "ENABLE_SV0_PRICE_LIFE"
+    switches = [SWITCH, size_pend_switch, market_bound_switch, early_read_switch, price_life_switch]
     assert env_consts == switches, env_consts
     assert set(re.findall(r"ENABLE_[A-Z0-9_]+", src)) == set(switches)
     env_reads = [n for n in ast.walk(tree) if isinstance(n, ast.Attribute) and isinstance(n.value, ast.Name)
                  and n.value.id == "os" and n.attr in ("getenv", "environ", "putenv", "unsetenv")]
-    assert len(env_reads) == 4, len(env_reads)
+    assert len(env_reads) == 5, len(env_reads)
     results = []
     for name in ("ENABLE_NORMALIZE_WORDS_EMPTY_FIX", "ENABLE_EXACT_PRICE_GATE"):
         for value in (None, "true"):
@@ -1139,9 +1141,8 @@ def test_r55_first_serve_never_read_nor_touched(monkeypatch, caplog):
 
 
 def test_r57_one_environment_name_and_switch_free_match(monkeypatch, caplog):
-    """R57: exactly the module's two environment literals and two reads (SV0b added the size
-    pend switch); identical results with the empty-fix and the exact-gate switches each unset
-    and "true"."""
+    """R57: exactly the module's five environment literals and five reads (its own switches);
+    identical results with the empty-fix and the exact-gate switches each unset and "true"."""
     rule_r57(monkeypatch, caplog, _mod())
 
 
