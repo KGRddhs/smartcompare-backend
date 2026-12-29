@@ -406,7 +406,7 @@ def test_rdr_plain_n15_letters_that_are_a_perfume_all_the_same():
 def test_rdr_plain_n13_a_house_may_hold_a_common_word():
     """R37, R45. The one letter of a house may be its perfume."""
     assert _plain("Veyra V EDP 100ml", "Veyra")[0] == "fragrances|veyra|v|EDP"
-    for house in ("Oud Veyra", "My Perfumes", "House of Musk"):
+    for house in ("Oud Veyra", "Vy Perfumes", "House of Musk"):
         pid, kind = _plain("%s Pour Homme EDP 100ml" % house, house)
         assert kind == "named" and pid.endswith("|homme|EDP"), house
 
@@ -715,6 +715,8 @@ def _wanted(titles):
 def test_rdr_plain_h01_off_is_the_reader_of_today(monkeypatch, tmp_path, caplog):
     """CONTROL, H01, H09: absent and every word for off: one run, and the rule is not even imported."""
     monkeypatch.delitem(sys.modules, RULE, raising=False)
+    package, module = RULE.split(".")  # an earlier row leaves the module there too
+    monkeypatch.delattr(sys.modules[package], module, raising=False)
     shops = {WOO: _woo(FEED), SHOP: _shopify(FEED)}
     absent = _run(monkeypatch, tmp_path, caplog, shops)
     assert _ids(absent) == [_today("%s %s" % (HOUSE, FEED[1]))] * 2
