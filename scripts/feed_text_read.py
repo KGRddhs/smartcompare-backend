@@ -89,6 +89,9 @@ SAMPLES = {
     "other_text": 8,
     "held_other": 8,
 }
+#: one group is written whole, so that each of its products can be looked at: the silent ones whose list names one
+#: strength. With every other group full a host stays under the 500 lines that the log takes in a second
+ALL_SAMPLES = {("strength", "field"): 250}
 ADDRESS_CAP = 2000  # characters read of an address, from its end
 TITLE_CAP = 500  # characters read of a title, and of the title of an option
 OPTIONS_CAP = 250  # option titles read of one product
@@ -699,6 +702,11 @@ def _known(value: Any, field: Field, text: Text) -> Tuple[List[str], str]:
     )
 
 
+def _most(axis: str, group: str) -> int:
+    """The most sample lines of one group for one host and axis."""
+    return ALL_SAMPLES.get((axis, group), SAMPLES[group])
+
+
 class HostTexts:
     """The counts of one host's kept products and, with ``samples`` on, its samples."""
 
@@ -754,7 +762,7 @@ class HostTexts:
         for axis in AXES:
             self.counts[axis].update(tally[axis])
         for key, sample in samples:
-            kept, most = self.found.setdefault(key, []), SAMPLES[key[1]]
+            kept, most = self.found.setdefault(key, []), _most(*key)
             kept.append(sample)
             # only the lowest are written, so the others need not stay
             if len(kept) > 4 * most:
@@ -859,7 +867,7 @@ class HostTexts:
         return [
             "text_sample host=%s axis=%s group=%s %s" % (host, axis, group, shown)
             for (axis, group), found in sorted(self.found.items())
-            for _, shown in sorted(found)[: SAMPLES[group]]
+            for _, shown in sorted(found)[: _most(axis, group)]
         ]
 
 
