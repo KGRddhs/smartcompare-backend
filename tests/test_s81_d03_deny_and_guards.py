@@ -19,8 +19,10 @@ Row kinds:
 Scope (ruling R-D03-1): the URL-mode half (pre-gate refusal, hop deny,
 normalize_image_url skip, the V2-OFF base-path deny) is unit D03b; its rows are
 in tests/test_d03b_link_banned_list.py, and this file holds only that the url_*
-files ask the one list without the switch (P14). Prompt-input
-filtering is D03c (R-D03-2); the omega / tiffany tokens are D03d (R-D03-3).
+files ask the one list without the switch (P14). The choice of shops and the
+gate before a page is read ask it too (D03c): R3c, R3d, P1, P2, P11 and P13 hold
+that, and tests/test_d03c_live_choice.py has the rest.
+Prompt-input filtering is a unit of its own (R-D03-2); the omega / tiffany tokens are D03d (R-D03-3).
 
 Hermetic: no network (the conftest netguard is on), no Supabase / OpenAI /
 Serper (every seam is patched with a recorder), no .env, no credential. Host
@@ -57,13 +59,10 @@ FRAG_PDP = "https://www.fragrantica.com/perfume/Tom-Ford/Oud-Wood-1826.html"
 FRAG_BH_PDP = "https://www.fragrantica.com/bh-en/perfume/Tom-Ford/Oud-Wood-1826.html"
 CDN_IMG = "https://cdn.perfume-shop.test/a.jpg"
 OUNASS_PDP = "https://bahrain.ounass.com/shop-maison-margiela-replica-jazz-club-edt-100ml-0001.html"
-REAL_GLOBAL_QUERY_OFF = (
-    "Dior Sauvage site:amazon.com OR site:sephora.com OR site:walmart.com "
-    "OR site:fragrantica.com"
-)
 REAL_GLOBAL_QUERY_ON = (
     "Dior Sauvage site:amazon.com OR site:sephora.com OR site:walmart.com"
 )
+REAL_GLOBAL_QUERY_OFF = REAL_GLOBAL_QUERY_ON  # D03c
 
 THE_26_HOSTS = sorted(
     [
@@ -303,54 +302,42 @@ R3A_CASES = {
     ),
 }
 
-# Flag-OFF base values over the synthetic registry (measured at 95cf6f86 by
-# the RED author's probe; identical with ENABLE_LONGEST_HOST_MATCH OFF and ON).
+# Flag-OFF values over the synthetic registry (identical with
+# ENABLE_LONGEST_HOST_MATCH OFF and ON). The seven lookups (descriptor_for_host,
+# is_render_only_domain, match_registry_apex, registry_row_for_host, registry_tier,
+# score_source, source_usage) are those measured at 95cf6f86; a selection holds no
+# denied row (D03c).
 P1_BASE = {
-    "algolia": ["fimgs.net"],
-    "curl_pagescrape": ["fragrantica.ru"],
+    "algolia": [],
+    "curl_pagescrape": [],
     "descriptor_for_host": "https://media.parfumo.com/search?q={q}",
-    "gcc_shopify_pagescrape": ["fragrantica.asia"],
+    "gcc_shopify_pagescrape": [],
     "is_render_only_domain": True,
-    "jsonapi": ["basenotes.com"],
+    "jsonapi": [],
     "match_registry_apex": "fragrantica.com",
-    "query_bahrain": "Q site:media.parfumo.com OR site:fimgs.net OR site:basenotes.com OR site:fragrantica.ru OR site:bh.perfume-shop.test",
-    "query_gcc": "Q site:www.parfumo.de OR site:fragrantica.asia OR site:notfragrantica.com",
-    "query_global": "Q site:fragrantica.com OR site:amazon.com OR site:sephora.com",
+    "query_bahrain": "Q site:bh.perfume-shop.test",
+    "query_gcc": "Q site:notfragrantica.com",
+    "query_global": "Q site:amazon.com OR site:sephora.com",
     "registry_row_for_host": "media.parfumo.com",
     "registry_tier": "global",
     "score_source": 1.0,
-    "shopify": ["media.parfumo.com", "bh.perfume-shop.test"],
-    "sitemap": ["forum.basenotes.net"],
+    "shopify": ["bh.perfume-shop.test"],
+    "sitemap": [],
     "source_usage": "review",
     "sources_all": [
-        "media.parfumo.com",
-        "fimgs.net",
-        "basenotes.com",
-        "forum.basenotes.net",
-        "fragrantica.ru",
         "bh.perfume-shop.test",
-        "www.parfumo.de",
-        "fragrantica.asia",
         "notfragrantica.com",
-        "fragrantica.com",
         "amazon.com",
         "sephora.com",
     ],
     "sources_price": [
-        "media.parfumo.com",
-        "fimgs.net",
-        "basenotes.com",
-        "fragrantica.ru",
         "bh.perfume-shop.test",
-        "www.parfumo.de",
-        "fragrantica.asia",
         "notfragrantica.com",
-        "fragrantica.com",
         "amazon.com",
         "sephora.com",
     ],
-    "sources_review": ["forum.basenotes.net", "www.parfumo.de", "sephora.com"],
-    "woo": ["www.parfumo.de"],
+    "sources_review": ["sephora.com"],
+    "woo": [],
 }
 
 
@@ -742,23 +729,20 @@ def test_r3c_per_call_flip(monkeypatch):
 
 
 def test_r3d_routable_registry_identity(monkeypatch):
-    """Ruling B4: flag OFF returns SOURCE_REGISTRY itself; ON a NEW list of the
-    same row objects minus the denied rows; the registry is never edited."""
+    """Ruling B4: a NEW list of the same row objects minus the denied rows
+    (D03c); the registry is never edited."""
     sr = _sr()
     fn = _attr(sr, "_routable_registry")
     assert callable(fn), "source_router._routable_registry is missing"
     reg = _reg()
     monkeypatch.setattr(sr, "SOURCE_REGISTRY", reg)
-    _off(monkeypatch)
-    assert fn() is reg
-    _on(monkeypatch)
-    got = fn()
-    assert got is not reg
-    assert len(got) == len(reg) - N_DENIED
-    assert all(a is b for a, b in zip(got, reg[N_DENIED:]))
-    assert len(reg) == 12 and _doms(reg[:N_DENIED])[0] == "fragrantica.com"
-    _off(monkeypatch)
-    assert fn() is reg
+    for state in (_off, _on, _off):
+        state(monkeypatch)
+        got = fn()
+        assert got is not reg
+        assert len(got) == len(reg) - N_DENIED
+        assert all(a is b for a, b in zip(got, reg[N_DENIED:]))
+        assert len(reg) == 12 and _doms(reg[:N_DENIED])[0] == "fragrantica.com"
 
 
 def _alt_rows():
@@ -1655,10 +1639,10 @@ def test_r11a_validate_scrape_url_denies_on(monkeypatch):
 
 
 @pytest.mark.parametrize("flag", FALSY + [None])
-def test_p13_validate_scrape_url_off_equals_base(flag, monkeypatch):
+def test_p13_validate_scrape_url_asks_the_list(flag, monkeypatch):
     _off(monkeypatch, flag)
     v = _ps().validate_scrape_url
-    assert v(FRAG_PDP) is True and v(FRAG_BH_PDP) is True and v(OUNASS_PDP) is True
+    assert v(FRAG_PDP) is False and v(FRAG_BH_PDP) is False and v(OUNASS_PDP) is True
     assert v("https://www.fragrantica.com/search/?q=x") is False
 
 
@@ -1738,7 +1722,7 @@ def test_p11_reader_falsy_consumers_as_base(flag, monkeypatch):
         == REAL_GLOBAL_QUERY_OFF
     )
     assert img._is_valid_image_url(FIMGS_IMG) is True
-    assert ps.validate_scrape_url(FRAG_PDP) is True
+    assert ps.validate_scrape_url(FRAG_PDP) is False  # D03c
     assert rs.get_rating_tier("Fragrantica") == 2
 
 

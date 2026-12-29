@@ -1019,11 +1019,16 @@ def validate_scrape_url(url: str) -> bool:
     """Reject URLs that waste rendering credits (search/category pages)."""
     if not url:
         return False
-    # D03: the ONE never-fetched chokepoint (ruling B2). Every escalation /
+    # D03, D03c: the ONE never-fetched chokepoint (ruling B2). Every escalation /
     # harvest candidate passes here, so a banned host is never scraped or
-    # rendered whatever its registry tier reads "as if absent". Flag read FIRST.
-    if data_guards_v2_enabled() and is_denied_url(url):
+    # rendered whatever its registry tier reads "as if absent".
+    if is_denied_url(url):
         return False
+    return is_product_url(url)
+
+
+def is_product_url(url: str) -> bool:
+    """The shape half of ``validate_scrape_url``: a web address that is no search or category page."""
     try:
         parsed = urlparse(url)
         if parsed.scheme not in ("http", "https"):
@@ -19194,6 +19199,8 @@ async def _try_pharmacy_urls(
 
     async with httpx.AsyncClient(timeout=10.0) as client:
         for url, retailer_name in pharmacy_urls[:3]:
+            if is_denied_url(url):  # D03c: no listed host here either
+                continue
             try:
                 resp = await client.get(url, follow_redirects=True)
                 if resp.status_code != 200:
