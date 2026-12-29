@@ -286,7 +286,9 @@ def _lookup_supabase_sync(key: str, table: str) -> Optional[Dict[str, Any]]:
         rows = getattr(res, "data", None) or []
         return rows[0] if rows else None
     except Exception as exc:  # noqa: BLE001 — a spine read must never break specs
-        logger.warning("[spec_spine] supabase lookup failed for %s (%s)", key, exc)
+        # LOG-RED-2: the type and the code only; the key is made of the words of a name.
+        logger.warning("[spec_spine] supabase lookup failed type=%s code=%s",
+                       type(exc).__name__, getattr(exc, "code", None))
         return None
 
 

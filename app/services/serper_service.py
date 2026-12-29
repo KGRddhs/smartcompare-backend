@@ -35,6 +35,7 @@ from app.services import llm_credential_health as _cred_health
 # str(e), so the f-string lines carried only their prefix (one Sentry issue
 # per exception text, the empty ones unreadable). log_scrub is a leaf.
 from app.services.log_scrub import exc_summary
+from app.utils import typed_text
 
 logger = logging.getLogger(__name__)
 
@@ -932,6 +933,7 @@ def _clean_shopping_query(product: str) -> str:
     while cleaned != prev:
         prev = cleaned
         cleaned = _SHOPPING_QUERY_TAIL_NOISE.sub("", cleaned).strip()
+    typed_text.note_shortened(product, cleaned)  # LOG-RED-2
     return cleaned or product  # never return empty string
 
 

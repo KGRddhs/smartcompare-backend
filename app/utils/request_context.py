@@ -53,7 +53,8 @@ creation); ``loop.run_in_executor`` with the installed default executor does
 NOT copy the context and reads None.
 
 Never logged anywhere: a header value, the pepper (set or not), a device key, a
-parse failure reason, the request id.
+parse failure reason. The checked compare request id stands in one line only, a
+comparison's [COMPARE_KEY] (LOG-RED-2, app/utils/typed_text.py).
 """
 
 from __future__ import annotations
