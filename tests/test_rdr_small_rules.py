@@ -634,5 +634,7 @@ def test_a_fault_leaves_todays_value(monkeypatch, mode):
 def test_the_log_line():
     assert rules.counts_line({name: n for n, name in enumerate(rules.COUNTS)}) == (
         "market=0 second_page=1 sku_numbers=2 sku_valid=3 codes_found=4 codes_two_skus=5 codes_two_sizes=6 "
-        "codes_refused_range=7 codes_of_sets=8 size_same=9 size_none=10 size_other=11 options_lost=12 error=13"
+        "codes_refused_range=7 codes_of_sets=8 size_same=9 size_none=10 size_other=11 options_lost=12 "
+        "option_tester=13 option_sample=14 option_refill=15 option_set=16 option_care=17 option_flawed=18 "
+        "option_alone=19 option_back=20 option_unknown=21 option_page=22 error=23"
     )

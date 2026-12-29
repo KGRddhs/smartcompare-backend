@@ -1353,8 +1353,8 @@ def test_rdr_perf_r20_readers_cap_and_size_call(name):
 
 def test_rdr_perf_r21_walker_size_calls_go_through_the_helper():
     """R9, through ast: every extract_size_ml_any call of the walker stands in _size_ml (one), and the size calls
-    of _strict_sizes (two), map_shopify (one) and map_woo (one) are _size_ml calls with the walk and today's
-    argument."""
+    of _strict_sizes (two), map_shopify (one, and one for the option rule's counts) and map_woo (one) are _size_ml
+    calls with the walk and today's argument."""
     tree = _walker_tree()
     funcs = {n.name: n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)}
     for name in ("_size_ml", "_strict_sizes", "map_shopify", "map_woo"):
@@ -1371,7 +1371,7 @@ def test_rdr_perf_r21_walker_size_calls_go_through_the_helper():
         return sorted(out)
 
     assert sized("_strict_sizes") == [("walk", "title"), ("walk", "vtitle")], "r21: _strict_sizes"
-    assert sized("map_shopify") == [("walk", "title + ' ' + vtitle")], "r21: map_shopify"
+    assert sized("map_shopify") == [("walk", "text"), ("walk", "title + ' ' + vtitle")], "r21: map_shopify"
     assert sized("map_woo") == [("walk", "name")], "r21: map_woo"
     strict_calls = [n for n in ast.walk(funcs["_map_variants_strict"]) if isinstance(n, ast.Call)
                     and isinstance(n.func, ast.Name) and n.func.id == "_strict_sizes"]

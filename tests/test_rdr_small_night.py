@@ -304,7 +304,8 @@ def test_n6c_the_word_apply_in_any_case(monkeypatch, tmp_path, caplog):
     run = _night(
         monkeypatch, tmp_path, caplog, _full_world(), market=" Apply ", size="APPLY"
     )
-    assert _lines(run)[0] == "market=apply second_page=off codes=off size=apply"
+    line = "market=apply second_page=off codes=off size=apply option=off"
+    assert _lines(run)[0] == line
 
 
 def test_n6d_a_night_that_does_not_write_counts_too(monkeypatch, tmp_path, caplog):
@@ -339,14 +340,21 @@ def test_n7_the_lines(monkeypatch, tmp_path, caplog):
         "sku_numbers=0 sku_valid=0 codes_found=0 codes_two_skus=0 codes_two_sizes=0 "
     )
     zeros += "codes_refused_range=0 codes_of_sets=0 "
+    ends = (
+        "options_lost=0 option_tester=0 option_sample=0 option_refill=0 option_set=0 "
+    )
+    ends += (
+        "option_care=0 option_flawed=0 option_alone=0 option_back=0 option_unknown=0 "
+    )
+    ends += "option_page=0 error=0"
     assert _lines(run) == [
-        "market=apply second_page=dry codes=off size=dry",
-        "host=%s reason=ok market=0 second_page=0 %ssize_same=0 size_none=1 size_other=0 "
-        "options_lost=0 error=0" % (SHOP, zeros),
-        "host=%s reason=ok market=1 second_page=0 %ssize_same=1 size_none=0 size_other=0 "
-        "options_lost=0 error=0" % (WOO, zeros),
-        "total market=1 second_page=0 %ssize_same=1 size_none=1 size_other=0 "
-        "options_lost=0 error=0" % zeros,
+        "market=apply second_page=dry codes=off size=dry option=off",
+        "host=%s reason=ok market=0 second_page=0 %ssize_same=0 size_none=1 size_other=0 %s"
+        % (SHOP, zeros, ends),
+        "host=%s reason=ok market=1 second_page=0 %ssize_same=1 size_none=0 size_other=0 %s"
+        % (WOO, zeros, ends),
+        "total market=1 second_page=0 %ssize_same=1 size_none=1 size_other=0 %s"
+        % (zeros, ends),
     ]
     quiet = _night(
         monkeypatch,

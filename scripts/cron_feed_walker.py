@@ -205,10 +205,13 @@ CLEAN_LOG_KEYS = tuple("clean_%s_%s" % (side, kind) for side in ("title", "brand
 #: second_page count of RDR-SMALL when that rule is at apply, they add up to products minus kept), why a kept
 #: product has no offer (no_variant to refused_row, per variant or offer
 #: attempt), and page_cap (1 when the Shopify or Woo page loop stopped at FEED_WALKER_MAX_PAGES after a full
-#: page). Log only: no count key, no row and no request comes of them.
+#: page). Log only: no count key, no row and no request comes of them. An option that the option rule leaves out
+#: counts in the line row_rules alone.
 DROP_LOG_KEYS = ("no_jsonld", "multi_offer", "non_fragrance", "counterfeit", "accessory", "variable_spread",
                  "no_identity", "refused_product", "no_variant", "no_price", "price_disagrees", "off_host",
                  "refused_row", "page_cap")
+#: OPTION-WORD, only while the option rule counts: how many odd option texts of one host and of one run are logged.
+OPTION_TEXTS_HOST, OPTION_TEXTS_RUN = 10, 300
 #: RDR-THROTTLE: the throttle stop's switch (common.run_mode: unset / blank / garbage / "dry" OFF, nothing below
 #: runs; a truthy word DRY logs the throttle line and the stop's decisions and walks every host as before; apply
 #: skips), read once per run at the top of _run.
@@ -1416,6 +1419,7 @@ def map_shopify(walk: HostWalk, origin: str, product: Any, currency: str, observ
     variants = [v for v in (product.get("variants") or []) if isinstance(v, dict)]
     gtins = [str(v.get("barcode")) if kb.gtin_check_digit_ok(str(v.get("barcode") or "")) else None
              for v in variants]
+    variants, gtins = walk.rules.options(title, variants, gtins, lambda text: _ml(_size_ml(walk, text)))
     pid = _product(walk, product.get("vendor"), title, gtins, observed)
     if pid is None:
         return
@@ -1852,6 +1856,7 @@ def map_woo(walk: HostWalk, product: Any, row_cur: Optional[str], observed: Any)
     if walk.words is not None:
         walk.words.take(pid, product)
     ml = walk.rules.size(name, _size_ml(walk, name))
+    walk.rules.page(name, product.get("attributes"), ml)
     vid = _variant(walk, pid, ml, None, product.get("sku"), observed)
     if vid is None:
         return
@@ -2456,13 +2461,14 @@ async def _run(args: argparse.Namespace, mode: str, client: Any) -> int:
         except Exception as exc:  # noqa: BLE001 - rules that do not build run the walk as off
             logger.warning("%s neg_rules_skipped (%s)", PREFIX, type(exc).__name__)
             neg_mode = common.MODE_OFF
-    # RDR-SMALL: the row rules' switches, read once per run; while all four are off no rule is asked and no line of the
+    # RDR-SMALL: the row rules' switches, read once per run; while all five are off no rule is asked and no line of the
     # unit is logged. The run's totals: the counts of the hosts whose rows stand.
     rule_modes = {rule: common.run_mode(flag) for rule, flag in feed_row_rules.FLAGS.items()}
     rules_on = any(value != common.MODE_OFF for value in rule_modes.values())
     rule_totals = dict.fromkeys(feed_row_rules.COUNTS, 0)
     if rules_on:
-        logger.info("%s row_rules market=%s second_page=%s codes=%s size=%s", PREFIX, *rule_modes.values())
+        logger.info("%s row_rules market=%s second_page=%s codes=%s size=%s option=%s", PREFIX, *rule_modes.values())
+    option_texts = OPTION_TEXTS_RUN
     # RDR-TEXT: the text read's switch, read once per run; while it is off, or its module does not load (one WARNING
     # with the type name, then the run goes on as off), no hook of the unit runs and no other line of it is logged.
     text_mode = text_read_mode()
@@ -2576,6 +2582,13 @@ async def _run(args: argparse.Namespace, mode: str, client: Any) -> int:
                         feed_row_rules.counts_line(walk.rules.counts))
             for name, count in walk.rules.counts.items() if stands else ():
                 common.bump(rule_totals, name, count)
+        if walk.rules.odd:
+            shown = walk.rules.odd.most_common(min(OPTION_TEXTS_HOST, option_texts))
+            option_texts -= len(shown)
+            logger.info("%s option_texts host=%s logged %d of %d", PREFIX, walk.host, len(shown), len(walk.rules.odd))
+            for (kind, text), options in shown:
+                logger.info("%s option_text host=%s options=%d kind=%s text=%s", PREFIX, walk.host, options, kind,
+                            _perf_title(text))
         if text_total is not None and walk.text is not None:
             # RDR-TEXT: the host's lines, its counts join the run's; a fault is one WARNING with its type name
             # and never ends the run.

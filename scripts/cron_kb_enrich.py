@@ -316,11 +316,11 @@ class EnrichRun:
         self.fetcher = common.PoliteFetcher(require_tos=True)
         self._merchants: Optional[List[Dict[str, Any]]] = None
         # RDR-SMALL: the nightly reader's switches, read on this service too. With market at apply an offer's market is
-        # the two-letter code here as well; with market or size at apply a refresh leaves the rows alone that a newer
-        # reading of their page has replaced.
+        # the two-letter code here as well; with market, size or option at apply a refresh leaves the rows alone that
+        # a newer reading of their page has replaced.
         at_apply = {rule for rule, flag in feed_row_rules.FLAGS.items() if common.run_mode(flag) == common.MODE_APPLY}
         self.market_code = feed_row_rules.market_code if "market" in at_apply else lambda market: market
-        self.only_newest = bool(at_apply & {"market", "size"})
+        self.only_newest = bool(at_apply & {"market", "size", "option"})
 
     # -- registry --------------------------------------------------------------
     def merchants(self) -> List[Dict[str, Any]]:
