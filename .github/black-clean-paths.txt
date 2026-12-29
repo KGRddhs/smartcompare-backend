@@ -41,6 +41,7 @@ app/services/deny_hosts.py
 app/services/llm_spend_breaker.py
 app/services/prompt_personalities.py
 app/utils/__init__.py
+app/utils/clean_keys.py
 app/utils/request_context.py
 scripts/__init__.py
 scripts/check_channel_freshness.py
@@ -51,6 +52,7 @@ tests/fixtures/lane1/__init__.py
 tests/perf/__init__.py
 tests/test_channel_freshness.py
 tests/test_ci_gates.py
+tests/test_clean_keys.py
 tests/test_d03b_link_banned_list.py
 tests/test_d03c_live_choice.py
 tests/test_fan_out_budget_env.py
@@ -60,6 +62,7 @@ tests/test_inc_sh1d_named_read_address.py
 tests/test_inc_sh1d_refusal_stop.py
 tests/test_rdr_first.py
 tests/test_registry_ounass_bh_l12.py
+tests/test_robots_limits.py
 tests/test_route_introspection.py
 tests/test_s81_d03_deny_and_guards.py
 tests/test_s81_s05_request_context.py
@@ -97,7 +100,9 @@ tests/test_import1_write_function.py
 scripts/kb_match_sample.py
 tests/test_match_sample.py
 tests/test_inc_px1d_bounds.py
+app/utils/http_line.py
 app/utils/typed_text.py
+tests/test_log_line_requests.py
 tests/test_log_red_typed_text.py
 tests/test_inc_rob1_robots_read.py
 app/services/kb_store_key.py
@@ -107,6 +112,7 @@ tests/_canned_web.py
 tests/test_log_red2_box.py
 tests/test_pg17_job.py
 tests/test_rdr_keep_cut.py
+tests/test_aud_key_rows.py
 scripts/feed_row_rules.py
 tests/test_rdr_small_rules.py
 scripts/feed_text_read.py

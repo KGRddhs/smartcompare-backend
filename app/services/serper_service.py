@@ -96,7 +96,7 @@ _serper_exhausted_logged: set = set()
 
 
 def _serper_key_prefix8(key: Optional[str]) -> str:
-    """First 8 chars of a key (for the Redis exhaustion flag + logs). Mirrors
+    """First 8 chars of a key (for the Redis exhaustion flag). Mirrors
     api_budget_service._serper_key_prefix scoping."""
     raw = (key or "").strip()
     return raw[:8] if raw else "nokey"
@@ -218,6 +218,12 @@ def _is_serper_key_exhausted_memoised(key: str) -> bool:
     return exhausted
 
 
+def _serper_key_place(key: Any) -> str:
+    """Which key of the list this is, for a log line: "2 of 3". Repeats and empty places do not count."""
+    keys = _resolve_serper_keys()
+    return "%d of %d" % (keys.index(key) + 1, len(keys)) if key in keys else "not in the list"
+
+
 def _mark_serper_key_exhausted(key: str) -> None:
     """Set the per-key exhaustion flag in Redis with a MODERATE TTL and log a
     WARNING once per key per process. Best-effort — a Redis failure just means
@@ -237,9 +243,9 @@ def _mark_serper_key_exhausted(key: str) -> None:
     if prefix not in _serper_exhausted_logged:
         _serper_exhausted_logged.add(prefix)
         logger.warning(
-            "SERPER_KEY_EXHAUSTED key=%s… marked exhausted (ttl=%ss); "
+            "SERPER_KEY_EXHAUSTED key=%s marked exhausted (ttl=%ss); "
             "rotating to next key",
-            prefix,
+            _serper_key_place(key),
             _SERPER_EXHAUSTED_TTL,
         )
 

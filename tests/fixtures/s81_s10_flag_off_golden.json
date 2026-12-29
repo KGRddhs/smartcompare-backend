@@ -579,7 +579,7 @@
     "[IMAGE]   Image 2: 66 bytes, image/jpeg",
     "[IMAGE] Identified 2 product(s): ['Nivea Soft Cream', 'Dove Body Cream']",
     "[COMPARE_KEY] a=typed_a:7cd1f1374948 a_len=16 b=typed_b:b477baa28239 b_len=15 q=typed_q:2500d16cee14 q_len=35 request=none",
-    "[IMAGE] Auto-comparing: query_hash=4cd2c656bfc6 length=35"
+    "[IMAGE] Auto-comparing: query_hash=2500d16cee14 length=35"
    ]
   },
   "G09": {

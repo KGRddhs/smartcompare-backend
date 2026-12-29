@@ -49,18 +49,18 @@ _CONTENT_BLOCK_LAYERS = frozenset({
 })
 
 
-async def log_content_blocked(layer: str, query_hash: str) -> None:
+async def log_content_blocked(layer: str, query_hash: Optional[str]) -> None:
     """Log a content_blocked event to admin_audit_log.
 
-    Privacy invariant: we log a SHA-256 hash of the offending input, never
-    the raw input (spec § 5.2). Caller is responsible for hashing before
-    calling this helper.
+    Privacy invariant (spec § 5.2): never the raw input. The caller passes a keyed
+    code of it, made with typed_text.typed_text_code.
 
     Args:
         layer: which moderation layer rejected the input. One of:
             "query_prefilter", "image_filter", "moderation_api",
             "vision_moderation".
-        query_hash: SHA-256 hex digest of the offending input (64 chars).
+        query_hash: the keyed code of the offending input (64 hex digits), or
+            None when no key is set.
     """
     if layer not in _CONTENT_BLOCK_LAYERS:
         logger.warning(f"log_content_blocked called with unknown layer {layer!r}; allowing through")

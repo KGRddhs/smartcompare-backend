@@ -52,17 +52,23 @@ def typed_text_keyed() -> bool:
     return _key() is not None
 
 
-def _code(typed: str) -> str:
-    """The code of a text: none without a key, for an empty text and for one that UTF-8 cannot
-    encode."""
+def typed_text_code(text: Any) -> Optional[str]:
+    """The whole keyed code of ``text``, 64 hex digits, for a stored row; a tag shows the first
+    twelve. None without a key, for an empty text and for one that UTF-8 cannot encode. Never
+    raises."""
     key = _key()
-    if key and typed:
+    if isinstance(text, str) and text and key:
         try:
-            message = (_LABEL + typed).encode("utf-8")
-            return hmac.new(key, message, hashlib.sha256).hexdigest()[:12]
+            message = (_LABEL + text).encode("utf-8")
+            return hmac.new(key, message, hashlib.sha256).hexdigest()
         except UnicodeError:
             pass
-    return "none"
+    return None
+
+
+def _code(typed: str) -> str:
+    """The code of a text in a log line: its first twelve digits, or none."""
+    return (typed_text_code(typed) or "none")[:12]
 
 
 def typed_text_tag(text: Any) -> str:

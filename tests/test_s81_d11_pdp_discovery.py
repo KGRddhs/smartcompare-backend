@@ -13,7 +13,7 @@ import json
 import logging
 from datetime import datetime, timezone
 from pathlib import Path
-from urllib.parse import parse_qsl, urlsplit
+from urllib.parse import parse_qsl, urljoin, urlsplit
 
 import pytest
 
@@ -146,7 +146,8 @@ def _merchant(host, tier="gcc", rank=5, robots=None, origin="catalog", mechanism
              "weight": 1.0, "mechanism": mechanism, "currency": "AED", "priority_rank": rank,
              "is_render_only": render_only}
     row = kb.build_merchant_row(host=host, updated_at=NOW, country="AE", currency_hint="AED", registry=[entry],
-                                robots=_robots("https://" + host) if robots is None else robots, status=status)
+                                robots=_robots("https://" + host) if robots is None else robots, status=status,
+                                tos={"verdict": "allowed"})
     assert row is not None
     return row
 
@@ -680,3 +681,125 @@ def test_d11_p04_gap_builder_hint(monkeypatch):
     assert kb.build_gap_row(**dict(base, source_hint=ok)) is not None
     assert kb.build_gap_row(**dict(base, source_hint=ok[:-2] + "?q")) is None
     assert kb.build_gap_row(**dict(base, source_hint=ok + "x")) is None
+
+
+# ---------------------------------------------------------------------------
+# PDP-TERMS rows: only a shop whose terms are recorded as allowed is asked
+# ---------------------------------------------------------------------------
+
+#: what the store can hold in place of an allowed verdict; the last four are no object at all
+NOT_ALLOWED = [{}, {"verdict": None}, {"verdict": ""}, {"verdict": "forbidden"}, {"verdict": "unknown"},
+               {"verdict": "Allowed"}, {"verdict": "allowed "}, {"verdict": "not allowed"}, {"verdict": ["allowed"]},
+               {"verdict": True}, {"allowed": True}, None, "allowed", ["allowed"], 1]
+
+
+def _terms_run(monkeypatch, tmp_path, caplog, rows, mode="true", routes=None):
+    """One run with the crawl index on: (rig, report, the line of totals as a dict)."""
+    common, pd = _mods()
+    monkeypatch.setenv("ENABLE_CC_CDX", "true")
+    monkeypatch.setenv("KB_CC_INDEX", INDEX)
+    offers, products = _juices(NIGHT + (2,))
+    if routes is None:
+        routes = {}
+        for row in rows:
+            routes.update(_std_routes(host=row["host"]))
+    rig = Rig(monkeypatch, common, merchants=rows, routes=routes, offers=offers, products=products)
+    rep = tmp_path / "r.json"
+    caplog.clear()
+    for name in G2_LOGGERS:
+        caplog.set_level(logging.INFO, logger=name)
+    assert _run(pd, mode, monkeypatch, ["--report", str(rep)]) == 0
+    (line,) = [r.getMessage() for r in caplog.records if " totals " in r.getMessage()]
+    return rig, rep, {k: int(v) for k, v in (p.split("=") for p in line.split(" totals ")[1].split())}
+
+
+@pytest.mark.parametrize("mode", ["true", "apply"])
+@pytest.mark.parametrize("tos", NOT_ALLOWED, ids=repr)
+def test_d11_r17_no_request_without_allowed_terms(monkeypatch, tmp_path, caplog, tos, mode):
+    """Neither the shop nor the crawl index is asked, nothing is written, and the shop is counted."""
+    row = _merchant(HOST)
+    row["tos"] = tos
+    rig, rep, totals = _terms_run(monkeypatch, tmp_path, caplog, [row], mode)
+    assert rig.urls() == [] and rig.validates == [] and rig.sleeps == []
+    assert not [q for q in rig.client.executed if q.table == "kb_gaps"]
+    h = _host_report(rep)
+    assert (h["reason"], h["sitemaps"], h["fetched"], h["pdp_urls"], h["cdx_urls"], h["matched"]) == ("tos",) + (0,) * 5
+    assert totals["tos"] == 1 and "ok" not in totals
+
+
+@pytest.mark.parametrize("mode", ["true", "apply"])
+def test_d11_r18_allowed_terms_are_read_as_before(monkeypatch, tmp_path, caplog, mode):
+    """The same set-up with an allowed verdict: the robots file, the sitemap, the crawl index, one match."""
+    origin = "https://" + HOST
+    rig, rep, totals = _terms_run(monkeypatch, tmp_path, caplog, [_merchant(HOST)], mode)
+    assert rig.urls()[:2] == [origin + "/robots.txt", origin + "/sitemap_products.xml"]
+    assert [urlsplit(u).hostname for u in rig.urls()[2:]] == ["index.commoncrawl.org"]
+    h = _host_report(rep)
+    assert (h["reason"], h["sitemaps"], h["fetched"], h["matched"]) == ("ok", 1, 1, 1)
+    assert totals["ok"] == 1 and "tos" not in totals
+    assert len(rig.client.rows("kb_gaps")) == (1 if mode == "apply" else 0)
+
+
+def test_d11_r19_only_the_allowed_shops_of_a_run(monkeypatch, tmp_path, caplog):
+    hosts = ["store-%s.example.com" % c for c in "abcde"]
+    terms = [{}, {"verdict": "allowed"}, {"verdict": "forbidden"}, {"verdict": "allowed"}, None]
+    rows = [_merchant(h, rank=i) for i, h in enumerate(hosts, 1)]
+    for row, tos in zip(rows, terms):
+        row["tos"] = tos
+    rig, rep, totals = _terms_run(monkeypatch, tmp_path, caplog, rows)
+    asked = [urlsplit(u).hostname for u in rig.urls() if "commoncrawl" not in u]
+    assert asked == [hosts[1]] * 2 + [hosts[3]] * 2
+    assert [_host_report(rep, h)["reason"] for h in hosts] == ["tos", "ok", "tos", "ok", "tos"]
+    assert totals["tos"] == 3 and totals["ok"] == 2
+
+
+@pytest.mark.parametrize("after", ["robots", "first", "hop", "never"])
+def test_d11_r20_every_address_asks_for_the_terms(monkeypatch, tmp_path, caplog, after):
+    """A verdict that goes away during the run stops the next address, a redirect too."""
+    origin = "https://" + HOST
+    row = _merchant(HOST)
+    empty = _ok(_fx()["urlset"].replace("{locs}", ""))
+
+    def answer(name, resp):
+        def _answer(url):
+            if after == name:
+                row["tos"] = {"verdict": "forbidden"}
+            return resp
+        return _answer
+    body = "User-agent: *\nAllow: /\nSitemap: %s/one.xml\nSitemap: %s/two.xml\n" % (origin, origin)
+    routes = {origin + "/robots.txt": answer("robots", _ok(body, "text/plain")),
+              origin + "/one.xml": answer("first", empty), origin + "/three.xml": empty,
+              origin + "/two.xml": answer("hop", (301, {"location": origin + "/three.xml"}, ""))}
+    rig, rep, _ = _terms_run(monkeypatch, tmp_path, caplog, [row], routes=routes)
+    asked = [urlsplit(u).path for u in rig.urls() if "commoncrawl" not in u]
+    whole = ["/robots.txt", "/one.xml", "/two.xml", "/three.xml"]
+    assert asked == whole[:{"robots": 1, "first": 2, "hop": 3, "never": 4}[after]]
+    assert _host_report(rep)["sitemaps"] == (0 if after == "robots" else 2)
+
+
+def test_d11_r21_the_terms_are_read_from_the_store(monkeypatch, tmp_path, caplog):
+    rig, _, _ = _terms_run(monkeypatch, tmp_path, caplog, [_merchant(HOST)])
+    (q,) = [q for q in rig.client.executed if q.table == "kb_merchants"]
+    assert "tos" in [c.strip() for c in q.arg("select")[0][0][0].split(",")]
+
+
+@pytest.mark.parametrize("to", ["https://store-e.example.com/", "https://store-e.example.com/robots.txt",
+                                "https://www.%s/robots.txt" % HOST, "//store-e.example.com/robots.txt"])
+def test_d11_r22_a_robots_file_that_moved_to_another_host(monkeypatch, tmp_path, caplog, to):
+    """The verdict is this shop's own: no other host is asked behind it."""
+    first = "https://" + HOST + "/robots.txt"
+    routes = _std_routes()
+    routes[first], routes[urljoin(first, to)] = (301, {"location": to}, ""), routes[first]
+    rig, rep, totals = _terms_run(monkeypatch, tmp_path, caplog, [_merchant(HOST)], routes=routes)
+    assert rig.urls() == [first]
+    assert _host_report(rep)["reason"] == "robots_unreadable" and totals["robots_unreadable"] == 1
+
+
+def test_d11_r23_a_robots_file_that_moved_inside_the_shop(monkeypatch, tmp_path, caplog):
+    origin = "https://" + HOST
+    routes = _std_routes()
+    routes[origin + "/files/robots.txt"] = routes[origin + "/robots.txt"]
+    routes[origin + "/robots.txt"] = (301, {"location": "/files/robots.txt"}, "")
+    rig, rep, _ = _terms_run(monkeypatch, tmp_path, caplog, [_merchant(HOST)], routes=routes)
+    asked = [origin + path for path in ("/robots.txt", "/files/robots.txt", "/sitemap_products.xml")]
+    assert rig.urls()[:3] == asked and _host_report(rep)["reason"] == "ok"

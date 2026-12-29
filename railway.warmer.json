@@ -3,6 +3,9 @@
   "build": {
     "watchPatterns": [
       "scripts/cron_warm_price_cache.py",
+      "app/services/scrapedo_service.py",
+      "app/services/youtube_service.py",
+      "app/utils/http_line.py",
       "railway.warmer.json"
     ]
   },
