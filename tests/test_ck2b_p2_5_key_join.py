@@ -90,6 +90,15 @@ SAID = (
     # in front of a count or a bare number the x is a word of the name too
     ("Ember X 3 Pcs EDP", {"short": "x", "pack": "multi", "count": 3}),
     ("Ember X 100 EDP", {"short": "x"}),
+    # whatever a shop writes behind the first strength or size
+    ("Ember X EDP 100ml, Floral Scent", {"short": "x"}),
+    ("Ember X 100ml Floral EDP", {"short": "x"}),
+    ("Ember X 9 EDP Floral", {"short": "x"}),
+    ("Ember x Sandal X EDP Floral", {"short": "x"}),
+    ("Ember X for Men EDP 100ml Floral", {"short": "x", "gender": "men"}),
+    ("My Ember X EDP Floral", {"short": "my-x"}),
+    # nothing stands in front of the first one, and "100g" starts with a number
+    ("EDP Ember X 100g", {"short": "x"}),
     ("Ember Y EDP", {"short": "y"}),
     ("Ember XS EDP", {"short": "xs"}),
     ("BO Ember EDP", {"short": "bo"}),
@@ -114,6 +123,10 @@ SAID = (
     ("Testhouse x Velmora Ember Nine EDP", {}),
     ("Ember x Sandal 9 EDP", {}),
     ("Ember X 9 Sandal EDP", {}),
+    ("Ember x Sandal x Cedar EDP", {}),
+    ("PM Ember 9 EDP", {}),
+    ("Testhouse x Velmora Ember Nine EDP Floral", {}),
+    ("Ember Nine EDP for Men x Velmora", {"gender": "men"}),
     ("Ember X V EDP", {"letter": "v"}),
     ("Ember Onyx V EDP", {"letter": "v"}),
     ("Ember Nine EDP by My Perfumes", {}),
@@ -224,6 +237,9 @@ CLASHES = (
     ("Ember Nine EDP 9 pcs", "Ember Nine EDP 22 pcs", "count", "~multi~x22"),
     ("Ember Nine EDP Set 125ml + 75ml", "Ember Nine EDP Set 100ml + 75ml", "sizes", "~set~100+75"),
     ("Ember Nine EDP Set 80ml + 100ml", "Ember Nine EDP Set 80ml + 100ml + 7.5ml", "sizes", "~set~100+80+7.5"),
+    ("Ember Nine EDP Set 100ml + 75ml", "Ember Nine EDP 100ml & 10ml", "sizes", "~set~100+10"),
+    ("Ember Nine EDP 100ml", "Ember Nine EDP 100ml & 10ml", "pack", "~set~100+10"),
+    ("Ember Nine EDP 100ml & 10ml", "Ember Nine EDP 100ml", "pack", "~bottle"),
     ("Ember Nine EDP 100ml", "Ember Nine Body Mist 250ml", "goods", "~mist~bottle"),
     ("Ember Nine EDP 100ml", "Ember Nine Oil 10ml", "goods", "~oil~bottle"),
     ("Ember Nine Hair Mist 50ml", "Ember Nine CPO 10ml", "goods", "~oil~bottle"),
@@ -235,6 +251,7 @@ CLASHES = (
     ("Ember K X EDP", "Ember V EDP", "letter", "~bottle~v"),
     ("Ember X EDP 100ml", "Ember EDP 100ml", "short", "~bottle"),
     ("Ember EDP 100ml", "Ember X EDP 100ml", "short", "~bottle~x"),
+    ("Ember EDP 100ml Floral", "Ember X EDP 100ml Floral", "short", "~bottle~x"),
     ("Ember X EDP 100ml", "Ember XS EDP 100ml", "short", "~bottle~xs"),
     ("Ember V EDP", "Ember X EDP", "short", "~bottle~x"),
     ("Ember 9 AM for Women EDP", "Ember 9 PM EDP", "short", "~bottle~pm"),
@@ -253,6 +270,8 @@ AGREE = (
     ("Ember Nine EDP Gift Set", "Ember Nine EDP Set 100ml + 75ml"),
     ("Ember Nine EDP Set 100ml", "Ember Nine EDP Set 80ml + 75ml"),
     ("Ember Nine EDP Set 75ml + 100ml", "Ember Nine EDP 100ml + Lotion 75ml"),
+    ("Ember Nine EDP 100ml + 10ml", "Ember Nine EDP 10ml & 100ml"),
+    ("Ember Nine EDP Gift Set", "Ember Nine EDP 100ml / 10ml"),
     ("Ember Nine EDP Tester", "Ember Nine EDP Tester 2 pcs"),
     ("Ember Nine Hair Mist", "Ember Nine Body Spray"),
     ("Ember K EDP", "Ember EDP"),
@@ -278,6 +297,7 @@ ADDRESSES = (
     ("Ember Nine EDP Tester", "Ember Nine EDP 100ml", "ember-nine-tester", "ember-nine-gift-set"),
     ("Ember Nine EDP 9 pcs", "Ember Nine EDP 22 pcs", "ember-nine-9-pcs", "ember-nine-pcs"),
     ("Ember Nine EDP Set 125ml + 75ml", "Ember Nine EDP Set 100ml + 75ml", "ember-nine-set-75ml-125ml", "ember-nine-set-125ml"),
+    ("Ember Nine EDP 100ml + 10ml", "Ember Nine EDP", "ember-nine-edp-100-ml-10-ml", "ember-nine-edp-100-ml"),
     ("Ember Nine Body Mist", "Ember Nine EDP 100ml", "ember-nine-body-mist-250ml", "ember-nine-250ml"),
     ("Ember K EDP", "Ember V EDP", "ember-k-edp", "ember-edp"),
     ("Ember X EDP", "Ember EDP", "ember-x-edp", "ember-edp"),
@@ -333,6 +353,32 @@ def test_ck2b_p2_5_01_what_a_text_states(text, parts):
         genders = (None, said.gender or "unisex")
         assert key.pack_kind == said.pack and key.gender in genders
         assert key.gender == "unisex" or "unisex" not in text.lower()
+
+
+@pytest.mark.parametrize(
+    "text, parts",
+    (
+        ("Ember Nine EDP 100ml & 10ml", {"pack": "set", "sizes": (100.0, 10.0)}),
+        ("Ember Nine 10ml/7.5ml/100ml", {"pack": "set", "sizes": (100.0, 10.0, 7.5)}),
+        # as with a plus: no goods, and every size
+        ("Ember Nine EDP 100ml, Lotion 75ml", {"pack": "set", "sizes": (100.0, 75.0)}),
+        ("Ember 50ml, Mist 75ml, 50ml", {"pack": "set", "sizes": (75.0, 50.0, 50.0)}),
+        # a small part, and one in a bracket
+        ("Ember Nine EDP 100ml & 4ml", {"pack": "set", "sizes": (100.0, 4.0)}),
+        ("Ember Nine 100ml (10ml Spray)", {"pack": "set", "sizes": (100.0, 10.0)}),
+        ("Ember Nine EDP 100ml, 100.0 ml (3.4oz)", {}),
+        ("Ember Nine Mist 100ml 100 ml", {"goods": "mist"}),
+        # a text that names its kind of pack
+        ("Ember Nine EDP Tester 100ml & 10ml", {"pack": "tester"}),
+        ("Ember Nine EDP Refill 100ml for 50ml", {"pack": "refill"}),
+        ("Ember Nine EDP Sample 2ml of 100ml", {"pack": "sample"}),
+        ("Ember Nine EDP 100ml & 10ml 2 pcs", {"pack": "multi", "count": 2}),
+    ),
+)
+def test_ck2b_p2_5_01d_two_sizes_are_a_set(text, parts):
+    mod = _mod()
+    said = mod.read(TH, text)
+    assert said == mod.read(TH, text.upper()) == mod.Stated("testhouse", **parts)
 
 
 def test_ck2b_p2_5_01c_a_times_sign():
@@ -555,6 +601,60 @@ def test_ck2b_p2_5_13_the_product_it_contradicts_is_no_answer():
 def test_ck2b_p2_5_14_an_id_that_is_new(stored, title, filed, word):
     rule = _rule((ID, stored))
     assert _place(rule, title, product_id=OTHER) == (filed, word)
+
+
+@pytest.mark.parametrize("sign", (" & ", " and ", "/", " / ", ", ", " with ", " "))
+def test_ck2b_p2_5_14b_two_sizes_are_a_set_without_its_plus(sign):
+    """Neither does such a listing go to the bottle, nor the bottle to such a product."""
+    bottle = "Ember Nine (M) EDP 100ml"
+    both = "Ember Nine for Men EDP 100ml%s7.5ML" % sign
+    rule = _rule((ID, bottle))
+    assert _place(rule, both, product_id=OTHER) == (OTHER, "new_silent")
+    # it is in the index now, the next listing comes in the same walk
+    assert _place(rule, bottle, product_id=THIRD) == (ID, "join_by_key")
+    rule = _rule((ID, both))
+    assert _place(rule, bottle, product_id=OTHER) == (OTHER, "new")
+    # and no other kind of pack has a key with two sizes
+    for kind in (" Tester", " Refill", " Sample", " 2 pcs"):
+        rule = _rule((ID, bottle + kind))
+        assert _place(rule, bottle + kind, product_id=OTHER) == (ID, "join_by_key")
+        placed = _place(rule, both + kind, product_id=OTHER)
+        assert placed == (OTHER, "new_silent"), kind
+    # behind a contradiction neither
+    women = (ID, "Ember Nine for Women EDP")
+    for stored, title, mark in (
+        (bottle, both, "~men~set~100+7.5"),
+        (both, bottle, "~men~bottle"),
+    ):
+        own = _marked(mark), "own_gender"
+        assert _place(_rule(women, (OTHER, stored)), title) == own
+
+
+@pytest.mark.parametrize(
+    "sizes",
+    ("100ml", "100ml 100 ml", "100ml (100.0ml)", "7,5ml 7.5 ml", "3.4oz/100ml"),
+)
+def test_ck2b_p2_5_14c_one_size_said_twice_is_one(sizes):
+    texts = "Ember Nine for Men EDP " + sizes, "Ember Nine (M) EDP 50ml"
+    for stored, title in (texts, texts[::-1]):
+        rule = _rule((ID, stored))
+        assert _place(rule, title, product_id=OTHER) == (ID, "join_by_key")
+
+
+#: four perfumes of one name: another strength, another word, another gender
+FOUR = (
+    (ID, "Ember Nine for Men EDP"),
+    (ID[:-3] + "EDT", "Ember Nine for Men EDT"),
+    ("fragrances|testhouse|ember-intense-nine|EDP", "Ember Nine Intense for Men EDP"),
+    (OTHER, "Ember Nine Unisex EDP"),
+)
+
+
+@pytest.mark.parametrize("stored, listing", itertools.permutations(FOUR, 2))
+def test_ck2b_p2_5_14d_another_perfume_is_new(stored, listing):
+    product_id, title = listing
+    placed = _place(_rule(stored), title, product_id=product_id)
+    assert placed == (product_id, "new")
 
 
 def test_ck2b_p2_5_15_a_new_id_with_several_or_another_strength():
@@ -933,6 +1033,11 @@ def test_ck2b_p2_5_42d_a_sample_and_a_refill_have_a_name(pack, words):
             "Zu for Men EDT 100ml + Shower Gel 50ml",
             "Shower Gel 50ml + Zu for Men EDT 100ml",
         ),
+        (
+            "fragrances|testhouse|box|EDT",
+            "Zu for Men EDT 100ml, Shower Gel 50ml",
+            "Shower Gel 50ml, Zu for Men EDT 100ml",
+        ),
     ),
 )
 def test_ck2b_p2_5_43_no_other_name_stays(product_id, stored, title):
@@ -944,7 +1049,7 @@ def test_ck2b_p2_5_43_no_other_name_stays(product_id, stored, title):
     "words, one, other",
     (
         # one name holds the other: a word more behind it, in front of it, on both sides
-        ("%s for Men EDT 100ml Tester", "Zu", "Zu Eau Fraiche"),
+        ("%s for Men EDT 100ml Tester", "Zu", "Zu Night"),
         ("%s for Men, edT 100ml (New Packaging)", "Man", "Man Up"),
         ("%s EDT 100ml Tester", "Pour Homme", "L'Homme"),
         ("%s (M) Edp 100ml Tester", "Zu", "New Zu Night"),
@@ -952,6 +1057,10 @@ def test_ck2b_p2_5_43_no_other_name_stays(product_id, stored, title):
         ("%s EDT 100ml Tester", "Emberlin", "Embarlyn"),
         ("%s EDT 175ml Tester", "Z.12.12", "Z 12 12"),
         ("%s (M) EDT 100ml Tester", "Q", "Qi"),
+        ("%s EDT 100ml Tester", "Zu Le Parfum", "New Zu Le Parfum"),
+        ("%s EDT 100ml Tester", "Zu Eau Fraiche", "Zu L'Eau Fraiche"),
+        ("%s EDT 100ml Tester", "Zu", "Zu L'Eau"),
+        ("%s EDT 100ml Tester", "Zu", "Zu Fraiche"),
     ),
 )
 def test_ck2b_p2_5_43b_two_names_that_may_be_one_stay(words, one, other):
@@ -960,6 +1069,65 @@ def test_ck2b_p2_5_43b_two_names_that_may_be_one_stay(words, one, other):
     for stored, title in (titles, titles[::-1]):
         rule = _rule((BARE, stored))
         assert _place(rule, title, product_id=BARE) == (BARE, "stays")
+
+
+@pytest.mark.parametrize(
+    "name, own",
+    (
+        ("Zu Le Parfum", "zuleparfum"),
+        ("Zu Eau Fraiche", "zueaufraiche"),
+        ("Zu Eau Fra\u00eeche", "zueaufraiche"),
+        ("Zu L'Eau Fraiche", "zuleaufraiche"),
+        ("Zu Eau Fraiche Limited Edition", "zueaufraichelimitededition"),
+    ),
+)
+def test_ck2b_p2_5_43e_le_parfum_and_eau_fraiche_are_no_word_of_the_shop(name, own):
+    """They make another perfume, so a name that has one is not the name without it."""
+    words = "Testhouse %s for Men EDT 100ml Tester"
+    names = ("Zu", "zu"), (name, own)
+    for (stored, _own), (title, its_own) in (names, names[::-1]):
+        rule = _rule((BARE, words % stored))
+        placed = _place(rule, words % title, product_id=BARE)
+        assert placed == (_marked("~men~tester~~" + its_own, BARE), "own_name")
+
+
+@pytest.mark.parametrize(
+    "word, own", (("Le Parfum", "zuleparfum"), ("Eau Fraiche", "zueaufraiche"))
+)
+def test_ck2b_p2_5_43f_wherever_the_text_says_it(word, own):
+    """Behind the strength or the size too, where all else is taken for a shop's words."""
+    plain = "Testhouse Zu EDT 100ml Tester"
+    ways = (
+        "Testhouse Zu %s EDT 100ml Tester" % word,
+        "Testhouse Zu EDT 100ml %s Tester" % word,
+        "Testhouse Zu 100ml %s EDT Tester" % word,
+        "Testhouse Zu EDT 100ml %s New Tester" % word,
+        "EDT 100ml Tester Testhouse Zu %s" % word,
+    )
+    for stored, title in itertools.permutations(ways, 2):
+        rule = _rule((BARE, stored))
+        assert _place(rule, title, product_id=BARE) == (BARE, "stays")
+    for way in ways:
+        for stored, title, name in ((plain, way, own), (way, plain, "zu")):
+            placed = _place(_rule((BARE, stored)), title, product_id=BARE)
+            assert placed == (_marked("~tester~~" + name, BARE), "own_name")
+
+
+@pytest.mark.parametrize("words", ("%s %s EDT 100ml Tester", "%s EDT 100ml %s Tester"))
+@pytest.mark.parametrize("word", ("Le Parfum", "Eau Fraiche"))
+def test_ck2b_p2_5_43g_the_two_words_do_not_make_two_names_one(words, word):
+    """They are most of the letters of a short name."""
+    rule = _rule((BARE, words % ("Zu", word)))
+    own = "~tester~~qi" + word.replace(" ", "").lower()
+    placed = _place(rule, words % ("Qi", word), product_id=BARE)
+    assert placed == (_marked(own, BARE), "own_name")
+
+
+def test_ck2b_p2_5_43h_both_words_in_one_order():
+    rule = _rule((BARE, "Testhouse Zu EDT 100ml Tester"))
+    title = "Testhouse Zu EDT 100ml Eau Fraiche Le Parfum Tester"
+    own = _marked("~tester~~zuleparfumeaufraiche", BARE)
+    assert _place(rule, title, product_id=BARE) == (own, "own_name")
 
 
 @pytest.mark.parametrize(
@@ -1023,10 +1191,11 @@ def test_ck2b_p2_5_45_the_address_never_states_the_name():
     rule = _rule((BARE, ZU))
     placed = _place(rule, title, "testhouse-zu-m-edt-tester", product_id=BARE)
     assert placed == (BARE, "address_stays")
-    # and so it does beside a name that may be the same one
-    title = "Testhouse Zu Eau Fraiche for Women EDT 100ml Tester"
-    placed = _place(rule, title, "testhouse-zu-m-edt-tester", product_id=BARE)
-    assert placed == (BARE, "address_stays")
+    # and so it does beside a name that may be the same one, but not beside another
+    for name, word in (("Zu Night", "address_stays"), ("Zu Le Parfum", "own_gender")):
+        title = "Testhouse %s for Women EDT 100ml Tester" % name
+        placed = _place(rule, title, "testhouse-zu-m-edt-tester", product_id=BARE)
+        assert placed[1] == word
 
 
 def test_ck2b_p2_5_46_a_name_shares_no_mark_with_another_part():
@@ -1149,6 +1318,25 @@ def test_ck2b_p2_5_24b_a_read_without_the_shops_is_a_failed_read():
     assert mod.KeyJoin([*listed, dict(rows[0], hosts=(ONE, FAR))], 2, by_hosts=LISTED)
     with pytest.raises(KeyError):
         mod.KeyJoin(rows, 2, by_hosts=LISTED)
+
+
+def test_ck2b_p2_5_24c_a_stored_name_that_breaks_the_parser(monkeypatch):
+    """It has no key, and it does not cost the read."""
+    store_key = _mod().store_key
+    plain = store_key._plain
+
+    def broken(text):
+        if "Nine" in text:
+            raise RecursionError("ck2b-p2-5")
+        return plain(text)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(store_key, "_plain", broken)
+        rule = _rule((ID, "Ember Nine (M) EDP"), (OTHER, "Ember (M) EDP"))
+    assert rule.known == 2
+    placed = _place(rule, "Ember for Men EDP", product_id=THIRD)
+    assert placed == (OTHER, "join_by_key")
+    assert _place(rule, "Ember Nine (M) EDP", product_id=THIRD) == (THIRD, "new")
 
 
 def test_ck2b_p2_5_25_products_of_another_category():
@@ -1597,6 +1785,7 @@ def test_ck2b_p2_5_36e_this_very_perfume(field, title):
         "Testhouse Ember Nine EDP",
         # a word of the name, or one more, in a bracket of the stored name
         "Testhouse Ember (Nine) EDP",
+        "Testhouse Ember (Nine) EDP 100ml & 10ml",
         "Testhouse Ember Nine (Limited) EDP",
         "Testhouse Ember Nine EDP (Limited",
     ):
