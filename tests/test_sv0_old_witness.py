@@ -6,7 +6,8 @@ are held against each other. On, a price has to stand in the rule against far pr
 prices, as before, and once more with the witnesses beside them. A witness is a shop's price of more than
 seven and at most fourteen days, if the shop itself was not read since. So a witness only holds a price
 back: it settles no doubt between two younger ones, is not shown for it, and what it holds back does not
-open the longer look of PRICE-LIFE either.
+open the longer look of PRICE-LIFE either. Another shop's price of this week can then be shown, also a
+higher one, and also where a last check gave none before.
 
 RED rows fail at the base on an assertion; CONTROL rows pass at the base and after the build. Each row is
 a module-level ``rule_<row>(mp, caplog, mod)`` called by its test (the pattern of the SV0 files). Most of
@@ -35,12 +36,14 @@ from tests.test_sv0_lowest_first import (
     APPLY,
     B,
     C,
+    DISPLAY,
     DRY,
     EARLY_SWITCH,
     LIVE,
     LOWEST_SWITCH,
     SAME_SHOP,
     SOLD_OUT,
+    TITLE,
     X,
     Y,
     _answer,
@@ -97,6 +100,29 @@ SHELVES = {
     "the one read last is held back": (
         ((A, 1, 20.0), (B, 2, 29.0), (C, 9, 44.0), (X, 10, 45.0)),
         0,
+        1,
+    ),
+    # (and it can be a higher one)
+    "a higher one in its place": (
+        ((A, 1, 21.0), (B, 2, 30.0), (C, 3, 44.0), (X, 10, 60.0)),
+        0,
+        1,
+    ),
+    # a last check rules it out anyway, and today nothing is shown: held back before that check, it leaves its
+    # place to another shop's price of this week
+    "gained: the shop of the live result": (
+        ((A, 1, 30.0, LIVE), (B, 2, 20.0), (C, 9, 19.0), (X, 10, 18.0)),
+        SAME_SHOP,
+        1,
+    ),
+    "gained: a title of another size": (
+        ((A, 1, 30.0, TITLE), (B, 2, 20.0), (C, 9, 19.0), (X, 10, 18.0)),
+        "title_size",
+        1,
+    ),
+    "gained: the display check": (
+        ((A, 1, 30.0, DISPLAY), (B, 2, 20.0), (C, 9, 19.0), (X, 10, 18.0)),
+        "not_showable",
         1,
     ),
     "the other one is held back": (

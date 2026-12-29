@@ -1166,6 +1166,51 @@ WARNED = {
         ("far_price", None),
         ("far_price", None),
     ),
+    # ... nor the silent address where it is an older price itself
+    "an older silent address between a price and an older one": (
+        None,
+        [
+            ("men", HOST_A, 21.0, 1.0),
+            ("men", HOST_B, 40.0, 9.0),
+            ("men", HOST_C, 30.0, 9.0, {"end": SLUG}),
+        ],
+        ("far_price", None),
+        ("far_price", None),
+        ("far_price", None),
+    ),
+    # nor does it speak for one that is far from a younger silent address
+    "an older silent address between a price and a silent address": (
+        None,
+        [
+            ("men", HOST_A, 21.0, 1.0),
+            ("men", HOST_B, 40.0, 1.0, {"end": SLUG}),
+            ("men", HOST_C, 30.0, 9.0, {"end": SLUG}),
+        ],
+        ("served", 0),
+        ("far_price", None),
+        ("far_price", None),
+    ),
+    # it warns all the same
+    "a price far from an older silent address": (
+        None,
+        [("men", HOST_A, 21.0, 1.0), ("men", HOST_B, 40.0, 9.0, {"end": SLUG})],
+        ("served", 0),
+        ("far_price", None),
+        ("far_price", None),
+    ),
+    # and what it holds back opens no longer look
+    "no longer look after an older silent address": (
+        "true",
+        [
+            ("men", HOST_A, 20.0, 1.0),
+            ("men", HOST_B, 29.0, 9.0),
+            ("men", HOST_C, 45.0, 10.0, {"end": SLUG}),
+            ("men", SHOPS[3], 44.0, 11.0),
+        ],
+        ("served", 0),
+        ("far_price", None),
+        ("far_price", None),
+    ),
     # both together may say more than each of them
     "a silent address and an older price": (
         None,
@@ -1723,6 +1768,24 @@ def rule_h07(mp, caplog, mod):
         _counts(out, "served", *want)
         assert len(out.own.tables) == asked, (nth, out.own.tables)
         assert _places(mod) == (0, 0, False), (nth, seconds)
+    # it has as long for each bottle that it asks for, and nothing for one without a clear question
+    unclear = "Testhouse Beta Quiet Harbour EDP"
+    for other, today, nth, seconds, asked, words in (
+        (QH_BETA, "served", 7, 3.0, 12, "served served"),
+        (QH_BETA, "served", 7, 3.25, 7, "timeout timeout"),
+        (unclear, "asked_no_size", 2, 1.5, 6, "served -"),
+        (unclear, "asked_no_size", 2, 1.75, 2, "timeout timeout"),
+    ):
+        pair = {
+            "products": [_prod(ASK_A), _prod(other)],
+            "explicit_pair": (ASK_A, other),
+        }
+        own, pd = _Late(_pair_store()), [_pd(ASK_A), _pd(other)]
+        out = _go(mp, caplog, mod, "dry", _pair_store(), own=own, pd=pd, **pair)
+        assert out.reasons() == ("served", today) and len(out.keys) == 1
+        said, ms = _fields(out.keys[0]), str(int(seconds * 1000))
+        assert (said[1], said[5], said[-1]) == (*words.split(), ms), (seconds, said)
+        assert len(own.tables) == asked, (other, seconds, own.tables)
 
 
 class _Slow(FakeClient):
@@ -2311,7 +2374,7 @@ def test_h06_dry_a_fault_of_the_counts_read(monkeypatch, caplog):
 
 
 def test_h07_dry_the_time_limit(monkeypatch, caplog):
-    """H07: 1.5 seconds from the step's answer; then no more query, and ``timeout``."""
+    """H07: 1.5 seconds a bottle from the step's answer; then no more query: ``timeout``."""
     rule_h07(monkeypatch, caplog, _hook(monkeypatch))
 
 
