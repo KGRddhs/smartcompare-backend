@@ -1835,7 +1835,7 @@ async def _link_write_up_check(comparison: Dict[str, Any], products: List[Dict[s
     Clear: (the verdict, None). Flagged: (the verdict, the refusal of a comparison), one audit row.
     No answer, also when the names, the text or the limit cannot be built: (the failed verdict,
     None), one constant log line. Never raises a check failure."""
-    import hashlib
+    from app.utils.typed_text import typed_text_code
     from app.services.audit_service import log_content_blocked
     from app.services.content_safety_service import get_content_safety_service, write_up_text
     from app.services.extraction_service import COMPARISON_GENERATION_ERROR
@@ -1856,7 +1856,7 @@ async def _link_write_up_check(comparison: Dict[str, Any], products: List[Dict[s
             fire_and_forget(
                 log_content_blocked(
                     layer="moderation_api",
-                    query_hash=hashlib.sha256(query.encode("utf-8")).hexdigest(),
+                    query_hash=typed_text_code(query),
                 ),
                 label="audit.url_moderation_blocked",
             )
