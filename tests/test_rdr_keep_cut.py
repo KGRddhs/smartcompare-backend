@@ -417,16 +417,19 @@ def _tonights(go, age=DAY, **more):
 
 
 @pytest.mark.parametrize(
-    "doubled, others", [(4, 3), (4, 0), (3, 1), (3, 0), (2, 1), (1, 3)]
+    "doubled, others",
+    [(4, 3), (4, 0), (3, 1), (3, 0), (2, 1), (1, 3), (1, 0), (0, 4), (0, 3)],
 )
 def test_k05f_a_size_that_stands_at_two_prices_is_no_gain(
     go, monkeypatch, doubled, others
 ):
+    """The app shows neither of its two prices. Tonight's pages hold one of them, so with
+    one such size among them nothing is written, however many others they bring."""
     four = _tonights(go)[:doubled]
     rows = _twice(four) + _aged(*[DAY] * others)
     assert len(_step_shows(monkeypatch, rows)) == others
     run = go(CUT, "apply", store=Store(rows))
-    holds, gain = 4 - doubled, int(others < 4 - doubled)
+    holds, gain = 4 - doubled, int(not doubled and others < 4)
     held = _held(
         "S1", holds=holds, standing=others, gain=gain, asks=2, rows=4, twice=doubled
     )
@@ -454,6 +457,107 @@ def test_k05g_only_two_prices_that_stand_are_left_out(go, more, make, standing, 
     held = _held(
         "S1", holds=holds, standing=standing, gain=gain, asks=2, rows=4, twice=twice
     )
+    assert _lines(run)[1:] == [held, _total(1, gain, gain * holds)]
+
+
+def test_k05i_two_prices_of_a_size_on_another_page_hold_nothing_back(go):
+    run = go(CUT, "apply", store=Store(_twice(_aged(DAY, DAY))))
+    held = _held("S1", standing=0, gain=1, asks=2)
+    assert _lines(run)[1:] == [held, _total(1, 1, 4)] and _written(run) == 4
+
+
+@pytest.mark.parametrize(
+    "plain, sale, again, twice",
+    [
+        # last night's kept pages do not reach a size that the whole list has twice
+        (2 * DAY, 2 * DAY, False, 1),
+        # nearly out of its seven days
+        (GONE - MINUTE, GONE - MINUTE, False, 1),
+        # its two listings were read hours apart, as the stored price step allows
+        (2 * DAY, 2 * DAY + 6 * HOUR, False, 1),
+        (2 * DAY + 6 * HOUR, 2 * DAY, False, 1),
+        (2 * DAY, 2 * DAY + 6 * HOUR + MINUTE, False, 0),
+        # read at one price since then, or out of its seven days
+        (None, 2 * DAY, True, 0),
+        (GONE, GONE, False, 0),
+    ],
+)
+def test_k05j_kept_pages_do_not_hide_a_size_at_two_prices(
+    go, plain, sale, again, twice
+):
+    now, (first, _, third, _) = rty._d09().NOW, _tonights(go)
+    small = {**third, "variant_id": third["variant_id"].rsplit("|", 1)[0] + "|50"}
+    listings = [(third, plain)] * (plain is not None)
+    listings += [(row, sale) for row in _sale([third])]
+    rows = [{**row, "last_seen": (now - age).isoformat()} for row, age in listings]
+    rows += [first, small] + [third] * again
+    run = go(CUT, "apply", store=Store(rows))
+    holds, standing, gain = 4 - twice, 2 + again, 1 - twice
+    held = _held(
+        "S1", holds=holds, standing=standing, gain=gain, asks=2, rows=4, twice=twice
+    )
+    assert _lines(run)[1:] == [held, _total(1, gain, gain * holds)]
+    assert _written(run) == 4 * gain
+
+
+@pytest.mark.parametrize(
+    "tonight, before, twice",
+    [
+        ({"available": False}, _twice, 1),
+        ({"available": False}, list, 0),
+        ({"available": None}, _twice, 1),
+        ({"compare_at_price": "60.000"}, _twice, 1),
+        ({"price": "39.000"}, _twice, 0),
+    ],
+)
+def test_k05k_one_of_two_prices_on_tonights_pages(go, tonight, before, twice):
+    """Sold out tonight: a kept page would hide that the shop has it at two prices, and
+    after another cut night the app would show one of them. On sale tonight: the same.
+    At both prices tonight, the last case: nothing is hidden."""
+    d09, (first, _, third, _) = rty._d09(), _tonights(go, age=2 * DAY)
+    made = [d09._shop_product(n) for n in (13, 12)]
+    if "price" in tonight:
+        made += [d09._shop_product(12, handle="again")]
+    made[-1]["variants"][0].update(tonight)
+    world = _shops(("S1", {2: d09._shop_page(made), 3: rty._no(None)}))
+    run = go(world, "apply", store=Store([first] + before([third])))
+    rows = 2 + len(made) + ("compare_at_price" in tonight)
+    standing, gain = 1 + (before is list), 1 - twice
+    held = _held(
+        "S1", holds=3, standing=standing, gain=gain, asks=2, rows=rows, twice=twice
+    )
+    assert _lines(run)[1:] == [held, _total(1, gain, 3 * gain)]
+    assert _written(run) == rows * gain
+
+
+@pytest.mark.parametrize(
+    "days, age, standing",
+    [
+        ("14", 10 * DAY, 4),
+        ("14", 14 * DAY - HOUR - MINUTE, 4),
+        ("14", 14 * DAY - HOUR + MINUTE, 0),
+        # never under the app's own seven days, and those without a usable number
+        ("3", 5 * DAY, 4),
+        ("", 5 * DAY, 4),
+        ("", 8 * DAY, 0),
+        ("two weeks", 8 * DAY, 0),
+    ],
+)
+def test_k05l_the_days_that_a_price_can_be_shown(go, days, age, standing):
+    """The app may come to show older prices. The reader's number then goes up first."""
+    store = Store(_aged(*[age] * 4))
+    run = go(CUT, "apply", store=store, extra=(("FEED_WALKER_KEEP_DAYS", days),))
+    gain = int(standing < 4)
+    held = _held("S1", standing=standing, gain=gain, asks=2)
+    assert _lines(run)[1:] == [held, _total(1, gain, 4 * gain)]
+
+
+@pytest.mark.parametrize("days, twice", [("14", 1), ("", 0)])
+def test_k05m_two_prices_count_as_long_as_the_app_can_show_them(go, days, twice):
+    store = Store(_twice(_tonights(go, age=10 * DAY)[:1]))
+    run = go(CUT, "apply", store=store, extra=(("FEED_WALKER_KEEP_DAYS", days),))
+    holds, gain = 4 - twice, 1 - twice
+    held = _held("S1", holds=holds, gain=gain, asks=2, rows=4, twice=twice)
     assert _lines(run)[1:] == [held, _total(1, gain, gain * holds)]
 
 

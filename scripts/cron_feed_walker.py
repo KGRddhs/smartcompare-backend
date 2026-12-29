@@ -226,6 +226,10 @@ THROTTLE_STOP_REASON = "throttle_stop"
 #: RDR-THROTTLE: a Retry-After of 0..RETRY_AFTER_MAX seconds is logged as its integer, else as a fixed word.
 RETRY_AFTER_MAX = 86400
 _RETRY_DIGITS = re.compile(r"[0-9]+")
+#: RDR-FIRST: the hosts that are asked before all others, in the order given, with commas between them. Unset or
+#: blank: the order is as before. It moves shops that the run asks anyway and opens none; a host that is not in the
+#: run's list is counted (named, not matched) and nothing else.
+FIRST_HOSTS = "FEED_WALKER_FIRST_HOSTS"
 #: RDR-KEEP: the kept cut's switch (common.run_mode: unset / blank / garbage / "dry" OFF, a shop whose reading does not
 #: end ok writes nothing; a truthy word DRY logs what each cut reading holds and whether it would be written; apply also
 #: writes it), read once per run at the top of _run. What a cut is: _cut_short; when it is written: _keep_cut.
@@ -233,6 +237,10 @@ KEEP_CUT_FLAG = "ENABLE_FEED_WALKER_KEEP_CUT"
 #: RDR-KEEP: a stored price that runs out within this time counts as gone: a shop's turn moves by minutes from night to
 #: night, so it would be gone before the next one.
 KEEP_SOON = timedelta(hours=1)
+#: RDR-KEEP: for how many days the app can show a stored price. Unset / blank / garbage: the stored price step's own
+#: seven, and never fewer. When the app comes to show older prices this number has to go up first, or a cut reading
+#: would be written over a list that still counts.
+KEEP_DAYS = "FEED_WALKER_KEEP_DAYS"
 #: RDR-KEEP: words of a 429 or 5xx that asks the visitor for a proof, and of one that says no in plain words. Wider than
 #: the challenge test: a false hit only leaves the night as it was. A page that merely loads the platform's own script,
 #: or carries a rule for robots, asks for none.
@@ -837,9 +845,15 @@ def _feed_entry(row: Dict[str, Any], extra: FrozenSet[str] = frozenset()) -> Opt
     return None
 
 
+def first_hosts() -> List[str]:
+    """RDR-FIRST: the hosts of FIRST_HOSTS in their order, each once."""
+    named = [name.strip().lower() for name in os.getenv(FIRST_HOSTS, "").split(",")]
+    return list(dict.fromkeys(name for name in named if name))
+
+
 def select_hosts(rows: List[Any]) -> List[Tuple[Dict[str, Any], Dict[str, Any]]]:
     """The live, undenied rows with a fragrance feed entry, in walk order (tier
-    bahrain first, then priority_rank, then host)."""
+    bahrain first, then priority_rank, then host; the hosts of FIRST_HOSTS before all)."""
     from app.services import deny_hosts as dh
     extra = extra_mechanisms_on()
     ro_on = shopify_reader_only_enabled()
@@ -884,6 +898,12 @@ def select_hosts(rows: List[Any]) -> List[Tuple[Dict[str, Any], Dict[str, Any]]]
         rank = entry.get("priority_rank") if isinstance(entry.get("priority_rank"), int) else 100
         picked.append(((0 if entry.get("tier") == "bahrain" else 1, rank, host), row, entry))
     picked.sort(key=lambda t: t[0])
+    first = first_hosts()
+    if first:
+        place = {host: at for at, host in enumerate(first)}
+        picked.sort(key=lambda t: place.get(t[0][2], len(first)))  # stable: the others keep their order
+        matched = sum(t[0][2] in place for t in picked)
+        logger.info("%s first_hosts named=%d matched=%d", PREFIX, len(first), matched)
     if ro_on:
         logger.info("%s reader_only entries=%d picked=%d", PREFIX, len(ro), ro_picked)
     if sl_on:
@@ -2442,10 +2462,10 @@ def _shown(rows: List[Dict[str, Any]]) -> Tuple[set, set]:
 
 
 def _standing(client: Any, walk: HostWalk) -> Tuple[set, set]:
-    """RDR-KEEP: the sizes of this shop that the app can still show if tonight writes nothing, and those that stand at
-    two prices (_shown): of the shop's newest reading, the only one that the stored price step looks at, without what
-    runs out within KEEP_SOON. Counts in walk.asks what it asks the store, and raises when the store does not answer
-    as asked."""
+    """RDR-KEEP: the sizes of this shop that the app can still show if tonight writes nothing (_shown: of the shop's
+    newest reading, the only one that the stored price step looks at), and those that stood at two prices when the
+    shop's list last held them: pages that were kept since do not take that away. Both without what runs out within
+    KEEP_SOON. Counts in walk.asks what it asks the store, and raises when the store does not answer as asked."""
     from app.services import stored_price_fallback as spf
 
     def offers(columns: str) -> Any:
@@ -2455,37 +2475,44 @@ def _standing(client: Any, walk: HostWalk) -> Tuple[set, set]:
     newest = offers("last_seen").order("last_seen", desc=True).limit(1).execute().data
     if newest == []:
         return set(), set()
-    start = max(common.seen_at(newest[0]["last_seen"]) - timedelta(seconds=spf.SV0_WALK_WINDOW_SECONDS),
-                common._now() + KEEP_SOON - timedelta(seconds=spf.SV0_MAX_AGE_SECONDS))
-    rows: List[Dict[str, Any]] = []
+    window = timedelta(seconds=spf.SV0_WALK_WINDOW_SECONDS)
+    reading = common.seen_at(newest[0]["last_seen"]) - window
+    days = spf.SV0_MAX_AGE_SECONDS // 86400
+    start = common._now() + KEEP_SOON - timedelta(days=common.int_knob(KEEP_DAYS, days, days, 30))
+    rows: List[Tuple[Any, Dict[str, Any]]] = []
     for _ in range(common.MAX_PAGES):
         page = (offers(spf.SV0_OFFER_COLUMNS).gte("last_seen", common.seen_utc(start)).order("id")
                 .range(len(rows), len(rows) + common.PAGE_SIZE - 1).execute()).data
-        rows.extend(page)
+        rows.extend((common.seen_at(row["last_seen"]), row) for row in page)
         if len(page) < common.PAGE_SIZE:
             break
-    return _shown(rows)
+    last: Dict[str, Any] = {}  # per size: when the shop's list last held it
+    for seen, row in rows:
+        last[row["variant_id"]] = max(seen, last.get(row["variant_id"], seen))
+    still = _shown([row for seen, row in rows if seen >= reading])[0]
+    return still, _shown([row for seen, row in rows if seen >= last[row["variant_id"]] - window])[1]
 
 
 def _keep_cut(client: Any, walk: HostWalk, mode: str, totals: Dict[str, int]) -> bool:
     """RDR-KEEP: whether tonight's pages of a cut shop are written: at apply, when the app can show more sizes from
     them than it still can without them. It shows a shop's newest reading only, so fewer would hide the rest. One line
     per cut shop, dry too: rows are the prices on its pages, holds the sizes that can be shown from them, asks the
-    questions to the store; standing=-1: not asked (a proof, a no) or not answered. twice: the sizes left out of holds
-    because they stand at two prices. The app shows none of those, so a first page with one of the two prices would
-    otherwise win over a good whole list."""
+    questions to the store; standing=-1: not asked (a proof, a no) or not answered. twice: the sizes that
+    stand at two prices (_standing) while tonight's pages hold only one of the two, sold out or not. The app shows
+    none of those, and holds leaves them out. While there is one, nothing is written: the app would show that one
+    price, now or after another cut night, right or wrong."""
     holds = standing = -1
     twice = 0
     try:
-        tonight = _shown(walk.offer_rows)[0]
+        tonight, both = _shown(walk.offer_rows)
         holds = len(tonight)
         if walk.cut not in ("check", "denied"):
             still, doubled = _standing(client, walk)
-            standing, twice = len(still), len(tonight & doubled)
-            holds -= twice
+            half = doubled.intersection(row["variant_id"] for row in walk.offer_rows) - both
+            standing, twice, holds = len(still), len(half), len(tonight - doubled)
     except Exception as exc:  # noqa: BLE001 - what cannot be counted leaves the night as it was
         logger.warning("%s keep_cut_unread host=%s (%s)", PREFIX, walk.host, type(exc).__name__)
-    gain = 0 <= standing < holds
+    gain = 0 <= standing < holds and not twice
     logger.info("%s keep_cut host=%s end=%s pages=%d rows=%d holds=%d twice=%d standing=%d gain=%d asks=%d", PREFIX,
                 walk.host, walk.cut, walk.pages, len(walk.offer_rows), holds, twice, standing, gain, walk.asks)
     common.bump(totals, "hosts")
