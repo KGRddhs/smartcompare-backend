@@ -501,6 +501,18 @@ def list_end_enabled() -> bool:
     return common.house_flag(LIST_END_FLAG)
 
 
+#: RDR-PLAIN: an id for a perfume whose name today's id cannot hold (scripts/feed_plain_names.py), by common.run_mode:
+#: true counts and samples, apply stores. Its counts live in HostWalk.plain, never in a host's counts, the totals or
+#: the report.
+PLAIN_NAMES_FLAG = "ENABLE_FEED_WALKER_PLAIN_NAMES"
+PLAIN_LOG_KEYS = ("named", "no_house", "tail", "gender_lost", "nameless", "goods", "not_bottle", "two_genders",
+                  "option", "refused", "error")
+#: the titles of a kind that a host's dry lines show: all that a person reads before apply is set, a few of the rest
+PLAIN_READ_KINDS = ("named", "no_house", "tail", "gender_lost")
+PLAIN_READ_CAP = 100
+PLAIN_SAMPLE_CAP = 5
+
+
 def perfume_test_mode() -> str:
     """ENABLE_FEED_WALKER_PERFUME_TEST with common.run_mode, read once per run at the top of _run (RDR-PERF: dry
     counts and samples, apply lets the two added rules keep a product)."""
@@ -1052,6 +1064,12 @@ class HostWalk:
         self.neg_mode = common.MODE_OFF
         self.neg_rules: Optional[NegRules] = None
         self.neg: Dict[str, int] = {}
+        # RDR-PLAIN, set by _run only while its switch is not off (else plain_mode stays off and no hook of the unit
+        # runs): the mode, the host's counts and, in the dry mode, its samples: the kind, the id or -, the house
+        # field and the title.
+        self.plain_mode = common.MODE_OFF
+        self.plain: Dict[str, int] = {}
+        self.plain_samples: List[Tuple[str, str, str, str]] = []
         # RDR-SMALL: the four row rules, all off until _run gives the run's modes.
         self.rules = feed_row_rules.RowRules(feed_row_rules.ALL_OFF)
         # RDR-COPY: the copy mark's mode, rules and own brands (None: not a host of the own-brand setting), set by
@@ -1450,9 +1468,28 @@ def _log_copy_total(mode: str, hosts: int, totals: Dict[str, int]) -> None:
                 "listed=%d noted=%d stopped=%d genuine=%d error=%d", PREFIX, mode, hosts, *values)
 
 
+def _plain_id(walk: HostWalk, brand: str, title: str, sold_as: Any) -> Optional[str]:
+    """RDR-PLAIN, switch not off: the id of a title that has none today, given in apply only; ``sold_as`` is the page's
+    options. A fault is counted and leaves today's result."""
+    try:
+        from scripts import feed_plain_names
+
+        pid, kind, option = feed_plain_names.page_id(brand, title, sold_as)
+        sample = (kind, pid or "-", _perf_title(brand), _perf_title(title + option))
+    except Exception:  # noqa: BLE001 - a new reading never ends a host
+        common.bump(walk.plain, "error")
+        return None
+    common.bump(walk.plain, kind)
+    if walk.plain_mode == common.MODE_APPLY:
+        return pid
+    if walk.plain[kind] <= (PLAIN_READ_CAP if kind in PLAIN_READ_KINDS else PLAIN_SAMPLE_CAP):
+        walk.plain_samples.append(sample)
+    return None
+
+
 def _product(walk: HostWalk, brand: Any, title: str, gtins: List[Optional[str]], observed: Any, *,
              kinds: Optional[List[Any]] = None, address: Optional[str] = None,
-             options: Optional[List[Any]] = None) -> Optional[str]:
+             options: Optional[List[Any]] = None, sold_as: Any = None) -> Optional[str]:
     """The juice id through the S81-14 identity helper; never a guessed brand."""
     kb = common.kb_leaf()
     if not isinstance(brand, str) or not brand.strip():
@@ -1463,6 +1500,9 @@ def _product(walk: HostWalk, brand: Any, title: str, gtins: List[Optional[str]],
         walk.bump("copy")
         return None
     pid = kb.kb_product_id(brand.strip(), title)
+    plain = pid is None and walk.plain_mode != common.MODE_OFF
+    if plain:
+        pid = _plain_id(walk, brand.strip(), title, sold_as)
     if pid is None:
         walk.bump("no_identity")
         return None
@@ -1597,7 +1637,7 @@ def map_shopify(walk: HostWalk, origin: str, product: Any, currency: str, observ
         copy_options = [v.get("title") for v in variants]
     variants, gtins = walk.rules.options(title, variants, gtins, lambda text: _ml(_size_ml(walk, text)))
     pid = _product(walk, product.get("vendor"), title, gtins, observed, kinds=copy_kinds, address=copy_address,
-                   options=copy_options)
+                   sold_as=variants, options=copy_options)
     if pid is None:
         return
     walk.kept += 1
@@ -2032,7 +2072,11 @@ def map_woo(walk: HostWalk, product: Any, row_cur: Optional[str], observed: Any)
         tag_dicts = tags if isinstance(tags, list) else []
         copy_kinds = cat_names + [t.get("name", "") for t in tag_dicts if isinstance(t, dict)]
         copy_address = product.get("permalink") if isinstance(product.get("permalink"), str) else None
-    pid = _product(walk, brand, name, [], observed, kinds=copy_kinds, address=copy_address)
+    several = None
+    if walk.plain_mode != common.MODE_OFF:
+        # RDR-PLAIN: a page of several goods that tells none of them has an option without a text
+        several = product.get("variations") or ([{}] if product.get("type") in ("variable", "grouped") else None)
+    pid = _product(walk, brand, name, [], observed, kinds=copy_kinds, address=copy_address, sold_as=several)
     if pid is None:
         return
     walk.kept += 1
@@ -2539,6 +2583,28 @@ def _standing(client: Any, walk: HostWalk) -> Tuple[set, set]:
     return still, _shown([row for seen, row in rows if seen >= last[row["variant_id"]] - window])[1]
 
 
+def _askable(walk: HostWalk, sizes: set) -> set:
+    """RDR-PLAIN, at apply: the sizes but those that the stored price step refuses for their name: too short for it
+    (asked_core_short), as nearly every name of that rule, or with a second strength in it (asked_conc_ambiguous). A
+    cut night neither gains nor loses them. The step's own word rules are asked for the name in the id, where "le
+    parfum" and "eau fraiche" stand as one word. In every other mode the sizes come back as they are."""
+    if walk.plain_mode != common.MODE_APPLY:
+        return sizes
+    from app.services import price_service as ps
+    from app.services import stored_price_fallback as spf
+
+    alias = set().union(*spf._alias_groups(ps))
+
+    def told(size: str) -> bool:
+        name, strength = (size.split("|")[2:4] + ["", ""])[:2]
+        name = name.partition("~")[0].replace("-", " ")
+        name = name.replace("leparfum", " le parfum ").replace("eaufraiche", " eau fraiche ")
+        words = spf._core(ps, name, ()) - alias
+        return spf._conc_labels(ps, name) <= {strength} and any(len(w) >= spf.SV0_MIN_FILTER_CHARS for w in words)
+
+    return {size for size in sizes if told(size)}
+
+
 def _keep_cut(client: Any, walk: HostWalk, mode: str, totals: Dict[str, int]) -> bool:
     """RDR-KEEP: whether tonight's pages of a cut shop are written: at apply, when the app can show more sizes from
     them than it still can without them. It shows a shop's newest reading only, so fewer would hide the rest. One line
@@ -2550,10 +2616,10 @@ def _keep_cut(client: Any, walk: HostWalk, mode: str, totals: Dict[str, int]) ->
     holds = standing = -1
     twice = 0
     try:
-        tonight, both = _shown(walk.offer_rows)
+        tonight, both = (_askable(walk, sizes) for sizes in _shown(walk.offer_rows))
         holds = len(tonight)
         if walk.cut not in ("check", "denied"):
-            still, doubled = _standing(client, walk)
+            still, doubled = (_askable(walk, sizes) for sizes in _standing(client, walk))
             half = doubled.intersection(row["variant_id"] for row in walk.offer_rows) - both
             standing, twice, holds = len(still), len(half), len(tonight - doubled)
     except Exception as exc:  # noqa: BLE001 - what cannot be counted leaves the night as it was
@@ -2641,6 +2707,10 @@ async def _run(args: argparse.Namespace, mode: str, client: Any) -> int:
                         "exclude_words=%d exclude_words_pinned=%d", PREFIX, perf_mode, len(perf_shops.hosts),
                         PERFUME_SHOPS_HOSTS, len(perf_shops.rules_off), PERFUME_SHOPS_RULES_OFF,
                         len(perf_shops.exclude), PERFUME_SHOPS_EXCLUDE_WORDS)
+    # RDR-PLAIN: the plain names' switch, read once per run; while it is off no hook of the unit runs and no line of
+    # it is logged. The run's totals: each field summed over the hosts.
+    plain_mode = common.run_mode(PLAIN_NAMES_FLAG)
+    plain_totals: Dict[str, int] = {}
     # RDR-NEG: the scent denial's switch, read once per run; while it is off, or its rules do not build (one WARNING
     # with the type name, then the run goes on as off), no hook of the unit runs and no other line of it is logged.
     # The run's totals: each field summed over the hosts, and the hosts with a turned product.
@@ -2709,6 +2779,7 @@ async def _run(args: argparse.Namespace, mode: str, client: Any) -> int:
         if neg_mode != common.MODE_OFF:
             walk.neg_mode = neg_mode
             walk.neg_rules = neg_rules
+        walk.plain_mode = plain_mode
         walk.rules = feed_row_rules.RowRules(rule_modes)
         if text_total is not None and entry.get("mechanism") in READERS:
             walk.text = text_class(text_mode == common.MODE_DRY)
@@ -2800,6 +2871,20 @@ async def _run(args: argparse.Namespace, mode: str, client: Any) -> int:
                     neg_hosts += 1
             except Exception as exc:  # noqa: BLE001 - one host's neg counts never end the run
                 logger.warning("%s neg_skipped (%s)", PREFIX, type(exc).__name__)
+        if plain_mode != common.MODE_OFF:
+            # RDR-PLAIN: the host's plain line, then (dry only) its samples in the order taken, then its counts into
+            # the run's totals; a fault is one WARNING with its type name and never ends the run.
+            try:
+                values = [walk.plain.get(key, 0) for key in PLAIN_LOG_KEYS]
+                logger.info("%s plain host=%s named=%d no_house=%d tail=%d gender_lost=%d nameless=%d goods=%d "
+                            "not_bottle=%d two_genders=%d option=%d refused=%d error=%d", PREFIX, walk.host, *values)
+                for sample in walk.plain_samples:
+                    logger.info("%s plain_sample host=%s kind=%s id=%s house=%s title=%s", PREFIX, walk.host,
+                                *sample)
+                for key, value in zip(PLAIN_LOG_KEYS, values, strict=True):
+                    common.bump(plain_totals, key, value)
+            except Exception as exc:  # noqa: BLE001 - one host's plain lines never end the run
+                logger.warning("%s plain_skipped host=%s (%s)", PREFIX, walk.host, type(exc).__name__)
         if any(walk.rules.counts.values()):
             # RDR-SMALL: a line for a host with a count, then its counts into the run's totals.
             logger.info("%s row_rules host=%s reason=%s %s", PREFIX, walk.host, walk.reason,
@@ -2918,6 +3003,10 @@ async def _run(args: argparse.Namespace, mode: str, client: Any) -> int:
         logger.warning("%s shop_words_no_walk hosts=%s", PREFIX, unwalked)
     if keep_mode != common.MODE_OFF:
         logger.info("%s keep_cut_total hosts=%d gain=%d holds=%d", PREFIX, *keep_totals.values())
+    if plain_mode != common.MODE_OFF:
+        values = [plain_totals.get(key, 0) for key in PLAIN_LOG_KEYS]
+        logger.info("%s plain_total named=%d no_house=%d tail=%d gender_lost=%d nameless=%d goods=%d "
+                    "not_bottle=%d two_genders=%d option=%d refused=%d error=%d", PREFIX, *values)
     if retry is not None:
         logger.info("%s retry_total waits=%d seconds=%d answered=%d run_full=%d", PREFIX, retry.waits, retry.seconds,
                     retry.answered, retry.run_full)

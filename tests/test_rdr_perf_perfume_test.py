@@ -1315,7 +1315,7 @@ def test_rdr_perf_r24_committed_exclusion_entries_are_words():
 def test_rdr_perf_r19_deploy_file_watches_the_list():
     """R13, through json: the watch list is base's with data/perfume_shops.json right after the brand spellings
     file, then the host list (D03b), the three modules of RDR-TEXT, scripts/copy_marks.py and three modules of the
-    app, and before the deploy
+    app, the plain names with the three modules they read with (RDR-PLAIN), and before the deploy
     file's own name; the start command unchanged."""
     data = json.loads((ROOT / "railway.feedwalker.json").read_text(encoding="utf-8"))
     watch = data["build"]["watchPatterns"]
@@ -1324,6 +1324,8 @@ def test_rdr_perf_r19_deploy_file_watches_the_list():
     added.append("app/services/robots_eval.py")
     added.append("app/services/robots_registry.py")
     added.append("app/services/stored_price_fallback.py")
+    added += ["app/services/kb_key_join.py", "app/services/kb_store_key.py", "app/services/kb_parse.py"]
+    added.append("scripts/feed_plain_names.py")
     want = BASE_WATCH[:9] + added + BASE_WATCH[9:]
     assert watch == want, "r19: the watch list (%d entries)" % len(watch)
     assert data["deploy"]["startCommand"] == "python -m scripts.cron_feed_walker", "r19: the start command"
