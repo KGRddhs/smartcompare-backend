@@ -138,6 +138,9 @@ GOLDEN = (
     (TH, "Ember Eau de Femme Parfum", "testhouse|embereau|Parfum|women|bottle"),
     (TH, "Ember Eau Nine de Parfum", "testhouse|embereaunine|Parfum|-|bottle"),
     (TH, "Ember Bleau (M) de Parfum", "testhouse|emberbleau|Parfum|men|bottle"),
+    # ... and a word that only ends with an "eau" or an "eue" is none
+    (TH, "Ember Beau Pour Homme de Parfum", "testhouse|emberbeau|Parfum|men|bottle"),
+    (TH, "Ember Bleue de Parfum", "testhouse|emberbleue|Parfum|-|bottle"),
     (
         TH,
         "Ember EDP L (M) Eau de Nuit - Luxury Perfume",
