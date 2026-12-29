@@ -38,6 +38,11 @@ SAID = (
     ("Ember Nine Pour Femme EDP", {"gender": "women"}),
     ("Ember Nine (W) EDP 100ml", {"gender": "women"}),
     ("Ember Nine Unisex EDP", {}),
+    ("Ember Nine Unisex EDP Gift Set", {"pack": "set"}),
+    (
+        "Ember Nine Unisex Body Spray Pack of 3",
+        {"pack": "multi", "count": 3, "goods": "mist"},
+    ),
     ("Ember Nine for Men and Women EDP", {}),
     # a gender letter without brackets, behind the name and in front of ...
     ("Ember Nine M EDP 100ml", {"gender": "men"}),
@@ -230,6 +235,7 @@ CLASHES = (
     ("Ember K X EDP", "Ember V EDP", "letter", "~bottle~v"),
     ("Ember X EDP 100ml", "Ember EDP 100ml", "short", "~bottle"),
     ("Ember EDP 100ml", "Ember X EDP 100ml", "short", "~bottle~x"),
+    ("Ember X EDP 100ml", "Ember XS EDP 100ml", "short", "~bottle~xs"),
     ("Ember V EDP", "Ember X EDP", "short", "~bottle~x"),
     ("Ember 9 AM for Women EDP", "Ember 9 PM EDP", "short", "~bottle~pm"),
     ("Ember for Women EDP", "My Ember V for Women EDP", "short", "~women~bottle~v~my"),
@@ -326,6 +332,7 @@ def test_ck2b_p2_5_01_what_a_text_states(text, parts):
     if key.ok:
         genders = (None, said.gender or "unisex")
         assert key.pack_kind == said.pack and key.gender in genders
+        assert key.gender == "unisex" or "unisex" not in text.lower()
 
 
 def test_ck2b_p2_5_01c_a_times_sign():
@@ -395,7 +402,7 @@ def test_ck2b_p2_5_04b_unisex_is_no_other_bottle(gender, said):
     one, other = "Ember Nine %s EDP" % gender, "Ember Nine %s EDP" % said
     assert _place(_rule((ID, one)), other) == (ID, "stays")
     assert _place(_rule((ID, other)), one) == (ID, "stays")
-    # nor does it make another product of a tester
+    # a unisex tester gets the mark of one that states nothing
     for tester in (other + " Tester", "Ember Nine EDP Tester"):
         assert _place(_rule((ID, one)), tester) == (_marked("~tester"), "own_pack")
 
@@ -534,6 +541,7 @@ def test_ck2b_p2_5_13_the_product_it_contradicts_is_no_answer():
     (
         ("Ember Nine for Men EDP 50ml", "Ember Nine EDP (M)", ID, "join_by_key"),
         ("Ember Nine for Men Tester EDP", "Ember Nine Tester EDP (M)", ID, "join_by_key"),
+        ("Ember Nine Unisex EDP 50ml", "Ember Nine Unisex EDP", ID, "join_by_key"),
         ("Ember Nine for Women EDP", "Ember Nine EDP (M)", OTHER, "new"),
         ("Ember Nine for Men EDP", "Ember Nine EDP", OTHER, "new_silent"),
         ("Ember Nine for Men", "Ember Nine for Men", OTHER, "new_silent"),
@@ -887,9 +895,9 @@ def test_ck2b_p2_5_42d_a_sample_and_a_refill_have_a_name(pack, words):
         # one perfume in two spellings
         (BARE, HOMME, "Tester - Pour Homme EDT 100ml"),
         (
-            "fragrances|testhouse|nine|EDT",
-            "The Nine for Men EDT",
-            "Testhouse Nine (M) EDT 50ml",
+            "fragrances|testhouse|one|EDT",
+            "The Zu One for Men EDT",
+            "Testhouse Zu One (M) EDT 50ml",
         ),
         # one of the two names no perfume
         (BARE, HOMME, "Testhouse EDT 100ml Tester for Men"),
@@ -940,13 +948,14 @@ def test_ck2b_p2_5_43_no_other_name_stays(product_id, stored, title):
         ("%s for Men, edT 100ml (New Packaging)", "Man", "Man Up"),
         ("%s EDT 100ml Tester", "Pour Homme", "L'Homme"),
         ("%s (M) Edp 100ml Tester", "Zu", "New Zu Night"),
-        # a slip of the pen, and a number whose dots an address cannot hold
+        # a slip of the pen, a number with and without its dots, a name of one letter
         ("%s EDT 100ml Tester", "Emberlin", "Embarlyn"),
         ("%s EDT 175ml Tester", "Z.12.12", "Z 12 12"),
+        ("%s (M) EDT 100ml Tester", "Q", "Qi"),
     ),
 )
 def test_ck2b_p2_5_43b_two_names_that_may_be_one_stay(words, one, other):
-    """Two perfumes that share an id this way stay together, as today."""
+    """They say nothing, so two perfumes with such names on one id stay together."""
     titles = ["Testhouse " + words % name for name in (one, other)]
     for stored, title in (titles, titles[::-1]):
         rule = _rule((BARE, stored))
@@ -960,6 +969,8 @@ def test_ck2b_p2_5_43b_two_names_that_may_be_one_stay(words, one, other):
         # a dash does not end the name, and a count is no word of it
         ("Zu - Night for Women EDT 100ml Tester", "~women~tester~~zunight"),
         ("Zu for Women 2 pcs EDT Tester", "~women~tester~x2~~zu"),
+        # "Le Parfum" is a word of it too
+        ("Zu Le Parfum (W) Edp 100ml Tester", "~women~tester~~zuleparfum"),
     ),
 )
 def test_ck2b_p2_5_43c_a_mark_holds_the_whole_name(words, mark):
@@ -967,6 +978,12 @@ def test_ck2b_p2_5_43c_a_mark_holds_the_whole_name(words, mark):
     rule = _rule((BARE, "Testhouse Zu for Men EDT 100ml Tester"))
     placed = _place(rule, "Testhouse " + words, product_id=BARE)
     assert placed == (_marked(mark, BARE), "own_gender")
+
+
+def test_ck2b_p2_5_43d_a_common_letter_does_not_make_two_names_one():
+    rule = _rule((BARE, "Testhouse Zu Ra EDT 100ml Tester"))
+    placed = _place(rule, "Testhouse Zu Mi EDT 100ml Tester", product_id=BARE)
+    assert placed == (_marked("~tester~~zumi", BARE), "own_name")
 
 
 def test_ck2b_p2_5_44_the_mark_names_the_perfume_on_every_other_part_too():
@@ -1004,6 +1021,10 @@ def test_ck2b_p2_5_45_the_address_never_states_the_name():
     # one perfume: the address speaks for the gender as before
     title = "Testhouse Zu for Women EDT 100ml Tester"
     rule = _rule((BARE, ZU))
+    placed = _place(rule, title, "testhouse-zu-m-edt-tester", product_id=BARE)
+    assert placed == (BARE, "address_stays")
+    # and so it does beside a name that may be the same one
+    title = "Testhouse Zu Eau Fraiche for Women EDT 100ml Tester"
     placed = _place(rule, title, "testhouse-zu-m-edt-tester", product_id=BARE)
     assert placed == (BARE, "address_stays")
 
@@ -1878,7 +1899,7 @@ def test_ck2b_p2_5_30_the_samples_are_few_and_not_the_first():
 
 
 def test_ck2b_p2_5_30c_the_first_ones_of_a_count_are_those_that_filing_draws():
-    """So a judge of the first ones sees the same listings in both modes."""
+    """Where a listing gets the same word in both modes, a judge sees the same ones."""
     drawn = {}
     for mode in ("dry", "apply"):
         rule = _rule((ID, "Ember Nine for Men EDP"), split=mode, join=mode)

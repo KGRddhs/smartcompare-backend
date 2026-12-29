@@ -21,9 +21,10 @@ gift set are not read. The name is a part only where the id holds no word of it.
 at the first strength or size: what stands behind them is taken for words of the shop. Two
 names that may be one (_alike) do not contradict.
 
-An equal store key counts only when the listing states one strength and a gender and is
-no gift set, exactly one product has the key, the two ids name the same strength, and the
-product's name does not contradict the title either.
+An equal store key counts only when the listing states one strength and a gender ("unisex"
+is one here, for it is one in the key) and is no gift set, exactly one product has the
+key, the two ids name the same strength, and the product's name does not contradict the
+title either.
 
 The mark is made of the listing's brand and title alone and always names the house and the
 kind of pack. So a listing that gets an id of its own gets the same one every night, and
