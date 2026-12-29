@@ -28,6 +28,9 @@ _SENSITIVE_PATTERNS = [
     (re.compile(r'eyJ[A-Za-z0-9_-]{20,}\.eyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]+'), '[JWT_REDACTED]'),
     (re.compile(r'sk-proj-[A-Za-z0-9_-]+'), '[OPENAI_KEY_REDACTED]'),
     (re.compile(r'fc-[a-f0-9]{20,}'), '[FIRECRAWL_KEY_REDACTED]'),
+    # A key with stars in its middle, as a provider quotes it: both ends go too. Before the hex pattern, which
+    # would take one end only. The look-behind gives a run one start: without it a long word costs seconds.
+    (re.compile(r'(?<![A-Za-z0-9_*-])[A-Za-z0-9_*-]*\*{3}[A-Za-z0-9_*-]*'), '[MASKED_REDACTED]'),
     (re.compile(r'[a-f0-9]{32,}'), '[TOKEN_REDACTED]'),  # Generic long hex tokens (Serper 32+, SHA-256 64, etc.)
     (re.compile(r'Bearer\s+[A-Za-z0-9_.-]+'), 'Bearer [REDACTED]'),
 ]

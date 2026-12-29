@@ -83,9 +83,9 @@ def exc_summary(exc: BaseException) -> str:
 
     Scrub order: the text is cut to its first 16,384 characters (U8d SR3);
     then the R-W18 URL scrub (userinfo, query, fragment) and the Sentry key
-    shapes (``_scrub_string``: JWT, ``sk-proj-`` keys, ``fc-`` keys, 32+ hex
-    tokens, ``Bearer`` tokens), both on that text; then the
-    line-break collapse, leading whitespace dropped, and the 200-character
+    shapes (``_scrub_string``: JWT, ``sk-proj-`` keys, ``fc-`` keys, keys
+    quoted with stars, 32+ hex tokens, ``Bearer`` tokens), both on that text;
+    then the line-break collapse, leading whitespace dropped, and the 200-character
     cut LAST, so a cut can never land inside a credential. The URL scrub goes
     FIRST because a key-shape replacement can swallow the scheme of a URL
     glued to it (``Bearer https://u:p@h``, or a JWT / 32-hex run directly
