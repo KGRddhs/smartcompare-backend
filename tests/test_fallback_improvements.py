@@ -1,8 +1,7 @@
 """Tests for improved price fallback — broader search before Tier 3."""
 import pytest
-import re
 
-MODEL_VARIANT_PATTERN = re.compile(r'\s+(pro|plus|max|ultra|\d{2,}gb|\d+tb)$', re.IGNORECASE)
+from app.services.price_service import MODEL_VARIANT_PATTERN
 
 class TestModelVariantStripping:
     def test_strips_pro(self):

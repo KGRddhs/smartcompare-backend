@@ -132,6 +132,11 @@ _FORM_TOKENS = frozenset({
 })
 
 
+# _fold folds at most this many characters of one text: the first ones
+# (the number of price_service._FOLD_TEXT_MAX_CHARS).
+_FOLD_TEXT_MAX_CHARS = 1024
+
+
 def _fold(s: str) -> str:
     """Lowercase + strip diacritics so an accented sephora title matches a
     plain-ASCII query and vice versa: "Acqua di Giò" → "acqua di gio", "Lancôme" →
@@ -139,7 +144,7 @@ def _fold(s: str) -> str:
     genuine listing whose only difference is an accent (live-observed: sephora's
     "Acqua di Giò Eau de Toilette" rejected for query "Acqua di Gio")."""
     return "".join(
-        c for c in unicodedata.normalize("NFKD", (s or "").lower())
+        c for c in unicodedata.normalize("NFKD", (s or "")[:_FOLD_TEXT_MAX_CHARS].lower())
         if not unicodedata.combining(c)
     )
 
