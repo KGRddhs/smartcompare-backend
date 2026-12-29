@@ -535,7 +535,8 @@ def test_ck2b_p2_5_h23_a_cut_of_the_log_is_never_silent(
 
 
 def test_ck2b_p2_5_h24_the_moves_go_out_in_blocks(monkeypatch, tmp_path, caplog):
-    """The job's host drops what is above 500 lines a second."""
+    """The job's host drops what is above 500 lines a second. Other lines of the shop stand
+    in front of the first block, so it waits too; a shop without a move does not."""
     _common, fw = d09._mods()
     assert 0 < d09._attr(fw, "KEY_MOVE_BLOCK") <= 250
     monkeypatch.setattr(fw, "KEY_MOVE_BLOCK", 2)
@@ -549,7 +550,11 @@ def test_ck2b_p2_5_h24_the_moves_go_out_in_blocks(monkeypatch, tmp_path, caplog)
     monkeypatch.setattr(fw.asyncio, "sleep", sleep)
     feed = [_listing(n, "Ember Nine for Men EDP %d0ml" % (n + 3)) for n in range(5)]
     rig = _run(monkeypatch, tmp_path, caplog, {ONE: feed}, split="true")
-    assert len(_moves(rig)) == 5 and waits == [(1, 2), (1, 4)]
+    assert len(_moves(rig)) == 5 and waits == [(1, 0), (1, 2), (1, 4)]
+    waits.clear()
+    feed = [_listing(9, "Cedar Hill for Men EDP 90ml")]
+    rig = _run(monkeypatch, tmp_path, caplog, {ONE: feed}, split="true")
+    assert _line(rig, "key_shop") and _moves(rig) == [] and waits == []
 
 
 def test_ck2b_p2_5_h26_each_line_says_when_it_was_written(

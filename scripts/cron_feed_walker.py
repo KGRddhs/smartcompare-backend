@@ -408,8 +408,8 @@ KEY_JOIN_FLAG = "ENABLE_KB_KEY_JOIN"
 #: CK2b-P2-5: the hosts whose titles end with their house, and what is read of the stored products.
 TITLE_HOUSES_FILE = "data/feed_walker_title_houses.json"
 KEY_RULE_COLUMNS = "id,brand,name,kb_variants(kb_offers(merchant_id))"
-#: CK2b-P2-5: the most moves that one run writes to its log, and how many of them go out before a pause of a second
-#: (the job's host drops what is above 500 lines a second).
+#: CK2b-P2-5: the most moves that one run writes to its log, and how many of them go out behind one pause of a
+#: second (the job's host drops what is above 500 lines a second).
 KEY_MOVE_LINES = 4000
 KEY_MOVE_BLOCK = 200
 #: RDR-COPY: the copy mark's switch (common.run_mode), read once per run at the top of _run. Off (unset, blank,
@@ -2592,8 +2592,8 @@ async def _log_key_shop(rule: Any, walk: HostWalk, stored: Optional[bool], night
     would), None: some may, else the rule forgets the shop. One line with the products that the rule knew when the walk
     began, the time (what is stored until then is what the next walk meets) and the shop's counts: listings, as many as
     it judged, beside the reader's own kept, and "logged N of M" of its moves. Then those moves, each a line of JSON,
-    for the job's private log only: KEY_MOVE_LINES in one night (counted in night) and a pause behind every
-    KEY_MOVE_BLOCK."""
+    for the job's private log only: KEY_MOVE_LINES in one night (counted in night) and a pause in front of every
+    KEY_MOVE_BLOCK, the first too: other lines of the shop stand right before them."""
     known, before = rule.known, dict(rule.counts)
     moves = rule.shop_ended(stored)
     counts = " ".join("%s=%d" % (word, number - before[word]) for word, number in rule.counts.items()
@@ -2605,10 +2605,10 @@ async def _log_key_shop(rule: Any, walk: HostWalk, stored: Optional[bool], night
     night["logged"] += number
     night["moves"] += of
     for place, move in enumerate(logged, 1):
+        if place % KEY_MOVE_BLOCK == 1:
+            await asyncio.sleep(1)
         line = json.dumps(move, ensure_ascii=False)
         logger.info("%s key_move host=%s %s", PREFIX, walk.host, line)
-        if place % KEY_MOVE_BLOCK == 0:
-            await asyncio.sleep(1)
 
 
 def _shown(rows: List[Dict[str, Any]]) -> Tuple[set, set]:
@@ -2858,9 +2858,9 @@ async def _run(args: argparse.Namespace, mode: str, client: Any) -> int:
         ok = walk.reason == "ok"
         # RDR-KEEP: at apply the pages of a cut shop may stand like those of a shop that was read to its end.
         stands = ok or (walk.cut != "" and _keep_cut(client, walk, keep_mode, keep_totals))
-        # CK2b-P2-5: whether the shop's rows stand in the store now, those of a kept cut too; in a run that writes
-        # nothing, whether they would. None: the write broke off, so some of them may. Those of a further reader that
-        # only counts were dropped, so they do not.
+        # CK2b-P2-5: whether the shop's rows stand in the store now, those of a kept cut too. None: the write broke off,
+        # so some of them may. Those of a further reader that only counts were dropped, so they do not. In a run that
+        # writes nothing: whether the shop was read as one that is stored, a further reader too.
         stored: Optional[bool] = stands
         if mode == common.MODE_APPLY and stands:
             stored = _write_host(writer, walk) or None
