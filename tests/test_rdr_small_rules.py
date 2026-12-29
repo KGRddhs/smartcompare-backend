@@ -510,8 +510,8 @@ def test_the_market_and_the_second_page_over_the_modes(mode):
     shop = _rules(mode, "market", "second_page")
     assert shop.market("UAE") == ("AE" if mode == "apply" else "UAE")
     assert shop.market("BH") == "BH"
-    assert shop.leaves_out("nara-a-employee") is (mode == "apply")
-    assert shop.leaves_out("nara-a") is False
+    assert shop.leaves_out({"handle": "nara-a-employee"}) is (mode == "apply")
+    assert shop.leaves_out({"handle": "nara-a"}) is False
     _counted(shop, **(dict(market=1, second_page=1) if mode != "off" else {}))
 
 
@@ -618,7 +618,8 @@ def test_a_fault_leaves_todays_value(monkeypatch, mode):
     shop.met("size", _code(3001000))
     shop.named("p", "Nara 100ml")
     shop.fill_codes(rows)
-    assert (shop.market("UAE"), shop.leaves_out("a-employee"), rows) == (
+    page = {"handle": "a-employee"}
+    assert (shop.market("UAE"), shop.leaves_out(page), rows) == (
         "UAE",
         False,
         {"size": {"gtin": None}},
@@ -634,5 +635,7 @@ def test_a_fault_leaves_todays_value(monkeypatch, mode):
 def test_the_log_line():
     assert rules.counts_line({name: n for n, name in enumerate(rules.COUNTS)}) == (
         "market=0 second_page=1 sku_numbers=2 sku_valid=3 codes_found=4 codes_two_skus=5 codes_two_sizes=6 "
-        "codes_refused_range=7 codes_of_sets=8 size_same=9 size_none=10 size_other=11 options_lost=12 error=13"
+        "codes_refused_range=7 codes_of_sets=8 size_same=9 size_none=10 size_other=11 options_lost=12 "
+        "option_tester=13 option_sample=14 option_refill=15 option_set=16 option_care=17 option_flawed=18 "
+        "option_alone=19 option_back=20 option_unknown=21 option_page=22 error=23"
     )
