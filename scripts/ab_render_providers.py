@@ -80,8 +80,8 @@ async def scrapedo_probe(query: str, pdp_url: str | None):
 
 
 async def main():
-    print(f"Zyte key: {(os.getenv('ZYTE_API_KEY') or '')[:6]}…   "
-          f"Scrape.do token: {(os.getenv('SCRAPEDO_API_TOKEN') or '')[:6]}…   "
+    print(f"Zyte key: {'set' if os.getenv('ZYTE_API_KEY') else 'not set'}   "
+          f"Scrape.do token: {'set' if os.getenv('SCRAPEDO_API_TOKEN') else 'not set'}   "
           f"super={SD._super_enabled()}\n")
     for brand, query in PRODUCTS:
         print(f"{'='*78}\n{query!r}")

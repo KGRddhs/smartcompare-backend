@@ -234,11 +234,11 @@ def run_probes(
                     pass
         except httpx.HTTPError as exc:
             result.duration_ms = round((time.perf_counter() - start) * 1000, 1)
-            result.error = f"transport error: {type(exc).__name__}: {exc}"
+            result.error = f"transport error: {type(exc).__name__}"
             result.passed = False
         except Exception as exc:  # noqa: BLE001
             result.duration_ms = round((time.perf_counter() - start) * 1000, 1)
-            result.error = f"unexpected error: {type(exc).__name__}: {exc}"
+            result.error = f"unexpected error: {type(exc).__name__}"
             result.passed = False
         return result
 
