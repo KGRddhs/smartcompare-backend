@@ -1611,6 +1611,7 @@ from app.services.price_service import (
     _convert_gpt_price_currency,
     validate_price_query,
     validate_scrape_url,
+    is_product_url,
     is_counterfeit_listing,
     is_accessory,
     is_high_value_query,
@@ -1781,7 +1782,7 @@ from app.services import image_service
 # identity of the image task and the https rule of the page-image override, by
 # MODULE ATTRIBUTE (a patch of the leaf takes effect here).
 from app.services import image_relevance as _image_relevance
-from app.services.deny_hosts import data_guards_v2_enabled
+from app.services.deny_hosts import data_guards_v2_enabled, is_denied_url
 # D08 (ENABLE_IMAGE_PIPELINE_V2 / ENABLE_JSONLD_RATING): the stdlib leaf, by
 # MODULE ATTRIBUTE so the per-call flag readers, the robots seam and the clock
 # seam are read at call time (a patch of the leaf takes effect here).
@@ -2802,14 +2803,15 @@ def _build_escalation_scrapers(
     # redundant slow tail. The free curl wave is UNCAPPED (curl is cheap+fast).
     _render_domains_used: set = set()
     for url, retailer_domain in candidate_urls:
-        if not validate_scrape_url(url):
+        banned = not validate_scrape_url(url)  # D03c: it counts below and is never read
+        if banned and not _keeps_its_place(url):
             continue
         # S3-genuine (is_render_only INCLUSION side, Approach A): a JS-SPA source
         # (alosra/nasserpharmacy/bn.boots/bolo/megamart) yields nothing on a
         # static curl — SKIP it in the curl wave (wasted fetch) and let the render
         # wave below handle it (the two-sided render-tier inclusion).
         _render_only = is_render_only_domain(retailer_domain) or is_render_only_domain(url)
-        if want_curl and not _render_only:
+        if want_curl and not _render_only and not banned:
             # Curl scrape — always free.
             async def _curl_with_args(_product, _url=url, _retailer=retailer_domain):
                 return await _curl_scraper(_url, full_name, currency, _retailer)
@@ -2837,6 +2839,8 @@ def _build_escalation_scrapers(
             ):
                 continue  # render-domain budget spent — skip the slow tail
             _render_domains_used.add(_rdom)
+            if banned:
+                continue
 
             async def _fc_with_args(_product, _url=url, _retailer=retailer_domain):
                 return await _firecrawl_scraper(_url, full_name, currency, _retailer)
@@ -2900,7 +2904,9 @@ def _harvest_candidate_urls(
 
     def _try_bh_candidate(link: str, title: str = ""):
         """Gate + append one bahrain-tier candidate (primary link or sitelink)."""
-        if not link or link in _seen_links or not validate_scrape_url(link):
+        if not link or link in _seen_links:
+            return
+        if not validate_scrape_url(link) and not _keeps_its_place(link):
             return
         # S2 I2.5 — review-only registry domains carry no prices.
         if source_usage(link, category) == "review":
@@ -2942,7 +2948,7 @@ def _harvest_candidate_urls(
         if official_results and official_results.get("organic"):
             for organic_item in official_results["organic"][:2]:
                 link = organic_item.get("link")
-                if not link or not validate_scrape_url(link):
+                if not link or not (validate_scrape_url(link) or _keeps_its_place(link)):
                     continue
                 link_domain = urlparse(link).netloc.replace("www.", "").lower()
                 od = official_domain.lower()
@@ -3296,6 +3302,16 @@ def _harvest_pdp_shaped(path: str) -> bool:
     return any(ch.isdigit() for ch in seg) or seg.count("-") >= 3
 
 
+def _keeps_its_place(link: str) -> bool:
+    """D03c: True for a product page on a banned host. It stands in the pool and counts
+    against every limit as before, so that no other page moves up into its place, and
+    ``_build_escalation_scrapers`` hands it to no reader. ENABLE_DATA_GUARDS_V2 on: it
+    has no place (D03)."""
+    return (
+        not data_guards_v2_enabled() and is_denied_url(link) and is_product_url(link)
+    )
+
+
 def _harvest_organic_pdp_candidates(
     results_by_tier: Dict[str, Any],
     category: str,
@@ -3323,7 +3339,7 @@ def _harvest_organic_pdp_candidates(
         link = (raw_link or "").split("#", 1)[0]
         if not link or link in seen:
             return
-        if not validate_scrape_url(link):
+        if not validate_scrape_url(link) and not _keeps_its_place(link):
             return
         # (a) PDP-shaped: BOTH listing classifiers must clear it.
         if is_non_pdp_listing_url(link) or _is_listing_url(link):
@@ -3538,6 +3554,8 @@ async def _lazy_bh_pdp_backfill(
         # links from the HTML (the price isn't rendered, but the PDP <a> is).
         if not pdp_found and search_pages:
             for sp in search_pages[:1]:
+                if is_denied_url(sp):  # D03c: no listed host here either
+                    continue
                 try:
                     # W0-4e: the scan needs the WHOLE search page (never capped).
                     html = await curl_fetch_html(sp, cap=False)
