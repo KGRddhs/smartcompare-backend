@@ -349,6 +349,12 @@ _PERF_PACK = re.compile(
 #: report entry change.
 TEXT_READ_FLAG = "ENABLE_FEED_WALKER_TEXT_READ"
 
+#: LIST-STRENGTH: the switch (common.run_mode), read once per run at the top of _run. Off: nothing of the unit runs,
+#: scripts/feed_list_strength.py is not imported and no line of it is logged. On: a WooCommerce listing whose title names
+#: no strength is held against its shop's attribute list and the store's product rows. A truthy word (dry) only logs what
+#: would be filled; the word apply files the listing under the id with that strength, its name stays the shop's title.
+LIST_STRENGTH_FLAG = "ENABLE_FEED_WALKER_LIST_STRENGTH"
+
 #: RDR-TEXT, the shops' own words: "<seed>@<host>,<host>", read once per run at the top of _run. Unset or empty: nothing
 #: of it runs, scripts/feed_shop_words.py is not imported and no line of it is logged. Set: for each host it names that
 #: the WooCommerce reader walks, the log shows what the feed said about the products of a drawn sample (a hand check of
@@ -1072,6 +1078,8 @@ class HostWalk:
         self.variant_rows: Dict[str, Dict[str, Any]] = {}
         self.offer_rows: List[Dict[str, Any]] = []
         self.samples: List[Dict[str, Any]] = []
+        self.lists: Any = None  # LIST-STRENGTH: the run's Lists for a WooCommerce host, else None
+        self.silent = False  # LIST-STRENGTH: the title of the listing at hand named no strength
         self.pids: set = set()
         self.notes: List[str] = []
         self.strict = False
@@ -1552,7 +1560,8 @@ def _plain_id(walk: HostWalk, brand: str, title: str, sold_as: Any) -> Optional[
 
 def _product(walk: HostWalk, brand: Any, title: str, gtins: List[Optional[str]], observed: Any, *,
              kinds: Optional[List[Any]] = None, address: Optional[str] = None,
-             options: Optional[List[Any]] = None, page: Any = None, sold_as: Any = None) -> Optional[str]:
+             options: Optional[List[Any]] = None, page: Any = None, sold_as: Any = None,
+             product: Any = None) -> Optional[str]:
     """The juice id through the S81-14 identity helper; never a guessed brand. With the filing rule of CK2b-P2-5
     the row goes under the product that the rule names. page: the listing's page address or its last part, for that
     rule alone (address is the copy mark's and comes only while its switch is not off)."""
@@ -1574,6 +1583,10 @@ def _product(walk: HostWalk, brand: Any, title: str, gtins: List[Optional[str]],
     if pid is None:
         walk.bump("no_identity")
         return None
+    if walk.lists is not None:  # LIST-STRENGTH
+        walk.silent = _conc(pid) is None
+        if not plain:  # an id of RDR-PLAIN stays as it is
+            pid = walk.lists.file(walk.host, brand.strip(), title, pid, product)
     row = kb.build_product_row(id=pid, brand=brand.strip(), name=title, concentration=_conc(pid),
                                identity_confidence="high" if any(gtins) else "medium", updated_at=observed)
     if row is None:
@@ -2149,13 +2162,13 @@ def map_woo(walk: HostWalk, product: Any, row_cur: Optional[str], observed: Any)
         # RDR-PLAIN: a page of several goods that tells none of them has an option without a text
         several = product.get("variations") or ([{}] if product.get("type") in ("variable", "grouped") else None)
     pid = _product(walk, brand, name, [], observed, kinds=copy_kinds, address=copy_address, sold_as=several,
-                   page=product.get("permalink") if walk.key_rule is not None else None)
+                   page=product.get("permalink") if walk.key_rule is not None else None, product=product)
     if pid is None:
         return
     walk.kept += 1
     walk.sample(name, brand)
     if walk.text is not None:
-        walk.text.woo(product, name, _conc(pid))
+        walk.text.woo(product, name, None if walk.silent else _conc(pid))
     if walk.words is not None:
         walk.words.take(pid, product)
     ml = walk.rules.size(name, _size_ml(walk, name))
@@ -3016,6 +3029,17 @@ async def _run(args: argparse.Namespace, mode: str, client: Any) -> int:
             text_total = RunTexts()
         except Exception as exc:  # noqa: BLE001 - a module that does not load runs the walk as off
             logger.warning("%s text_module_skipped (%s)", PREFIX, type(exc).__name__)
+    # LIST-STRENGTH: a module that does not load, or product rows that cannot all be read, are one WARNING with the type
+    # name, and the run goes on as off.
+    list_mode = common.run_mode(LIST_STRENGTH_FLAG)
+    lists: Any = None
+    if list_mode != common.MODE_OFF:
+        try:
+            from scripts.feed_list_strength import start as start_lists
+
+            lists = start_lists(client, list_mode == common.MODE_APPLY)
+        except Exception as exc:  # noqa: BLE001 - without the store's rows no listing is filled
+            logger.warning("%s list_strength_skipped (%s)", PREFIX, type(exc).__name__)
     # RDR-TEXT, the shops' own words: a setting that cannot be read, or a module that does not load, is one WARNING with
     # the type name, and the run goes on as if it were unset.
     shop_words: Dict[str, Any] = {}
@@ -3051,6 +3075,8 @@ async def _run(args: argparse.Namespace, mode: str, client: Any) -> int:
         walk.rules = feed_row_rules.RowRules(rule_modes)
         if text_total is not None and entry.get("mechanism") in READERS:
             walk.text = text_class(text_mode == common.MODE_DRY)
+        if entry.get("mechanism") == "woo_store_json":
+            walk.lists = lists
         walk.words = shop_words.pop(walk.host, None)
         if keep_mode != common.MODE_OFF:
             walk.keep_on = True
@@ -3190,6 +3216,12 @@ async def _run(args: argparse.Namespace, mode: str, client: Any) -> int:
                     logger.info("%s %s", PREFIX, line)
             except Exception as exc:  # noqa: BLE001 - one host's text lines never end the run
                 logger.warning("%s text_skipped host=%s (%s)", PREFIX, walk.host, type(exc).__name__)
+        if walk.lists is not None:
+            told = walk.lists.take(walk.host)
+            if len(told) > 1:  # the text read's lines of this host stand right before them; the log takes 500 a second
+                await asyncio.sleep(1)
+            for line in told:
+                logger.info("%s %s", PREFIX, line)
         if walk.words is not None:
             try:
                 for line in walk.words.lines(walk.host, walk.reason, walk.pages):
@@ -3285,6 +3317,8 @@ async def _run(args: argparse.Namespace, mode: str, client: Any) -> int:
                 logger.info("%s %s", PREFIX, line)
         except Exception as exc:  # noqa: BLE001 - the last text lines never end the run
             logger.warning("%s text_lines_skipped (%s)", PREFIX, type(exc).__name__)
+    if lists is not None:
+        logger.info("%s %s", PREFIX, lists.end())
     if shop_words:  # a host of the setting that no walk took: a wrong name, or a shop that is not read
         unwalked = ",".join(sorted(shop_words))[:400]
         logger.warning("%s shop_words_no_walk hosts=%s", PREFIX, unwalked)

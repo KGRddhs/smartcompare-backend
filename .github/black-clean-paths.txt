@@ -128,8 +128,10 @@ tests/test_rdr_small_rules.py
 scripts/feed_plain_names.py
 tests/test_rdr_plain.py
 scripts/feed_text_read.py
+scripts/feed_list_strength.py
 scripts/feed_shop_words.py
 tests/test_rdr_text_read.py
+tests/test_rdr_list_strength.py
 tests/test_rdr_shop_words.py
 tests/test_rdr_small_night.py
 tests/test_rdr_list_end.py
