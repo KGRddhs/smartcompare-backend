@@ -5,8 +5,8 @@ R2(b) ``parse_product_query``'s catch returns ``{"products": [], "error": str(e)
 and the orchestrator parser exits ship that dict as the nested ``parsed`` key of
 the result / SSE error event. Measured at b63a8368: an OpenAI-429 string with
 ``insufficient_quota`` and an org id reaches the SSE wire under
-``$.parsed.error``. Ruling: the catch stores a constant and logs with
-``exc_info=True``; the parser exits emit ``parsed`` with ONLY ``products`` (or
+``$.parsed.error``. Ruling: the catch stores a constant and logs the
+failure; the parser exits emit ``parsed`` with ONLY ``products`` (or
 drop it).
 
 R2(c) ``generate_comparison``'s catch returns ``{"winner_index": 0, "error": str(e)}``
@@ -31,10 +31,10 @@ r2e test pins it (orchestrator ruling pending — see the red-phase report).
 
 RED at b63a8368: 04 (x3), 04c, r2c_* (direct, sync body, SSE x2, row, share),
 r2e (sync, sse).
-Added in the fix round (adversary finding: exc_info on the two catches was
-unpinned): r2c_pin_verdict_failure_still_logged_with_exc_info and
-r2e_extract_reviews_catch_returns_no_raw_text_and_logs_exc_info (both RED at
-b63a8368 on their exc_info half).
+Added in the fix round: r2c_pin_verdict_failure_is_still_logged and
+r2e_extract_reviews_catch_returns_no_raw_text_and_is_logged.
+Since LOG-RED-4 the log line of the three catches holds the error's type and a
+cleaned text, without a traceback; six rows here say so.
 PIN (green at b63a8368): r2c_pin_success_payload_is_still_delivered_and_renderable.
 """
 import asyncio
@@ -269,10 +269,14 @@ def _drain(agen):
     return asyncio.run(_go())
 
 
-def _raw_logged_with_exc_info(caplog, logger_name):
-    hits = [r for r in caplog.records
-            if r.name == logger_name and _FAKE_ORG in r.getMessage()]
-    return hits, any(r.exc_info for r in hits)
+def _assert_logged(caplog, what):
+    """The error line of extraction_service: the error's type and a cleaned text, no traceback."""
+    lines = [r for r in caplog.records
+             if r.name == "app.services.extraction_service" and r.getMessage().startswith(what)]
+    assert lines, "the failure no longer reaches the log of extraction_service: " + what
+    for line in lines:
+        assert line.levelno == logging.ERROR and not line.exc_info
+        assert line.getMessage().startswith(what + ": Exception: Error code: 429 - ")
 
 
 # ===========================================================================
@@ -282,8 +286,8 @@ def _raw_logged_with_exc_info(caplog, logger_name):
 @pytest.mark.parametrize("surface", ["service_sync", "service_stream", "sse_route"])
 def test_04_real_parser_429_is_sanitised_and_logged(surface, llm_429, client, caplog):
     """RED at b63a8368 (measured: $.parsed.error carries the 429 string with
-    the org id on the sync result and on the SSE error event; the parser's
-    logger.error has no exc_info). The parser exit's own sentence is product
+    the org id on the sync result and on the SSE error event). The parser
+    exit's own sentence is product
     copy (LITERAL) and stays codeless."""
     with caplog.at_level(logging.ERROR):
         if surface == "service_sync":
@@ -309,9 +313,7 @@ def test_04_real_parser_429_is_sanitised_and_logged(surface, llm_429, client, ca
         assert isinstance(out["parsed"], dict) and set(out["parsed"]) <= {"products"}, out
     assert out.get("error") == _PARSE_COPY
     assert "code" not in out, out
-    hits, has_exc = _raw_logged_with_exc_info(caplog, "app.services.extraction_service")
-    assert hits, "the parser failure no longer reaches the extraction_service log"
-    assert has_exc, "R2(b): the parser catch must log with exc_info=True"
+    _assert_logged(caplog, "Product parsing error")
 
 
 def test_04c_parse_product_query_catch_returns_no_raw_text(llm_429, caplog):
@@ -323,8 +325,7 @@ def test_04c_parse_product_query_catch_returns_no_raw_text(llm_429, caplog):
     assert parsed.get("products") == []
     assert not _leaked(_dumps(parsed)), f"raw exception text returned: {parsed!r}"
     assert usage == {"prompt_tokens": 0, "completion_tokens": 0}
-    hits, has_exc = _raw_logged_with_exc_info(caplog, "app.services.extraction_service")
-    assert hits and has_exc, "R2(b): raw text must go to logger.error(..., exc_info=True)"
+    _assert_logged(caplog, "Product parsing error")
 
 
 # ===========================================================================
@@ -346,27 +347,22 @@ def test_r2c_generate_comparison_catch_returns_no_raw_text(llm_429):
     assert not _leaked(_dumps(comparison)), f"raw exception text returned: {comparison!r}"
 
 
-def test_r2c_pin_verdict_failure_still_logged_with_exc_info(llm_429, caplog):
-    """R2(c) / ruling 1(b): the verdict catch keeps its raw diagnostic in the
-    log WITH exc_info — once the response carries a constant, the log line
-    and Sentry are the only place the raw text lives. The log line itself was
-    green at b63a8368; the exc_info half was RED there (the catch logged with
-    no traceback). Reddens if exc_info=True is dropped from the catch."""
+def test_r2c_pin_verdict_failure_is_still_logged(llm_429, caplog):
+    """R2(c) / ruling 1(b): once the response carries a constant, the log line
+    of the verdict's catch is the place that names the error."""
     from app.services.model_config import verdict_model
 
     with caplog.at_level(logging.ERROR), \
          patch("app.services.model_router_service.model_router.get_model",
                AsyncMock(return_value=verdict_model())):
         asyncio.run(es.generate_comparison({"name": "One"}, {"name": "Two"}, "bahrain"))
-    hits, has_exc = _raw_logged_with_exc_info(caplog, "app.services.extraction_service")
-    assert hits, "the verdict failure no longer reaches the extraction_service log"
-    assert has_exc, "R2(c): generate_comparison's catch must log with exc_info=True"
+    _assert_logged(caplog, "Comparison generation error")
 
 
-def test_r2e_extract_reviews_catch_returns_no_raw_text_and_logs_exc_info(llm_429, caplog):
+def test_r2e_extract_reviews_catch_returns_no_raw_text_and_is_logged(llm_429, caplog):
     """Ruling 1(b): the function-level contract behind the r2e pipeline test —
     extract_reviews' catch returned {"average_rating": None, "error": str(e)}
-    at b63a8368 (RED there on both halves: raw text returned, no exc_info).
+    at b63a8368 (RED there: raw text returned).
     The REAL function runs; only the OpenAI call raises. The `error` key stays
     truthy (consumers test it for presence) and average_rating stays None."""
     with caplog.at_level(logging.ERROR):
@@ -377,9 +373,7 @@ def test_r2e_extract_reviews_catch_returns_no_raw_text_and_logs_exc_info(llm_429
     assert reviews.get("error"), "the catch must still mark the failure"
     assert not _leaked(_dumps(reviews)), f"raw exception text returned: {reviews!r}"
     assert usage == {"prompt_tokens": 0, "completion_tokens": 0}
-    hits, has_exc = _raw_logged_with_exc_info(caplog, "app.services.extraction_service")
-    assert hits, "the reviews failure no longer reaches the extraction_service log"
-    assert has_exc, "ruling 1(b): extract_reviews' catch must log with exc_info=True"
+    _assert_logged(caplog, "Reviews extraction error")
 
 
 def test_r2c_pin_success_payload_is_still_delivered_and_renderable(verdict_pipeline):

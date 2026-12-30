@@ -25,6 +25,7 @@ from app.services.result_gate import stamp_camera_stage_timings
 # S81-20 RESULT-GATE (ENABLE_RESULT_GATE): the camera gate through the module attribute
 # (R-S20-30), so a recorder on result_gate.camera_gate_reason sees the route call.
 from app.services import result_gate as _rg
+from app.services.log_scrub import exc_summary
 from app.services.sentry_service import capture_result_status
 from app.services import compare_runs as _compare_runs  # S81-22: ENABLE_COMPARE_RUN_LEDGER, read inside per call
 # B3 (ENABLE_VISION_IDENTITY_V2): the text route's preferences read, reused for
@@ -440,7 +441,7 @@ async def identify_and_compare(
         vision_ms = int((time.perf_counter() - _t_vision) * 1000)
     except Exception as e:
         # S81-06 (GC-3) + S81-04c (R-04C-1): an LLMUnavailableError (or a subclass) logs at
-        # WARNING by type in every flag state; any other exception keeps the base ERROR line.
+        # WARNING by type in every flag state; any other exception logs the ERROR line.
         # The elif duplicates the WARNING body on purpose: the any_role_enabled() read stays
         # the arm's first statement (R-04C-4 / R-04C-13, stated limit L3).
         if _llm_router.any_role_enabled() and isinstance(e, LLMUnavailableError):
@@ -448,7 +449,7 @@ async def identify_and_compare(
         elif isinstance(e, LLMUnavailableError):
             logger.warning("[IMAGE] Vision call failed: %s", type(e).__name__)
         else:
-            logger.error(f"[IMAGE] Vision call failed: {e}")
+            logger.error("[IMAGE] Vision call failed: %s", exc_summary(e))
         # Non-delivery exit 1 of 6.
         _refund_reserved_credit("usage_refund.image.vision_exception")
         _refund_anon_credit("usage_refund.image.anon.vision_exception")
