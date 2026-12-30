@@ -9,11 +9,11 @@ Four public helpers:
 - ``exc_summary(exc)`` -- ``"<TypeName>: <scrubbed text>"``, or the bare
   ``<TypeName>`` when the text is empty. An httpx transport timeout or a
   no-arg ``TimeoutError()`` has an EMPTY ``str(e)``, so an f-string log line
-  carried only its prefix (the empty-message Sentry issues). The text is cut
+  carried only its prefix (the empty-message Sentry issues). The typed texts of
+  the request are hidden in the text as it came (LOG-RED-5). The text is cut
   to its first 16,384 characters (U8d SR3), then scrubbed with the R-W18 URL
-  scrub and the Sentry key patterns (``sentry_service._scrub_string``), and the
-  typed texts of the request are hidden (LOG-RED-5), before the 200-character
-  cut.
+  scrub and the Sentry key patterns (``sentry_service._scrub_string``), before
+  the 200-character cut. A word beside a typed text can be ``[redacted]``.
 - ``exc_place(exc)`` -- `` at app/services/x.py:12``: where in our own code the
   error came up (LOG-RED-5), for the line of a failed model call, which prints no
   traceback.
@@ -53,8 +53,9 @@ _EXC_SUMMARY_SCRUB_CAP = 16384
 # LOG-RED-5: the folder ``app`` that this module lies in, and how many errors one traceback names.
 _OWN_CODE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _TRACE_ERRORS = 10
-# LOG-RED-5: a typed text as ``typed_text.hide`` writes it.
-_TYPED_CODE_RE = re.compile(r"typed_[a-z]+:(?:[0-9a-f]{12}|none)")
+# LOG-RED-5: what stands between two words: blanks, or a typed text as ``typed_text.hide`` writes it.
+_BETWEEN_WORDS_RE = re.compile(r"(\s+|typed_[a-z]+:(?:[0-9a-f]{12}|none))")
+_LETTER_RE = re.compile(r"[^\W_]")
 
 
 def _safe_exc_url(m: "re.Match[str]") -> str:
@@ -69,13 +70,6 @@ def _safe_exc_url(m: "re.Match[str]") -> str:
         if cut != -1:
             rest = rest[:cut]
     return scheme + rest
-
-
-def _address(m: "re.Match[str]") -> str:
-    """LOG-RED-5: an address that begins with a typed text is the code of that text, for ``typed_text`` would not
-    know it without its query; what follows goes. Any other is cleaned as in ``safe_exc``."""
-    typed = _TYPED_CODE_RE.match(typed_text.hide(m.group(0)))
-    return typed.group(0) if typed else _safe_exc_url(m)
 
 
 def _scrub_text(text: str) -> str:
@@ -98,6 +92,31 @@ def safe_exc(exc: BaseException) -> str:
     return _scrub_text(text)
 
 
+def _cleaned(text: str) -> str:
+    """The cleaning of ``exc_summary``, in its order: the first 16,384 characters, the addresses, the shapes of a key,
+    the line breaks, the blanks in front."""
+    text = _SAFE_EXC_URL_RE.sub(_safe_exc_url, text[:_EXC_SUMMARY_SCRUB_CAP])
+    text = _scrub_string(text)
+    return _SAFE_EXC_LINEBREAK_RE.sub(" ", text).lstrip()
+
+
+def _hidden_and_cleaned(text: str) -> str:
+    """LOG-RED-5: the typed texts of the request are hidden in ``text`` as it came, since the cleaning can change one
+    so that ``typed_text`` does not know it any more; then the text is cleaned. But a typed text can also be a part of
+    a key, or the word in front of it, and once that is hidden the cleaning does not know the key. So the text is
+    cleaned as it came, too, and a word stays only when it stands in a word of that second text, or when it has no
+    letter and no digit. Behind each cleaning the typed texts are hidden once more: it can bring the parts of one
+    together."""
+    text = text[: 2 * _EXC_SUMMARY_SCRUB_CAP]  # so that a typed text across the end of what is cleaned is known, too
+    hidden, cleaned = typed_text.hide(text), typed_text.hide(_cleaned(text))
+    if hidden != text:
+        words = " ".join(_BETWEEN_WORDS_RE.split(cleaned)[::2])
+        parts = _BETWEEN_WORDS_RE.split(typed_text.hide(_cleaned(hidden)))
+        parts[::2] = [w if w in words or not _LETTER_RE.search(w) else "[redacted]" for w in parts[::2]]
+        cleaned = "".join(parts)
+    return cleaned
+
+
 def exc_summary(exc: BaseException) -> str:
     """The exception TYPE plus its scrubbed text, for a constant %-template log
     argument: ``"ReadTimeout"`` when ``str(exc)`` is empty or whitespace,
@@ -107,16 +126,16 @@ def exc_summary(exc: BaseException) -> str:
     then the R-W18 URL scrub (userinfo, query, fragment) and the Sentry key
     shapes (``_scrub_string``: JWT, ``sk-`` keys, ``fc-`` keys, keys
     quoted with stars, 32+ hex tokens, ``Bearer`` tokens), both on that text;
-    then the line-break collapse, leading whitespace dropped, the typed texts of
-    the request hidden (LOG-RED-5: after the cleaning, which needs the whole
-    address; before the cut, since ``typed_text.hide`` does not know a short rest
-    of a text), and the 200-character cut LAST, so that cut never lands inside a
-    credential. The URL scrub goes FIRST because a key-shape replacement can
-    swallow the scheme of a URL glued to it (``Bearer https://u:p@h``, or a JWT /
-    32-hex run directly before ``https://``); the URL scrub would then no longer
-    see ``scheme://`` and the userinfo would survive. An address that the request
-    typed is written as its code there. Leading whitespace is
-    dropped before the cut so it cannot use up the 200 characters. The type
+    then the line-break collapse, leading whitespace dropped, and the 200-character
+    cut LAST, so that cut never lands inside a credential. The URL scrub goes
+    FIRST because a key-shape replacement can swallow the scheme of a URL
+    glued to it (``Bearer https://u:p@h``, or a JWT / 32-hex run directly
+    before ``https://``); the URL scrub would then no longer see
+    ``scheme://`` and the userinfo would survive. Before all this the typed
+    texts of the request are hidden (LOG-RED-5, ``_hidden_and_cleaned``), since
+    the cleaning and the cuts can leave a rest of one that is not known any
+    more; a word beside one that may be a part of a key is ``[redacted]``. Leading
+    whitespace is dropped before the cut so it cannot use up the 200 characters. The type
     name is collapsed to one line as well. It only ever removes text that
     ``str(exc)`` already held, and never raises: a broken ``__str__`` yields
     ``"<unprintable TypeName>"``.
@@ -126,13 +145,9 @@ def exc_summary(exc: BaseException) -> str:
         text = str(exc)
     except Exception:  # noqa: BLE001 — a broken __str__ must not break logging
         return f"<unprintable {name}>"
-    text = text[:_EXC_SUMMARY_SCRUB_CAP]
     try:
         typed_text.request_mark()  # raises when a text of this request could not be noted
-        text = _SAFE_EXC_URL_RE.sub(_address, text)
-        text = _scrub_string(text)
-        text = _SAFE_EXC_LINEBREAK_RE.sub(" ", text).lstrip()
-        text = typed_text.hide(text)
+        text = _hidden_and_cleaned(text)
     except Exception:  # noqa: BLE001 -- then nothing of the error's text is said
         return name
     text = text[:_SAFE_EXC_MAX_CHARS]

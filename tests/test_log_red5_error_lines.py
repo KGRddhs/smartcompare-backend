@@ -116,8 +116,8 @@ def test_b2_a_request_whose_text_was_not_noted_gives_the_type():
 @pytest.mark.parametrize(
     "typed, left",
     [
-        ("redis://user", "typed_a:none"),
-        ("redis", "typed_a:none"),
+        ("redis://user", "typed_a:none[redacted]"),
+        ("redis", "typed_a:none://cache.example.test:6379/0"),
         ("user", "redis://cache.example.test:6379/0"),
         ("cache.example.test", "redis://typed_a:none:6379/0"),
     ],
@@ -129,14 +129,176 @@ def test_b3_a_typed_text_in_an_address_shows_no_password(monkeypatch, typed, lef
     assert line == "OSError: no way to " + left
 
 
-@pytest.mark.parametrize("behind", ["", "'", "&y=2", "/more?z=3#w", ").", "_x"])
-def test_b4_a_typed_address_is_its_code(monkeypatch, behind):
-    """Its query goes with the cleaning, so it is looked for before that."""
+def _said(monkeypatch, typed, text):
+    """What the line of an error says in a request with this typed text, whose code is CODE."""
     monkeypatch.setenv("DEVICE_KEY_PEPPER", "invented")
+    line = _in_a_request(typed, lambda: exc_summary(ValueError(text)))
+    assert line.startswith("ValueError: ")
+    return line[12:].replace("typed_a:" + typed_text._code(typed), "CODE")
+
+
+@pytest.mark.parametrize(
+    "behind, left",
+    [("", ""), ("'", "'"), (").", ")."), ("&y=2", "[redacted]"), ("_x", "[redacted]")]
+    + [("/more?z=3#w", "[redacted]"), ("&é=ü", "[redacted]")],
+)
+def test_b4_a_typed_address_is_its_code(monkeypatch, behind, left):
+    """What hangs on it belongs to the query of the address, too: only signs stay."""
     typed = "https://shop.example.test/p/77?c=Zorvex"
-    error = ValueError("cannot read %s%s now" % (typed, behind))
-    line = _in_a_request(typed, lambda: exc_summary(error))
-    assert line == "ValueError: cannot read typed_a:%s now" % typed_text._code(typed)
+    said = _said(monkeypatch, typed, "cannot read %s%s now" % (typed, behind))
+    assert said == "cannot read CODE%s now" % left
+
+
+HEX = "0a1b2c3d" * 4
+CHANGED = {
+    "query": "https://shop.example.test/p/77?c=7 Zorvex Quillane 50ml",
+    "name in front": "Zorvex https://user@shop.example.test/p Quillane",
+    "stars": "Zorvex*** Quillane 50ml",
+    "bearer": "Bearer Zorvex Quillane",
+    "digits": "Zorvex " + HEX + " Quillane",
+    "key": "Zorvex " + KEYS["ant"] + " Quillane",
+}
+
+
+@pytest.mark.parametrize("typed", CHANGED.values(), ids=CHANGED)
+def test_b5_a_typed_text_that_the_cleaning_changes_is_its_code(monkeypatch, typed):
+    """It is hidden in the text as it came: behind the cleaning a part of it would stay."""
+    said = _said(monkeypatch, typed, "no offer for '%s' today" % typed)
+    assert said == "no offer for 'CODE' today"
+
+
+@pytest.mark.parametrize(
+    "typed, text, left",
+    [
+        (
+            "shop.example.test/p?c=7",
+            "at https://shop.example.test/p?c=7 now",
+            "at https://CODE now",
+        ),
+        (
+            "bob@mail.example.test",
+            "at https://a.test/bob@mail.example.test now",
+            "at [redacted]CODE now",
+        ),
+        (
+            "Zorvex Quillane",
+            "at https://a.test/Zorvex?u=1 Quillane now",
+            "at https://a.test/CODE now",
+        ),
+        (
+            "Zorvex Quillane",
+            "Zorvex Quillane, a.test/ftp://Zorvex?u=1 Quillane",
+            "CODE, a.test/ftp://CODE",
+        ),
+    ],
+)
+def test_b6_a_typed_text_in_an_address(monkeypatch, typed, text, left):
+    """One without its scheme, one with an @, and one that the cleaning brings together."""
+    assert _said(monkeypatch, typed, text) == left
+
+
+@pytest.mark.parametrize(
+    "typed, text, left",
+    [
+        (
+            "212",
+            "no id %s212%s here" % (HEX[:20], HEX[1:13]),
+            "no id [redacted]CODE[redacted] here",
+        ),
+        ("quillane", "key fc-0a1b2c3d4e-quillane***zq7 here", "key [redacted] here"),
+        (
+            "Zorvex",
+            "key %s here" % KEYS["service"].replace("not-a-key", "Zorvex"),
+            "key [redacted]CODE[redacted] here",
+        ),
+    ]
+    + [
+        ("Bearer", "for Bearer %s at a.test" % token, "for CODE [redacted] at a.test")
+        for token in ("zq7.zq7", "7077", "ZQ-QZ")
+    ],
+)
+def test_b7_a_typed_text_in_a_key_leaves_nothing_of_it(monkeypatch, typed, text, left):
+    """A typed word can stand in a key or in front of one: the rest of the key goes, too."""
+    assert _said(monkeypatch, typed, text) == left
+
+
+@pytest.mark.parametrize(
+    "code, left", [("1" * 12, "[redacted]"), ("a" * 12, "://a.test/b")]
+)
+def test_b8_a_typed_scheme_leaves_no_password(monkeypatch, code, left):
+    monkeypatch.setattr(typed_text, "_code", lambda text: code)
+    said = _said(monkeypatch, "https", "no way to https://bob:zq7@a.test/b now")
+    assert said == "no way to CODE%s now" % left
+
+
+def test_b9_a_typed_text_at_the_end_of_what_is_read(monkeypatch):
+    """The cleaning reads 16,384 characters. A typed text across that end is known, too."""
+    text = "https://a.test/b?" + "x" * 16_360 + " Zorvex Quillane is not known"
+    assert len(text.split(" Quillane")[0]) == 16_384
+    assert _said(monkeypatch, TYPED, text) == "https://a.test/b [redacted]"
+
+
+def test_b10_a_long_text_is_read_to_a_limit(monkeypatch):
+    read, hide = [], typed_text.hide
+    noted = lambda text: read.append(len(text)) or hide(text)  # noqa: E731
+    monkeypatch.setattr(typed_text, "hide", noted)
+    said = _said(monkeypatch, TYPED, TYPED + " is not known" + "." * 400_000)
+    assert said.startswith("CODE is not known...") and max(read) == 32_768
+
+
+def test_b11_the_rest_of_a_typed_text_at_that_limit(monkeypatch):
+    """Long typed texts in front become short codes, so the end of what is read comes near."""
+    monkeypatch.delenv("DEVICE_KEY_PEPPER", raising=False)
+    whole = TYPED + "".join(" note%d" % n for n in range(60))
+    text = "no %s at https://a.test/b?" % whole + "&".join(
+        [whole.replace(" ", "+")] * 74
+    )
+    text = text.ljust(32_754, "&") + " Zorvex Quillane is not known"
+    assert len(text) == 32_783
+
+    def call():
+        typed_text.note("q", whole)
+        return exc_summary(ValueError(text))
+
+    said = _in_a_request(TYPED, call)
+    assert (
+        said == "ValueError: no typed_q:none at https://a.test/b [redacted] [redacted]"
+    )
+
+
+def test_b12_the_code_of_each_text_stays(monkeypatch):
+    monkeypatch.delenv("DEVICE_KEY_PEPPER", raising=False)
+    one, two, both, whole = ["https://a.test/%d?c=1" % n for n in range(4)]
+
+    def call():
+        typed_text.note("a", both)
+        typed_text.note("b", two, both)
+        typed_text.note("q", whole)
+        return exc_summary(ValueError("(%s) (%s) (%s) (%s)" % (one, two, both, whole)))
+
+    codes = ["(typed_%s:none)" % slot for slot in ("a", "b", "ab", "q")]
+    assert _in_a_request(one, call) == "ValueError: " + " ".join(codes)
+
+
+@pytest.mark.parametrize(
+    "text", ["401 for Bearer none now", "a4 01b for Bearer 401 now"]
+)
+def test_b13_a_word_is_looked_for_in_the_words_of_the_text(monkeypatch, text):
+    """Not in the code of a typed text, and not across two words."""
+    monkeypatch.delenv("DEVICE_KEY_PEPPER", raising=False)
+    said = _in_a_request("Bearer", lambda: exc_summary(ValueError(text)))
+    assert (
+        said == "ValueError: " + text.split("Bearer")[0] + "typed_a:none [redacted] now"
+    )
+
+
+def test_b14_the_rest_of_a_line_is_cleaned_as_without_a_typed_text(monkeypatch):
+    text = "\n  %s: key %s,\n see https://bob:zq7@a.test/b?c=zq7" % (TYPED, KEYS["ant"])
+    text += " or Bearer https://bob:zq7@a.test/c (%s)" % TYPED
+    said = _said(monkeypatch, TYPED, text)
+    left = "CODE: key [ANTHROPIC_KEY_REDACTED],  see https://a.test/b"
+    assert said == left + " or Bearer [REDACTED]://a.test/c (CODE)"
+    assert "ValueError: " + said.replace("CODE", TYPED) == exc_summary(ValueError(text))
 
 
 # ------------------------------------------------------------------------- the traceback
