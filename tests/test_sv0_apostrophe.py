@@ -1,4 +1,4 @@
-"""SV0-APOSTROPHE: whatever apostrophe a name is typed or stored with (rows S01 to S15).
+"""SV0-APOSTROPHE: whatever apostrophe a name is typed or stored with (rows S01 to S31).
 
 ENABLE_SV0_APOSTROPHE ("true", "1", "yes" or "on"; any other word is off) is read per question, and
 only where the store key reads it (ENABLE_KB_KEY_SERVE). Shops write a name with a straight sign, a
@@ -6,7 +6,10 @@ curly one, a backtick, a page code or none, and phones type the curly one. On, t
 (app/services/stored_price_fallback.py) reads each of them as the straight one, in the question and
 in the stored brands and titles, and first searches for the part of a word that every spelling
 holds. After a refusal that says nothing of the perfume it asks once more as without the switch
-(S04 and S05). A doubt that a listing in another spelling brings stands (S06).
+(S04 and S05). A doubt that a listing in another spelling brings stands (S06). Where the store key
+finds two houses the word lists answer, and only as without the switch (S16 to S21, S24, S27, S30).
+A question in which the searched part of a word has fewer than three letters or digits is asked as
+without the switch (S28, S29, S31).
 
 The step and the hook of the store key have their rows in tests/test_sv0*.py and
 tests/test_ck2b_p2_6_*.py; their store, their fake client and their rules are used here.
@@ -21,6 +24,7 @@ import contextvars
 import copy
 import itertools
 import os
+import time
 
 import pytest
 
@@ -137,10 +141,13 @@ def _item(
     page=" ",
     pid="",
     bare=False,
+    brand="",
+    strength_column="EDP",
+    days=1.0,
 ):
     """A shop's listing of a perfume with this sign, and its price as the step ships it. ``page``:
     what the page address has for the sign; ``pid``: an id that does not hold the name; ``bare``:
-    the title does not name the house."""
+    the title does not name the house; ``brand``: the shop files it under this one."""
     title = _question(sign, name, "" if bare else house, strength)
     parts = ["+".join(sorted(house.lower().split()))]
     parts.append("-".join(sorted(name.lower().split())))
@@ -148,10 +155,11 @@ def _item(
     address = " ".join((house, name, "EDP 100ml")).replace("?", page)
     url = "https://%s/products/%s" % (host, address.lower().replace(" ", "-"))
     if pid not in [row["id"] for row in store.products]:
-        store.product(pid, _written(house, sign), title)
-        store.variant(pid)
-    store.offer(pid + "|100", host, url, amount=amount, days=1.0)
-    return _price_f(amount=amount, host=host, url=url, title=title, days=1.0)
+        filed = _written(brand or house, sign)
+        store.product(pid, filed, title, conc=strength_column)
+        store.variant(pid, conc=strength_column)
+    store.offer(pid + "|100", host, url, amount=amount, days=days)
+    return _price_f(amount=amount, host=host, url=url, title=title, days=days)
 
 
 def _shelf(*listings, **given):
@@ -189,10 +197,27 @@ def _shown(out, want, note=None):
     assert out.warnings == [] and out.errors == [], note
 
 
+def _as_absent(mp, caplog, mod, store, ask, want, note=None, **given):
+    """This question on this shelf without the switch and with it: ``want`` where the store key answers,
+    and the same answer, lines and reads, also where it only counts."""
+    for word in (*WORDS, "dry"):
+        seen = []
+        for on in (None, "true"):
+            out = _ask(mp, caplog, mod, store, ask, word, on, **given)
+            if word in WORDS:
+                _shown(out, want, (note, on, word))
+            reads = _asked(out.client), _asked(out.own)
+            seen.append((_snap(out.pd), out.reasons(), out.lines, out.keys, *reads))
+        assert seen[0] == seen[1], (note, word, seen)
+
+
 def _searched(client):
-    """The searches for products: the column and the words."""
+    """The searches for products: the column and the words, or two empty texts where there is no word."""
     asked = [filters for table, filters in _asked(client) if table == "kb_products"]
-    return [(f[0][1], " ".join(word.strip("%") for _, _, word in f)) for f in asked]
+    return [
+        (f[0][1] if f else "", " ".join(word.strip("%") for _, _, word in f))
+        for f in asked
+    ]
 
 
 def _both(words):
@@ -305,6 +330,19 @@ SEARCHED = {
     "Ember'n'Ayr Nine": ("embernayr nine", "ember nine"),
     # no letter that a sign parts from the rest
     "Dquiet Lnine Hember": ("dquiet hember lnine", "dquiet hember lnine"),
+    # three letters or digits are searched for; with a part of two, of one or of none the words are
+    # those of the question as it was typed
+    "D'Ayr Nine": ("dayr nine", "ayr nine"),
+    "D'A12 Nine": ("da12 nine", "a12 nine"),
+    "Ba'Yo Nine": ("bayo nine", "bayo nine"),
+    "Ba%sYo Nine" % CURLY: ("nine", "nine"),
+    "Ba`Yo Dais Nine": ("dais nine", "dais nine"),
+    "Ba&#8217;Yo Nine": ("8217 nine", "8217 nine"),
+    "Ba%sYo Embers" % CURLY: ("embers", "embers"),
+    "D%sAyr Nine" % CURLY: ("nine", "ayr nine"),
+    "Dais Nine": ("dais nine", "dais nine"),
+    "L's's's Nine": ("lsss nine", "lsss nine"),
+    "S'S'S'S": ("ssss", "ssss"),
 }
 
 
@@ -760,6 +798,415 @@ def rule_s15(mp, caplog, mod):
 
 
 # ---------------------------------------------------------------------------
+# two houses: the word lists answer only as without the switch
+# ---------------------------------------------------------------------------
+
+GALLERY = "Gallery Testshop"  # a shop that files the perfume under its own brand
+
+
+def _filed(store, sign="straight", amount=18.0, **given):
+    """The perfume as that shop files it, with an empty strength column. Its id does not hold the
+    name: the words as they were typed do not find it."""
+    pid = "fragrances|gallery+testshop|quiet|-"
+    given = {"brand": GALLERY, "pid": pid, "strength_column": None, **given}
+    _item(store, sign, amount, HOST_B, days=1.2, **given)
+
+
+def _two_houses(*, right=True, other=True, filed="-", **given):
+    """The right listing, the one of the shop with its own brand, and a third one, read last. The
+    store and the right price."""
+    store, price = Store(), None
+    if right:
+        price = _item(store, "straight", **given)
+    column = None if filed == "-" else filed
+    pid = "fragrances|gallery+testshop|alpha-l`ember-nine-testhouse|" + filed
+    _filed(store, "backtick", pid=pid, strength_column=column)
+    if other:
+        name = NAME + " Natural"
+        _item(store, "backtick", 20.0, HOST_C, name=name, page="", days=0.5)
+    return store, price
+
+
+#: the shelves on which the store key finds two houses and the word lists do not
+AMONG = {
+    "a third listing was read last": {},
+    "without that one": {"other": False},
+    "the title alone says the strength": {"other": False, "strength_column": None},
+}
+
+
+def rule_s16(mp, caplog, mod, case):
+    store, price = _two_houses(**AMONG[case])
+    for word in WORDS:
+        for on in (None, "true"):
+            out = _ask(mp, caplog, mod, store, _question("straight"), word, on)
+            _shown(out, price, (word, on))
+            assert out.keys == [], (word, on)
+
+
+def _refused_by_words():
+    """For each word with which the word lists can refuse all products, but for a second house: the
+    store, the price of the words as they were typed, the question and what else is given."""
+    ask, titled = _question("straight"), {"strength_column": None}
+
+    def _beside(name=NAME, *, asked=ask, extra=(), price=titled, **given):
+        # a third listing, the first one by its id
+        store = Store()
+        shown = _item(store, "straight", **price)
+        _filed(store)
+        pid = "fragrances|0|quiet|EDP"
+        _item(store, "straight", 19.0, HOST_C, name=name, pid=pid, **given)
+        return store, shown, asked, {"extra": extra}
+
+    yield "pack_word", *_beside(NAME + " Gift Set")
+    yield "counterfeit", *_beside(NAME + " Copy")
+    named = NAME + " " + KNOWN
+    yield "title_names_other_house", *_beside(named, extra=(KNOWN,))
+    whole = BRAND_A + " LEmber Nine"  # a brand that is all of the question's words
+    yield "asked_core_short", *_beside(brand=whole)
+    store = Store()
+    price = _item(store, "straight", **titled)
+    _filed(store)
+    yield "conc_mismatch", store, price, ask, {}
+    # its title says men, its gender column says nothing
+    store, men = Store(), NAME + " for Men"
+    price = _item(store, "straight", name=men)
+    _filed(store, name=men, strength_column="EDP")
+    yield "audience_doubt", store, price, _question("straight", men), {}
+    # to the key a name is one word, its numbers too
+    store, apart = Store(), "L?Ember 1 2"
+    price = _item(store, "straight", name=apart)
+    _filed(store, name=apart, strength_column="EDP")
+    yield "no_candidate", store, price, _question("straight", "L?Ember 12"), {}
+    # the typed house, one that begins with its words, and a listing of a third one
+    store = Store()
+    price = _item(store, "straight", house=KNOWN, **titled)
+    _filed(store, house=KNOWN, brand=KNOWN + " Gallery")
+    pid = "fragrances|beta+testhouse|quiet|EDP"
+    _item(store, "straight", 19.0, HOST_C, house=BETA, bare=True, pid=pid)
+    asked = _question("straight", house=KNOWN)
+    yield "named_house_not_stored", store, price, asked, {"extra": (KNOWN,)}
+    # no typed house: the one that is found is not the one that the app read, or nobody knows it
+    asked = _question("straight", house="")
+    for word, read in (("house_disagrees", KNOWN), ("house_not_known", "")):
+        store = Store()
+        price = _item(store, "straight", house=KNOWN, **titled)
+        _item(store, "straight", 19.0, HOST_C, house=BETA, pid=pid)
+        given = _parsed(asked, _written(NAME, "straight"), read)
+        yield word, store, price, asked, {**given, "extra": (KNOWN,)}
+    # the app read a house into the name that was not typed, and it is not the one of every listing
+    house, name = "Gallery", "Nine Ember L?Dusk"
+    store = Store()
+    price = _item(store, "straight", name=name, house=house, **titled)
+    given = {"name": name, "house": house}
+    _filed(store, brand=house + " Nine", **given)
+    pid = "fragrances|0|quiet|EDP"
+    _item(store, "straight", 19.0, HOST_C, brand=BETA, pid=pid, **given)
+    asked = _question("straight", name, "")
+    read = _written(house + " " + name, "straight")
+    given = {**_parsed(asked, read, joint=" and "), "extra": (house,)}
+    yield "asked_core_not_typed", store, price, asked, given
+
+
+BY_WORDS = (
+    "pack_word",
+    "counterfeit",
+    "title_names_other_house",
+    "asked_core_short",
+    "conc_mismatch",
+    "audience_doubt",
+    "no_candidate",
+    "named_house_not_stored",
+    "house_disagrees",
+    "house_not_known",
+    "asked_core_not_typed",
+)
+
+
+def rule_s17(mp, caplog, mod, case):
+    ((store, price, ask, given),) = [
+        found[1:] for found in _refused_by_words() if found[0] == case
+    ]
+    told, real = [], mod._choose
+
+    def _noted(*args):
+        try:
+            return real(*args)
+        except mod._Refused as refusal:
+            told.append(refusal.reason)
+            raise
+
+    mp.setattr(mod, "_choose", _noted)
+    for word in WORDS:
+        _shown(_ask(mp, caplog, mod, store, ask, word, None, **given), price, word)
+        told.clear()
+        out = _ask(mp, caplog, mod, store, ask, word, **given)
+        # the key finds two houses, and the word lists then refuse with this word
+        assert told[:2] == ["house_ambiguous", case], (told, out.lines)
+        _shown(out, price, word)
+
+
+def rule_s18(mp, caplog, mod):
+    # without the right listing there is no price, and where the word lists find two houses as well,
+    # that doubt stands
+    alone, _price = _two_houses(right=False)
+    full, price = _two_houses(filed="EDP")
+    ask = _question("straight")
+    for word in WORDS:
+        for store, today, want in (
+            (alone, "no_candidate", "no_candidate"),
+            (full, price, "house_ambiguous"),
+        ):
+            _shown(_ask(mp, caplog, mod, store, ask, word, None), today, word)
+            _shown(_ask(mp, caplog, mod, store, ask, word), want, word)
+
+
+def rule_s19(mp, caplog, mod):
+    # the second look reads what is read without the switch, behind the two wider searches
+    for case, given in AMONG.items():
+        store, _price = _two_houses(**given)
+        for word in WORDS:
+            off, out = (
+                _ask(mp, caplog, mod, store, _question("straight"), word, on)
+                for on in (None, "true")
+            )
+            asked, today = _asked(out.client), _asked(off.client)
+            assert len(today) == 6 and asked[2:] == today, (case, word, asked)
+            assert _searched(out.client)[:2] == _both("alpha ember nine testhouse")
+
+
+def rule_s20(mp, caplog, mod):
+    # the count: here the word lists find the right listing too, and shop and price are the same
+    store, price = _two_houses(page="")
+    for on in (None, "true"):
+        out = _ask(mp, caplog, mod, store, _question("straight"), "dry", on)
+        _shown(out, price, on)
+        said = [_fields(text) for text in out.keys]
+        assert said == [_says("served", "served", "1", "0")], (on, out.keys)
+
+
+def rule_s21(mp, caplog, mod):
+    # an early read gives the answer of the step's own read
+    _set(mp, SIGN_SWITCH, "true")
+    ask = _question("straight")
+    for word, given in itertools.product(WORDS, AMONG.values()):
+        _mode(mp, word)
+        store, price = _two_houses(**given)
+        got = _early_and_step(
+            mp, caplog, mod, store, lambda: [_pd(ask), _pd(OTHER)], ask
+        )
+        assert got == ("served", price["retailer"]), (word, given)
+
+
+# ---------------------------------------------------------------------------
+# the words with a sign inside
+# ---------------------------------------------------------------------------
+
+ACCENT, ARABIC = chr(0xE9), chr(0x639)
+#: a text, and the words with a sign inside that are read in it
+SIGNED = {
+    "": [],
+    "Ember Nine": [],
+    "L'Ember Nine": ["L'Ember"],
+    "Quiet L'Ember D'Ayr": ["L'Ember", "D'Ayr"],
+    "a'b": ["a'b"],
+    "a' 'b": [],
+    "'Ember' Nine'": [],
+    "'L'Ember'": ["L'Ember"],
+    "''L'Ember''Nine''": ["L'Ember"],
+    "Ember'n'Ayr's": ["Ember'n'Ayr's"],
+    "9'12 No5's": ["9'12", "No5's"],
+    # an underscore is no letter: a word may begin behind it, and ends in front of it
+    "Quiet_L'Ember_Nine's": ["L'Ember", "Nine's"],
+    "_'Ember L'_Ember": [],
+    "%sl'Emb%sr" % (ACCENT, ACCENT): ["%sl'Emb%sr" % (ACCENT, ACCENT)],
+    "Ember%s'%sNine" % (ACCENT, ARABIC): ["Ember%s'%sNine" % (ACCENT, ARABIC)],
+    ARABIC + "'": [],
+    "L-Ember's (D'Ayr)": ["Ember's", "D'Ayr"],
+}
+
+
+def rule_s22(mp, caplog, mod):
+    for text, words in SIGNED.items():
+        assert mod._SIGNED_RE.findall(text) == words, ascii(text)
+
+
+#: one word of so many letters, and the most seconds for it
+LETTERS, SECONDS = 8000, 0.1
+
+
+def rule_s23(mp, caplog, mod):
+    for letter in ("a", "1"):  # a word of digits too
+        spent = []
+        for _ in range(3):
+            began = time.perf_counter()
+            assert mod._SIGNED_RE.findall(letter * LETTERS) == []
+            spent.append(time.perf_counter() - began)
+        note = "%d times %s took %.4f seconds" % (LETTERS, letter, min(spent))
+        assert min(spent) < SECONDS, note
+
+
+# ---------------------------------------------------------------------------
+# without the switch, and how often a question is judged
+# ---------------------------------------------------------------------------
+
+
+def rule_s24(mp, caplog, mod):
+    # without the switch: where the store key finds two houses the word lists answer, as without the
+    # key
+    store, _price = _shelf(("straight",))
+    _filed(store, pid="fragrances|gallery+testshop|alpha-lember-nine-testhouse|-")
+    name = NAME + " Natural"
+    price = _item(store, "straight", 20.0, HOST_C, name=name, page="", days=0.5)
+    for word in (None, *WORDS):
+        out = _ask(mp, caplog, mod, store, _question("straight"), word, None)
+        _shown(out, price, word)
+        assert out.keys == [], word
+
+
+def rule_s25(mp, caplog, mod):
+    # one second look at most, and one more only where the reading by the key fails in it: that one is
+    # by the word lists
+    from app.services import stored_price_key as reading
+
+    looks, made, judge, make = [], [], mod._judge_slot, reading.KeyReading
+
+    def _judged(*args):
+        looks.append(sorted({"again", "key_fault"} & args[3].keys()))
+        return judge(*args)
+
+    def _fails_at(number):
+        def _make(*args, **kw):
+            made.append(1)
+            if len(made) == number:
+                raise RuntimeError("Testhouse")
+            return make(*args, **kw)
+
+        return _make
+
+    five = [("backtick", 24.0, host) for host in SHOPS[1:]]
+    store, price = _shelf(("straight",), *five, page="")
+    mp.setattr(mod, "_judge_slot", _judged)
+    for word in WORDS:
+        for number, want, lines in (
+            (0, [[], ["again"]], []),
+            (1, [[], ["key_fault"]], [FAULT]),
+            (2, [[], ["again"], ["again", "key_fault"]], [FAULT]),
+        ):
+            looks.clear()
+            made.clear()
+            with mp.context() as m:
+                m.setattr(reading, "KeyReading", _fails_at(number))
+                out = _ask(m, caplog, mod, store, _question("straight"), word)
+            _shown(out, price, (word, number))
+            assert (looks, out.keys) == (want, lines), (word, number, looks)
+
+
+def rule_s26(mp, caplog, mod):
+    # every sign is the straight one, so nothing reads otherwise: the word lists answer at once, with
+    # the switch and without it, and where they refuse, their own word stands
+    pid = "fragrances|gallery+testshop|alpha-lember-nine-testhouse|-"
+    for column in ("EDP", None):
+        store = Store()
+        price = _item(store, "straight", page="", strength_column=column)
+        _filed(store, pid=pid)
+        for word, on in itertools.product(WORDS, (None, "true")):
+            out = _ask(mp, caplog, mod, store, _question("straight"), word, on)
+            _shown(out, price if column else "conc_mismatch", (column, word, on))
+            assert len(_searched(out.client)) == 2, (column, word, on)
+
+
+def rule_s27(mp, caplog, mod):
+    # every sign is the straight one, and only the wider words find the two other listings
+    store = Store()
+    price = _item(store, "straight")
+    _filed(store)
+    given = {"name": NAME + " Natural", "page": "", "pid": "fragrances|0|quiet|EDP"}
+    _item(store, "straight", 20.0, HOST_C, days=0.5, **given)
+    for word, on in itertools.product(WORDS, (None, "true")):
+        out = _ask(mp, caplog, mod, store, _question("straight"), word, on)
+        _shown(out, price, (word, on))
+        assert out.keys == [], (word, on)
+
+
+#: a name with a short part: the stored signs that are found, without the switch and with it
+SHORT = "Ba?Yo Nine"
+SHORT_FOUND = {
+    **dict.fromkeys(("curly", "backtick", "space"), ALL),
+    **dict.fromkeys(("straight", "none"), ALIKE),
+    "page code": {"page code"},
+}
+
+
+def rule_s28(mp, caplog, mod):
+    # it is asked as without the switch
+    for typed, stored in itertools.product(SIGNS, SIGNS):
+        store, price = _shelf((stored,), name=SHORT)
+        want = price if stored in SHORT_FOUND[typed] else "no_candidate"
+        ask = _question(typed, SHORT)
+        _as_absent(mp, caplog, mod, store, ask, want, (typed, stored))
+    # and so is a question that the app itself took apart, and one for men
+    for name in (SHORT, SHORT + " for Men"):
+        for typed, stored in itertools.product(("straight", "curly"), SIGNS):
+            store, price = _shelf((stored,), name=name)
+            want = price if stored in SHORT_FOUND[typed] else "no_candidate"
+            ask, own = _question(typed, name), _written(name, typed)
+            for given in ({}, _parsed(ask, own, BRAND_A, joint=" and ")):
+                note = (typed, stored, name, bool(given))
+                _as_absent(mp, caplog, mod, store, ask, want, note, **given)
+    # it is asked once: a refusal of today, too many shops, is no reason to look again
+    for typed, stored in itertools.product(("curly", "backtick"), ("curly", "backtick", "page code")):
+        store, _price = _shelf(*[(stored, 24.0, host) for host in SHOPS], name=SHORT)
+        _as_absent(mp, caplog, mod, store, _question(typed, SHORT), "too_many", (typed, stored))
+
+
+def rule_s29(mp, caplog, mod):
+    # every part is short: typed with a page code its number is searched for, and typed with a sign that
+    # leaves no word to search for it is refused, also with the switch
+    name, known = "Ba?Yo Zu?Ka", {"extra": (KNOWN,)}
+    for typed, stored in itertools.product(SIGNS, SIGNS):
+        store, price = _shelf((stored,), name=name, house=KNOWN)
+        want = price if stored in SHORT_FOUND[typed] else "no_candidate"
+        if typed in ("curly", "backtick", "space"):
+            want = "asked_core_short"
+        ask = _question(typed, name, KNOWN)
+        _as_absent(mp, caplog, mod, store, ask, want, (typed, stored), **known)
+
+
+def rule_s30(mp, caplog, mod):
+    # every stored sign is the straight one, and the question alone reads otherwise: the word lists
+    # answer as without the switch, also where they then have another price or none, and also where
+    # they would refuse with a word of their own (the empty strength column)
+    pid = "fragrances|gallery+testshop|alpha-lember-nine-testhouse|-"
+    for third, column in itertools.product((False, True), ("EDP", None)):
+        store, _price = _shelf(("straight",), page="", strength_column=column)
+        _filed(store, pid=pid)
+        want = "no_candidate"
+        if third:
+            want = _item(store, "straight", 20.0, HOST_C, name="L Ember Nine", days=0.5)
+        for typed, word in itertools.product(("curly", "backtick"), WORDS):
+            for on in (None, "true"):
+                out = _ask(mp, caplog, mod, store, _question(typed), word, on)
+                _shown(out, want, (third, column, typed, word, on))
+                assert out.keys == [], (third, column, typed, word, on)
+
+
+def rule_s31(mp, caplog, mod):
+    # a short part beside a longer word, and more products than the bound hold the part of that one
+    mp.setattr(mod, "SV0_PRODUCT_ROWS_LIMIT", 6)
+    name = "Ba?Yo Embers"
+    for typed, stored in itertools.product(("curly", "backtick", "page code", "straight"), SIGNS):
+        store, price = _shelf((stored,), name=name, house=KNOWN)
+        for n in range(6):
+            title = "%s Ember Row%d EDP 100ml" % (BETA, n)
+            store.product("fragrances|beta+testhouse|ember-%d|EDP" % n, BETA, title)
+        want = price if stored in SHORT_FOUND[typed] else "no_candidate"
+        for house in ("", KNOWN):
+            ask, note = _question(typed, name, house), (typed, stored, house)
+            _as_absent(mp, caplog, mod, store, ask, want, note, extra=(KNOWN,))
+
+
+# ---------------------------------------------------------------------------
 # the rows
 # ---------------------------------------------------------------------------
 
@@ -870,3 +1317,85 @@ def test_s14_two_questions(monkeypatch, caplog):
 def test_s15_the_apps_own_reading(monkeypatch, caplog):
     """S15 RED: it often writes another sign than the user typed."""
     _hold(rule_s15, monkeypatch, caplog)
+
+
+@pytest.mark.parametrize("case", AMONG)
+def test_s16_two_houses(monkeypatch, caplog, case):
+    """S16 RED: the price is the one without the switch, and no other listing's."""
+    _hold(rule_s16, monkeypatch, caplog, case)
+
+
+@pytest.mark.parametrize("case", BY_WORDS)
+def test_s17_every_other_word_of_the_word_lists(monkeypatch, caplog, case):
+    """S17 RED: a refusal by the word lists takes no answer of today away, whatever its word."""
+    _hold(rule_s17, monkeypatch, caplog, case)
+
+
+def test_s18_two_houses_by_the_word_lists_too(monkeypatch, caplog):
+    """S18 CONTROL: that doubt stands, and so does the word where there is no price."""
+    _hold(rule_s18, monkeypatch, caplog)
+
+
+def test_s19_the_reads_of_the_second_look(monkeypatch, caplog):
+    """S19 RED: those of the question without the switch."""
+    _hold(rule_s19, monkeypatch, caplog)
+
+
+def test_s20_dry_counts_the_same_price(monkeypatch, caplog):
+    """S20 RED: the count's line says served, by the same shop at the same price."""
+    _hold(rule_s20, monkeypatch, caplog)
+
+
+def test_s21_the_early_read_of_two_houses(monkeypatch, caplog):
+    """S21 RED: the same answers from an early read."""
+    _hold(rule_s21, monkeypatch, caplog)
+
+
+def test_s22_the_words_with_a_sign_inside(monkeypatch, caplog):
+    """S22 CONTROL: what is read as one, written out."""
+    _hold(rule_s22, monkeypatch, caplog)
+
+
+def test_s23_a_very_long_word(monkeypatch, caplog):
+    """S23 RED: it is read at once. The bound is far from the time on either side."""
+    _hold(rule_s23, monkeypatch, caplog)
+
+
+def test_s24_two_houses_without_the_switch(monkeypatch, caplog):
+    """S24 CONTROL: the answer of the word lists, with the store key and without it."""
+    _hold(rule_s24, monkeypatch, caplog)
+
+
+def test_s25_how_often_a_question_is_judged(monkeypatch, caplog):
+    """S25 CONTROL: once more, and again only after a fault of the reading in that second look."""
+    _hold(rule_s25, monkeypatch, caplog)
+
+
+def test_s26_two_houses_where_nothing_reads_otherwise(monkeypatch, caplog):
+    """S26 CONTROL: one look, and the answer or the word of the word lists."""
+    _hold(rule_s26, monkeypatch, caplog)
+
+
+def test_s27_the_wider_words_alone(monkeypatch, caplog):
+    """S27 RED: where every sign is the straight one, the answer is the one without the switch too."""
+    _hold(rule_s27, monkeypatch, caplog)
+
+
+def test_s28_a_name_with_a_short_part(monkeypatch, caplog):
+    """S28 RED: six ways to type it against six to store it: answers, lines and reads as without it."""
+    _hold(rule_s28, monkeypatch, caplog)
+
+
+def test_s29_no_part_to_search_for(monkeypatch, caplog):
+    """S29 RED: the same where every part is short, also where the question is then refused."""
+    _hold(rule_s29, monkeypatch, caplog)
+
+
+def test_s30_the_question_alone_reads_otherwise(monkeypatch, caplog):
+    """S30 RED: two houses, and the word lists answer the question as it was typed."""
+    _hold(rule_s30, monkeypatch, caplog)
+
+
+def test_s31_a_short_part_and_too_many_products(monkeypatch, caplog):
+    """S31 RED: the same beside a word whose part too many products hold."""
+    _hold(rule_s31, monkeypatch, caplog)
