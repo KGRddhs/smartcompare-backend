@@ -217,7 +217,7 @@
       [
         "expo-camera",
         {
-          "cameraPermission": "MYEZ uses the camera to photograph the two products you want to compare. The photos are uploaded to MYEZ's servers and sent to OpenAI to identify the products.",
+          "cameraPermission": "MYEZ uses the camera to photograph the two products you want to compare. The photos are uploaded to MYEZ's servers and sent to Anthropic to identify the products.",
           "microphonePermission": "MYEZ only uses the camera to photograph products. Audio is never recorded.",
           "recordAudioAndroid": false
         }
@@ -225,7 +225,7 @@
       [
         "expo-image-picker",
         {
-          "photosPermission": "MYEZ opens your photo library only for the photos you pick. Those photos are uploaded to MYEZ's servers and sent to OpenAI to identify the products.",
+          "photosPermission": "MYEZ opens your photo library only for the photos you pick. Those photos are uploaded to MYEZ's servers and sent to Anthropic to identify the products.",
           "microphonePermission": "MYEZ only uses the camera to photograph products. Audio is never recorded."
         }
       ],

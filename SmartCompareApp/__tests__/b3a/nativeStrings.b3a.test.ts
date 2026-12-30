@@ -26,7 +26,7 @@ const sha = (s: string) => crypto.createHash('sha256').update(s, 'utf8').digest(
 
 const CAM_EN = FX.native.en.NSCameraUsageDescription;
 const PHOTOS_EN = FX.native.en.NSPhotoLibraryUsageDescription;
-const OPENAI_AR = 'أوبن إيه آي';
+const ANTHROPIC_AR = 'أنثروبيك';
 const SERVERS_AR = 'خوادم';
 
 function pluginOptions(expo: any, name: string): Record<string, unknown> | undefined {
@@ -93,7 +93,7 @@ describe('B3-A purpose strings and privacy manifest (C5)', () => {
     expect(pluginOptions(expo, 'expo-image-picker')?.photosPermission).toBe(PHOTOS_EN);
     for (const s of [CAM_EN, PHOTOS_EN]) {
       expect(s).toContain('servers');
-      expect(s).toContain('OpenAI');
+      expect(s).toContain('Anthropic');
     }
   });
 
@@ -105,7 +105,7 @@ describe('B3-A purpose strings and privacy manifest (C5)', () => {
     expect(ar.NSCameraUsageDescription === FX.native.ar.NSCameraUsageDescription).toBe(true);
     expect(ar.NSPhotoLibraryUsageDescription === FX.native.ar.NSPhotoLibraryUsageDescription).toBe(true);
     for (const s of [ar.NSCameraUsageDescription, ar.NSPhotoLibraryUsageDescription]) {
-      expect(String(s).includes(OPENAI_AR)).toBe(true);
+      expect(String(s).includes(ANTHROPIC_AR)).toBe(true);
       expect(String(s).includes(SERVERS_AR)).toBe(true);
     }
   });

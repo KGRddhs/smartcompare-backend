@@ -62,9 +62,10 @@ const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v));
 const RECORD_AUDIO = 'android.permission.RECORD_AUDIO';
 const CAMERA = 'android.permission.CAMERA';
 // S79 B3-A (pin change PC2, gate note GA1): the camera / photo-library
-// purpose strings say where the photos go (MYEZ's servers and OpenAI).
-const CAMERA_PURPOSE = "MYEZ uses the camera to photograph the two products you want to compare. The photos are uploaded to MYEZ's servers and sent to OpenAI to identify the products.";
-const PHOTOS_PURPOSE = "MYEZ opens your photo library only for the photos you pick. Those photos are uploaded to MYEZ's servers and sent to OpenAI to identify the products.";
+// purpose strings say where the photos go (MYEZ's servers and, since CAM-1,
+// Anthropic).
+const CAMERA_PURPOSE = "MYEZ uses the camera to photograph the two products you want to compare. The photos are uploaded to MYEZ's servers and sent to Anthropic to identify the products.";
+const PHOTOS_PURPOSE = "MYEZ opens your photo library only for the photos you pick. Those photos are uploaded to MYEZ's servers and sent to Anthropic to identify the products.";
 // Session 69 U4a R2 (EXPO-07): the honest microphone purpose string, carried by
 // BOTH the expo-camera and expo-image-picker entries (spec review Q1 option a).
 const MIC_PURPOSE = 'MYEZ only uses the camera to photograph products. Audio is never recorded.';
