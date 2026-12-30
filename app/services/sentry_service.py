@@ -27,6 +27,11 @@ logger = logging.getLogger(__name__)
 _SENSITIVE_PATTERNS = [
     (re.compile(r'eyJ[A-Za-z0-9_-]{20,}\.eyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]+'), '[JWT_REDACTED]'),
     (re.compile(r'sk-proj-[A-Za-z0-9_-]+'), '[OPENAI_KEY_REDACTED]'),
+    # Nothing is asked of the character in front: a line end is often written out, as a backslash and the letter n.
+    # The last shape has no word behind "sk-", so it wants 32 characters without a hyphen: a name may begin with "sk-".
+    (re.compile(r'sk-ant-[A-Za-z0-9_-]{8,}'), '[ANTHROPIC_KEY_REDACTED]'),
+    (re.compile(r'sk-(?:svcacct|admin)-[A-Za-z0-9_-]{8,}'), '[OPENAI_KEY_REDACTED]'),
+    (re.compile(r'sk-[A-Za-z0-9]{32,}'), '[OPENAI_KEY_REDACTED]'),
     (re.compile(r'fc-[a-f0-9]{20,}'), '[FIRECRAWL_KEY_REDACTED]'),
     # A key with stars in its middle, as a provider quotes it: both ends go too. Before the hex pattern, which
     # would take one end only. The look-behind gives a run one start: without it a long word costs seconds.

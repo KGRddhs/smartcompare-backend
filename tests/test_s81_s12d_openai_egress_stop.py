@@ -662,12 +662,15 @@ def test_s12d_06_moderation_on_fails_open_with_no_byte(monkeypatch, logs):
         if r.name == "app.services.content_safety_service"
         and r.getMessage().startswith("[content_safety] L3 moderation API failed")
     ]
-    assert [(r.levelname, r.getMessage()) for r in fail_open] == [
+    said = [(r.levelname, r.getMessage().partition(" at app/")) for r in fail_open]
+    assert [(level, text) for level, (text, _, _) in said] == [
         (
             "WARNING",
-            "[content_safety] L3 moderation API failed (fail-open): " + str(stop_message()),
+            "[content_safety] L3 moderation API failed (fail-open): "
+            "OpenAIEgressStoppedError: " + str(stop_message()),
         )
     ], [r.getMessage() for r in fail_open]
+    assert said[0][1][2].startswith("services/api_budget_service.py:"), said  # LOG-RED-5
     assert error_records(logs) == []
 
 

@@ -1,4 +1,5 @@
-"""Six model calls: the log line of a failed one names the error by its type and a cleaned text.
+"""Six model calls: the log line of a failed one names the error by its type and a cleaned text,
+and since LOG-RED-5 the place in our own code where it came up.
 
 Every text and key here is invented, and no row opens a connection.
 """
@@ -7,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 
 import pytest
 
@@ -46,7 +48,9 @@ def _one_line(caplog, logger, level, said, error):
     records = [r for r in caplog.records if r.name == logger]
     (line,) = [r for r in records if r.levelno > logging.INFO]
     assert (line.levelname, line.msg) == (level, said + ": %s")
-    assert line.args == (exc_summary(error),)
+    place = r" at app/[a-z_/]+\.py:\d+"
+    assert re.fullmatch(re.escape(exc_summary(error)) + place, line.args[0])
+    assert len(line.args) == 1
     assert type(error).__name__ in line.getMessage()
     assert not line.exc_info and not line.stack_info  # a traceback holds the text too
     assert red3.TAIL not in caplog.text and "zq-" not in caplog.text

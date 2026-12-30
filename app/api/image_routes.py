@@ -25,7 +25,7 @@ from app.services.result_gate import stamp_camera_stage_timings
 # S81-20 RESULT-GATE (ENABLE_RESULT_GATE): the camera gate through the module attribute
 # (R-S20-30), so a recorder on result_gate.camera_gate_reason sees the route call.
 from app.services import result_gate as _rg
-from app.services.log_scrub import exc_summary
+from app.services.log_scrub import exc_place, exc_summary
 from app.services.sentry_service import capture_result_status
 from app.services import compare_runs as _compare_runs  # S81-22: ENABLE_COMPARE_RUN_LEDGER, read inside per call
 # B3 (ENABLE_VISION_IDENTITY_V2): the text route's preferences read, reused for
@@ -449,7 +449,7 @@ async def identify_and_compare(
         elif isinstance(e, LLMUnavailableError):
             logger.warning("[IMAGE] Vision call failed: %s", type(e).__name__)
         else:
-            logger.error("[IMAGE] Vision call failed: %s", exc_summary(e))
+            logger.error("[IMAGE] Vision call failed: %s", exc_summary(e) + exc_place(e))
         # Non-delivery exit 1 of 6.
         _refund_reserved_credit("usage_refund.image.vision_exception")
         _refund_anon_credit("usage_refund.image.anon.vision_exception")
@@ -849,7 +849,7 @@ async def identify_and_compare(
         return result
 
     except Exception as e:
-        logger.error(f"[IMAGE] Comparison failed after identification: {e}", exc_info=True)
+        logger.error("[IMAGE] Comparison failed after identification: %s", exc_summary(e), exc_info=True)
 
         duration_ms = int((time.time() - start_time) * 1000)
         # Bundle D 2.B.6 WRAP: failure-path log is doubly important; silent
@@ -888,7 +888,7 @@ async def identify_and_compare(
         # M13-26: never surface str(e) to the client — it embeds hostnames, table
         # names, Postgres codes and upstream URLs. Return the unified error
         # envelope (constant message + code + request_id), keeping str(e) only in
-        # the log/Sentry path above and the fire-and-forget log_search error. The
+        # the fire-and-forget log_search error (the line above says exc_summary). The
         # action + products keys stay so the frontend can still fall back to text
         # compare (mirrors _surface_comparison_failure in text_routes.py).
         return {
