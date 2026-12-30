@@ -68,7 +68,7 @@ MAX_ID_LEN = 512
 #: listings of one shop and one word that shop_ended hands to a judge once both halves file
 SAMPLE = 10
 #: of these words all
-SAMPLE_ALL = ("own_house", "own_brand")
+SAMPLE_ALL = ("own_house", "own_brand", "split_by_key", "join_by_key")
 #: brand, title and address: the listing as it came, so that it can be asked again. from_name
 #: and to_name: the stored products, "brand: name"; of own_house the two brands
 SAMPLE_FIELDS = "word brand title address from_id from_name to_id to_name".split()
