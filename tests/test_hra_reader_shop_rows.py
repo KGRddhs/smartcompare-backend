@@ -338,7 +338,8 @@ def _p1_world():
 def _p1_snapshot(monkeypatch, tmp_path, caplog, value):
     """The switch at ``value``: a dry run and an apply run of the P1 world (knob 5,
     two handle probes), recorded whole: requests, waits, client calls, report and
-    the job's log records."""
+    the job's log records but one: the refused shop's own line (RDR-REFUSAL-NOTE),
+    which is counted and left out, so that the digests stay those of base."""
     tmp_path = Path(tmp_path)
     tmp_path.mkdir(parents=True, exist_ok=True)
     caplog.set_level(logging.INFO)
@@ -350,11 +351,14 @@ def _p1_snapshot(monkeypatch, tmp_path, caplog, value):
         start = len(caplog.records)
         rig, rep = _walk(monkeypatch, tmp_path, merchants, routes, mode=mode, strict=value,
                          name="p1_%s.json" % mode)
+        logs = [[r.name, r.levelno, r.getMessage()] for r in caplog.records[start:] if r.name in G2_LOGGERS]
+        others = [rec for rec in logs if " refusal host=" not in rec[2]]
+        assert len(logs) - len(others) == 1, "p1: %d lines of a refusal, want 1" % (len(logs) - len(others))
         # copies taken now: a later rig chains through this rig's PoliteFetcher seam
         out[mode] = {
             "fetches": [dict(f) for f in rig.fetches], "sleeps": list(rig.sleeps), "events": list(rig.events),
             "pf": [dict(k) for k in rig.pf_kwargs], "db": _db_calls(rig), "report": rep,
-            "logs": [[r.name, r.levelno, r.getMessage()] for r in caplog.records[start:] if r.name in G2_LOGGERS],
+            "logs": others,
         }
     return out
 

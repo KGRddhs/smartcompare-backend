@@ -153,3 +153,4 @@ app/services/category_rules/keys.py
 app/services/category_rules/pairs.py
 tests/test_category_rules.py
 tests/test_category_rules_cases.py
+tests/test_rdr_refusal_note.py
