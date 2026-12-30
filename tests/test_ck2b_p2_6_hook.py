@@ -32,6 +32,7 @@ import re
 import sys
 import threading
 import time
+from unittest.mock import ANY
 
 import pytest
 
@@ -111,13 +112,15 @@ OFF = (
 #: silent ones as well
 WORDS = ("apply", "apply_silent")
 #: the count's line: fixed words, counts, the type name of a fault. No field can hold a name, a
-#: shop, an address or a price
+#: shop, an address or a price. The two words at its end, whether a price was asked a second time,
+#: stand in front of the time among its fields
 COUNTED = re.compile(
     r"^\[SV0K\] r0=([a-z_]+|-) k0=([a-z_]+|-) same0=([01-]) unsaid0=([0-3-])"
     r" r1=([a-z_]+|-) k1=([a-z_]+|-) same1=([01-]) unsaid1=([0-3-])"
     r" gender_not_asked=(\d+) address_silent=(\d+) strength_by_gender=(\d+)"
     r" pack_price=(\d+) pack_unread=(\d+)"
-    r" fault=([A-Za-z_]+|-) ms=(\d+)$"
+    r" fault=([A-Za-z_]+|-)"
+    r"(?= ms=\d+ twice0=(-|kept|hidden) twice1=(-|kept|hidden)$) ms=(\d+)"
 )
 PRIVATE = (
     "testhouse",
@@ -1406,6 +1409,10 @@ def _counting():
 
 #: the line of a price whose listing does not say just what was asked (tests/test_sv0_before_apply.py)
 SHOWN = "[SV0K] shown: unsaid="
+#: the line of an answer that came from a second look: the word that led to it. Its rows, and the
+#: switch without which there is none, stand in tests/test_sv0_apostrophe.py
+AGAIN = "[SV0K] again: "
+APOSTROPHE_SWITCH = "ENABLE_SV0_APOSTROPHE"
 
 
 def _lines(caplog):
@@ -1418,13 +1425,30 @@ def _lines(caplog):
         fault = record.getMessage().startswith(FAULTS)
         assert record.levelno == (logging.WARNING if fault else logging.INFO), record
     lines = [record.getMessage() for record in mine]
-    return [text for text in lines if not text.startswith(SHOWN)]
+    numbers = [text for text in lines if text.startswith(SHOWN)]
+    # only a price by the store key has such a line: with any other word there is none
+    word = os.getenv(HOOK_SWITCH, "").strip().lower()
+    assert word in WORDS or not numbers, (word, numbers)
+    lines = [text for text in lines if text not in numbers]
+    return [text for text in lines if not text.startswith(AGAIN)]
 
 
-def _go(mp, caplog, mod, mode, store=None, *, own=None, wait=True, **kw):
+def _again(lines):
+    """The words of the lines that tell a second look. Without a word of the store key, or without the
+    switch for the signs, there is no such line."""
+    words = [text[len(AGAIN) :] for text in lines if text.startswith(AGAIN)]
+    key = os.environ.get(HOOK_SWITCH, "").strip().lower()
+    sign = os.environ.get(APOSTROPHE_SWITCH, "").strip().lower()
+    reads = key in ("dry", *WORDS) and sign in ("true", "1", "yes", "on")
+    assert reads or not words, (key, sign, words)
+    return words
+
+
+def _go(mp, caplog, mod, mode, store=None, *, own=None, wait=True, looks=False, **kw):
     """One comparison through the step with the switch at ``mode`` (default question: ASK_A and a
     camera product), and the end of its count. ``own``: the client that a count reads with, or
-    the fault that building it raises."""
+    the fault that building it raises. ``looks``: the row itself reads the words of the second looks
+    (``again``); in every other row there is none."""
     _mode(mp, mode)
     store = store if store is not None else _store_f()
     own = own if own is not None else FakeClient(store)
@@ -1437,6 +1461,9 @@ def _go(mp, caplog, mod, mode, store=None, *, own=None, wait=True, **kw):
     mp.setattr(mod, "_early_client", _client)
     out = _run(mp, caplog, mod, store, **kw)
     out.own, out.keys = own, _lines(caplog) if wait else None
+    said = [record.getMessage() for record in caplog.records]
+    out.again = _again(said) if wait else None
+    assert looks or not out.again, out.again
     return out
 
 
@@ -1473,11 +1500,13 @@ def _says(
     fault="-",
     ms=0,
     second=CAMERA,
+    twice=(ANY, ANY),
 ):
     """The fields that a count's line should have. No row here holds a pack: see
-    tests/test_ck2b_p2_6_pack_price.py."""
+    tests/test_ck2b_p2_6_pack_price.py. ``twice``: see tests/test_sv0_before_apply.py.
+    """
     counts = map(str, (*held, 0, 0))
-    return (today, by_key, same, unsaid, *second, *counts, fault, str(ms))
+    return (today, by_key, same, unsaid, *second, *counts, fault, *twice, str(ms))
 
 
 def _counts(out, *want):
@@ -1614,6 +1643,10 @@ def rule_h01(mp, caplog, mod):
         "_Timed",
         "_smaller",
         "_pack",
+        "_asked_twice",
+        "_in_order",
+        "_twice",
+        "_say_hidden",
     ):
         mp.setattr(mod, name, _Loud(fired, name))
     for value in OFF:
@@ -2235,15 +2268,21 @@ def rule_h18(mp, caplog, mod):
     assert out.keys == ["[SV0K] reading failed: ModuleNotFoundError"] * 2
 
 
-def _early_and_step(mp, caplog, mod, store, pd, ask=ASK_A):
+def _early_and_step(mp, caplog, mod, store, pd, ask=ASK_A, again=()):
     """The word and the shop, by the early read and by the step's own read: the same product data
-    and the same line."""
+    and the same line. ``again``: the words of the second looks that the lines tell."""
     kw = {"products": [_prod(ask), _vision()], "pair": (ask, OTHER), "store": store}
     out, step = _same_as_today(mp, caplog, mod, pd=pd, **kw)
     assert out.early == [(0,)] and out.step == [] and step.step == [(0,)]
     assert out.warnings == step.warnings, (out.warnings, step.warnings)
     # the line of numbers of PRICE-LOWEST and nothing else
-    lines = [text for text in out.warnings if not text.startswith(SHOWN)]
+    said = [text for text in out.warnings if text.startswith(SHOWN)]
+    word = os.getenv(HOOK_SWITCH, "").strip().lower()
+    assert word in WORDS or not said, (word, said)
+    looks = _again(out.warnings)
+    assert looks == list(again), (looks, again)
+    lines = [text for text in out.warnings if text not in said]
+    lines = [text for text in lines if not text.startswith(AGAIN)]
     numbers = [text for text in lines if text.startswith("[SV0L] changed=")]
     assert lines == (numbers if os.getenv(LOWEST_SWITCH) else [])
     return out.reasons[0], out.pd[0]["retailer"]

@@ -27,8 +27,9 @@ READER_REL = "data/feed_walker_brand_spellings.json"
 TH = "Testhouse"
 PTH = "Parfum Testhouse"
 
-#: brand, title, the key after "fragrances|". The key is frozen: a row that changes here
-#: means a new KEY_VERSION and a new run of the backfill, never a new expectation.
+#: brand, title, the key after "fragrances|". From the first stored key on the key is
+#: frozen: a changed reading is a new KEY_VERSION and a new run of the backfill, never a
+#: new expectation here.
 GOLDEN = (
     # the plain case, the house and the size in every place
     (TH, "Ember Nine", "testhouse|embernine|-|-|bottle"),
@@ -79,6 +80,7 @@ GOLDEN = (
     (TH, "Ember L Eau Parfum 100ml", "testhouse|emberleau|EDP+Parfum|-|bottle"),
     (TH, "Ember Bleau Parfum", "testhouse|emberbleau|Parfum|-|bottle"),
     (TH, "Ember L'Eau Testhouse Parfum", "testhouse|emberleau|EDP+Parfum|-|bottle"),
+    (TH, "L'Eau Parfum Ember Nine", "testhouse|leauembernine|EDP+Parfum|-|bottle"),
     # ... but the word may be one of the house
     (PTH, "Ember L'Eau Parfum Testhouse 50ml", "parfumtesthouse|emberleau|-|-|bottle"),
     (
@@ -97,9 +99,53 @@ GOLDEN = (
     (TH, "Pour Homme Eau (M) de Toilette", "testhouse|homme|EDT|men|bottle"),
     (TH, "Ember Eua de Perfume (M)", "testhouse|ember|EDP|men|bottle"),
     (TH, "Ember Eau di Toilette", "testhouse|ember|EDT|-|bottle"),
+    (TH, "Ember Eua de Toiette", "testhouse|ember|EDT|-|bottle"),
     (TH, "Ember L'Eau (M) de Cologne", "testhouse|emberleaucologne|-|men|bottle"),
+    # ... and the "L'Eau" of an "L'Eau de Toilette" is part of the strength, as in one piece
+    (TH, "Ember L'Eau (M) de Toilette", "testhouse|ember|EDT|men|bottle"),
+    (TH, "Ember L'Eau (M) de Toiette", "testhouse|ember|EDT|men|bottle"),
     (TH, "Ember Eau 24ml de Parfum Pack", "testhouse|ember|EDP|-|multi"),
     (TH, "Ember Eau 50ml | de Parfum | Luxury Perfume", "testhouse|ember|EDP|-|bottle"),
+    # ... behind its last word, however that goes on
+    (
+        TH,
+        "Ember Eau (M) de Cologne\u0439",
+        "testhouse|embereaucologne\u0439|-|men|bottle",
+    ),
+    # ... a number glued to that word is read as it stands, but only with nothing inside
+    (TH, "Ember Eau de Parfum3.4 oz", "testhouse|embereauparfum3.|-|-|bottle"),
+    (TH, "Ember Eau de Cologne24", "testhouse|embereaucologne24|-|-|bottle"),
+    (TH, "Ember Eau du Parfum24", "testhouse|embereauparfum24|-|-|bottle"),
+    # a bracket that does not close inside the strength does not count
+    (TH, "Ember Eau (de Parfum)", "testhouse|ember|EDP|-|bottle"),
+    (
+        TH,
+        "Ember Eau (de Parfum + Body Lotion)",
+        "testhouse|emberbodylotion|EDP|-|set",
+    ),
+    (TH, "Ember Eau (de Parfum + Nine)", "testhouse|embernine|EDP|-|set"),
+    (TH, "Ember Eau (M) (de Parfum + Nine)", "testhouse|embernine|EDP|men|set"),
+    (TH, "Ember Eau Unisex (de Parfum + Nine)", "testhouse|embernine|EDP|unisex|set"),
+    (TH, "(Ember Eau) (de Parfum + Nine)", "testhouse|embernine|EDP|-|set"),
+    (TH, "Ember Eau ((de Parfum + Nine))", "testhouse|embernine|EDP|-|set"),
+    (TH, "Ember Eau (((de Parfum + Nine)))", "testhouse|embernine|EDP|-|set"),
+    (TH, "Ember Eau 50ml (de Parfum + Nine)", "testhouse|embernines50|EDP|-|set"),
+    (TH, "Ember Eau 3.4 oz (de Parfum + Nine)", "testhouse|embernineoz3.4|EDP|-|set"),
+    (TH, "Ember Eau (de Parfum + Mini)", "testhouse|embermini|EDP|-|set"),
+    (TH, "Ember 2 pcs Eau (de Parfum + Oil)", "testhouse|emberoilx2|EDP|-|set"),
+    (TH, "Ember Refill Eau (de Parfum + Oil)", "testhouse|emberoil|EDP|-|set"),
+    (TH, "Ember Eau (de Parfum+)", "testhouse|ember|EDP|-|set"),
+    (TH, "Ember Eau 50ml (de Parfum+", "testhouse|embers50|EDP|-|set"),
+    # ... but only a plus right behind the strength takes it away
+    (TH, "Eau (de Parfum) Uomo Ember", "testhouse|uomoember|EDP|men|bottle"),
+    (TH, "Ember Eau (de Parfum M)", "testhouse|ember|EDP|men|bottle"),
+    (TH, "Ember Eau (de Parfum M) + Oil", "testhouse|emberoil|EDP|men|set"),
+    # ... and a closing one stays
+    (
+        TH,
+        "(Ember Eau) de Parfum\u0439 + Nine",
+        "testhouse|embereauparfum\u0439nine|-|-|set",
+    ),
     # "Eau de Testhouse" is a name: no strength is made of it and the word behind it
     (TH, "Eau de Testhouse (Femme) Perfume 90ml", "testhouse|eau|-|women|bottle"),
     (TH, "Testhouse L'Eau de Testhouse (M) Perfume", "testhouse|leau|-|men|bottle"),
@@ -126,6 +172,22 @@ GOLDEN = (
     (TH, "Ember Eau (M) Testhouse de Parfum", "testhouse|ember|EDP|men|bottle"),
     (TH, "Ember Eau 24ml Testhouse Pack EDP", "testhouse|embereau|EDP|-|multi"),
     (TH, "Ember Eau de Nuit 24ml Testhouse Pack", "testhouse|embereaunuit|-|-|multi"),
+    # ... and "Eau d'Onyx" is read as "Eau de Onyx"
+    ("Onyx", "Nine Eau de Onyx Parfum", "onyx|nineeau|Parfum|-|bottle"),
+    ("Onyx", "Nine Eau d'Onyx Parfum", "onyx|nineeau|Parfum|-|bottle"),
+    ("Test House", "Nine Eau d'Test House Parfum", "testhouse|nineeau|Parfum|-|bottle"),
+    (
+        "Test House",
+        "Nine Eau d'Test - House Parfum",
+        "testhouse|nineeau|Parfum|-|bottle",
+    ),
+    ("Onyx", "Nine Eau d' Onyx Parfum", "onyx|nineeau|Parfum|-|bottle"),
+    ("Dior", "Nine Eau d'Christian Dior Parfum", "dior|nineeau|Parfum|-|bottle"),
+    ("Arabiyat", "Nine Eau d'Prestige Parfum", "arabiyat|nineeau|Parfum|-|bottle"),
+    ("Onyx", "Nuit d'Onyx EDP", "onyx|nuit|EDP|-|bottle"),
+    ("Onyx", "d'Onyx Nine EDP", "onyx|nine|EDP|-|bottle"),
+    ("Onyx", "Nine Eau d'Ash Parfum", "onyx|nineeaudash|Parfum|-|bottle"),
+    ("Dtesthouse", "Nine Eau Dtesthouse Parfum", "dtesthouse|nine|EDP|-|bottle"),
     (TH, "Eau de Testhouse + Body Lotion", "testhouse|eaubodylotion|-|-|set"),
     (TH, "Le Beau de Testhouse + Ember", "testhouse|lebeauember|-|-|set"),
     # a gender without brackets may be a word of the name: it stays, with both strengths
@@ -135,6 +197,12 @@ GOLDEN = (
     (TH, "Ember Eau de Her de Parfum", "testhouse|embereau|EDP+Parfum|women|bottle"),
     (TH, "Ember Eau de M Perfume", "testhouse|embereaum|-|-|bottle"),
     (TH, "Ember Eau Pour Homme de Perfume", "testhouse|embereau|-|men|bottle"),
+    # ... inside "Eau de Toilette" the halves stay as well: no strength is read
+    (
+        TH,
+        "Ember Eau Pour Homme de Toilette",
+        "testhouse|embereautoilette|-|men|bottle",
+    ),
     (TH, "Ember Eau de Femme Parfum", "testhouse|embereau|Parfum|women|bottle"),
     (TH, "Ember Eau Nine de Parfum", "testhouse|embereaunine|Parfum|-|bottle"),
     (TH, "Ember Bleau (M) de Parfum", "testhouse|emberbleau|Parfum|men|bottle"),
@@ -670,6 +738,10 @@ APART = (
     ("Ember (W) EDP", "Ember Eau de Femme Parfum"),
     ("Ember (M) EDP", "Ember Eau Pour Homme de Parfum"),
     ("Ember Eau Pour Homme Parfum", "Ember Eau Pour Homme de Parfum"),
+    ("Ember Eau (M) de Colognes", "Embers EDC (M)"),
+    ("Ember Eau (de Parfum + Nine)", "Ember Nine EDP"),
+    ("Eau (de Parfum) Uomo Ember", "Ember EDP for Men"),
+    ("Ember Eau (de Parfum M)", "Ember M EDP"),
     ("Ember EDP", "Ember L'Eau Parfum"),
     ("Ember Parfum", "Ember L'Eau Parfum"),
     ("Ember L'Eau EDP", "Ember L'Eau Parfum"),
@@ -745,6 +817,8 @@ REFUSED = (
     # ... as "EDT Pour Homme" does not: it is not "Pour Homme EDT"
     (TH, "Testhouse L'Eau (Pour Homme) de Toilette", "no_core"),
     (TH, "Tester Testhouse Eau (Femme) de Parfum", "no_core"),
+    # a number glued to a strength in two pieces, wherever that strength stands
+    (TH, "Ember Eau (M) de Parfum, Eau (M) de Cologne24", "no_core"),
     (TH, "Perfume Spray 100ml", "no_core"),
     (TH, "Oud 100ml", "no_core"),
     # a gender word names the perfume only where it opens the title
@@ -934,6 +1008,9 @@ def test_ck2b_k3_04c_a_strength_in_two_pieces(inside):
             ("L Eau", "Parfum", "EDP"),
             ("Eau", "Toilette", "EDT"),
             ("L'Eau", "Toilette", "EDT"),
+            ("Eau", "Toiette", "EDT"),
+            ("Eau", "Toiet", "EDT"),
+            ("Eau", "Toillete", "EDT"),
             ("Eau", "Cologne", "EDC"),
         ):
             whole = mod.parse_listing(TH, "%s Eau de %s %s" % (name, kind, inside))
@@ -941,6 +1018,50 @@ def test_ck2b_k3_04c_a_strength_in_two_pieces(inside):
             for title in ("%s %s %s de %s", "%s %s de %s %s", "%s %s du %s %s"):
                 title %= (name, eau, inside, kind)
                 assert mod.parse_listing(TH, title) == whole, title
+
+
+@pytest.mark.parametrize(
+    "word",
+    ("Colognes", "Cologne's", "Cologned", "Cologneade", "Toilettes", "Toile")
+    + ("Parfumerie", "Perfumes", "Toiettes"),
+)
+def test_ck2b_k3_04f_the_last_word_is_read_whole(word):
+    """However it goes on: what stands in front of it reads as standing behind it."""
+    mod = _mod()
+    for name in ("", "Ember "):
+        for inside in "(M)/[W]/-/50ml/(50ml)/3.4 oz/Unisex/(For Her)".split("/"):
+            whole = mod.parse_listing(TH, "%sEau de %s %s" % (name, word, inside))
+            assert whole.ok, (name, word, inside)
+            for form in ("%sEau %s de %s", "%sEau de %s %s", "%sEua %s du %s"):
+                title = form % (name, inside, word)
+                read = mod.parse_listing(TH, title)
+                assert read == whole, (title, mod.store_product_key(read))
+
+
+@pytest.mark.parametrize(
+    "word",
+    ("Cologne24", "Cologne3.4oz", "Parfum3.4oz", "Toilette3.4oz", "Cologne3.4 oz")
+    + ("Parfum3.4 oz", "Toilette3.4 oz", "Parfum3.4 fl oz", "Parfum3.4fl oz")
+    + ("Cologne3.4 gm", "Toilette3.4 mlml", "Cologne\u04393.4 ml", "Parfum3.4 ozone")
+    + ("Parfum\u0662\u0664", "Perfumex2", "Cologne100"),
+)
+def test_ck2b_k3_04g_a_number_glued_to_the_last_word(word):
+    """With something inside, nothing says where its size ends: such a title gets no key."""
+    mod = _mod()
+    for inside in "(M)/[W]/-/50ml/3.4 oz/Unisex/(For Her)/Her/Homme/M/for/(".split("/"):
+        for form in ("Eau %s de %s", "Eau de %s %s", "L'Eau %s du %s", "Eau %s %s"):
+            for title in (form % (inside, word), "Ember " + form % (inside, word)):
+                parsed = mod.parse_listing(TH, title)
+                read = (parsed.ok, parsed.reason, mod.store_product_key(parsed))
+                assert read == (False, "no_core", None), title
+
+
+def test_ck2b_k3_04h_a_torn_size_meets_no_other_perfume():
+    mod = _mod()
+    other = "fragrances|testhouse|embereauparfum3.4gm|-|-|bottle"
+    assert _key(mod, TH, "Ember Eau de Parfum3.4 g M") == other
+    torn = _key(mod, TH, "Ember Eau 50ml de Parfum3.4 gm")
+    assert torn is None, torn
 
 
 def test_ck2b_k3_04e_a_long_row_of_brackets_is_read():
@@ -955,7 +1076,9 @@ def test_ck2b_k3_04e_a_long_row_of_brackets_is_read():
         "for (M) ",
     ):
         title = ("Ember Eau " + inside * 100)[: mod.MAX_TEXT_LEN - 5] + "Nine"
-        assert mod.parse_listing(TH, title).strength is None
+        parsed = mod.parse_listing(TH, title)
+        assert parsed.ok and not parsed.too_long, (inside, parsed.reason)
+        assert parsed.strength is None, inside
 
 
 @pytest.mark.parametrize("word", ("Femme", "Her", "for Her", "Pour Homme", "M"))
@@ -1181,3 +1304,132 @@ def test_ck2b_k3_15_kept_apart_is_apart():
     mod = _mod()
     for spelling, house in KEPT_APART.items():
         assert _house(mod, spelling) != _house(mod, house), spelling
+
+
+#: row 16 reads titles made of these texts alone: no table above goes in, so that a new
+#: row there does not move the digest. Every word of the rules is written out once more.
+MADE_WORDS = (
+    "men/man/mens/homme/hommes/him/gents/uomo/herren/women/woman/womens/femme/femmes/"
+    "her/ladies/donna/damen/lhomme/gentleman/gentlemen/male/masculine/masculin/lui/"
+    "lady/female/feminine/feminin/elle/unisex/(M)/[W]/{F}/(U)/M/l homme/l hommes/"
+    "p homme/p hommes/p femme/pour/for/the/and/by/de/spray/sp/spy/vapo/vaporisateur/"
+    "parfum/parfums/perfume/perfumes/fragrance/fragrances/scent/refillable/refill/"
+    "refil/pack/packs/tester/sample/samples/vial/vials/decant/decants/mini/minis/"
+    "miniature/miniatures/set/sets/gift/gift for/giftset/g set/g s/gset/coffret/kit/"
+    "duo/trio/pc/pcs/piece/pieces/pack of 2/set of 2/hair/body/hand/mist/milk/lotion/"
+    "cream/oil/shower/bath/gel/wash/soap/foam/balm/shave/after shave/aftershave/"
+    "shaving/deodorant/deo/stick/roll/roll on/rollon/bottle/box/discovery/travel/size/"
+    "limited/special/edition/collection/line/series/luxury/niche/long/lasting/elegant/"
+    "refreshing/woody/aromatic/fruity/spicy/citrus/gourmand/chypre/musky/aquatic/"
+    "fougere/sweet/oud/oudh/aoud/musk/amber/rose/vanilla/saffron/sandal/sandalwood/"
+    "jasmine/leather/white/black/gold/silver/red/blue/bakhoor/dehn/attar/cologne/"
+    "exclusive/private/premium/new/kids/pocket/paris/london/dubai/floral/ash/one/9/"
+    "g/gr/gm/gms/grm/grms/gram/grams/ml/mlml/oz/fl oz/ml pack/ml +/oz +/+ 3 ml/"
+    "+ 3 fl oz/+ 3 oz/+ oil/) + oil/- oil/, oil/; oil/_ oil/women9ml/with cap/"
+    "without cap/w cap/w o cap/packing/packaging/new packing/new packaging/"
+    "natural spray/natural vapo/spray natural/edp/ledp/edpv/e.d.p./edt/ledt/edtv/"
+    "e.d.t./edc/e.d.c./edp v 9ml/edt s 9ml/edc ns 9ml/extrait ts 9ml/parfum v 9ml/"
+    "toilette ts 9ml/edpash/edtion/oudedp/oudeau de parfum/oudeau de toilette/"
+    "no5edt/parfumfor men/parfumnatural/le parfum/extrait/extrait de parfum/"
+    "eue de parfum/eau du parfum/eau di parfum/eau de parum/eau de perfum/"
+    "eau de parfums/eau de parfume/l'eau de parfum/l eau de parfum/eau parfum/"
+    "l'eau parfum/bleau parfum/eau de toilette/eau de toilet/eau de toilete/"
+    "eau de toillete/eau de toiette/l'eau de toilette/eau de cologne/l (W) edp/"
+    "l'eau (M) parfum/leau (M)(W) parfum/l (F) eau de toilette/"
+    "eue (M) de parfum/l eau de (M) parfum/"
+    "eau (M) di toilette/+ 9ml/2pcs/9ml pack/unisex scent/"
+    "scent for men/scent and"
+)
+MADE_TITLES = (
+    "Ember %s EDT",
+    "%s Ember EDT",
+    "%s Uomo Noir EDT",
+    "Uomo Noir %s EDT",
+    "%s 100ml",
+    "%s EDT - Luxury Perfume",
+    "Ember %s EDP - Luxury Scent",
+    "Ember EDP | Luxury %s",
+    "Ember EDP | %s Woody Scent",
+    "Ember 2 %s",
+)
+#: something inside a strength, between its first word and its last
+MADE_INSIDE = (
+    "(M)/[W]/(U)/(M) (W)/-/|/50ml/(50 ml)/3.4 oz/3.4 fl oz/Unisex/(For Her)/for/and/"
+    "Pour Homme/Her/M/(/)/(M) (/(50ml/((M)/Testhouse/(M) Testhouse/Nine"
+)
+MADE_KINDS = (
+    "Parfum/Parfums/Perfumes/Parum/Parfumerie/Parfum3.4oz/Toilette/Toilettes/Toile/"
+    "Toilette3.4oz/Cologne/Colognes/Cologne's/Cologne24/Cologne3.4oz"
+)
+#: other houses, and the bounds of a text and of a key
+MADE_LISTINGS = (
+    ("Christian Dior", "Dior Ember EDT"),
+    ("Dior", "Nine Eau d'Dior Parfum"),
+    ("Arabiyat", "Prestige Ember EDP"),
+    ("Test, Works", "Test (Works) d'TestWorks Ember"),
+    (PTH, "Ember L'Eau (M) de Parfum Testhouse"),
+    (TH, "Exclusive Testhouse Ember EDP"),
+    (TH, "Uomo 9 g Ash Noir"),
+    (TH, "Uomo 9gm Ash Noir"),
+    (TH, "Ember EDP - by Otherhouse Works"),
+    (TH, "Unknown Product"),
+    (TH, "Ember EDP 7,5ml + 1,000 ml Set"),
+    (TH, "Emb\u00e9r &amp; N\u00b0 5 \u2013 EDP \uff11\uff10\uff4d\uff4c"),
+    (TH, "Ember EDP".ljust(512)),
+    (TH, "Ember EDP".ljust(513)),
+    (TH, "E" * 480),
+    (TH, "E" * 481),
+    ("Dtesthouse", "Nine Eau Dtesthouse Parfum"),
+    (TH, "(Ember Eau) (de Parfum + Nine)"),
+    (TH, "Eau (de Parfum) Uomo Ember"),
+    (TH, "Ember Eau (de Parfum M)"),
+    (TH, "(Ember Eau 24ml) de Parfum Pack"),
+    (TH, "Ember Eau 50ml de Parfum3.4 gm"),
+    (TH, "Ember Eau (M) de Toiette"),
+)
+
+
+def _made_listings():
+    for title in MADE_TITLES:
+        for word in MADE_WORDS.split("/"):
+            yield TH, title % word
+    for eau in ("Eau", "Eua", "L'Eau"):
+        for kind in MADE_KINDS.split("/"):
+            for inside in MADE_INSIDE.split("/"):
+                yield TH, "Ember %s %s de %s" % (eau, inside, kind)
+                yield TH, "Ember %s du %s %s + Oil)" % (eau, inside, kind)
+            for house in ("de Testhouse", "d'Testhouse", "(M) d'Testhouse"):
+                yield TH, "Nine %s %s %s" % (eau, house, kind)
+    yield from MADE_LISTINGS
+
+
+def _reading(mod):
+    """How many listings were read, and one digest of each one's key or why it has none."""
+    lines = []
+    for brand, title in _made_listings():
+        parsed = mod.parse_listing(brand, title)
+        key = mod.store_product_key(parsed)
+        why = parsed.reason or parsed.copy_signal or "too_long"
+        lines.append("%s=%s=%s" % (brand, title, key or why))
+    return len(lines), hashlib.sha256("\n".join(lines).encode()).hexdigest()
+
+
+#: what row 16 reads under each version word: the number of listings and the digest.
+#: From the first stored key on, a change of the reading is a new word with a new entry.
+READING = {
+    "k3": (
+        5168,
+        "100a0833f21c2865bc3945fbc97cbb5588ccccaf651650bd6972f095322c0ec1",
+    ),
+}
+
+
+def test_ck2b_k3_16_a_changed_reading_is_seen():
+    """A changed reading of one of these listings moves the digest. The houses are
+    row 12's."""
+    mod = _mod()
+    read = _reading(mod)
+    assert READING.get(mod.KEY_VERSION) == read, (
+        "%r is what %r reads now: from the first stored key on, a changed reading is a "
+        "new KEY_VERSION and a new run of the backfill" % (read, mod.KEY_VERSION)
+    )

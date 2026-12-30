@@ -18,15 +18,28 @@ The rules, in their order:
      reviewed rows of _HOUSES only: an unknown spelling is a house of its own.
   4. The names of the house leave the title wherever they stand, "d'House" too, and so
      does its line of _LINES. A title that holds one and starts with a shop's
-     "Exclusive" loses that word as well.
+     "Exclusive" loses that word as well. "Eau de House" and "Eau d'House" are a
+     name: no strength is made of them and the word behind the house.
   5. Strength, gender and kind of pack are read from what is left. Of two strengths
      both are written: "EDP+Parfum". The kind is bottle unless the title says tester,
      set, sample, refill or several of one (multi, "24 ml pack" too). "Gift for her"
      is no set. A gender letter in brackets leaves the text; a name that ends in front
      of it with "Eau", "L'Eau" or "L" stays whole: "L'Eau (M) Parfum". A gender in
      brackets or a size inside a strength counts as standing behind it: "Eau (M) de
-     Parfum". Two readings are written as both strengths, and the name keeps the word:
-     "L'Eau Parfum", "Eau Pour Homme de Parfum".
+     Parfum". The strength's last word is taken whole for that, up to the next blank:
+     "Eau (M) de Colognes" reads as "Eau de Colognes (M)". Where it holds a digit
+     nothing says where its size ends, and the title gives no key (no_core): "Eau (M)
+     de Parfum3.4 oz". With nothing inside such a word is read as it stands.
+     A bracket that opens inside a strength and does not close there is dropped where
+     a plus stands right behind the strength: "Eau (de Parfum + Oil)" is a set.
+     The "L'Eau" of "L'Eau de Parfum" and "L'Eau de Toilette" is part of the
+     strength, with something inside or not. Beside "de Cologne" and a short word
+     ("L'Eau EDP") it stays in the name.
+     Two readings are written as both strengths, and the name keeps the word:
+     "L'Eau Parfum", "Eau Pour Homme de Parfum". In front of any last word
+     but "Parfum" a gender word (not "Unisex") or its bare letter inside is not read
+     as standing behind: "Eau Pour Homme de Toilette" states no strength, and its
+     halves stay.
   6. The name is the rest in the title's order, written together. Sizes, the words of
      strength, of _MEN and _WOMEN (but see 7) and plain shop words (_DROPPED) leave it.
      Everything else stays: numbers ("one" is 1), single letters, other goods (hair
@@ -57,10 +70,11 @@ The rules, in their order:
 Two equal keys with a "-" in them do not yet prove one product: whoever joins rows by
 the key decides that with the other keys of the same prefix in view.
 
-Frozen from the first stored key on: it is compared with keys made later. Every change
-that moves a key, in this file or in what it uses of kb_parse and kb_text_clean, then
-needs a new KEY_VERSION and a new run of scripts/kb_key_backfill.py.
-tests/test_ck2b_k3_key.py pins the keys.
+Frozen from the first stored key on: it is compared with keys made later. From then on
+every change of the reading, in this file or in what it uses of kb_parse and
+kb_text_clean, is a new KEY_VERSION and a new run of scripts/kb_key_backfill.py.
+tests/test_ck2b_k3_key.py pins the keys and, under each KEY_VERSION, one digest of
+how a fixed set of titles is read.
 """
 
 from __future__ import annotations
@@ -224,7 +238,8 @@ _EAU = (
     + "|".join(sorted(_GENDERS))
     + r"|\d{1,4}(?:\.\d{1,2})? ?(?:ml|(?:fl )?oz)) )+)"
 )
-_INSIDE = re.compile(r"\b(l ?)?" + _EAU + r"(p[ae]rf?um\w*|toil\w*|cologne)")
+#: the last word is taken whole, however it goes on: "Colognes", "Parfum3.4oz"
+_INSIDE = re.compile(r"\b(l ?)?" + _EAU + r"((?:p[ae]rf?um|toi(?:l|et)|cologne)\S*)")
 _IN_BRACKETS = re.compile(r"\([^()]*\)")
 #: "L'Eau Parfum": the L'Eau as a Parfum, or the Eau de Parfum
 _LEAU_PARFUM = re.compile(r"\bl ?eau (?=parfum\b)")
@@ -367,10 +382,12 @@ def _without_names(text: str, names: AbstractSet[str]) -> str:
                 break
             if run in names:
                 end = at + 1
+                # "d'Ember" is "de Ember"
+                behind = " de " if run[:1] == "d" and run[1:] in names else " "
         if end == start:
             kept.append(tokens[start])
             end += 1
-        elif _DE & set("".join(_OF_THE_HOUSE.findall(" ".join(kept) + " ")).split()):
+        elif _DE & set("".join(_OF_THE_HOUSE.findall(" ".join(kept) + behind)).split()):
             # a word in its place: "Eau de Testhouse Perfume" is no Eau de Parfum
             kept[-1] += " by"
         start = end
@@ -396,6 +413,9 @@ def _in_one_piece(found: "re.Match[str]") -> str:
     if _GENDERS & set(_IN_BRACKETS.sub(" ", inside).split()):
         # without brackets it can be a word of the name: "Eau de Femme"
         return re.sub(r"\bd[eiu] parfum$", "edp parfum", found.group(0))
+    if found.string.startswith(" +", found.end()):
+        # "Eau (de Parfum + Oil)": a bracket left alone there would hide the set
+        inside = re.sub(r"\((?![^()]*\))", "", inside)
     words = inside.split()
     if not _DE & set(words):  # "L'Eau (M) Parfum"
         return found.group(0)
@@ -506,6 +526,10 @@ def _parse(brand, title) -> Parsed:
     # "d'Ember" names the house Ember
     text = _without_names(_plain(title), names | {"d" + name for name in names})
 
+    for _leau, inside, kind in _INSIDE.findall(text):
+        # "Eau (M) de Parfum3.4 oz": the size may go on behind the blank
+        if set(inside.split()) - _DE and re.search(r"\d", kind):
+            return Parsed(reason="no_core")
     text = _INSIDE.sub(_in_one_piece, text)
     text = _LEAU_PARFUM.sub("leau edp ", text)
     strength = _strength(text)
