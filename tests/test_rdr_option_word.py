@@ -84,6 +84,13 @@ PAGES = [
     (NAME, "Tester|50 mls", [], []),
     (NAME, "100ml|100ml with Free Sample", [], [(100, 0)]),
     (NAME, "100ml Tester|Eau de Toilette 100ml", [], []),
+    (NAME, "100ml|Velvet|Tester", [100], [(100, 0)]),
+    (NAME, "100ml|Velvet", [100, None], [(None, 1), (100, 0)]),
+    ("Quenvara Parfum", "EDT 100ml|100ml Tester", [], []),
+    ("Quenvara Parfum", "Parfum 100ml|100ml Tester", [], [(100, 0)]),
+    (NAME, "10ml & Full Bottle|10ml Tester|50ml", [50], [(50, 2)]),
+    (NAME[:9] + "No 5 EDP", "No 5/100ml|50ml", [50, 100], [(50, 1), (100, 0)]),
+    (NAME[:9] + "No 5 EDP", "No 5/100ml|100ml Tester", [], []),
 ]
 
 
@@ -200,7 +207,9 @@ def test_w1c_the_counts_of_one_page(mode, options, counts, stay):
     assert left == (stay if mode == "apply" else [*range(len(options.split("|")))])
 
 
-#: a page's title, its options, the counts, which options stay, and the texts of a counting night
+PARFUM = "Quenvara Parfum"
+#: a page's title, its options, the counts, which options stay, and the texts of a counting night; many of
+#: the rows are guards: they hold what a list or a rule must leave as it is
 MORE_PAGES = [
     # a free sample behind the size is no sample, in an option and in a title
     (NAME, "50ml|100ml (Free Sample)", "", [0, 1], []),
@@ -503,7 +512,10 @@ MORE_PAGES = [
         [0],
         ["extra 1", "new 0"],
     ),
-    (NAME, "100ml|Sealed 100ml + Bag", "", [0, 1], []),
+    (NAME, "100ml|Sealed 100ml + Bag", "extra back", [0], ["extra 1"]),
+    (NAME, "100ml / 3.4oz|100ml + Free Gift", "extra back", [0], ["extra 1"]),
+    (NAME, "100ml Boxed|100ml + Bag", "extra back", [0], ["extra 1", "new 0"]),
+    (NAME, "100ml Bottle Only|100ml + Bag", "blocked", [0, 1], ["- 0"]),
     (
         "Quenvara Amber Eau de Toilette",
         "Perfume 100ml|EDT 100ml + Gift Bag",
@@ -685,7 +697,336 @@ MORE_PAGES = [
     (NAME, "50ml|100ml Gift Pack", "set alone", [0], []),
     (NAME, "100ml|Amber 100ml Tester (2)", "tester back", [0], []),
     (NAME, "100ml|Velvet 100ml Tester", "tester back", [0], ["tester 1"]),
+    # one without a size gets no new row beside others; the only such one keeps the row of today
+    (NAME, "100ml|Velvet|Tester", "tester last", [0], ["last 1"]),
+    (NAME, "50ml|100ml|EDP|Tester", "tester last", [0, 1], ["last 2"]),
+    (NAME, "100ml|Velvet|100ml Tester", "tester back", [0, 1], []),
+    (NAME, "100ml|Velvet|Silk|Tester", "tester", [0, 1, 2], []),
+    # "Parfum" or "Cologne" alone in a title may be its strength ...
+    (PARFUM, "EDT 100ml|100ml Tester", "tester last", [], ["last 0"]),
+    (PARFUM, "EDP 100ml|100ml Tester", "tester last", [], ["last 0"]),
+    (PARFUM, "Parfum 100ml|100ml Tester", "tester back", [0], []),
+    (PARFUM, "Extrait 100ml|100ml Tester", "tester back", [0], []),
+    (PARFUM, "100ml|100ml Tester", "tester back", [0], []),
+    ("Quenvara Cologne", "EDT 100ml|100ml Tester", "tester last", [], ["last 0"]),
+    ("Quenvara Cologne", "EDC 100ml|100ml Tester", "tester back", [0], []),
+    # ... which costs no price of today and gives none to another option
+    (PARFUM, "EDT 100ml|50ml", "", [0, 1], []),
+    (PARFUM, "EDT 100ml|100ml|100ml Tester", "tester", [0, 1], []),
+    (
+        PARFUM + " 100ml",
+        "EDT 100ml|Full Bottle|100ml Tester",
+        "tester last last",
+        [],
+        ["last 0", "last 1"],
+    ),
+    (PARFUM + " 100ml", "EDT Tester|Full Bottle", "tester back", [1], ["new 1"]),
+    # ... but it is none in a house's name, and none beside a strength
+    ("Parfums Quenvara", "EDT 100ml|100ml Tester", "tester back", [0], []),
+    ("Parfum de Quenvara", "EDT 100ml|100ml Tester", "tester back", [0], []),
+    ("Parfum des Quenvara", "EDT 100ml|100ml Tester", "tester back", [0], []),
+    ("Parfum du Quenvara", "EDT 100ml|100ml Tester", "tester back", [0], []),
+    ("Parfum d'Amber", "EDT 100ml|100ml Tester", "tester back", [0], []),
+    ("Parfum d\u2019Amber", "EDT 100ml|100ml Tester", "tester back", [0], []),
+    (
+        "Parfums Quenvara Parfum",
+        "EDT 100ml|100ml Tester",
+        "tester last",
+        [],
+        ["last 0"],
+    ),
+    (PARFUM + " EDT", "EDT 100ml|100ml Tester", "tester back", [0], []),
+    # a number of the title, or one behind "No", is no second size: the price of today stays ...
+    ("Quenvara No 5", "No 5/100ml|50ml", "", [0, 1], []),
+    ("Quenvara 24", "24-100ml|50ml", "", [0, 1], []),
+    (NAME, "No 5/100ml|50ml", "unknown", [0, 1], ["- 0"]),
+    # ... and nothing more
+    ("Quenvara No 5", "No 5/100ml|100ml Tester", "tester last", [], ["last 0"]),
+    (
+        "Quenvara No 5 100ml",
+        "No 5/100ml|Full Bottle|100ml Tester",
+        "tester last last",
+        [],
+        ["last 0", "last 1"],
+    ),
+    (NAME, "24-100ml|50ml", "sizes alone", [1], ["sizes 0"]),
+    ("Quenvara 5/100ml", "5/100ml|50ml", "sizes alone", [1], ["sizes 0"]),
+    ("Quenvara No 5", "No 5/50/100ml|30ml", "sizes alone", [1], ["sizes 0"]),
+    ("Quenvara No 5", "100ml/5ml|50ml", "sizes alone", [1], ["sizes 0"]),
+    # a size that the reader misreads (5 in "7.5ml") gets no new price and keeps the one of today
+    (NAME, "1.5ml Sample|7.5ml|50ml", "sample last", [2], ["last 1"]),
+    (NAME, "3,4 oz|3,4 oz Tester", "tester last", [], ["last 0"]),
+    (NAME, "3.4 oz|3.4 oz Tester", "tester back", [0], []),
+    (NAME, "7.5ml|50ml", "", [0, 1], []),
+    # the title's own bottle stays when the others go in one round
+    (
+        NAME + " 100ml",
+        "Full Bottle|Tester|10ml Travel Spray|10ml Decant",
+        "tester sample last back",
+        [0],
+        ["last 2", "new 0"],
+    ),
+    # a carton is no second thing
+    (
+        "\u0639\u0637\u0631 \u0643\u0648\u064a\u0646\u0641\u0627\u0631\u0627",
+        "100 \u0645\u0644 + \u0643\u0631\u062a\u0648\u0646|50 \u0645\u0644 + \u0643\u0631\u062a\u0648\u0646",
+        "",
+        [0, 1],
+        [],
+    ),
+    (NAME, "100ml + Home Delivery|50ml", "", [0, 1], []),
+    # "New & Original" is one bottle, a size "& Full Bottle" or "& EDP" two things
+    (NAME, "Brand New & Original 100ml|100ml Tester", "tester back", [0], ["new 0"]),
+    (NAME, "New & Original Bottle 100ml|100ml Tester", "tester back", [0], ["new 0"]),
+    (NAME, "10ml & EDP|10ml Tester", "tester last", [], ["last 0"]),
+    # on the page of an oil or of incense a spray is another product
+    ("Quenvara Perfume Oil", "EDP 50ml|50ml Tester", "tester last", [], ["last 0"]),
+    ("Quenvara Perfume Oil", "Perfume 50ml|50ml Tester", "tester back", [0], []),
+    ("Quenvara Perfume Oil", "50ml|50ml Tester", "tester back", [0], []),
+    ("Quenvara Oil EDP", "Perfume 50ml|50ml Tester", "tester back", [0], ["new 0"]),
+    (
+        "\u062f\u0647\u0646 \u0639\u0648\u062f \u0643\u0648\u064a\u0646\u0641\u0627\u0631\u0627",
+        "\u0639\u0637\u0631 50 \u0645\u0644|\u0639\u064a\u0646\u0629 50 \u0645\u0644",
+        "sample last",
+        [],
+        ["last 0"],
+    ),
+    (
+        "\u0628\u062e\u0648\u0631 \u0643\u0648\u064a\u0646\u0641\u0627\u0631\u0627",
+        "\u0639\u0637\u0631 50 \u0645\u0644|\u0639\u064a\u0646\u0629 50 \u0645\u0644",
+        "sample last",
+        [],
+        ["last 0"],
+    ),
+    ("Quenvara Bakhoor", "Perfume 50ml|50ml Tester", "tester last", [], ["last 0"]),
+    ("Quenvara Bukhur", "Perfume 50ml|50ml Tester", "tester last", [], ["last 0"]),
+    # words of a title that may say for whom it is
+    (
+        "\u0639\u0637\u0631 \u0643\u0648\u064a\u0646\u0641\u0627\u0631\u0627 \u0634\u0628\u0627\u0628\u064a 100 \u0645\u0644",
+        "\u0646\u0633\u0627\u0626\u064a|\u062a\u0633\u062a\u0631",
+        "tester last",
+        [],
+        ["last 0"],
+    ),
+    ("Miss Quenvara", "For Men 100ml|100ml Tester", "tester last", [], ["last 0"]),
+    ("Miss Quenvara", "For Women 100ml|100ml Tester", "tester back", [0], ["new 0"]),
+    ("Quenvara Kids", "For Men 100ml|100ml Tester", "tester last", [], ["last 0"]),
+    ("Miss Quenvara for Men", "For Men 100ml|100ml Tester", "tester back", [0], []),
+    # in a title of two languages the Latin word decides
+    (
+        PARFUM
+        + " \u0639\u0637\u0631 \u0643\u0648\u064a\u0646\u0641\u0627\u0631\u0627 \u0628\u0627\u0631\u0641\u0627\u0646",
+        "EDP 100ml|100ml Tester",
+        "tester last",
+        [],
+        ["last 0"],
+    ),
+    (
+        PARFUM
+        + " \u0639\u0637\u0631 \u0643\u0648\u064a\u0646\u0641\u0627\u0631\u0627 \u0628\u0627\u0631\u0641\u0627\u0646",
+        "Parfum 100ml|100ml Tester",
+        "tester back",
+        [0],
+        [],
+    ),
+    # on the page of a tester, a set, a refill ... whose options do not say it no price is new
+    (
+        NAME + " 100ml Unboxed",
+        "Standard|With Bag",
+        "extra last",
+        [],
+        ["last 0", "extra 1"],
+    ),
+    (NAME + " Refill", "100ml|100ml + Bag", "extra last", [], ["last 0", "extra 1"]),
+    (NAME + " Refill", "100ml|50ml", "", [0, 1], []),
+    (
+        NAME + " Decants & Bottles",
+        "5ml|100ml|100ml Tester",
+        "tester last",
+        [0],
+        ["last 1"],
+    ),
+    (NAME + " Refill", "100ml|50ml Refill|100ml Tester", "tester back", [0, 1], []),
+    (NAME + " Refill", "100ml|50ml|100ml Tester", "tester last", [1], ["last 0"]),
+    (NAME + " 50ml / 100ml", "100ml|100ml Tester", "tester back", [0], []),
+    # "Parfum de" behind the perfume's name is its strength, behind "by" or a dash a house
+    (
+        NAME[:14] + " Parfum de X",
+        "EDT 100ml|100ml Tester",
+        "tester last",
+        [],
+        ["last 0"],
+    ),
+    (NAME[:14] + " by Parfum de X", "EDT 100ml|100ml Tester", "tester back", [0], []),
+    (NAME[:14] + " - Parfum de X", "EDT 100ml|100ml Tester", "tester back", [0], []),
+    (NAME[:14] + ": Parfum de X", "EDT 100ml|100ml Tester", "tester back", [0], []),
+    (NAME[:14] + " | Parfum de X", "EDT 100ml|100ml Tester", "tester back", [0], []),
+    ("Le Parfum de X", "EDT 100ml|100ml Tester", "tester back", [0], []),
+    # the same for a tester, a set, a sample
+    (
+        NAME + " 100ml Tester",
+        "Standard|+ Gift Bag",
+        "extra last",
+        [],
+        ["last 0", "extra 1"],
+    ),
+    (NAME + " Gift Set", "100ml|100ml Sample", "sample last", [], ["last 0"]),
+    (NAME + " 100ml + 10ml", "Tester|100 mls", "tester last", [], ["last 1"]),
+    (
+        "\u062a\u0642\u0633\u064a\u0645\u0629 \u0639\u0637\u0631 \u0643\u0648\u064a\u0646\u0641\u0627\u0631\u0627",
+        "10 \u0645\u0644 \u0639\u0628\u0648\u0629|10 \u0645\u0644 + \u0643\u064a\u0633",
+        "extra last",
+        [],
+        ["last 0", "extra 1"],
+    ),
+    # a refillable bottle and one that is not are two articles of one size
+    (NAME, "100ml Refillable|100ml Non-Refillable + Bag", "", [0, 1], []),
+    (NAME, "100ml Refillable|100ml + Bag", "", [0, 1], []),
+    (
+        NAME,
+        "100ml Refillable|100ml Refillable + Bag",
+        "extra back",
+        [0],
+        ["extra 1", "new 0"],
+    ),
+    # a number of the title and a box are neither two sizes nor a set; both have a price today
+    (NAME + " No 5", "No 5/100ml with Box|No 5/50ml with Box", "", [0, 1], []),
+    (
+        "Quenvara 24 Eau de Parfum",
+        "24/100 \u0645\u0644 \u0645\u0639 \u0643\u0631\u062a\u0648\u0646|24/50 \u0645\u0644 \u0645\u0639 \u0643\u0631\u062a\u0648\u0646",
+        "",
+        [0, 1],
+        [],
+    ),
+    (NAME, "3,4 oz|100ml + Bag", "", [0, 1], []),
+    # a title that may mean two strengths, or two kinds of people, is sure of neither
+    (
+        "Amber Parfum de Nuit Cologne",
+        "Parfum 100ml|100ml Tester",
+        "tester last",
+        [],
+        ["last 0"],
+    ),
+    ("Quenvara King & Queen", "Men 100ml|100ml Tester", "tester last", [], ["last 0"]),
+    # every dash and a quotation mark stand in front of a house's name
+    (
+        NAME[:14] + " \u2013 Parfum de X",
+        "EDT 100ml|100ml Tester",
+        "tester back",
+        [0],
+        [],
+    ),
+    (
+        NAME[:14] + " \u2014 Parfum de X",
+        "EDT 100ml|100ml Tester",
+        "tester back",
+        [0],
+        [],
+    ),
+    (
+        NAME[:14] + " \u201cParfum de X",
+        "EDT 100ml|100ml Tester",
+        "tester back",
+        [0],
+        [],
+    ),
+    (
+        NAME[:14] + " \u00abParfum de X",
+        "EDT 100ml|100ml Tester",
+        "tester back",
+        [0],
+        [],
+    ),
+    (NAME[:14] + " (Parfum de X", "EDT 100ml|100ml Tester", "tester back", [0], []),
+    (NAME[:14] + ' "Parfum de X', "EDT 100ml|100ml Tester", "tester back", [0], []),
+    # a house's name begins the title or stands behind the word by, and has no more letters
+    ("Parfum d'Amber", "EDT 100ml|100ml Tester", "tester back", [0], []),
+    ("Parfum d\u2019Amber", "EDT 100ml|100ml Tester", "tester back", [0], []),
+    ("Parfum des Dunes", "EDT 100ml|100ml Tester", "tester back", [0], []),
+    ("Parfum Dune", "EDT 100ml|100ml Tester", "tester last", [], ["last 0"]),
+    ("Parfum Desert", "EDT 100ml|100ml Tester", "tester last", [], ["last 0"]),
+    (
+        "Quenvara Ruby Parfum de X",
+        "EDT 100ml|100ml Tester",
+        "tester last",
+        [],
+        ["last 0"],
+    ),
+    # the reader takes none from the first option, which would get the title's 100
+    ("عطر كوينفارا 100 مل", "7.5 مل|تستر", "tester last", [], ["last 0"]),
+    # a gift beside the same words in another order
+    (
+        "Quenvara Oil",
+        "Refillable Oil 12ml|12ml Oil Refillable + Gift Bag|50ml",
+        "extra back",
+        [0, 2],
+        ["extra 1", "new 0"],
+    ),
+    # a misread size behind a perfume's name or behind a gift, two kinds, two strengths
+    (
+        "Quenvara Amber 7.5 مل",
+        "Full Bottle|100ml Sample",
+        "sample last alone",
+        [],
+        ["last 0", "sample 1"],
+    ),
+    (
+        "Quenvara Amber Sample 5ml",
+        "Bottle|50/100ml with Free 10ml Sample",
+        "set last alone",
+        [],
+        ["last 0", "set 1"],
+    ),
+    (
+        "Quenvara Amber",
+        "Spray + Free Gift 7.5 مل|Sample",
+        "sample last",
+        [],
+        ["last 0"],
+    ),
+    (
+        "Quenvara Amber Parfum",
+        "Extrait / EDP 100ml|100ml Tester",
+        "tester last",
+        [],
+        ["last 0"],
+    ),
+    # a slip in the title's own word
+    ("Quenvara Colonge", "EDP 100ml|100ml Tester", "tester last", [], ["last 0"]),
+    # a perfume that is named after incense, and the oil of a perfume
+    ("Quenvara Bakhoor Perfume", "EDP 100ml|100ml Tester", "tester back", [0], []),
+    (
+        "\u0639\u0637\u0631 \u0643\u0648\u064a\u0646\u0641\u0627\u0631\u0627 \u0628\u062e\u0648\u0631",
+        "\u0627\u0648 \u062f\u0648 \u0628\u0631\u0641\u064a\u0648\u0645 100 \u0645\u0644|\u062a\u0633\u062a\u0631 100 \u0645\u0644",
+        "tester back",
+        [0],
+        [],
+    ),
+    (
+        "Quenvara Amber Perfume Oil",
+        "EDP 100ml|100ml Tester",
+        "tester last",
+        [],
+        ["last 0"],
+    ),
+    (
+        "Quenvara Fragranced Oil",
+        "EDP 100ml|100ml Tester",
+        "tester last",
+        [],
+        ["last 0"],
+    ),
+    # the reader takes 59 from the first one; 100ml with its box is 100ml
+    (NAME, "60ml / 2 oz|60ml / 2 oz Tester", "tester back", [0], []),
+    (NAME, "100ml + Box|100ml Tester", "tester back", [0], ["new 0"]),
 ]
+#: how shops write a strength
+SPELLINGS = {
+    "EDP": "E D P|E. D. P.|E-D-P|EaudeParfum|Eau de Parfüm|Eau de Parfm|Eau d'Parfum|Eau.de.Parfum"
+    "|Eau_de_Parfum|Eaude Parfum|Eau de Perfum|Eau Parfum|\u0627\u0648 \u062f\u0648 \u0628\u0627\u0631\u0641\u0648\u0645|\u0627\u0648 \u062f\u0648 \u0628\u0631\u0641\u0648\u0645|\u0623\u0648 \u062f\u0648 \u0628\u0627\u0631\u0641\u0627\u0645|\u0628\u064a\u0631\u0641\u064a\u0645",
+    "EDT": "E D T|E-D-T|Eau de Toilettes|Eau d'Toilette|Toilete|\u0627\u0648 \u062f\u0648 \u062a\u0648\u0627\u0644\u064a\u0647|\u0627\u0648 \u062f\u0648 \u062a\u0648\u064a\u0644\u064a\u062a|\u062a\u0648\u0627\u0644\u064a\u062a|\u062a\u0648\u0644\u064a\u062a|\u062a\u0648\u0627\u0644\u062a",
+    "EDC": "E D C|Eau De Colonge|Eau.de.Cologne|\u0643\u0648\u0644\u0648\u0646\u064a\u0629|\u0643\u0644\u0648\u0646\u064a\u0627|\u0627\u0648 \u062f\u0648 \u0643\u0648\u0644\u0648\u0646\u064a\u0647",
+}
 
 
 @pytest.mark.parametrize("title, options, counts, stay, texts", MORE_PAGES)
@@ -699,6 +1040,209 @@ def test_w1h_what_else_goes_and_what_is_told(title, options, counts, stay, texts
         if mode == "dry":
             assert ["%s %d" % pair for pair in told] == texts
     assert left == stay and told == []
+
+
+@pytest.mark.parametrize("strength", list(SPELLINGS))
+def test_w1p_the_spellings_of_a_strength(strength):
+    """The same strength stays, another one goes."""
+    others = [name for name in SPELLINGS if name != strength]
+    for spelling in SPELLINGS[strength].split("|"):
+        title = "Quenvara Amber " + spelling
+        for option, stays in [(strength, [0]), *((other, []) for other in others)]:
+            options = option + " 100ml|100ml Tester"
+            assert _ask(title, options, "apply", option="apply")[1] == stays, (
+                spelling,
+                option,
+            )
+        left = _ask(NAME[:14], spelling + " 100ml|100ml Tester", option="apply")[1]
+        assert left == [0], spelling
+
+
+def test_w1s_words_of_a_title_that_may_say_for_whom():
+    """The other people's bottle gets no new price; the title's own words come first."""
+    may = {
+        "Men": "Boy|Boys|Mr|King|\u0634\u0628\u0627\u0628\u064a|\u0634\u0628\u0627\u0628\u0649|\u0648\u0644\u0627\u062f\u064a|\u0648\u0644\u0627\u062f\u0649",
+        "Women": "Girl|Girls|Miss|Mrs|Queen|\u0633\u062a\u0627\u062a\u064a|\u0633\u062a\u0627\u062a\u0649|\u0628\u0646\u0627\u062a\u064a|\u0628\u0646\u0627\u062a\u0649",
+        "": "Kid|Kids|Child|Children|Baby|\u0623\u0637\u0641\u0627\u0644|\u0627\u0637\u0641\u0627\u0644",
+    }
+    for his, words in may.items():
+        for word in words.split("|"):
+            for whom in ("Men", "Women"):
+                options = "For %s 100ml|100ml Tester" % whom
+                left = _ask("Quenvara " + word, options, option="apply")[1]
+                assert left == ([0] if whom == his else []), (word, whom)
+                title = "Quenvara %s for %s" % (word, whom)
+                assert _ask(title, options, option="apply")[1] == [0], (word, whom)
+
+
+def test_w1t_on_the_page_of_an_oil_a_spray_is_another_product():
+    arabic = ("\u062f\u0647\u0646", "\u0632\u064a\u062a", "\u0628\u062e\u0648\u0631")
+    for word in ("Oil", "Oils", "Bakhoor", "Bakhour", "Bukhur", "Bahoor", *arabic):
+        for spray in ("EDP", "EDT", "Eau de Cologne", "Extrait", "Parfum", "Cologne"):
+            options = spray + " 100ml|100ml Tester"
+            assert _ask("Quenvara " + word, options, option="apply")[1] == [], word
+        for title in ("Quenvara " + word, "Quenvara EDP " + word):
+            assert _ask(title, "100ml|100ml Tester", option="apply")[1] == [0], word
+        left = _ask("Quenvara EDP " + word, "EDP 100ml|100ml Tester", option="apply")[1]
+        assert left == [0], word
+
+
+@pytest.mark.parametrize("size, left", [("off", []), ("dry", []), ("apply", [0])])
+def test_w1u_a_misread_size_that_the_size_rule_reads(size, left):
+    """The reader takes 125 from "3,4 oz", the size rule 100: with it the bottle gets its price."""
+    shop, stay = _ask(NAME, "3,4 oz|3,4 oz Tester", option="apply", size=size)
+    assert stay == left
+    assert size != "apply" or shop.sizes(NAME, ["3,4 oz"], [125]) == [100]
+    # it reads none from "7.5ml", which goes as it does without it
+    page = NAME + " 100ml", "Bottle|7.5ml|7.5ml Sample"
+    assert _ask(*page, option="apply", size=size)[1] == [0]
+
+
+def test_w1x_a_title_with_a_pouch_that_has_a_size():
+    """ "100ml with pouch 10ml" is two things: the size rule at apply gives its only option no size."""
+    both = rules.RowRules({**rules.ALL_OFF, "option": "apply", "size": "apply"})
+    assert both.sizes(NAME + " 100ml with Pouch 10ml", ["100ml"], [100]) == [None]
+    assert both.sizes(NAME + " 100ml with Pouch", ["100ml"], [100]) == [100]
+    # a title with a bag or a delivery and no size says nothing against the option's
+    for more in (" + Gift Bag", " (+2 BD)"):
+        assert both.sizes(NAME + more, ["50ml"], [50]) == [50], more
+
+
+def test_w1y_what_a_shop_adds_to_one_bottle():
+    for text in (
+        "100ml + Express Delivery",
+        "100ml with Home Delivery",
+        "100 \u0645\u0644 + \u0643\u0631\u062a\u0648\u0646\u0629",
+        "100 \u0645\u0644 \u0645\u0639 \u0643\u0631\u062a\u0648\u0646",
+    ):
+        assert _ask(NAME, text + "|100ml Tester", "apply", option="apply")[1] == [
+            0
+        ], text
+
+
+def test_w1v_a_point_behind_a_letter_is_no_decimal_point():
+    for text in ("EDP.50ml", "Vapo,50 ml", "E.D.P.50ML"):
+        assert rules.one_size(text) == (50, "one"), text
+        assert _ask(NAME, text + "|50ml Tester", option="apply")[1] == [0], text
+    assert rules.one_size("\u0639\u0637\u0631.50\u0645\u0644") == (50, "one")
+    for text, size in (
+        ("Spray.5 oz", 15),
+        (".5 oz", 15),
+        ("EDP .5ml", None),
+        ("2.50ml", None),
+    ):
+        assert rules.one_size(text)[0] == size, text
+
+
+def test_w1q_words_that_look_like_a_strength():
+    """A tola and "like a colour" name none."""
+    for word in (
+        "\u0631\u0628\u0639 \u062a\u0648\u0644\u0647",
+        "\u062a\u0648\u0644\u0647",
+        "\u0643\u0644\u0648\u0646",
+    ):
+        for strength in SPELLINGS:
+            options = strength + " 100ml|100ml Tester"
+            title = (
+                "\u0639\u0637\u0631 \u0643\u0648\u064a\u0646\u0641\u0627\u0631\u0627 "
+                + word
+            )
+            assert _ask(title, options, option="apply")[1] == [0], (word, strength)
+
+
+def test_w1m_a_size_and_a_thing_behind_and():
+    """ "10ml & Full Bottle" is two things: it gets no price that it has not today."""
+    words = "a|an|the|its|full|regular|large|big|small|empty|second|another|extra|whole|mini|travel"
+    words += "|natural|refillable|the full-size|single|standard|new|a new|brand new"
+    texts = ["10ml & %s Bottle" % word for word in words.split("|")]
+    texts += ["10ml and Full Size", "10ml & Size 100", "10ml & Full", "10ml and EDT"]
+    texts += ["(10ml) & Natural Spray", "Natural Spray & Full Bottle 10ml"]
+    texts += [
+        "10ml - & Full Bottle",
+        "& Full Bottle 10ml",
+        "10ml & Brand New Standard Bottle",
+    ]
+    for front in ("Bottle", "Spray", "Size", "Perfume", "Parfum"):
+        texts += [front + " & Natural Spray 10ml", front + " and Full Size 10ml"]
+    for behind in ("Perfume", "Parfum", "Spray", "One", "Size", "EDP", "EDC", "Full"):
+        texts += ["10ml & Natural " + behind]
+    for behind in ("Perfume", "Parfum", "Bottle", "Spray", "One", "2 Bottles"):
+        texts += ["Amber & %s 10ml" % behind, "Amber and the %s 10ml" % behind]
+    # any word between the size and "and"
+    for word in (
+        "EDP",
+        "(EDP)",
+        "Men",
+        "Amber",
+        "(0.33 oz) EDP",
+        "Renew",
+        "Old, Boxed",
+    ):
+        texts += ["10ml %s & Full Bottle" % word, "10ml %s and Full Size" % word]
+    texts += ["10 \u0645\u0644 \u0648\u062d\u062c\u0645 \u0643\u0627\u0645\u0644"]
+    for text in texts:
+        assert _ask(NAME, text + "|10ml Tester", "apply", option="apply")[1] == [], text
+    # how one bottle is described
+    texts = ["New & Sealed", "Bottle & Cap", "New and Original Box", "& Original Box"]
+    for state in ("New", "Sealed", "Original", "Authentic", "Genuine", "Full"):
+        texts += [state + " & Full Bottle", state + " and Refillable Spray"]
+        if state[0] in "SO":
+            texts += ["& %s Bottle" % state, "Spray and %s EDP" % state]
+    texts += ["Full Size & Sealed Bottle", "Brand Bottle", "Full & Refillable Bottle"]
+    for text in (*texts, "New & Original", "New & Original Bottle"):
+        for both in ("10ml " + text, text + " 10ml"):
+            if not both.startswith("&"):
+                left = _ask(NAME, both + "|10ml Tester", "apply", option="apply")[1]
+                assert left == [0], both
+
+
+def test_w1n_a_number_behind_no():
+    """Its option keeps the price of today."""
+    for no in ("No ", "No. ", "No.", "no", "Number ", "#", "# ", "\u0631\u0642\u0645 "):
+        for rest in (
+            "5/100ml",
+            "5 / 100ml",
+            "5-100ml",
+            "5/3.4oz",
+            "5/100 \u0645\u0644",
+        ):
+            options = no + rest + "|50ml"
+            assert _ask(NAME, options, "apply", option="apply")[1] == [0, 1], options
+    units = "100ml|100mls|100 m.l.|100 ml.|100 milliliters|100 millilitre|3.4oz|3.4 fl oz|3.4 fl. oz"
+    units += "|100مل|100 ملي|100 ملل|100 مللي"
+    for unit in units.split("|"):
+        options = "No 5/" + unit + "|50ml"
+        assert _ask(NAME, options, "apply", option="apply")[1] == [0, 1], options
+    for text in ("Casino 5/100ml", "5/100ml", "No 5/50ml or 100ml"):
+        assert _ask(NAME, text + "|30ml", "apply", option="apply")[1] == [1], text
+
+
+@pytest.mark.parametrize("option, size", [("apply", 100), ("dry", None), ("off", None)])
+def test_w1o_a_bag_beside_the_size_rule(option, size):
+    """With both rules at apply one bottle and its bag keep their size; for the size rule alone the bag is
+    something added."""
+    for bag in ("+ Free Gift", "+ Box", "+ Gift Bag", "+ 2 BD"):
+        shop = rules.RowRules({**rules.ALL_OFF, "option": option, "size": "apply"})
+        assert shop.sizes(NAME, ["100ml " + bag, "50ml"], [100, 50]) == [size, 50], bag
+        # in the title it costs only a single option its size
+        title = NAME + " " + bag
+        assert shop.sizes(title, ["100ml", "75ml"], [100, 75]) == [100, 75], bag
+        own = shop.sizes(NAME + " 100ml " + bag, ["Bottle"], [100])
+        assert own == [size], bag
+
+
+@pytest.mark.parametrize("option, size", [("apply", 100), ("dry", None), ("off", None)])
+def test_w1r_a_number_behind_no_beside_the_size_rule(option, size):
+    shop = rules.RowRules({**rules.ALL_OFF, "option": option, "size": "apply"})
+    texts = ["No 5/100ml", "50ml"]
+    assert shop.sizes("Quenvara No 5", texts, [100, 50]) == [size, 50]
+
+
+def test_w2b_a_night_with_both_rules(monkeypatch, tmp_path, caplog):
+    world = _shop([_page(1, NAME, "100ml + Free Gift|50ml")])
+    for mode, sizes in (("apply", [100, 50]), ("true", [50, None]), (None, [50, None])):
+        run = _night(monkeypatch, tmp_path, caplog, world, mode, size="apply")
+        assert [size for _, size, _, _ in small._offers(run)] == sizes, mode
 
 
 def test_w1i_which_extras_go_beside_the_plain_bottle():
@@ -737,10 +1281,10 @@ def test_w1i_which_extras_go_beside_the_plain_bottle():
         ("off", NAME, "Gift Set|Travel Spray", []),
         # one that names its own size is not the title's
         ("off", NAME + " 100ml", "Tester|75ml (+2 BD)", [1]),
-        # the reader reads one size of a set; it reads 89 and 9 from the next two titles
-        ("off", NAME + " 100ml + 10ml", "Tester|10 mls", [1]),
-        ("off", NAME + " 100ml + 10ml", "Tester|100 mls", []),
-        ("apply", NAME + " 100ml + 10ml", "Tester|100 mls", [1]),
+        # the reader reads one size of two; it reads 89 and 9 from the next two titles
+        ("off", NAME + " 100ml / 10ml", "Tester|10 mls", [1]),
+        ("off", NAME + " 100ml / 10ml", "Tester|100 mls", []),
+        ("apply", NAME + " 100ml / 10ml", "Tester|100 mls", [1]),
         ("off", NAME + " 90ml / 3 oz", "Tester|Full Bottle", [1]),
         ("off", NAME + " 100ml / 0.33 oz", "Tester|Full Bottle", []),
         ("off", "Quenvara No.5.100ml", "Tester|Full Bottle", []),
@@ -823,9 +1367,9 @@ def test_w1i_which_extras_go_beside_the_plain_bottle():
         ("off", "Quenvara Amber for Men 100ml", "Tester|Femme", []),
         ("off", "Quenvara Amber for Men 100ml", "Tester|Men", [1]),
         ("off", "Quenvara Amber pour Homme 100ml", "Tester|M", [1]),
-        # Parfum and Cologne in a title are mostly any perfume; Intense is a word like others
-        ("off", "Parfum Quenvara Amber 100ml", "Tester|Eau de Parfum", [1]),
-        ("off", "Quenvara Amber Cologne for Men 100ml", "Tester|EDT", [1]),
+        # Parfum or Cologne alone in a title may be its strength; Intense is a word like others
+        ("off", "Parfum Quenvara Amber 100ml", "Tester|Eau de Parfum", []),
+        ("off", "Quenvara Amber Cologne for Men 100ml", "Tester|EDT", []),
         ("off", "Quenvara Amber EDP Intense 100ml", "Tester|Eau de Parfum", [1]),
         ("off", "Quenvara Amber EDP Intense 100ml", "Tester|Intense EDP", [1]),
         ("off", "Quenvara Amber Extrait 100ml", "Tester|Parfum", [1]),
@@ -1044,7 +1588,8 @@ def test_w2_the_pages(monkeypatch, tmp_path, caplog, title, options, today, late
         ), mode
     found = small._offers(_night(monkeypatch, tmp_path, caplog, world, "apply"))
     # an option's price is 40 less its place
-    assert sorted(found) == [(SHOP, size, "BH", 40.0 - n) for size, n in later]
+    wanted = [(SHOP, size, "BH", 40.0 - n) for size, n in later]
+    assert sorted(found, key=str) == sorted(wanted, key=str)
 
 
 def test_w3_as_if_the_option_were_not_there(monkeypatch, tmp_path, caplog):
