@@ -45,7 +45,7 @@ from app.services.api_budget_service import try_consume_serper_image_credit
 from app.services import api_budget_service as _llm_breaker
 from app.services import llm_router as _llm_router
 from app.services.model_config import sampling_kwargs, standard_model, token_limit_kwargs
-from app.services.log_scrub import exc_summary
+from app.services.log_scrub import exc_place, exc_summary
 from app.services.openai_service import get_client
 from app.services.serper_service import search_images
 # D03 (ENABLE_DATA_GUARDS_V2): the ONE banned-host list (a stdlib-only leaf).
@@ -207,7 +207,7 @@ async def extract_image_via_gpt(
         )
         content = (completion.choices[0].message.content or "").strip()
     except Exception as e:
-        logger.warning("[image] Tier 3 GPT extraction failed: %s", exc_summary(e))
+        logger.warning("[image] Tier 3 GPT extraction failed: %s", exc_summary(e) + exc_place(e))
         return None
 
     # Strip markdown fences if GPT wraps the response

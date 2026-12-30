@@ -1,0 +1,668 @@
+"""The log line of a failure: the error's type, a cleaned text of it, and the places it came from.
+
+Every text, key, address and name here is invented, and no row opens a connection.
+"""
+
+from __future__ import annotations
+
+import ast
+import asyncio
+import contextvars
+import copy
+import io
+import json
+import logging
+import logging.config
+import os
+import re
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+import httpx
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from uvicorn.config import LOGGING_CONFIG
+
+from app.api import image_routes
+from app.middleware import error_handler, logging_config
+from app.services import content_safety_service, log_scrub, openai_service
+from app.services import sentry_service
+from app.services import structured_comparison_service as scs
+from app.services.log_scrub import exc_summary
+from app.utils import typed_text
+from tests import test_log_red3_error_lines as red3
+from tests import test_log_red4_model_lines as red4
+from tests import test_s81_s04c_refusal_log_hygiene as hygiene
+from tests.test_log_red2_box import written
+
+#: no switch is on and no limit on calls counts, as for the rows of that file
+surroundings = hygiene._s04c_env
+
+#: stands in everything here that no line may hold
+MARK = "zq7"
+KEYS = {
+    "ant": "sk-" + "ant-" + "not-a-key-" + MARK * 8,
+    "service": "sk-" + "svcacct-" + "not-a-key-" + MARK * 8,
+    "admin": "sk-" + "admin-" + "not-a-key-" + MARK * 8,
+    "old": "sk-" + MARK * 16,
+}
+TYPED = "Zorvex Quillane"
+APP = Path(os.path.abspath(scs.__file__)).parents[1]
+
+
+# ------------------------------------------------------------------ what no line may hold
+@pytest.mark.parametrize("key", KEYS.values(), ids=KEYS)
+@pytest.mark.parametrize(
+    "around",
+    ["KEY", "key: KEY.", "(KEY)", "Bearer KEY", "x=KEY&y", "%3DKEY%22", "aKEY"]
+    + ["b'KEY\\n'", "b'\\nKEY'", "b'\\r\\nKEY\\t'", "\\u0022KEY\\u0022"],
+)
+def test_a1_a_whole_key_goes(key, around):
+    """Also behind a line end or another sign that is written out."""
+    line = exc_summary(ValueError(around.replace("KEY", key)))
+    assert MARK not in line and "not-a-key" not in line
+    said = re.sub(r"\[(ANTHROPIC|OPENAI)_KEY_REDACTED\]", "KEY", line)
+    assert said == "ValueError: " + around
+
+
+@pytest.mark.parametrize("key", KEYS.values(), ids=KEYS)
+def test_a2_a_key_with_stars_goes_whole(key):
+    line = exc_summary(ValueError("key: %s%swXyZ." % (key, "*" * 12)))
+    assert re.fullmatch(r"ValueError: key: (\[\w+_REDACTED\])+\.", line)
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["Musk-Anthology-No-7-Eau-de-Parfum-100ml", "sk-" + "a" * 31, "sk-" + "ant-seven77"]
+    + ["sk-" + "Zorvex-Serum-with-Rose-Water-and-Honey-50ml"],
+)
+def test_a3_a_name_stays(text):
+    assert exc_summary(ValueError(text)) == "ValueError: " + text
+
+
+def test_a4_the_least_length_of_a_key_without_a_word():
+    line = exc_summary(ValueError("sk-" + "a" * 32))
+    assert line == "ValueError: [OPENAI_KEY_REDACTED]"
+
+
+# ------------------------------------------------------------ the typed text and the cut
+def _in_a_request(typed, call):
+    def run():
+        typed_text.open_box()
+        typed_text.note("a", typed)
+        return call()
+
+    return contextvars.copy_context().run(run)
+
+
+@pytest.mark.parametrize("before", [0, 150, 186, 190, 195, 199, 230])
+def test_b1_a_typed_text_is_hidden_before_the_cut(monkeypatch, before):
+    monkeypatch.setenv("DEVICE_KEY_PEPPER", "invented")
+    error = ValueError("." * before + TYPED + " is not known")
+    line = _in_a_request(TYPED, lambda: exc_summary(error))
+    whole = "." * before + "typed_a:%s is not known" % typed_text._code(TYPED)
+    assert line == "ValueError: " + whole[:200]
+    assert exc_summary(error).startswith(("ValueError: " + str(error))[:210])
+
+
+def test_b2_a_request_whose_text_was_not_noted_gives_the_type():
+    error = ValueError(TYPED)
+    assert _in_a_request("x" * 2_001, lambda: exc_summary(error)) == "ValueError"
+
+
+@pytest.mark.parametrize(
+    "typed, left",
+    [
+        ("redis://user", "typed_a:none"),
+        ("redis", "typed_a:none"),
+        ("user", "redis://cache.example.test:6379/0"),
+        ("cache.example.test", "redis://typed_a:none:6379/0"),
+    ],
+)
+def test_b3_a_typed_text_in_an_address_shows_no_password(monkeypatch, typed, left):
+    monkeypatch.delenv("DEVICE_KEY_PEPPER", raising=False)
+    error = ERRORS["address"]()
+    line = _in_a_request(typed, lambda: exc_summary(error))
+    assert line == "OSError: no way to " + left
+
+
+@pytest.mark.parametrize("behind", ["", "'", "&y=2", "/more?z=3#w", ").", "_x"])
+def test_b4_a_typed_address_is_its_code(monkeypatch, behind):
+    """Its query goes with the cleaning, so it is looked for before that."""
+    monkeypatch.setenv("DEVICE_KEY_PEPPER", "invented")
+    typed = "https://shop.example.test/p/77?c=Zorvex"
+    error = ValueError("cannot read %s%s now" % (typed, behind))
+    line = _in_a_request(typed, lambda: exc_summary(error))
+    assert line == "ValueError: cannot read typed_a:%s now" % typed_text._code(typed)
+
+
+# ------------------------------------------------------------------------- the traceback
+def _raised(error, cause=None):
+    try:
+        if cause is None:
+            raise error
+        raise error from cause
+    except BaseException as caught:  # noqa: BLE001
+        return caught
+
+
+def _during(error, first):
+    try:
+        try:
+            raise first
+        except Exception:
+            raise error
+    except Exception as caught:
+        return caught
+
+
+def _suppressed():
+    error = _during(ValueError("b"), KeyError("a"))
+    error.__suppress_context__ = True
+    return error
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        _raised(ValueError("one")),
+        _raised(httpx.ReadTimeout("")),
+        _raised(ValueError("b"), _raised(KeyError("a"))),
+        _raised(ValueError("b"), KeyError("a")),
+        _during(RuntimeError("b"), httpx.ConnectError("a")),
+        _suppressed(),
+        ValueError("never raised"),
+    ],
+    ids="one empty cause bare during suppressed unraised".split(),
+)
+def test_c1_the_form_is_the_one_of_python(error):
+    said = type(error), error, error.__traceback__
+    ours = logging_config.StructuredFormatter().formatException(said)
+    assert ours == logging.Formatter().formatException(said)
+
+
+def test_c2_each_error_of_a_group_is_named():
+    inner = [_raised(KeyError("a")), ExceptionGroup("g", [_raised(OSError("b"))])]
+    text = log_scrub.trace_text(_raised(ExceptionGroup("f", inner)))
+    said = [line for line in text.splitlines() if line and line[0] not in " T"]
+    assert said == [
+        "ExceptionGroup: f (2 sub-exceptions)",
+        "Error 1 of 2 in this group:",
+        "KeyError: 'a'",
+        "Error 2 of 2 in this group:",
+        "ExceptionGroup: g (1 sub-exception)",
+        "Error 1 of 1 in this group:",
+        "OSError: b",
+    ]
+    assert text.count("Traceback (most recent call last):") == 3
+
+
+def test_c3_a_long_chain_and_a_ring_end():
+    chain = [ValueError("number %d." % n) for n in range(12)]
+    for error, behind in zip(chain, chain[1:]):
+        error.__cause__ = behind
+    text = log_scrub.trace_text(chain[0])
+    assert re.findall(r"number (\d+)\.", text) == [str(n) for n in range(9, -1, -1)]
+    assert text.count("direct cause") == 9
+    chain[2].__cause__ = chain[0]
+    text = log_scrub.trace_text(chain[0])
+    assert re.findall(r"number (\d+)\.", text) == ["2", "1", "0"]
+
+
+def test_c4_a_fault_in_the_step_leaves_the_type(monkeypatch):
+    def _fail(*_args):
+        raise RuntimeError(MARK)
+
+    error = _raised(ValueError(MARK))
+    monkeypatch.setattr(log_scrub.traceback, "format_tb", _fail)
+    assert log_scrub.trace_text(error) == "ValueError"
+    formatter = logging_config.StructuredFormatter()
+    assert formatter.formatException((KeyError, None, None)) == "KeyError"
+    assert formatter.formatException((None, None, None)) == "NoneType: None"
+
+
+def test_c5_the_given_places_are_the_ones_printed():
+    away = _raised(KeyError("a")).__traceback__
+    for error in ValueError("b"), _raised(ValueError("b")):
+        said = ValueError, error, away
+        ours = logging_config.StructuredFormatter().formatException(said)
+        assert ours == logging.Formatter().formatException(said)
+
+
+# ------------------------------------------------------------------ the place of a fault
+def _from(path, line=1):
+    """An error out of code that stands on ``line`` of the file ``path``."""
+    space = {}
+    code = "\n" * (line - 1) + "def go(call): call()"
+    exec(compile(code, str(path), "exec"), space)
+    return space["go"]
+
+
+def test_d1_the_last_place_in_our_own_code():
+    other = APP.parent / "elsewhere" / "app" / "services" / "b.py"  # the same name
+
+    def way(*steps):
+        def call():
+            raise ValueError(MARK)
+
+        for step in reversed(steps):
+            call = lambda step=step, call=call: step(call)  # noqa: E731
+        try:
+            call()
+        except ValueError as caught:
+            return log_scrub.exc_place(caught)
+
+    outer = _from(APP / "api" / "a.py", 7)
+    inner = _from(APP / "services" / "b.py", 12)
+    away = _from(other, 3)
+    beside = _from(str(APP) + "_old/services/c.py", 4)
+    assert way(outer, inner) == " at app/services/b.py:12"
+    assert way(outer, inner, away, beside) == " at app/services/b.py:12"
+    assert way(inner, outer) == " at app/api/a.py:7"
+    assert way(away, beside) == ""
+    assert log_scrub.exc_place(ValueError("never raised")) == ""
+
+
+def test_d2_a_fault_in_the_step_gives_no_place():
+    class Odd(Exception):
+        @property
+        def __traceback__(self):
+            raise ValueError(MARK)
+
+    assert log_scrub.exc_place(Odd()) == ""
+
+
+# ------------------------------------------------------------------- the lines themselves
+def _behind(error, cause):
+    error.__cause__ = cause
+    return error
+
+
+ERRORS = {
+    "stars": lambda: red3._refused("sk-" + "proj-"),
+    "cause": lambda: _behind(
+        RuntimeError("no answer"),
+        httpx.LocalProtocolError("Illegal header value b'%s\\n'" % KEYS["ant"]),
+    ),
+    "address": lambda: OSError(
+        "no way to redis://user:%s@cache.example.test:6379/0?x=%s" % (MARK, MARK)
+    ),
+    "long": lambda: RuntimeError("one\ntwo " + "n" * 300 + MARK),
+    "unreadable": red4.Unreadable,
+}
+SAID = {
+    "stars": "AuthenticationError: Error code: 401 - {'error': {'message': 'Incorrect API"
+    " key provided: %s. You can find it', 'code': 'invalid_api_key'}}" % red3.MARK,
+    "cause": "RuntimeError: no answer",
+    "address": "OSError: no way to redis://cache.example.test:6379/0",
+    "long": "RuntimeError: one two " + "n" * 192,
+    "unreadable": "<unprintable Unreadable>",
+}
+
+
+@pytest.fixture
+def printed():
+    """The lines of the application as the server's own formatter prints them."""
+    out, logger = io.StringIO(), logging.getLogger("app")
+    handler, level = logging.StreamHandler(out), logger.level
+    handler.setFormatter(logging_config.StructuredFormatter())
+    logger.addHandler(handler)
+    logger.setLevel(logging.INFO)
+    yield lambda: [json.loads(line) for line in out.getvalue().splitlines()]
+    logger.removeHandler(handler)
+    logger.setLevel(level)
+
+
+def _fails(error):
+    async def fail(*_args, **_kwargs):
+        raise error
+
+    return fail
+
+
+def _moderation(monkeypatch, error):
+    calls = SimpleNamespace(create=_fails(error))
+    client = SimpleNamespace(moderations=calls)
+    monkeypatch.setattr(openai_service, "get_client", lambda: client)
+    service = content_safety_service.get_content_safety_service()
+    assert asyncio.run(service.moderate_output("a b")).allowed is True
+
+
+def _fill(tier):
+    """One call of a tier that fills what the first one left open."""
+    call = tier(brand="a", name="b", variant="", category="fragrances", specs_so_far={})
+    assert asyncio.run(call) == {}
+
+
+def _tier_2(monkeypatch, error):
+    async def fail(work, **_kwargs):
+        work.close()
+        raise error
+
+    monkeypatch.setattr(asyncio, "wait_for", fail)
+    _fill(scs.tier2_fill_non_negotiables)
+
+
+def _tier_3(monkeypatch, error):
+    monkeypatch.setattr(openai_service, "extract_specs_synthesized", _fails(error))
+    _fill(scs.tier3_synthesize_non_negotiables)
+
+
+FAILED = {
+    "success": False,
+    "error": scs.INTERNAL_ERROR_FRIENDLY_MESSAGE,
+    "code": "INTERNAL_ERROR",
+    "total_cost": 0.0,
+}
+HALVES = "Invented Oud", "Invented Musk"
+
+
+def _comparison(monkeypatch, error):
+    monkeypatch.setattr(scs, "parse_product_query", _fails(error))
+    service = scs.StructuredComparisonService()
+    assert asyncio.run(service.compare_from_text("a vs b")) == FAILED
+
+
+async def _all(events):
+    return [event async for event in events]
+
+
+def _stream(monkeypatch, error):
+    monkeypatch.setattr(scs, "parse_product_query", _fails(error))
+    service = scs.StructuredComparisonService()
+    events = asyncio.run(_all(service.compare_from_text_streaming("a vs b")))
+    assert events[-1] == ("error", FAILED)
+
+
+def _capped(monkeypatch, error, step):
+    """A service whose ``step`` meets the time limit and whose partial answer fails."""
+
+    def fail(**_kwargs):
+        raise error
+
+    service = scs.StructuredComparisonService()
+    monkeypatch.setattr(service, step, _fails(asyncio.TimeoutError()))
+    monkeypatch.setattr(service, "_partial_has_usable_data", lambda: True)
+    monkeypatch.setattr(service, "_build_partial_response", fail)
+    return service
+
+
+def _cap(monkeypatch, error):
+    service = _capped(monkeypatch, error, "_compare_from_text_impl")
+    answer = asyncio.run(service.compare_from_text("a vs b"))
+    assert (answer["success"], answer["code"]) == (False, "TIMEOUT")
+
+
+def _stream_cap(monkeypatch, error):
+    async def category(*_args, **_kwargs):
+        return "fragrances", False, None
+
+    monkeypatch.setattr(scs, "_resolve_pair_category", category)
+    service = _capped(monkeypatch, error, "_fetch_product_data")
+    call = service.compare_from_text_streaming("a vs b", explicit_pair=HALVES)
+    last, answer = asyncio.run(_all(call))[-1]
+    assert (last, answer["code"]) == ("complete", "STREAM_TIMEOUT")
+
+
+def _camera(monkeypatch, error):
+    """The comparison behind two photos; the row of the search history says the same."""
+    rows = []
+
+    async def products(_images):
+        seen = [{"brand": "a", "name": name} for name in ("b", "c")]
+        return {"products": seen, "cost": 0}
+
+    async def row(**given):
+        rows.append(given["error_message"])
+
+    monkeypatch.setattr(image_routes, "identify_products", products)
+    monkeypatch.setattr(image_routes, "log_search", row)
+    monkeypatch.setattr(
+        content_safety_service.ContentSafetyService,
+        "moderate_vision_output",
+        lambda *_args: _allowed(),
+    )
+    monkeypatch.setattr(
+        image_routes.StructuredComparisonService, "compare_from_text", _fails(error)
+    )
+    photos = [("images", ("a.jpg", hygiene.JPEG, "image/jpeg"))] * 2
+    client = TestClient(hygiene.app, raise_server_exceptions=False)
+    answer = client.post("/api/v1/image/identify", files=photos)
+    assert (answer.status_code, answer.json()["code"]) == (200, "INTERNAL_ERROR")
+    assert answer.json()["action"] == "comparison_failed"
+    assert rows == [exc_summary(error)] and MARK not in answer.text
+
+
+async def _allowed():
+    return content_safety_service.SafetyResult(allowed=True)
+
+
+def _unhandled(monkeypatch, error):
+    async def fail():
+        raise error
+
+    app = FastAPI()
+    app.add_middleware(error_handler.ErrorHandlerMiddleware)
+    app.add_api_route("/a", fail)
+    answer = TestClient(app, raise_server_exceptions=False).get("/a")
+    assert (answer.status_code, answer.json()["code"]) == (500, "SERVER_ERROR")
+    assert answer.json()["error"] == "Internal server error"
+
+
+#: what the line says first, its level, the file it names (none when a traceback follows)
+#: and who writes it
+LINES = {
+    "moderation": (
+        "[content_safety] L3 moderation API failed (fail-open): ",
+        "WARNING",
+        "content_safety_service",
+        _moderation,
+    ),
+    "tier 2": (
+        "[TIER2_FALLBACK] error: ",
+        "WARNING",
+        "structured_comparison_service",
+        _tier_2,
+    ),
+    "tier 3": (
+        "[TIER3_SYNTH] error: ",
+        "WARNING",
+        "structured_comparison_service",
+        _tier_3,
+    ),
+    "comparison": ("Comparison error: ", "ERROR", None, _comparison),
+    "stream": ("Streaming comparison error: ", "ERROR", None, _stream),
+    "cap": (
+        "[L2.7] partial build failed after hard-cap for query length=6: ",
+        "ERROR",
+        None,
+        _cap,
+    ),
+    "stream cap": (
+        "[stream] partial build failed after hard-cap for query length=6: ",
+        "ERROR",
+        None,
+        _stream_cap,
+    ),
+    "camera": (
+        "[IMAGE] Comparison failed after identification: ",
+        "ERROR",
+        None,
+        _camera,
+    ),
+    "unhandled": ("Unhandled ", "ERROR", None, _unhandled),
+}
+
+
+def _no_secret(lines):
+    text = json.dumps(lines)
+    assert MARK not in text and red3.TAIL not in text and "not-a-key" not in text
+
+
+@pytest.mark.parametrize("kind", ERRORS)
+@pytest.mark.parametrize("place", LINES)
+def test_e1_a_line_says_the_type_and_a_cleaned_text(
+    monkeypatch, capsys, printed, place, kind
+):
+    start, level, file, drive = LINES[place]
+    error = ERRORS[kind]()
+    drive(monkeypatch, error)
+    lines = printed()
+    _no_secret([lines, *capsys.readouterr()])
+    (line,) = [one for one in lines if one["message"].startswith(start)]
+    assert line["level"] == level
+    said, summary = line["message"][len(start) :], SAID[kind]
+    if file:
+        named = "%s at app/services/%s.py:" % (summary, file)
+        assert re.fullmatch(re.escape(named) + r"\d+", said)
+        assert "exception" not in line
+        return
+    assert said == summary
+    trace = line["exception"]
+    assert trace.startswith("Traceback (most recent call last):\n") or kind == "cause"
+    module = type(error).__module__
+    front = "" if module == "builtins" else module + "."
+    assert trace.endswith("\n" + front + summary)
+    assert ", in fail\n    raise error\n" in trace  # where it came up
+    if kind == "cause":
+        first = "httpx.LocalProtocolError: Illegal header value b'"
+        assert trace.startswith(first + "[ANTHROPIC_KEY_REDACTED]\\n'\n\nThe above")
+
+
+def test_e2_a_helper_that_is_not_there(monkeypatch, printed):
+    _tier_3(monkeypatch, AttributeError("no such name " + KEYS["old"]))
+    (line,) = printed()
+    start = r"\[TIER3_SYNTH\] openai_service missing helper: AttributeError: "
+    said = start + r"no such name \[OPENAI_KEY_REDACTED\]"
+    place = r" at app/services/structured_comparison_service\.py:\d+"
+    assert re.fullmatch(said + place, line["message"]) and "exception" not in line
+
+
+def test_e3_the_time_left_of_a_limit(monkeypatch, printed):
+    def fail(_request):
+        raise ERRORS["address"]()
+
+    monkeypatch.setattr(error_handler, "_retry_after_seconds", fail)
+    request = SimpleNamespace(state=SimpleNamespace(request_id="a"))
+    answer = asyncio.run(error_handler.rate_limit_handler(request, None))
+    assert answer.status_code == 429 and "retry-after" not in answer.headers
+    (line,) = printed()
+    said = "Rate-limit retry window unreadable (%s); serving 429 without it"
+    assert line["message"] == said % SAID["address"]
+
+
+def test_e4_the_place_is_the_one_of_the_fault(monkeypatch, printed):
+    """The model's answer is no JSON: the line names the call that read it."""
+    monkeypatch.setattr(openai_service, "get_client", lambda: None)
+    choice = SimpleNamespace(message=SimpleNamespace(content="{"))
+    answer = SimpleNamespace(choices=[choice], usage=None)
+
+    async def route(*_args, **_kwargs):
+        return answer
+
+    monkeypatch.setattr(openai_service._llm_router, "route", route)
+    call = red3.CALLS["[EXTRACT_SYNTH] Failed"][0]
+    assert asyncio.run(call()) == {}
+    message = printed()[-1]["message"]
+    start = r"\[EXTRACT_SYNTH\] Failed: JSONDecodeError: .* at app/services/"
+    number = re.fullmatch(start + r"openai_service\.py:(\d+)", message).group(1)
+    source = Path(openai_service.__file__).read_text(encoding="utf-8").splitlines()
+    assert "json.loads(" in source[int(number) - 1]
+
+
+# ------------------------------------------------- the server's own line and the reports
+def _uvicorn_handler():
+    """The one that uvicorn makes at its start, out of its own settings."""
+    maker = logging.config.DictConfigurator(copy.deepcopy(LOGGING_CONFIG))
+    forms, handlers = maker.config["formatters"], maker.config["handlers"]
+    forms["default"] = maker.configure_formatter(forms["default"])
+    return maker.configure_handler(handlers["default"])
+
+
+def test_g1_the_server_program_keeps_its_form_and_uses_our_traceback():
+    loggers = [logging.getLogger(name) for name in ("uvicorn", "uvicorn.error")]
+    kept = [(log.handlers[:], log.level, log.propagate) for log in loggers]
+    error = _raised(ERRORS["address"](), ERRORS["cause"]().__cause__)
+    try:
+        with written("INFO") as output:
+            uvicorn, log = loggers
+            # one handler without a formatter beside it
+            uvicorn.handlers[:] = [_uvicorn_handler(), logging.NullHandler()]
+            uvicorn.propagate, log.propagate, log.handlers[:] = False, True, []
+            uvicorn.setLevel(logging.INFO)
+            log.setLevel(logging.INFO)
+            logging_config.configure_logging("INFO")
+            log.info("Started server process [%d]", 1)
+            log.error("no error is at hand", exc_info=(None, None, None))
+            log.error("Exception in ASGI application\n", exc_info=error)
+    finally:
+        for log, (handlers, level, propagate) in zip(loggers, kept):
+            log.handlers[:], log.propagate = handlers, propagate
+            log.setLevel(level)
+    lines = output.err.getvalue().splitlines()
+    assert lines[:4] == [
+        "INFO:     Started server process [1]",
+        "ERROR:    no error is at hand",
+        "NoneType: None",
+        "ERROR:    Exception in ASGI application",
+    ]
+    text = "\n".join(lines[4:])
+    assert text == log_scrub.trace_text(error)
+    assert text.startswith("httpx.LocalProtocolError: ") and MARK not in text
+    assert text.endswith("\n" + SAID["address"]) and ", in _raised\n" in text
+
+
+def test_g2_a_report_says_the_type_in_place_of_the_text(monkeypatch):
+    """The line of a comparison that fails, as an error report holds it."""
+    monkeypatch.setenv("DEVICE_KEY_PEPPER", "invented")
+
+    def report():
+        try:
+            raise RuntimeError("no answer for " + TYPED)
+        except RuntimeError as caught:
+            said = exc_summary(caught)
+            entry = {
+                "message": "Comparison error: %s",
+                "formatted": "Comparison error: " + said,
+                "params": [said],
+            }
+            hint = {"exc_info": sys.exc_info()}
+            return said, sentry_service._before_send({"logentry": entry}, hint)
+
+    said, event = _in_a_request(TYPED, report)
+    assert "typed_a:" in said and TYPED not in said
+    assert event["logentry"]["formatted"] == (
+        "Comparison error: RuntimeError: <RuntimeError>"
+    )
+    assert event["logentry"]["params"] == ["RuntimeError: <RuntimeError>"]
+
+
+# ------------------------------------------------------------------------------ the fence
+def _raw_lines(path, *levels):
+    """The log calls in a handler that hold its error as it is."""
+    tree = ast.parse((APP / path).read_text(encoding="utf-8"))
+    return [
+        call.lineno
+        for handler in ast.walk(tree)
+        if isinstance(handler, ast.ExceptHandler)
+        for call, values in red3._log_calls(handler)
+        if not levels or call.func.attr in levels
+        if any(red3._bare(value, handler.name) for value in values)
+    ]
+
+
+@pytest.mark.parametrize(
+    "path, levels",
+    [
+        ("api/image_routes.py", ()),
+        ("middleware/error_handler.py", ()),
+        ("services/content_safety_service.py", ()),
+        ("services/openai_service.py", ()),
+        ("services/structured_comparison_service.py", ("error", "exception")),
+    ],
+    ids=lambda value: os.path.basename(value) if isinstance(value, str) else "",
+)
+def test_h1_no_line_holds_an_error_as_it_is(path, levels):
+    assert _raw_lines(path, *levels) == []

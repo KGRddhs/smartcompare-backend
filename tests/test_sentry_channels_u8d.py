@@ -639,7 +639,8 @@ class TestU8dRedChannels:
     @pytest.mark.parametrize(
         "scenario,logger,expected",
         [
-            ("compare_post", "app.services.structured_comparison_service", "Comparison error: <RuntimeError>"),
+            ("compare_post", "app.services.structured_comparison_service",
+             "Comparison error: RuntimeError: <RuntimeError>"),  # LOG-RED-5: exc_summary
             ("cache_delete", "app.services.cache_service", "Cache delete error: <ConnectionError>"),
             ("cache_delete_hex", "app.services.cache_service", "Cache delete error: <RuntimeError>"),
             ("share_post", "app.api.share_routes", "Share token creation failed: <ShareTokenError>"),
@@ -659,7 +660,10 @@ class TestU8dRedChannels:
         leaks = _leaks_under([ev], ("/logentry/",))
         assert leaks == [], f"[R2 {scenario}] sentinel(s) in logentry: {leaks}; formatted={ev['formatted']!r}"
         assert ev["formatted"] == expected, (scenario, ev["formatted"])
-        assert ev["message"] == expected, (scenario, ev["message"])
+        # LOG-RED-5: a line that hands its error on as an argument is reported with its template
+        template = {"compare_post": "Comparison error: %s", "unhandled": "Unhandled %s",
+                    "product_ab_amp": "Unhandled %s"}.get(scenario, expected)
+        assert ev["message"] == template, (scenario, ev["message"])
 
     def test_u8d_red_r2_error_breadcrumb_redacted(self, u8d_child):
         """R2 crumb half (M5): the share route's ERROR log line is a breadcrumb

@@ -146,6 +146,7 @@ tests/test_ck2b_p2_6_pack_price.py
 tests/test_sv0_old_witness.py
 tests/test_lock_ref.py
 tests/test_log_red4_model_lines.py
+tests/test_log_red5_error_lines.py
 app/services/category_rules/__init__.py
 app/services/category_rules/lists.py
 app/services/category_rules/readers.py

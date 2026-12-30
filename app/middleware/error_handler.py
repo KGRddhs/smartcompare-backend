@@ -18,6 +18,10 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import JSONResponse
 from slowapi.errors import RateLimitExceeded
 
+# LOG-RED-5: the cleaner of an error's text, the one thing that is loaded here from app.services;
+# "the middleware never imports a service", below, is said of all the others.
+from app.services.log_scrub import exc_summary
+
 logger = logging.getLogger(__name__)
 
 # Map HTTP status codes to error codes
@@ -380,8 +384,8 @@ async def rate_limit_handler(request: Request, exc: RateLimitExceeded) -> JSONRe
         retry_after = _retry_after_seconds(request)
     except Exception as exc_window:  # noqa: BLE001 - a 429 must never 500
         logger.warning(
-            f"Rate-limit retry window unreadable "
-            f"({type(exc_window).__name__}: {exc_window}); serving 429 without it"
+            "Rate-limit retry window unreadable (%s); serving 429 without it",
+            exc_summary(exc_window),
         )
         retry_after = None
 
@@ -404,7 +408,8 @@ class ErrorHandlerMiddleware(BaseHTTPMiddleware):
             request_id = _get_request_id(request)
 
             logger.error(
-                f"Unhandled {type(exc).__name__}: {exc}",
+                "Unhandled %s",
+                exc_summary(exc),
                 extra={
                     "request_id": request_id,
                     "method": request.method,

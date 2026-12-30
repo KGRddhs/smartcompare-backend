@@ -101,7 +101,7 @@ from app.services.adapter_timeouts import adapter_inner_ceiling
 # log_scrub (shared with serper_service / extraction_service, which cannot
 # import this module without a cycle). Re-exported under its old name, so the
 # call sites below and `scs._safe_exc` in tests resolve unchanged.
-from app.services.log_scrub import safe_exc as _safe_exc
+from app.services.log_scrub import exc_place, exc_summary, safe_exc as _safe_exc
 
 
 # WS-G G3 — per-attempt provider TRACE (backend observability ONLY; metadata,
@@ -872,7 +872,7 @@ async def tier2_fill_non_negotiables(
         )
         return {}
     except Exception as e:  # noqa: BLE001 — never escape
-        logger.warning(f"[TIER2_FALLBACK] error: {e}")
+        logger.warning("[TIER2_FALLBACK] error: %s", exc_summary(e) + exc_place(e))
         return {}
 
 
@@ -973,10 +973,10 @@ async def tier3_synthesize_non_negotiables(
     except AttributeError as e:
         # extract_specs_synthesized may not exist yet on openai_service in
         # some test fixtures — log + skip cleanly rather than crash.
-        logger.warning(f"[TIER3_SYNTH] openai_service missing helper: {e}")
+        logger.warning("[TIER3_SYNTH] openai_service missing helper: %s", exc_summary(e) + exc_place(e))
         return {}
     except Exception as e:  # noqa: BLE001 — never escape
-        logger.warning(f"[TIER3_SYNTH] error: {e}")
+        logger.warning("[TIER3_SYNTH] error: %s", exc_summary(e) + exc_place(e))
         return {}
 
 
@@ -4642,7 +4642,7 @@ class StructuredComparisonService:
                     # query's length only, never its text or a hash of it.
                     logger.error(
                         "[L2.7] partial build failed after hard-cap for query length=%d: %s",
-                        len(query), e, exc_info=True,
+                        len(query), exc_summary(e), exc_info=True,
                     )
             # No usable data (or partial build failed) — INSUFFICIENT_DATA when
             # we at least resolved the products; else the friendly TIMEOUT body
@@ -5366,12 +5366,12 @@ class StructuredComparisonService:
                 logger.warning("Comparison error: %s", type(e).__name__)
                 await _cancel_profile_task(_profile_task)
                 return self._llm_unavailable_envelope()
-            logger.error(f"Comparison error: {e}", exc_info=True)
+            logger.error("Comparison error: %s", exc_summary(e), exc_info=True)
             # I5.6 lever-2 — if the failure happened before the profile task was
             # awaited, cancel it so no orphaned coroutine is left pending.
             await _cancel_profile_task(_profile_task)
-            # W4-9: the raw text went to the log above; the response carries
-            # the unified envelope, never str(e).
+            # W4-9: the error's cleaned text went to the log above; the response
+            # carries the unified envelope, never str(e).
             return {
                 "success": False,
                 "error": INTERNAL_ERROR_FRIENDLY_MESSAGE,
@@ -5777,7 +5777,7 @@ class StructuredComparisonService:
                         # U8d R8 / UF3: the query's length only, never its text or a hash.
                         logger.error(
                             "[stream] partial build failed after hard-cap for query length=%d: %s",
-                            len(query), _pe, exc_info=True,
+                            len(query), exc_summary(_pe), exc_info=True,
                         )
                 # WS1 (D2) — STREAM_TIMEOUT keeps its distinct code (the FE SSE
                 # error branch handles both TIMEOUT and STREAM_TIMEOUT), but the
@@ -6337,12 +6337,12 @@ class StructuredComparisonService:
                 await _cancel_profile_task(_profile_task)
                 yield ("error", self._llm_unavailable_envelope())
                 return
-            logger.error(f"Streaming comparison error: {e}", exc_info=True)
+            logger.error("Streaming comparison error: %s", exc_summary(e), exc_info=True)
             # I5.6 lever-2 — cancel the profile task if the failure happened
             # before it was awaited (mirror of the sync path).
             await _cancel_profile_task(_profile_task)
-            # W4-9: the raw text went to the log above; the terminal event
-            # carries the unified envelope, never str(e).
+            # W4-9: the error's cleaned text went to the log above; the terminal
+            # event carries the unified envelope, never str(e).
             yield ("error", {
                 "success": False,
                 "error": INTERNAL_ERROR_FRIENDLY_MESSAGE,
