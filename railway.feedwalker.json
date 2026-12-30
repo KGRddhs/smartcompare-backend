@@ -24,6 +24,7 @@
       "app/services/kb_store_key.py",
       "app/services/kb_parse.py",
       "data/feed_walker_title_houses.json",
+      "scripts/feed_plain_names.py",
       "railway.feedwalker.json"
     ]
   },
