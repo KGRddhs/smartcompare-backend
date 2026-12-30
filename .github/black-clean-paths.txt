@@ -114,6 +114,8 @@ tests/test_inc_rob1_robots_read.py
 app/services/kb_store_key.py
 tests/test_ck2b_k3_key.py
 app/services/kb_key_join.py
+tests/test_ck2b_p2_5_guard.py
+tests/test_ck2b_p2_5_hook.py
 tests/test_ck2b_p2_5_key_join.py
 tests/test_kb_title_migration.py
 tests/_canned_web.py

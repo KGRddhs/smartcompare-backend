@@ -1325,6 +1325,9 @@ def test_rdr_perf_r19_deploy_file_watches_the_list():
     added.append("app/services/robots_registry.py")
     added.append("app/services/stored_price_fallback.py")
     want = BASE_WATCH[:9] + added + BASE_WATCH[9:]
+    # CK2b-P2-5: the filing rule, what it stands on and its list, in front of the deploy file's own name
+    want[-1:-1] = ["app/services/kb_key_join.py", "app/services/kb_store_key.py", "app/services/kb_parse.py",
+                   "data/feed_walker_title_houses.json"]
     assert watch == want, "r19: the watch list (%d entries)" % len(watch)
     assert data["deploy"]["startCommand"] == "python -m scripts.cron_feed_walker", "r19: the start command"
 
