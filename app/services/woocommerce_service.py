@@ -96,6 +96,7 @@ def _amount_from_prices(prices: Dict[str, Any]) -> Optional[float]:
     `prices.price` (string, minor units) preferred; a variable product may have
     `price` null with `price_range.min_amount` set instead. Both null → None.
     NEVER infers the divisor from the currency — reads currency_minor_unit.
+    An amount is made only from a minor unit that is a whole number from 0 to 6.
     """
     if not isinstance(prices, dict):
         return None
@@ -115,13 +116,17 @@ def _amount_from_prices(prices: Dict[str, Any]) -> Optional[float]:
         # than a blanket 2.
         if minor_raw is not None:
             minor = int(minor_raw)
+            # A truth value or a fraction with a rest is no whole number.
+            if isinstance(minor_raw, bool) or (
+                    isinstance(minor_raw, float) and minor != minor_raw):
+                return None
         else:
             _cc = str(prices.get("currency_code") or "").upper()
             minor = 3 if _cc in ("BHD", "KWD", "OMR") else 2
-        if minor < 0:
+        if not 0 <= minor <= 6:  # no currency has more than four decimals
             return None
         return int(str(raw)) / (10 ** minor)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError, RecursionError):
         return None
 
 
@@ -242,7 +247,7 @@ def _match_woo_product(
         if variant_min_guard_enabled() and _woo_variable_spread(prices):
             continue
 
-        currency_code = (prices.get("currency_code") or "").upper()
+        currency_code = str(prices.get("currency_code") or "").upper()
 
         if currency_code == "BHD":
             bhd_amount = round(amount, 3)
