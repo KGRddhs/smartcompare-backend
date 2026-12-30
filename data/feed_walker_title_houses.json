@@ -1,0 +1,7 @@
+{
+ "about": "Title house list (unit CK2b-P2-5): read only by scripts/cron_feed_walker.py while ENABLE_KB_KEY_SPLIT or ENABLE_KB_KEY_JOIN is on. hosts: hosts whose product titles end with the perfume's house (\"... by <house>\"); for those the filing rule (app/services/kb_key_join.py) reads the house from there. An entry reads nothing by itself: a host is walked only as its stored row and the reader's own switches allow.",
+ "hosts": [
+  "perfumeqatar.com",
+  "perfumeskuwait.com"
+ ]
+}

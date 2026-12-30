@@ -20,6 +20,11 @@
       "app/services/robots_eval.py",
       "app/services/robots_registry.py",
       "app/services/stored_price_fallback.py",
+      "app/services/kb_key_join.py",
+      "app/services/kb_store_key.py",
+      "app/services/kb_parse.py",
+      "data/feed_walker_title_houses.json",
+      "scripts/feed_plain_names.py",
       "railway.feedwalker.json"
     ]
   },

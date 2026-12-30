@@ -130,6 +130,21 @@ def test_n2_the_second_page(
     assert _counts(run, SHOP) == counts
 
 
+@pytest.mark.parametrize("mode, copies", [(None, 1), ("true", 1), ("apply", 0)])
+def test_n2c_a_second_page_is_not_counted_as_a_copy(
+    monkeypatch, tmp_path, caplog, mode, copies
+):
+    """This rule stands before the copy mark, which never sees a page that is left out here."""
+    page = dict(perf._shop(d09, 1, AMBER + " Clone"), handle="quenvara-amber-employee")
+    more = [("ENABLE_FEED_WALKER_COPY_MARK", "apply")]
+    run = _night(
+        monkeypatch, tmp_path, caplog, _shopify([page]), more, second_page=mode
+    )
+    said = [text for _, _, text in run.records]
+    (line,) = [text for text in said if text.startswith("[FEED_WALKER] copy host=")]
+    assert " copy=%d " % copies in line and _offers(run) == []
+
+
 def test_n2b_only_shopify_has_second_pages(monkeypatch, tmp_path, caplog):
     merchants, routes = _woo([AMBER])
     page = dict(perf._woo(d09, 1, AMBER), slug="amber-employee")
