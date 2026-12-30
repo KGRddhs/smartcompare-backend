@@ -1,6 +1,6 @@
 """Leaf helpers that make exception text safe for a log line (session 70, OAI_OBS item 3).
 
-Two public helpers:
+Four public helpers:
 
 - ``safe_exc(exc)`` -- the R-W18 scrubber, moved here verbatim from
   ``structured_comparison_service`` (which re-exports it as ``_safe_exc``):
@@ -11,17 +11,27 @@ Two public helpers:
   no-arg ``TimeoutError()`` has an EMPTY ``str(e)``, so an f-string log line
   carried only its prefix (the empty-message Sentry issues). The text is cut
   to its first 16,384 characters (U8d SR3), then scrubbed with the R-W18 URL
-  scrub and the Sentry key patterns (``sentry_service._scrub_string``), before
-  the 200-character cut.
+  scrub and the Sentry key patterns (``sentry_service._scrub_string``), and the
+  typed texts of the request are hidden (LOG-RED-5), before the 200-character
+  cut.
+- ``exc_place(exc)`` -- `` at app/services/x.py:12``: where in our own code the
+  error came up (LOG-RED-5), for the line of a failed model call, which prints no
+  traceback.
+- ``trace_text(exc, places)`` -- a whole traceback in which ``exc_summary``
+  names each error (LOG-RED-5), for the log formatter.
 
-This module is a LEAF: its only imports are ``re`` and
-``sentry_service._scrub_string`` (stdlib-only at its top), so
-``serper_service`` and ``extraction_service`` import it at module top without
-the ``structured_comparison_service`` import cycle.
+This module is a LEAF: besides the standard library it imports only
+``sentry_service._scrub_string`` and ``app.utils.typed_text``, which import no
+service that logs with it, so ``serper_service`` and ``extraction_service``
+import it at module top without the ``structured_comparison_service`` import
+cycle.
 """
+import os
 import re
+import traceback
 
 from app.services.sentry_service import _scrub_string
+from app.utils import typed_text
 
 # R-W18 (W1-8d) — bound + scrub exception text before it reaches an INFO drop
 # line. LOCAL on purpose: sentry_service._scrub_query_string keeps `api_key=`
@@ -40,6 +50,11 @@ _SAFE_EXC_MAX_CHARS = 200
 # U8d SR3 (#321 PER-6): exc_summary scrubs at most this many characters of
 # str(exc); the key patterns are quadratic on long text (5.25 s at 368 KB).
 _EXC_SUMMARY_SCRUB_CAP = 16384
+# LOG-RED-5: the folder ``app`` that this module lies in, and how many errors one traceback names.
+_OWN_CODE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+_TRACE_ERRORS = 10
+# LOG-RED-5: a typed text as ``typed_text.hide`` writes it.
+_TYPED_CODE_RE = re.compile(r"typed_[a-z]+:(?:[0-9a-f]{12}|none)")
 
 
 def _safe_exc_url(m: "re.Match[str]") -> str:
@@ -54,6 +69,13 @@ def _safe_exc_url(m: "re.Match[str]") -> str:
         if cut != -1:
             rest = rest[:cut]
     return scheme + rest
+
+
+def _address(m: "re.Match[str]") -> str:
+    """LOG-RED-5: an address that begins with a typed text is the code of that text, for ``typed_text`` would not
+    know it without its query; what follows goes. Any other is cleaned as in ``safe_exc``."""
+    typed = _TYPED_CODE_RE.match(typed_text.hide(m.group(0)))
+    return typed.group(0) if typed else _safe_exc_url(m)
 
 
 def _scrub_text(text: str) -> str:
@@ -83,14 +105,17 @@ def exc_summary(exc: BaseException) -> str:
 
     Scrub order: the text is cut to its first 16,384 characters (U8d SR3);
     then the R-W18 URL scrub (userinfo, query, fragment) and the Sentry key
-    shapes (``_scrub_string``: JWT, ``sk-proj-`` keys, ``fc-`` keys, keys
+    shapes (``_scrub_string``: JWT, ``sk-`` keys, ``fc-`` keys, keys
     quoted with stars, 32+ hex tokens, ``Bearer`` tokens), both on that text;
-    then the line-break collapse, leading whitespace dropped, and the 200-character
-    cut LAST, so a cut can never land inside a credential. The URL scrub goes
-    FIRST because a key-shape replacement can swallow the scheme of a URL
-    glued to it (``Bearer https://u:p@h``, or a JWT / 32-hex run directly
-    before ``https://``); the URL scrub would then no longer see
-    ``scheme://`` and the userinfo would survive. Leading whitespace is
+    then the line-break collapse, leading whitespace dropped, the typed texts of
+    the request hidden (LOG-RED-5: after the cleaning, which needs the whole
+    address; before the cut, since ``typed_text.hide`` does not know a short rest
+    of a text), and the 200-character cut LAST, so that cut never lands inside a
+    credential. The URL scrub goes FIRST because a key-shape replacement can
+    swallow the scheme of a URL glued to it (``Bearer https://u:p@h``, or a JWT /
+    32-hex run directly before ``https://``); the URL scrub would then no longer
+    see ``scheme://`` and the userinfo would survive. An address that the request
+    typed is written as its code there. Leading whitespace is
     dropped before the cut so it cannot use up the 200 characters. The type
     name is collapsed to one line as well. It only ever removes text that
     ``str(exc)`` already held, and never raises: a broken ``__str__`` yields
@@ -102,10 +127,68 @@ def exc_summary(exc: BaseException) -> str:
     except Exception:  # noqa: BLE001 — a broken __str__ must not break logging
         return f"<unprintable {name}>"
     text = text[:_EXC_SUMMARY_SCRUB_CAP]
-    text = _SAFE_EXC_URL_RE.sub(_safe_exc_url, text)
-    text = _scrub_string(text)
-    text = _SAFE_EXC_LINEBREAK_RE.sub(" ", text).lstrip()
+    try:
+        typed_text.request_mark()  # raises when a text of this request could not be noted
+        text = _SAFE_EXC_URL_RE.sub(_address, text)
+        text = _scrub_string(text)
+        text = _SAFE_EXC_LINEBREAK_RE.sub(" ", text).lstrip()
+        text = typed_text.hide(text)
+    except Exception:  # noqa: BLE001 -- then nothing of the error's text is said
+        return name
     text = text[:_SAFE_EXC_MAX_CHARS]
     if not text.strip():
         return name
     return f"{name}: {text}"
+
+
+def exc_place(exc: BaseException) -> str:
+    """LOG-RED-5: `` at app/services/x.py:12``, the last place of our own code in the error's traceback; an empty
+    text when there is none. Goes behind ``exc_summary`` in the line of a failed model call, which prints no
+    traceback. Never raises."""
+    try:
+        found, step = "", exc.__traceback__
+        while step is not None:
+            path = os.path.abspath(step.tb_frame.f_code.co_filename)
+            if path.startswith(_OWN_CODE + os.sep):
+                inside = os.path.relpath(path, os.path.dirname(_OWN_CODE)).replace(os.sep, "/")
+                found = f" at {inside}:{step.tb_lineno}"
+            step = step.tb_next
+        return found
+    except Exception:  # noqa: BLE001 -- a log line never costs the answer
+        return ""
+
+
+def trace_text(exc: BaseException, places=None) -> str:
+    """LOG-RED-5: the traceback as Python prints it, the errors behind ``exc`` first, but each error is named by
+    ``exc_summary``. ``places`` is the traceback to print for ``exc`` itself, its own when None. At most 10 errors,
+    in a chain the ones nearest to ``exc``; the notes of an error are not printed. Never raises."""
+    try:
+        return "\n\n".join(_trace_parts(exc, places, []))
+    except Exception:  # noqa: BLE001 -- as in exc_summary
+        return type(exc).__name__
+
+
+def _trace_parts(error, places, seen):
+    if len(seen) >= _TRACE_ERRORS or any(error is known for known in seen):
+        return []
+    seen.append(error)
+    if error.__cause__ is not None:
+        behind, between = error.__cause__, "The above exception was the direct cause of the following exception:"
+    else:
+        behind = None if error.__suppress_context__ else error.__context__
+        between = "During handling of the above exception, another exception occurred:"
+    parts = _trace_parts(behind, None, seen) if behind is not None else []
+    if parts:
+        parts.append(between)
+    module = type(error).__module__
+    said = exc_summary(error) if module in ("builtins", "__main__") else f"{module}.{exc_summary(error)}"
+    frames = error.__traceback__ if places is None else places
+    if frames is not None:
+        said = "Traceback (most recent call last):\n" + "".join(traceback.format_tb(frames)) + said
+    parts.append(said)
+    group = error.exceptions if isinstance(error, BaseExceptionGroup) else ()
+    for number, inner in enumerate(group, 1):
+        more = _trace_parts(inner, None, seen)
+        if more:
+            parts += [f"Error {number} of {len(group)} in this group:", *more]
+    return parts

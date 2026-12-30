@@ -1406,6 +1406,13 @@ def _is_len_of_query(node) -> bool:
             and isinstance(node.args[0], ast.Name) and node.args[0].id == "query")
 
 
+def _is_summary_of(node, bound) -> bool:
+    """LOG-RED-5: ``exc_summary(<the exception that the arm binds>)`` and nothing else."""
+    return (isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "exc_summary"
+            and len(node.args) == 1 and not node.keywords
+            and isinstance(node.args[0], ast.Name) and node.args[0].id == bound)
+
+
 _F1_UF3_ROWS = [r for r in R8_IN_EXCEPT if r[1] == "app/services/structured_comparison_service.py"]
 
 
@@ -1417,7 +1424,8 @@ def test_u8d_red_f1_uf3_query_reaches_the_line_only_through_len(name, rel, prefi
     argument of a ``len(...)`` call with no keywords; at least one
     ``len(query)`` is there (no vacuous pass after a rename); every other Name
     is the exception the enclosing ``except ... as <name>`` arm binds, passed
-    as a bare positional argument (R2 replaces its text in Sentry). That
+    as a bare positional argument or, since LOG-RED-5, as ``exc_summary(<name>)``
+    (R2 replaces its text in Sentry). That
     closes what the UF3 node leaves open: a non-hashlib digest
     (``zlib.crc32(query.encode())``, mutant FA16), a raw-text wrapper
     (``str(query)``, FA19 = UG5's limit, closed on these lines), an alias of
@@ -1442,6 +1450,8 @@ def test_u8d_red_f1_uf3_query_reaches_the_line_only_through_len(name, rel, prefi
                 if not (_is_len_of_query(parent) and parent.args[0] is n):
                     problems.append(("query outside len(query)", n.lineno, ast.unparse(parent)[:80]))
             elif n.id == "len" and _is_len_of_query(parent) and parent.func is n:
+                continue
+            elif bound is not None and _is_summary_of(parent, bound) and parent in call.args:
                 continue
             elif not (bound is not None and n.id == bound and parent is call and n in call.args):
                 problems.append(("name", n.id, n.lineno, ast.unparse(parent)[:80]))

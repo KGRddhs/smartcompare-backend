@@ -25,6 +25,7 @@ import json
 import logging
 import os
 import pathlib
+import re
 import subprocess
 import sys
 import types
@@ -124,7 +125,8 @@ WATCHED = sorted(
 
 # The base record of a NON-class exception (RuntimeError(PLAIN_TEXT)), measured at
 # a74caba7 (spec 1.3): (level, exc_info?, getMessage(), str(record.msg)); parse, reviews,
-# verdict and camera as they are since LOG-RED-4.
+# verdict and camera as they are since LOG-RED-4. LOG-RED-5: behind the text every line
+# but url_extract's names the place in our own code.
 P1_BASE = {
     "parse": (
         "ERROR",
@@ -739,7 +741,10 @@ def test_p1_non_class_record_byte_identical(monkeypatch, rec, arm, state, off_va
         st, _out = run_arm(arm, monkeypatch, "runtime")
         assert st == "ok", _out
     level, exc, message, msg = P1_BASE[arm]
-    assert arm_logs(rec.events, arm) == [(level, exc, message, msg or message)]
+    logs, place = arm_logs(rec.events, arm), ""
+    if arm != "url_extract":
+        place = re.search(r" at app/[a-z_/]+\.py:\d+$", logs[0][2]).group()
+    assert logs == [(level, exc, message + place, msg or message)]
 
 
 W13_DELIVERY = {

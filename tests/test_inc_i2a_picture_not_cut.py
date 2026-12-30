@@ -1783,9 +1783,18 @@ CASCADE_SRC_SHA_BASE = (
 )
 
 
+def before_log_red5(src):
+    """The source with the two log lines that LOG-RED-5 changed put back."""
+    for said in ("Tier 1 Serper Images raised", "Tier 3 orchestrator caught"):
+        now = '"[image] ' + said + ': %s", exc_summary(e))'
+        assert src.count(now) == 1, said
+        src = src.replace(now, '"[image] ' + said + ': %r", e)')
+    return src
+
+
 def test_p3_cascade_source_unchanged():
-    """P3: get_product_image_url is not edited (sha256 of its source at base)."""
-    src = inspect.getsource(_img().get_product_image_url)
+    """P3: get_product_image_url is not edited (sha256 of its source at base), but for LOG-RED-5's log lines."""
+    src = before_log_red5(inspect.getsource(_img().get_product_image_url))
     assert hashlib.sha256(src.encode("utf-8")).hexdigest() == CASCADE_SRC_SHA_BASE
 
 

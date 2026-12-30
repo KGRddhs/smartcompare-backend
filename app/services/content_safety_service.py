@@ -20,6 +20,7 @@ from typing import Any, Optional
 
 # MON1 LLM-CREDENTIAL-HEALTH: the stdlib-only credential-state leaf (never raises).
 from app.services import llm_credential_health as _cred_health
+from app.services.log_scrub import exc_place, exc_summary
 
 logger = logging.getLogger(__name__)
 
@@ -345,7 +346,9 @@ class ContentSafetyService:
             # MON1: a non-openai exception (the Claude branch, a parse error) classifies
             # to no verdict, so only a credential answer of the moderation call moves it.
             _cred_health.note_failure("openai", e, "moderation")
-            logger.warning("[content_safety] L3 moderation API failed (fail-open): %s", e)
+            logger.warning(
+                "[content_safety] L3 moderation API failed (fail-open): %s", exc_summary(e) + exc_place(e)
+            )
         return SafetyResult(allowed=True)
 
     async def check_text(self, text: str, limit: Optional[float] = None) -> SafetyResult:
