@@ -523,7 +523,7 @@ HEAD_KW = {
                               "duration_ms": INT}], ["log_search.camera.unsuccessful"]),
     "camera_exception": ([{"query": CAM_Q, "input_type": "camera", "user_id": None,
                            "products_found": CAM_P, "success": False,
-                           "error_message": "RuntimeError: retro W2-1 probe: comparison unavailable",  # LOG-RED-5
+                           "error_message": "retro W2-1 probe: comparison unavailable",
                            "duration_ms": INT}], ["log_search.camera.failure"]),
     "url_success": ([], []),
     "url_failure": ([], []),
@@ -1238,8 +1238,8 @@ def test_camera_exception_row_message_is_a_constant_only_under_flag_on(monkeypat
     message is exactly the class R1 targets (R-METER measured an OpenAI key tail
     in a camera str(e)), so under flag 1 the camera EXCEPTION row logs the
     constant 'camera_exception' (mirroring url_compare_exception /
-    quick_compare_exception) and never the exception text. Flag OFF: the type
-    and the cleaned text of the error (exc_summary, LOG-RED-5)."""
+    quick_compare_exception) and never the exception text. Flag OFF keeps
+    today's str(e) byte-identically -- the pre-existing leak the flag closes."""
     _flags(monkeypatch, truth=truth)
     r, calls, labels = _camera(monkeypatch, client, raises=True)
     assert r.status_code == 200, r.text[:200]
@@ -1249,7 +1249,7 @@ def test_camera_exception_row_message_is_a_constant_only_under_flag_on(monkeypat
         assert calls[0]["error_message"] == "camera_exception", calls
         assert CAM_RAISE_TEXT not in repr(calls), calls
     else:
-        assert calls[0]["error_message"] == "RuntimeError: " + CAM_RAISE_TEXT, calls
+        assert calls[0]["error_message"] == CAM_RAISE_TEXT, calls
         assert "cost" not in calls[0], calls
 
 

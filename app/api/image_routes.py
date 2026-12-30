@@ -860,7 +860,7 @@ async def identify_and_compare(
                     query=query, input_type="camera",
                     user_id=user.get("id") if user else None,
                     products_found=product_names, success=False,
-                    error_message=exc_summary(e), duration_ms=duration_ms, **_syn,
+                    error_message=str(e), duration_ms=duration_ms, **_syn,
                 ),
                 label="log_search.camera.failure",
             )
@@ -872,7 +872,7 @@ async def identify_and_compare(
             # W4-13 T7: vision_cost only (the comparison's own spend is
             # unknowable on a raise), AFTER the refunds (C3/R2). Post-green
             # ruling R9(b): R1's floor covers this row -- a constant, never
-            # the error's text (flag OFF: exc_summary, LOG-RED-5).
+            # str(e) (flag OFF keeps today's str(e), the leak the flag closes).
             fire_and_forget(
                 log_search(
                     query=query, input_type="camera",
@@ -887,8 +887,8 @@ async def identify_and_compare(
 
         # M13-26: never surface str(e) to the client — it embeds hostnames, table
         # names, Postgres codes and upstream URLs. Return the unified error
-        # envelope (constant message + code + request_id); the log line above and
-        # the fire-and-forget log_search error hold exc_summary(e). The
+        # envelope (constant message + code + request_id), keeping str(e) only in
+        # the fire-and-forget log_search error (the line above says exc_summary). The
         # action + products keys stay so the frontend can still fall back to text
         # compare (mirrors _surface_comparison_failure in text_routes.py).
         return {

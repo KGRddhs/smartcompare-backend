@@ -408,8 +408,14 @@ def _stream_cap(monkeypatch, error):
 
 
 def _camera(monkeypatch, error):
-    """The comparison behind two photos; the row of the search history says the same."""
+    """The comparison behind two photos. The stored row of the search history stays as
+    it was: the text of the error, or the constant where its own switch is on."""
     rows = []
+    try:
+        stored = str(error)
+    except Exception:  # no text to store: this one runs with the switch on
+        stored = "camera_exception"
+    monkeypatch.setenv("ENABLE_SEARCH_LOG_TRUTH", str(stored == "camera_exception"))
 
     async def products(_images):
         seen = [{"brand": "a", "name": name} for name in ("b", "c")]
@@ -433,7 +439,7 @@ def _camera(monkeypatch, error):
     answer = client.post("/api/v1/image/identify", files=photos)
     assert (answer.status_code, answer.json()["code"]) == (200, "INTERNAL_ERROR")
     assert answer.json()["action"] == "comparison_failed"
-    assert rows == [exc_summary(error)] and MARK not in answer.text
+    assert rows == [stored] and MARK not in answer.text
 
 
 async def _allowed():
