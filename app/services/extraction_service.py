@@ -35,7 +35,7 @@ from app.services import jsonld_widen as _jsonld_widen
 # Session 70 OAI_OBS R3.3 / C1, LOG-RED-4 — a model call that fails logs a
 # CONSTANT %-template with exc_summary(e) (the type survives an empty
 # str(e)). log_scrub is a leaf.
-from app.services.log_scrub import exc_summary
+from app.services.log_scrub import exc_place, exc_summary
 
 logger = logging.getLogger(__name__)
 
@@ -1423,7 +1423,7 @@ async def classify_category_llm(texts: list) -> str:
     except Exception as e:
         # asyncio.TimeoutError is an Exception subclass (TimeoutError since 3.11),
         # so a cap breach is caught here and degrades to "other".
-        logger.warning("classify_category_llm failed, defaulting to 'other': %s", exc_summary(e))
+        logger.warning("classify_category_llm failed, defaulting to 'other': %s", exc_summary(e) + exc_place(e))
         return "other"
 
 
@@ -1583,7 +1583,7 @@ async def parse_product_query(query: str) -> Tuple[Dict[str, Any], Dict[str, int
         elif isinstance(e, _llm_breaker.LLMUnavailableError):
             logger.warning("Product parsing error: %s", type(e).__name__)
         else:
-            logger.error("Product parsing error: %s", exc_summary(e))
+            logger.error("Product parsing error: %s", exc_summary(e) + exc_place(e))
         return {"products": [], "error": PARSE_PRODUCT_QUERY_ERROR}, {"prompt_tokens": 0, "completion_tokens": 0}
 
 
@@ -1749,7 +1749,7 @@ async def extract_specs(
         if isinstance(e, _llm_breaker.LLMUnavailableError):  # S81-04c (R-04C-1): by type, no text
             logger.warning("Specs extraction error: %s", type(e).__name__)
         else:
-            logger.error("Specs extraction error: %s", exc_summary(e))
+            logger.error("Specs extraction error: %s", exc_summary(e) + exc_place(e))
         return {"brand": brand, "model": name, "error": str(e)}, {"prompt_tokens": 0, "completion_tokens": 0}
 
 
@@ -1804,7 +1804,7 @@ SEARCH CONTEXT:
         if isinstance(e, _llm_breaker.LLMUnavailableError):  # S81-04c (R-04C-1): by type, no text
             logger.warning("Price extraction error: %s", type(e).__name__)
         else:
-            logger.error("Price extraction error: %s", exc_summary(e))
+            logger.error("Price extraction error: %s", exc_summary(e) + exc_place(e))
         return {"amount": None, "currency": region_info["currency"], "error": str(e)}, {"prompt_tokens": 0, "completion_tokens": 0}
 
 
@@ -1862,7 +1862,7 @@ Region: {region} ({region_info["currency"]})
         if isinstance(e, _llm_breaker.LLMUnavailableError):  # S81-04c (R-04C-1): by type, no text
             logger.warning("Price fallback error: %s", type(e).__name__)
         else:
-            logger.error("Price fallback error: %s", exc_summary(e))
+            logger.error("Price fallback error: %s", exc_summary(e) + exc_place(e))
         return {"amount": None, "currency": region_info["currency"], "error": str(e)}, {"prompt_tokens": 0, "completion_tokens": 0}
 
 
@@ -1922,7 +1922,7 @@ SEARCH CONTEXT:
         if isinstance(e, _llm_breaker.LLMUnavailableError):  # S81-04c (R-04C-1): by type, no text
             logger.warning("Reviews extraction error: %s", type(e).__name__)
         else:
-            logger.error("Reviews extraction error: %s", exc_summary(e))
+            logger.error("Reviews extraction error: %s", exc_summary(e) + exc_place(e))
         return {"average_rating": None, "error": REVIEWS_EXTRACTION_ERROR}, {"prompt_tokens": 0, "completion_tokens": 0}
 
 
@@ -2237,7 +2237,7 @@ def build_verdict_prompt(
         from app.services.verdict_exemplar_loader import build_exemplar_block
         base += build_exemplar_block(category)
     except Exception as exc:  # noqa: BLE001 — exemplar injection is best-effort
-        logger.warning("verdict exemplar injection failed: %s", exc)
+        logger.warning("verdict exemplar injection failed: %s", exc_summary(exc))
 
     # A-L4.2 — inject top-3 pain-workflow constraints + decision-style hint
     try:
@@ -2248,7 +2248,7 @@ def build_verdict_prompt(
         base += build_pain_workflow_block(user_cohort)
         base += build_decision_style_block(user_cohort)
     except Exception as exc:  # noqa: BLE001 — pain-workflow injection is best-effort
-        logger.warning("pain_workflow injection failed: %s", exc)
+        logger.warning("pain_workflow injection failed: %s", exc_summary(exc))
 
     if comparison_quality == "weird":
         base += _WEIRD_VERDICT_INSTRUCTION
@@ -2869,7 +2869,7 @@ Primary concern: {neutralize_prompt_tags(f"{concern}")}
         if isinstance(e, _llm_breaker.LLMUnavailableError):
             logger.warning("Comparison generation error: %s", type(e).__name__)
         else:
-            logger.error("Comparison generation error: %s", exc_summary(e))
+            logger.error("Comparison generation error: %s", exc_summary(e) + exc_place(e))
         return {"winner_index": 0, "error": COMPARISON_GENERATION_ERROR}, {"prompt_tokens": 0, "completion_tokens": 0}
 
 

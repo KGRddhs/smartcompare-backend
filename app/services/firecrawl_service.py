@@ -8,6 +8,8 @@ import logging
 import httpx
 from typing import Optional
 
+from app.services.log_scrub import exc_summary
+
 logger = logging.getLogger(__name__)
 
 FIRECRAWL_API_URL = "https://api.firecrawl.dev/v1/scrape"
@@ -191,7 +193,7 @@ async def scrape_page(url: str) -> Optional[str]:
         logger.warning(f"[FIRECRAWL] Timeout ({FIRECRAWL_TIMEOUT}s) for {url}")
         return None
     except Exception as e:
-        logger.warning(f"[FIRECRAWL] Error: {e}")
+        logger.warning("[FIRECRAWL] Error: %s", exc_summary(e))
         return None
 
 
@@ -247,7 +249,7 @@ async def scrape_page_with_status(url: str) -> tuple[Optional[str], int]:
         logger.warning(f"[FIRECRAWL] Timeout ({FIRECRAWL_TIMEOUT}s) for {url}")
         return None, 0
     except Exception as e:
-        logger.warning(f"[FIRECRAWL] Error: {e}")
+        logger.warning("[FIRECRAWL] Error: %s", exc_summary(e))
         return None, 0
 
 

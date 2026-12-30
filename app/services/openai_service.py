@@ -24,7 +24,7 @@ from app.services.model_config import (
 from app.services import api_budget_service as _llm_breaker
 from app.services import llm_router as _llm_router
 from app.services import llm_pricing as _llm_pricing  # S81-03 (ENABLE_LLM_LEDGER_V2), module attribute (BL4)
-from app.services.log_scrub import exc_summary
+from app.services.log_scrub import exc_place, exc_summary
 from app.utils.prompt_sanitizer import sanitize_prompt_input
 
 logger = logging.getLogger(__name__)
@@ -786,7 +786,7 @@ Rules:
             if k in fields and v is not None and v != "N/A"
         }
     except Exception as e:
-        logger.warning("[EXTRACT_TARGETED] Failed: %s", exc_summary(e))
+        logger.warning("[EXTRACT_TARGETED] Failed: %s", exc_summary(e) + exc_place(e))
         return {}
 
 
@@ -859,7 +859,7 @@ Rules:
             if k in fields and v is not None and v != "N/A"
         }
     except Exception as e:
-        logger.warning("[EXTRACT_SYNTH] Failed: %s", exc_summary(e))
+        logger.warning("[EXTRACT_SYNTH] Failed: %s", exc_summary(e) + exc_place(e))
         return {}
 
 
@@ -953,5 +953,5 @@ async def disambiguate_variant_line(
 
         return {"distinct_product": distinct, "confidence": conf, "cost": cost}
     except Exception as e:  # noqa: BLE001 — hint is additive; fail-closed on any error
-        logger.warning("[VARHINT] disambiguate_variant_line failed: %s", exc_summary(e))
+        logger.warning("[VARHINT] disambiguate_variant_line failed: %s", exc_summary(e) + exc_place(e))
         return {"distinct_product": "unknown", "confidence": "low", "cost": 0.0}

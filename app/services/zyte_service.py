@@ -34,6 +34,7 @@ from typing import Any, Dict, List, Optional
 
 import httpx
 
+from app.services.log_scrub import exc_summary
 from app.services.price_service import (
     numbers_match,
     variant_mismatch,
@@ -300,7 +301,7 @@ async def _zyte_extract(url: str, body: Dict[str, Any]) -> Optional[dict]:
                 )
         except Exception as exc:  # noqa: BLE001 — a fetch error is a miss, never a crash
             logger.warning("[ZYTE] transport error for %s (attempt %d/%d): %s",
-                           url, attempt, attempts, exc)
+                           url, attempt, attempts, exc_summary(exc))
             if attempt < attempts and backoff > 0:
                 await asyncio.sleep(backoff)
             continue

@@ -7,6 +7,7 @@ import json
 import traceback
 from datetime import datetime, timezone
 
+from app.services.log_scrub import trace_text
 from app.utils import typed_text
 
 #: The line that names what the CATALOGUE holds for a request (product_resolver): the house and the
@@ -16,6 +17,15 @@ _CATALOGUE_LINE = ("app.services.product_resolver", "[RESOLVE] a=")
 _ASYNCIO_OBJECT = re.compile(r"[(<\[{'\"\n]")
 #: what a task was doing, as asyncio writes it: the name of a function and the place in its file
 _ASYNCIO_CORO = re.compile(r"coro=<([\w.<>]+)\(\) [a-z, ]+ at ([^<>'\"\n]+:\d+)>")
+
+
+def _exception_text(exc_info):
+    """LOG-RED-5: the traceback of a line: its places as Python prints them, each error by its type
+    and its cleaned text."""
+    kind, error, places = exc_info
+    if error is not None:
+        return trace_text(error, places)
+    return kind.__name__ if kind else "NoneType: None"  # Python's own words for no error at all
 
 
 class StructuredFormatter(logging.Formatter):
@@ -42,6 +52,9 @@ class StructuredFormatter(logging.Formatter):
                     "reason": str(exc) if fault else type(exc).__name__,
                 }
             )
+
+    def formatException(self, ei):
+        return _exception_text(ei)
 
     def _line(self, record):
         log_entry = {
@@ -123,6 +136,13 @@ def configure_logging(level: str = "INFO"):
     handler = QuietStreamHandler(sys.stdout)
     handler.setFormatter(StructuredFormatter())
     root_logger.addHandler(handler)
+
+    # LOG-RED-5: uvicorn prints an error that went past the whole application, with a formatter
+    # that it made before app.main was imported. Its lines keep their form; the traceback
+    # behind one is ours.
+    for theirs in logging.getLogger("uvicorn").handlers:
+        if theirs.formatter is not None:
+            theirs.formatter.formatException = _exception_text
 
     # Quiet noisy third-party loggers
     logging.getLogger("httpx").setLevel(logging.WARNING)

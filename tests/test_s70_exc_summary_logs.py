@@ -158,16 +158,18 @@ def test_safe_exc_reexport_is_identical():
 
 
 def test_log_scrub_is_a_cycle_free_leaf():
-    """RED at base (file absent). R3.1: the leaf's only imports are ``re`` and
-    ``from app.services.sentry_service import _scrub_string`` (sentry_service is
-    stdlib-only at its top), so serper_service and extraction_service can import
-    it at module top without the scs <-> extraction_service/serper_service
-    cycle. A ``from __future__`` compiler directive is tolerated; nothing else."""
+    """RED at base (file absent). R3.1: besides the standard library the leaf
+    imports only ``from app.services.sentry_service import _scrub_string``
+    (sentry_service is stdlib-only at its top) and, since LOG-RED-5,
+    ``app.utils.typed_text`` (which imports request_context, a leaf), so
+    serper_service and extraction_service can import it at module top without the
+    scs <-> extraction_service/serper_service cycle. A ``from __future__``
+    compiler directive is tolerated; nothing else."""
     path = _REPO / "app" / "services" / "log_scrub.py"
     assert path.is_file(), "app/services/log_scrub.py does not exist"
     tree = ast.parse(path.read_text(encoding="utf-8"))
     imported = set()
-    sentry_names = set()
+    sentry_names, utils_names = set(), set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             imported.update(alias.name for alias in node.names)
@@ -175,7 +177,16 @@ def test_log_scrub_is_a_cycle_free_leaf():
             imported.add(node.module or "")
             if node.module == "app.services.sentry_service":
                 sentry_names.update(alias.name for alias in node.names)
-    assert imported <= {"re", "app.services.sentry_service", "__future__"}, imported
+            if node.module == "app.utils":
+                utils_names.update(alias.name for alias in node.names)
+    assert imported <= {"os", "re", "traceback", "app.services.sentry_service",
+                        "app.utils", "__future__"}, imported
+    assert utils_names == {"typed_text"}, utils_names
+    for leaf, more in (("typed_text", {"app.utils"}), ("request_context", set())):
+        path = _REPO / "app" / "utils" / f"{leaf}.py"
+        ours = {node.module for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
+                if isinstance(node, ast.ImportFrom) and (node.module or "").startswith("app")}
+        assert ours == more, (leaf, ours)
     assert "re" in imported
     assert "app.services.sentry_service" in imported
     assert sentry_names == {"_scrub_string"}, sentry_names
@@ -332,6 +343,13 @@ async def _drive(site, monkeypatch, exc):
     return await es.extract_price_from_training_data("B", "N", None, "bahrain")
 
 
+def _placed(site, exc, text):
+    """LOG-RED-5: behind the text the three model calls name the place in our own code."""
+    from app.services.log_scrub import exc_place
+
+    return text + exc_place(exc) if site.startswith("extract_") else text
+
+
 def _error_records(caplog, logger_name):
     return [r for r in caplog.records
             if r.name == logger_name and r.levelno >= logging.ERROR]
@@ -352,11 +370,12 @@ async def test_site_logs_name_the_type(monkeypatch, caplog, site):
     recs = _error_records(caplog, logger_name)
     assert len(recs) == 1, [r.getMessage() for r in recs]
     rec = recs[0]
-    assert rec.getMessage() == f"{prefix}{type_name}", rec.getMessage()
+    said = _placed(site, exc, type_name)
+    assert rec.getMessage() == f"{prefix}{said}", rec.getMessage()
     assert rec.msg == template, rec.msg
     assert type_name not in str(rec.msg)
     assert isinstance(rec.args, tuple), rec.args
-    assert rec.args == (*args_head, type_name), rec.args
+    assert rec.args == (*args_head, said), rec.args
 
 
 @pytest.mark.asyncio
@@ -395,13 +414,15 @@ async def test_site_log_scrubs_exception_text(monkeypatch, caplog, site):
     logger_name, prefix, template, _, args_head, _ = _SITES[site]
     raw = "boom https://user:hunter2@h.test/p?q=SECRET#frag"
     caplog.set_level(logging.ERROR, logger=logger_name)
-    out = await _drive(site, monkeypatch, RuntimeError(raw))
+    exc = RuntimeError(raw)
+    out = await _drive(site, monkeypatch, exc)
     recs = _error_records(caplog, logger_name)
     assert len(recs) == 1, [r.getMessage() for r in recs]
     rec = recs[0]
-    assert rec.getMessage() == f"{prefix}RuntimeError: boom https://h.test/p", rec.getMessage()
+    said = _placed(site, exc, "RuntimeError: boom https://h.test/p")
+    assert rec.getMessage() == f"{prefix}{said}", rec.getMessage()
     assert rec.msg == template
-    assert rec.args == (*args_head, "RuntimeError: boom https://h.test/p"), rec.args
+    assert rec.args == (*args_head, said), rec.args
     assert "hunter2" not in rec.getMessage() and "SECRET" not in rec.getMessage()
     # return values keep str(e) byte-identical (the shopping site returns {})
     if site == "shopping":

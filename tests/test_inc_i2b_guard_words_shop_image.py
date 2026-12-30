@@ -1474,7 +1474,9 @@ def test_p2_words_off_is_the_base_verdict(monkeypatch):
                 base = getattr(ir, "_check_base", None)
                 if base is not None:
                     assert ir.check(ident, [r[1]]) == base(ident, [r[1]])
-    src = inspect.getsource(_img().get_product_image_url_late)
+    from tests.test_inc_i2a_picture_not_cut import before_log_red5
+
+    src = before_log_red5(inspect.getsource(_img().get_product_image_url_late))
     assert hashlib.sha256(src.encode("utf-8")).hexdigest() == P2_LATE_SHA
 
 

@@ -16,7 +16,7 @@ import openai
 import pytest
 
 from app.services import openai_service, structured_comparison_service as scs
-from app.services.log_scrub import exc_summary
+from app.services.log_scrub import exc_place, exc_summary
 from app.services.sentry_service import _scrub_string
 from tests import test_genuine_price_clobber_guard as guard
 
@@ -116,7 +116,9 @@ def test_b1_a_failed_model_call_says_its_type(monkeypatch, caplog, said, error):
         assert asyncio.run(call()) == given
     line, *more = [r for r in caplog.records if r.name == openai_service.__name__]
     assert line.levelname == "WARNING" and not more
-    assert line.getMessage() == "%s: %s" % (said, exc_summary(error))
+    place = exc_place(error)  # LOG-RED-5: the place follows the text
+    assert place.startswith(" at app/services/openai_service.py:")
+    assert line.getMessage() == "%s: %s%s" % (said, exc_summary(error), place)
     assert type(error).__name__ in line.getMessage() and TAIL not in line.getMessage()
     assert not line.exc_info and not line.stack_info  # a traceback holds the text too
 
@@ -167,11 +169,14 @@ def test_c2_a_kept_price_plants_no_mark_and_prints_no_key(
 
 
 # ------------------------------------------------------------------------------ the fence
+HELPERS = {"exc_summary", "exc_place", "type"}
+
+
 def _bare(node, name):
-    """True when the name is given to something else than these two helpers."""
+    """True when the name is given to something else than these helpers."""
     if isinstance(node, ast.Name):
         return node.id == name
-    if isinstance(node, ast.Call) and ast.unparse(node.func) in {"exc_summary", "type"}:
+    if isinstance(node, ast.Call) and ast.unparse(node.func) in HELPERS:
         return False
     return any(_bare(child, name) for child in ast.iter_child_nodes(node))
 
@@ -220,6 +225,8 @@ def test_d1_no_line_prints_an_error_or_the_cache_key():
         ('logger.info("failed: %s", exc_summary(exc), exc_info=True)', True),
         ('logger.exception("failed: %s", exc_summary(exc))', True),
         ('logger.info("failed: %s", exc_summary(exc))', False),
+        ('logger.info("failed: %s", exc_summary(exc) + exc_place(exc))', False),
+        ('logger.info("failed: %s", exc_summary(exc) + str(exc))', True),
         ('logger.info("failed: %s", type(exc).__name__)', False),
         ('logger.info("failed")', False),
     ],

@@ -45,7 +45,7 @@ from app.services.api_budget_service import try_consume_serper_image_credit
 from app.services import api_budget_service as _llm_breaker
 from app.services import llm_router as _llm_router
 from app.services.model_config import sampling_kwargs, standard_model, token_limit_kwargs
-from app.services.log_scrub import exc_summary
+from app.services.log_scrub import exc_place, exc_summary
 from app.services.openai_service import get_client
 from app.services.serper_service import search_images
 # D03 (ENABLE_DATA_GUARDS_V2): the ONE banned-host list (a stdlib-only leaf).
@@ -207,7 +207,7 @@ async def extract_image_via_gpt(
         )
         content = (completion.choices[0].message.content or "").strip()
     except Exception as e:
-        logger.warning("[image] Tier 3 GPT extraction failed: %s", exc_summary(e))
+        logger.warning("[image] Tier 3 GPT extraction failed: %s", exc_summary(e) + exc_place(e))
         return None
 
     # Strip markdown fences if GPT wraps the response
@@ -412,7 +412,7 @@ async def get_product_image_url(
                     response = await search_images(_rel.query(), num_results=_rel.num())
             except Exception as e:
                 _outcome = "error:" + type(e).__name__
-                logger.warning("[image] Tier 1 Serper Images raised: %r", e)
+                logger.warning("[image] Tier 1 Serper Images raised: %s", exc_summary(e))
                 response = None
 
             if isinstance(response, dict):
@@ -447,7 +447,7 @@ async def get_product_image_url(
                 gpt_url = await extract_image_via_gpt(name, organic_results)
             except Exception as e:
                 _outcome = "error:" + type(e).__name__
-                logger.warning("[image] Tier 3 orchestrator caught: %r", e)
+                logger.warning("[image] Tier 3 orchestrator caught: %s", exc_summary(e))
                 gpt_url = None
             if _is_valid_image_url(gpt_url) and (
                     _rel is None or _rel.accept_pick(gpt_url.strip(), organic_results)):
@@ -676,7 +676,7 @@ async def get_product_image_url_late(
                     response = await search_images(_rel.query(), num_results=_rel.num())
             except Exception as e:  # noqa: BLE001 - the base tier's arm
                 _outcome = "error:" + type(e).__name__
-                logger.warning("[image] Tier 1 Serper Images raised: %r", e)
+                logger.warning("[image] Tier 1 Serper Images raised: %s", exc_summary(e))
                 response = None
             finally:
                 _cur = asyncio.current_task()
@@ -722,7 +722,7 @@ async def get_product_image_url_late(
                     gpt_url = await extract_image_via_gpt(name, organic)
                 except Exception as e:  # noqa: BLE001 - the base tier's arm
                     _outcome = "error:" + type(e).__name__
-                    logger.warning("[image] Tier 3 orchestrator caught: %r", e)
+                    logger.warning("[image] Tier 3 orchestrator caught: %s", exc_summary(e))
                     gpt_url = None
                 if _is_valid_image_url(gpt_url) and (
                         _rel is None or _rel.accept_pick(gpt_url.strip(), organic)):
