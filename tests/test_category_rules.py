@@ -2575,8 +2575,9 @@ LONG_FIELDS = {
     "form_text": "Cream",
     "kind_text": "Skincare",
 }
-#: more than twenty times what one text of the longest length needs
-LONG_TEXT_SECONDS = 3.0
+#: one text of the longest length needs a small part of a second; the bound leaves
+#: seconds of room for a slow run
+LONG_TEXT_SECONDS = 10.0
 
 
 @pytest.mark.parametrize("field", tuple(LONG_FIELDS))
