@@ -408,9 +408,13 @@ KEY_JOIN_FLAG = "ENABLE_KB_KEY_JOIN"
 #: CK2b-P2-5: the hosts whose titles end with their house, and what is read of the stored products.
 TITLE_HOUSES_FILE = "data/feed_walker_title_houses.json"
 KEY_RULE_COLUMNS = "id,brand,name,kb_variants(kb_offers(merchant_id))"
-#: CK2b-P2-5: the most moves that one run writes to its log, and how many of them go out behind one pause of a
-#: second (the job's host drops what is above 500 lines a second).
+#: CK2b-P2-5: the most moves that one run writes to its log, in two rooms: KEY_MOVE_ROOM for the words of
+#: KEY_MOVE_ROOM_WORDS (the old id of such a move stands in its line alone), KEY_MOVE_LINES for all others. They go out
+#: in blocks of KEY_MOVE_BLOCK, with a pause in front of every block of every shop (the job's host drops what is above
+#: 500 lines a second).
 KEY_MOVE_LINES = 4000
+KEY_MOVE_ROOM = 4000
+KEY_MOVE_ROOM_WORDS = ("own_house", "split_by_key", "join_by_key")
 KEY_MOVE_BLOCK = 200
 #: RDR-COPY: the copy mark's switch (common.run_mode), read once per run at the top of _run. Off (unset, blank,
 #: garbage, false, 0, no, off and the word dry): no rule is built, the own-brand setting is not read, no product
@@ -2611,7 +2615,14 @@ def _stored_products(client: Any) -> Tuple[List[Dict[str, Any]], int]:
 
 def _key_rule(client: Any) -> Any:
     """CK2b-P2-5: the filing rule of this run (kb_key_join.KeyJoin), or None: both switches are off (then nothing is
-    imported, read or logged), or the products could not be read in two tries (one WARNING, the run goes on as off)."""
+    imported, read or logged), or the products could not be read in two tries (one WARNING, the run goes on as off).
+
+    How a night that filed by the rule is undone: with both switches absent, or with ENABLE_KB_KEY_SPLIT at the
+    counting word (the other switch never goes further than it), each shop's next reading that is written files every
+    listing under today's id again, the one that its brand and title give without the rule. ENABLE_KB_KEY_JOIN alone
+    at the counting word takes back only the moves of the word join_by_key. Nothing is deleted: a product with a mark
+    stays, and its prices age. A shop whose reading fails, or is cut and not kept, waits for its next written
+    reading."""
     split, join = common.run_mode(KEY_SPLIT_FLAG), common.run_mode(KEY_JOIN_FLAG)
     if split == common.MODE_OFF and join == common.MODE_OFF:
         return None
@@ -2632,26 +2643,60 @@ def _key_rule(client: Any) -> Any:
     return None
 
 
+def _key_move_id(brand: Any, title: Any) -> Optional[str]:
+    """CK2b-P2-5: the id that a title gives with this brand, by the call of _product. None where it gives none, and
+    after a fault: that costs a line of the log this one id and nothing else."""
+    try:
+        return common.kb_leaf().kb_product_id(brand.strip(), title)
+    except Exception:  # noqa: BLE001 - an id for the log never loses a line
+        return None
+
+
 async def _log_key_shop(rule: Any, walk: HostWalk, stored: Optional[bool], night: Dict[str, int]) -> None:
     """CK2b-P2-5: the end of one shop's walk; stored: its rows stand in the store (in a run that writes nothing: they
     would), None: some may, else the rule forgets the shop. One line with the products that the rule knew when the walk
     began, the time (what is stored until then is what the next walk meets) and the shop's counts: listings, as many as
     it judged, beside the reader's own kept, and "logged N of M" of its moves. Then those moves, each a line of JSON,
-    for the job's private log only: KEY_MOVE_LINES in one night (counted in night) and a pause in front of every
-    KEY_MOVE_BLOCK, the first too: other lines of the shop stand right before them."""
+    for the job's private log only, in the rule's order and with a pause in front of every KEY_MOVE_BLOCK of every shop,
+    the first too: other lines of the shop stand right before them.
+
+    One night has two rooms (counted in night): KEY_MOVE_ROOM for the words of KEY_MOVE_ROOM_WORDS, KEY_MOVE_LINES for
+    all others. A move whose room is full has no line, and the moves behind it go on. N is the lines of both rooms and
+    M every move that the rule handed out, here and in the run's last line, so a cut by a room always shows. Once no
+    half counts, the rule hands out ten moves of a shop for each word outside its SAMPLE_ALL; the word's own count
+    holds them all.
+
+    The two ids of an own_house line are made here. from_id is the id that the shop's brand gives. It does not say
+    that the listing stood there: one that the copy mark refuses under that brand is not stored under it by that
+    reading, and a brand that gives no id leaves it null. to_id is the id that the title's house gives, the first step
+    alone. Where the rule files, a second move is one of its own, with the same title and address, and its from_id is
+    this to_id; it has a line like any other move, unless it is cut. While the
+    rule only counts, it is asked with the shop's own brand: a further line of the same title and address starts at
+    the same from_id (it is the move under the shop's own brand), and the move that would follow under the title's
+    house is not asked and has no line. A line can stand for a listing that was dropped afterwards.
+
+    Two listings of one shop with one title and one address are one line; where a reader hands the rule no address,
+    the title alone ties them. A shop whose write broke off (stored=None) has no line of a move: the rule hands none
+    out."""
     known, before = rule.known, dict(rule.counts)
     moves = rule.shop_ended(stored)
     counts = " ".join("%s=%d" % (word, number - before[word]) for word, number in rule.counts.items()
                       if word not in ("products", "shops", "own_products"))
-    logged = moves[:KEY_MOVE_LINES - night["logged"]]
-    number, of = len(logged), len(moves)
+    used, logged = dict(night, moves=night["moves"] + len(moves)), []
+    for move in moves:
+        room, size = ("room", KEY_MOVE_ROOM) if move["word"] in KEY_MOVE_ROOM_WORDS else ("lines", KEY_MOVE_LINES)
+        if used[room] < size:
+            used[room] += 1
+            logged.append(move)
     logger.info("%s key_shop host=%s stored=%s known=%d at=%s kept=%d %s logged %d of %d", PREFIX, walk.host,
-                stored, known, common.seen_utc(common._now()), walk.kept, counts, number, of)
-    night["logged"] += number
-    night["moves"] += of
+                stored, known, common.seen_utc(common._now()), walk.kept, counts, len(logged), len(moves))
+    night.update(used)
     for place, move in enumerate(logged, 1):
         if place % KEY_MOVE_BLOCK == 1:
             await asyncio.sleep(1)
+        if move["word"] == "own_house":
+            move = dict(move, from_id=_key_move_id(move["brand"], move["title"]),
+                        to_id=_key_move_id(move["to_name"], move["title"]))
         line = json.dumps(move, ensure_ascii=False)
         logger.info("%s key_move host=%s %s", PREFIX, walk.host, line)
 
@@ -2894,7 +2939,7 @@ async def _run(args: argparse.Namespace, mode: str, client: Any) -> int:
     # CK2b-P2-5: the filing switches, read once per run in _key_rule; while both are off, or the stored products could
     # not be read, no hook of the unit runs.
     key_rule = _key_rule(client)
-    key_night = {"logged": 0, "moves": 0}
+    key_night = {"room": 0, "lines": 0, "moves": 0}
     for row, entry in select_hosts(rows):
         walk = HostWalk(row, entry)
         walk.key_rule = key_rule
@@ -3115,7 +3160,8 @@ async def _run(args: argparse.Namespace, mode: str, client: Any) -> int:
     common.log_counts(PREFIX, totals)
     if key_rule is not None:
         key_counts = " ".join("%s=%d" % item for item in key_rule.counts.items())
-        logger.info("%s key_total %s logged %d of %d", PREFIX, key_counts, *key_night.values())
+        key_lines = key_night["room"] + key_night["lines"]
+        logger.info("%s key_total %s logged %d of %d", PREFIX, key_counts, key_lines, key_night["moves"])
     if neg_mode != common.MODE_OFF:
         try:
             _log_neg(neg_mode, perf_mode, neg_hosts, neg_totals)

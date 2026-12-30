@@ -2037,7 +2037,8 @@ def test_ck2b_p2_5_29_the_samples():
     ),
 )
 def test_ck2b_p2_5_29b_while_it_counts_every_move_is_a_sample(split, join, all_of_them):
-    """What a half would do can be asked again listing by listing before it files."""
+    """What a half would do can be asked again listing by listing before it files. A move
+    by the key is a sample each time once no half counts, too."""
     mod = _mod()
     rule = _rule(*STORED, split=split, join=join)
     titles = ["Ember Nine for Women EDP %d00ml" % n for n in range(1, 3 * mod.SAMPLE)]
@@ -2048,7 +2049,8 @@ def test_ck2b_p2_5_29b_while_it_counts_every_move_is_a_sample(split, join, all_o
     words = [sample["word"] for sample in samples]
     each = len(titles) if all_of_them else mod.SAMPLE
     # in turns, so that the first ones hold each word whatever number a caller takes
-    assert words == ["own_gender", "split_by_key"] * each
+    rest = len(titles) - each
+    assert words == ["own_gender", "split_by_key"] * each + ["split_by_key"] * rest
     assert rule.shop_ended(True) == rule.shop_ended(False) == []
 
 

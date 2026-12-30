@@ -340,3 +340,14 @@ def test_ck2b_p2_5_g12_the_rule_knows_the_words_of_the_copy_mark():
         assert makers and [word for word in makers if not words.search(word)] == []
     forms = [form for _family, items in marks.MARK_FAMILIES for form, *_ in items]
     assert forms and [f for f in forms if not rule._COPY.search(rule._said(f))] == []
+
+
+def test_ck2b_p2_5_g13_a_line_names_an_id_where_the_listing_never_stood(night):
+    """STATED LIMIT: the copy mark refuses the listing under the shop's own brand, and
+    the first id of its line is the one that this brand gives all the same."""
+    rig = night({TWO: [WRONG]}, copy="apply", split="true")
+    assert (_filed(rig), _refused(rig)) == ([], [1])
+    (line,) = [line for line in rig.lines if " key_move " in line]
+    move = json.loads(line[line.index("{") :])
+    never = "fragrances|velmora|cedar-hill-testhouse|EDP"
+    assert (move["from_id"], move["to_id"]) == (never, CEDAR)

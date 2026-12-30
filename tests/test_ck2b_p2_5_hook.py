@@ -283,6 +283,30 @@ def _shown(monkeypatch, shelf):
 SHOPS = {ONE: [_listing(0, MEN), _listing(1, "Cedar Hill EDP 100ml")]}
 
 
+AMBER = "fragrances|velmora|amber-heath|EDP"
+AMBER_TITLE = "Amber Heath EDP 100ml by Velmora"
+WOMEN_STORED, AMBER_STORED = STORE
+# the key of MEN under another id, and a perfume that is stored for women alone
+SPELT = "fragrances|testhouse|ember-nine-perfume-spray|EDP"
+SPELT_STORED = _stored(SPELT, TH, "Ember Nine EDP for Men Natural Spray")
+CEDAR_STORED = _stored(CEDAR, TH, "Cedar Hill for Women EDP")
+MOVE_FIELDS = "word brand title address from_id from_name to_id to_name".split()
+# listings that each make one move: apart, by an equal key, to the house of the title
+APART = "Cedar Hill for Men EDP %d0ml"
+BY_KEY = "Ember Nine for Men EDP %d0ml"
+TO_HOUSE = "Amber Heath EDP %d0ml by Velmora"
+
+
+def _sizes(title, count):
+    """So many listings of one perfume, each in a size of its own."""
+    return [_listing(n, title % (n + 3)) for n in range(count)]
+
+
+def _said(rig, host=""):
+    """What the lines of the moves hold, the fields in the order of the line."""
+    return [json.loads(line[line.index("{") :]) for line in _moves(rig, host)]
+
+
 # ------------------------------------------------------------- off, counting, filing
 @pytest.mark.usefixtures("small_pages")
 @pytest.mark.parametrize("keep", [None, "apply"])
@@ -430,6 +454,25 @@ def test_ck2b_p2_5_h08_a_write_that_broke_off(monkeypatch, tmp_path, caplog):
         assert " stored=True known=3 " in _line(rig, "key_shop host=" + TWO)
 
 
+def test_ck2b_p2_5_h36_a_write_that_broke_off_has_no_line_of_a_move(
+    monkeypatch, tmp_path, caplog
+):
+    """CONTROL, STATED LIMIT: some of the shop's rows may stand, and the rule hands no
+    move out. The shop's line says it."""
+    writes = []
+
+    def third(query):
+        return query.kind() == "upsert" and not writes.append(1) and len(writes) == 3
+
+    words = {"split": "apply", "join": "apply", "fail": third}
+    rig = _run(monkeypatch, tmp_path, caplog, {ONE: [_listing(0, MEN)]}, **words)
+    assert OWN_MEN in rig.shelf.products and rig.shelf.rows == []
+    line = _line(rig, "key_shop host=" + ONE)
+    assert " stored=None " in line and line.endswith(" logged 0 of 0")
+    assert _numbers(line)["listings"] == 0 and _moves(rig) == []
+    assert _line(rig, "key_total").endswith(" logged 0 of 0")
+
+
 def test_ck2b_p2_5_h09_what_the_reader_refuses_never_reaches_the_rule(
     monkeypatch, tmp_path, caplog
 ):
@@ -519,7 +562,9 @@ def test_ck2b_p2_5_h22_a_shops_line_says_what_was_judged_and_what_is_logged(
 def test_ck2b_p2_5_h23_a_cut_of_the_log_is_never_silent(
     monkeypatch, tmp_path, caplog, room, first, second
 ):
-    """One number for the night. What is cut stands in the shop's line and in the last."""
+    """Two rooms for the night. This one is for every move but those whose old id stands
+    in their line alone: they have their own (h31, h32). What is cut stands in the
+    shop's line and in the last."""
     _common, fw = d09._mods()
     assert d09._attr(fw, "KEY_MOVE_LINES") >= 1000
     monkeypatch.setattr(fw, "KEY_MOVE_LINES", room)
@@ -574,6 +619,305 @@ def test_ck2b_p2_5_h26_each_line_says_when_it_was_written(
     times = [re.search(r" at=(\S+)", _line(rig, name))[1] for name in names]
     start, one, two = map(common.seen_at, times)
     assert d09.NOW < start < one < two
+
+
+# ------------------------------------------------- where a moved listing stood
+@pytest.mark.parametrize("word", ["true", "apply"])
+def test_ck2b_p2_5_h27_a_move_to_the_titles_house_has_both_ids(
+    monkeypatch, tmp_path, caplog, word
+):
+    """The id that the shop's brand gives and the one that the title's house gives: the
+    first is filed in a night that counts, the second in one that files. The lines of
+    every other word are as they were."""
+    spelt = "fragrances|testhouse|cedar-hill-perfume-spray|EDP"
+    joined = _stored(spelt, TH, "Cedar Hill EDP for Men Natural Spray")
+    women, page = "ember-nine-for-women-edp", "Ember Nine for Men EDP 50ml"
+    gift = "Ember Nine for Him EDP Gift Set 90ml"
+    feed = [
+        _listing(0, AMBER_TITLE, " Testhouse "),
+        _listing(1, MEN),
+        _listing(2, gift),
+        _listing(3, CEDAR_MEN),
+        _listing(4, page, handle=women),
+    ]
+    stored = STORE + [SPELT_STORED, joined]
+    words = {"split": word, "join": word, "copy": "true", "stored": stored}
+    rig = _run(monkeypatch, tmp_path, caplog, {TWO: feed}, **words)
+    ember, own = "Testhouse: " + WOMEN, OWN_MEN.replace("~bottle", "~set")
+    others = [
+        ("address_stays", TH, page, women, EMBER, ember, EMBER, ember),
+        ("own_gender", TH, gift, "page-2", EMBER, ember, own, None),
+        ("split_by_key", TH, MEN, "page-1", EMBER, ember, SPELT)
+        + ("Testhouse: Ember Nine EDP for Men Natural Spray",),
+        ("join_by_key", TH, CEDAR_MEN, "page-3", CEDAR, None, spelt)
+        + ("Testhouse: Cedar Hill EDP for Men Natural Spray",),
+    ]
+    words = [move["word"] for move in _said(rig)]
+    assert words == ["own_house"] + [other[0] for other in others]
+    first, *rest = [line.split(" key_move ")[1] for line in _moves(rig)]
+    texts = [json.dumps(dict(zip(MOVE_FIELDS, other))) for other in others]
+    assert rest == ["host=%s %s" % (TWO, text) for text in texts]
+    move = _said(rig)[0]
+    assert first.startswith("host=%s {" % TWO) and list(move) == MOVE_FIELDS
+    told = (move["brand"], move["title"], move["address"])
+    assert told == (" Testhouse ", AMBER_TITLE, "page-0")
+    assert (move["from_name"], move["to_name"]) == (" Testhouse ", "Velmora")
+    today = "fragrances|testhouse|amber-heath-velmora|EDP"
+    assert _ids(rig)[0] == (AMBER if word == "apply" else today)
+    assert (move["from_id"], move["to_id"]) == (today, AMBER)
+
+
+@pytest.mark.parametrize("word, filed", [("true", []), ("apply", [AMBER])])
+def test_ck2b_p2_5_h28_a_brand_that_gives_no_id_leaves_the_first_one_empty(
+    monkeypatch, tmp_path, caplog, word, filed
+):
+    """A brand field that names no brand: today such a listing has no product."""
+    shops = {TWO: [_listing(0, AMBER_TITLE, "Unknown Brand")]}
+    rig = _run(monkeypatch, tmp_path, caplog, shops, split=word, copy="true")
+    moves = _said(rig)
+    names = [(move["word"], move["from_name"]) for move in moves]
+    assert names == [("own_house", "Unknown Brand")] and _ids(rig) == filed
+    (move,) = moves
+    assert (move["from_id"], move["to_id"]) == (None, AMBER)
+
+
+def test_ck2b_p2_5_h29_a_second_move_starts_where_the_first_one_ends(
+    monkeypatch, tmp_path, caplog
+):
+    """A night that files asks the rule again under the title's house: two lines with one
+    title and one address, and the listing stands where the second one ends. A night that
+    counts keeps the shop's brand, so there the second move is not asked."""
+    title = "Amber Heath for Men EDP 100ml by Velmora"
+    stored = [WOMEN_STORED, _stored(AMBER, "Velmora", "Amber Heath for Women EDP")]
+    shops, words = {TWO: [_listing(0, title)]}, {"copy": "true", "stored": stored}
+    rig = _run(monkeypatch, tmp_path, caplog, shops, split="apply", **words)
+    moves = _said(rig)
+    assert [move["word"] for move in moves] == ["own_house", "own_gender"]
+    for move in moves:
+        assert (move["title"], move["address"]) == (title, "page-0")
+    first, second = moves
+    assert second["from_id"] == AMBER and _ids(rig) == [second["to_id"]]
+    assert first["to_id"] == second["from_id"], first
+    counted = _run(monkeypatch, tmp_path, caplog, shops, split="true", **words)
+    ids = [(move["word"], move["from_id"], move["to_id"]) for move in _said(counted)]
+    assert ids == [("own_house", _ids(counted)[0], AMBER)]
+
+
+def test_ck2b_p2_5_h29b_a_second_line_of_a_counting_night_starts_at_the_same_id(
+    monkeypatch, tmp_path, caplog
+):
+    """There the rule is asked with the shop's own brand: the further line of one title
+    and one address is the move under that brand, and none names the title's house."""
+    title = "Amber Heath for Men EDP 100ml by Velmora"
+    today = "fragrances|testhouse|amber-heath-velmora|EDP"
+    women = _stored(today, TH, "Amber Heath for Women EDP by Velmora", TWO)
+    words = {"copy": "true", "stored": [*STORE, women]}
+    shops = {TWO: [_listing(0, title)]}
+    rig = _run(monkeypatch, tmp_path, caplog, shops, split="true", **words)
+    moves = _said(rig)
+    assert [move["word"] for move in moves] == ["own_house", "own_gender"]
+    assert {(move["title"], move["address"]) for move in moves} == {(title, "page-0")}
+    own = today.replace("|EDP", "~testhouse~men~bottle|EDP")
+    assert _ids(rig) == [today] and [move["to_id"] for move in moves][1] == own
+    ids = [(move["from_id"], move["to_id"]) for move in moves]
+    assert ids == [(today, AMBER), (today, own)]
+
+
+@pytest.mark.parametrize(
+    "odd, lost",
+    [
+        ({}, "from_id"),  # the maker of the ids breaks
+        ({"brand": 7, "from_name": 7}, "from_id"),
+        ({"to_name": 7}, "to_id"),
+    ],
+)
+def test_ck2b_p2_5_h37_a_fault_while_an_id_is_made_costs_that_id_alone(
+    monkeypatch, tmp_path, caplog, odd, lost
+):
+    """Every line of the shop goes out, and the other id stands in its own."""
+    assert importlib.util.find_spec(MODULE), "the rule's module is missing"
+    kb, rule = d09._mods()[0].kb_leaf(), importlib.import_module(MODULE).KeyJoin
+    make, ended = kb.kb_product_id, rule.shop_ended
+    today = make(TH, AMBER_TITLE)
+
+    def broken(brand, title, *more):
+        # the shop's own brand is not asked for this listing in a night that files
+        if (brand, title) == (TH, AMBER_TITLE):
+            raise RecursionError("invented")
+        return make(brand, title, *more)
+
+    def changed(self, ok):
+        moves = ended(self, ok)
+        for move in moves:
+            move.update(odd if move["word"] == "own_house" else {})
+        return moves
+
+    if not odd:
+        monkeypatch.setattr(kb, "kb_product_id", broken)
+    monkeypatch.setattr(rule, "shop_ended", changed)
+    shops = {TWO: [_listing(0, AMBER_TITLE), _listing(1, MEN)]}
+    rig = _run(monkeypatch, tmp_path, caplog, shops, split="apply", copy="true")
+    assert not [line for line in rig.lines if " key_rule_skipped " in line]
+    assert _ids(rig) == [AMBER, OWN_MEN]
+    moves = _said(rig)
+    assert [move["word"] for move in moves] == ["own_house", "own_gender"]
+    house, own = moves
+    assert (own["from_id"], own["to_id"]) == (EMBER, OWN_MEN) and house[lost] is None
+    shop = _line(rig, "key_shop host=" + TWO)
+    assert _numbers(shop)["own_house"] == 1 and shop.endswith(" logged 2 of 2")
+    ids = {"from_id": today, "to_id": AMBER, lost: None}
+    assert {name: house[name] for name in ids} == ids
+
+
+# ------------------------------------------------- the moves that all have a line
+@pytest.mark.parametrize(
+    "join, stored, word",
+    [
+        ("apply", [SPELT_STORED], "join_by_key"),
+        ("apply", [WOMEN_STORED, SPELT_STORED], "split_by_key"),
+        (None, [WOMEN_STORED, SPELT_STORED], "split_by_key"),
+        ("true", [WOMEN_STORED, SPELT_STORED], "split_by_key"),
+    ],
+)
+def test_ck2b_p2_5_h30_every_move_by_the_key_has_its_line(
+    monkeypatch, tmp_path, caplog, join, stored, word
+):
+    """More of them in one shop than the rule hands out of another word."""
+    shops = {ONE: _sizes(BY_KEY, 14)}
+    words = {"split": "apply", "join": join, "stored": stored}
+    rig = _run(monkeypatch, tmp_path, caplog, shops, **words)
+    assert set(_ids(rig)) == {SPELT} and _total(rig, word) == [14]
+    moves = _said(rig, ONE)
+    assert {move["word"] for move in moves} == {word}
+    assert sorted(m["title"] for m in moves) == sorted(BY_KEY % n for n in range(3, 17))
+    for name in ("key_shop", "key_total"):
+        assert _line(rig, name).endswith(" logged 14 of 14")
+
+
+@pytest.mark.parametrize(
+    "word, title, stored",
+    [
+        ("split_by_key", BY_KEY, [WOMEN_STORED, SPELT_STORED]),
+        ("join_by_key", BY_KEY, [SPELT_STORED]),
+        ("own_house", TO_HOUSE, [WOMEN_STORED, AMBER_STORED]),
+    ],
+)
+def test_ck2b_p2_5_h31_other_moves_take_no_room_from_these(
+    monkeypatch, tmp_path, caplog, word, title, stored
+):
+    """The old id of such a move stands in its line alone. So the last shop's have their
+    lines, also when the other moves of the night have used up their own number."""
+    _common, fw = d09._mods()
+    monkeypatch.setattr(fw, "KEY_MOVE_LINES", 3)
+    last = [*_sizes(title, 4), _listing(9, APART % 9)]
+    shops = {ONE: _sizes(APART, 5), TWO: last}
+    words = {"split": "apply", "join": "apply", "copy": "true"}
+    stored = [*stored, CEDAR_STORED]
+    rig = _run(monkeypatch, tmp_path, caplog, shops, stored=stored, **words)
+    assert _total(rig, "own_gender", word) == [6, 4]
+    assert [move["word"] for move in _said(rig, ONE)] == ["own_gender"] * 3
+    assert _line(rig, "key_shop host=" + ONE).endswith(" logged 3 of 5")
+    assert [move["word"] for move in _said(rig, TWO)] == [word] * 4
+    assert _line(rig, "key_shop host=" + TWO).endswith(" logged 4 of 5")
+    assert _line(rig, "key_total").endswith(" logged 7 of 10")
+
+
+def test_ck2b_p2_5_h32_a_cut_of_their_own_room_is_never_silent(
+    monkeypatch, tmp_path, caplog
+):
+    """One room for the three words in the whole night. What is cut there stands in the
+    shop's line and in the last, and takes nothing from the other moves."""
+    _common, fw = d09._mods()
+    assert d09._attr(fw, "KEY_MOVE_ROOM") == 4000
+    monkeypatch.setattr(fw, "KEY_MOVE_ROOM", 3)
+    monkeypatch.setattr(fw, "KEY_MOVE_LINES", 4)
+    both = _sizes(TO_HOUSE, 2) + _sizes(APART, 2)
+    shops = {ONE: _sizes(BY_KEY, 2), TWO: both, FAR: _sizes(APART, 2)}
+    stored = STORE + [SPELT_STORED, CEDAR_STORED]
+    words = {"split": "apply", "join": "apply", "copy": "true", "stored": stored}
+    rig = _run(monkeypatch, tmp_path, caplog, shops, **words)
+    assert _total(rig, "split_by_key", "own_house", "own_gender") == [2, 2, 4]
+    ends = {host: _line(rig, "key_shop host=" + host) for host in shops}
+    ends = {host: line.split(" logged ")[1] for host, line in ends.items()}
+    assert ends == {ONE: "2 of 2", TWO: "3 of 4", FAR: "2 of 2"}
+    assert [len(_moves(rig, host)) for host in shops] == [2, 3, 2]
+    assert _line(rig, "key_total").endswith(" logged 7 of 8")
+
+
+def test_ck2b_p2_5_h39_a_full_room_cuts_the_last_shops_moves_too(
+    monkeypatch, tmp_path, caplog
+):
+    """STATED LIMIT: the first shop has more moves by the key than the room holds. A move
+    to the title's house in the last shop then has no line, though the other moves have
+    used nothing of their own number. The shop's line and the last one say it."""
+    _common, fw = d09._mods()
+    assert d09._attr(fw, "KEY_MOVE_ROOM") > 12
+    monkeypatch.setattr(fw, "KEY_MOVE_ROOM", 12)
+    shops = {ONE: _sizes(BY_KEY, 14), TWO: _sizes(TO_HOUSE, 1)}
+    words = {"split": "apply", "join": "apply", "copy": "true"}
+    stored = [*STORE, SPELT_STORED]
+    rig = _run(monkeypatch, tmp_path, caplog, shops, stored=stored, **words)
+    assert _total(rig, "split_by_key", "own_house", "own_gender") == [14, 1, 0]
+    ends = [_line(rig, "key_shop host=" + host).split(" logged ")[1] for host in shops]
+    assert ends == ["12 of 14", "0 of 1"]
+    assert [len(_moves(rig, host)) for host in shops] == [12, 0]
+    assert _line(rig, "key_total").endswith(" logged 12 of 15")
+
+
+def test_ck2b_p2_5_h40_a_listing_of_another_brand_takes_no_place_in_that_room(
+    monkeypatch, tmp_path, caplog
+):
+    """CONTROL: its old id stands in the new one, in front of the mark. So its line counts
+    with the other moves, and there is none once their number is used up."""
+    _common, fw = d09._mods()
+    monkeypatch.setattr(fw, "KEY_MOVE_LINES", 3)
+    birch = "fragrances|testhouse|birch-grove|EDP"
+    stored = [WOMEN_STORED, CEDAR_STORED, _stored(birch, "Velmora", "Birch Grove EDP")]
+    shops = {ONE: _sizes(APART, 5), TWO: [_listing(0, "Birch Grove EDP 90ml")]}
+    words = {"split": "apply", "join": "apply", "stored": stored}
+    rig = _run(monkeypatch, tmp_path, caplog, shops, **words)
+    assert _total(rig, "own_gender", "own_brand") == [5, 1]
+    assert (len(_moves(rig, ONE)), _moves(rig, TWO)) == (3, [])
+    assert _line(rig, "key_shop host=" + TWO).endswith(" logged 0 of 1")
+    assert _line(rig, "key_total").endswith(" logged 3 of 6")
+    alone = _run(monkeypatch, tmp_path, caplog, {TWO: shops[TWO]}, **words)
+    (move,) = _said(alone)
+    own = birch.replace("|EDP", "~testhouse~bottle|EDP")
+    assert (move["word"], move["from_id"], move["to_id"]) == ("own_brand", birch, own)
+
+
+def test_ck2b_p2_5_h33_both_kinds_of_moves_go_out_in_the_same_blocks(
+    monkeypatch, tmp_path, caplog
+):
+    """CONTROL: one list in the rule's own order, and a wait in front of each block."""
+    _common, fw = d09._mods()
+    monkeypatch.setattr(fw, "KEY_MOVE_BLOCK", 2)
+    waits = []
+
+    async def sleep(seconds):
+        lines = [record.getMessage() for record in caplog.records]
+        if seconds:  # the bench's own fetch gives way with a wait of nothing
+            waits.append((seconds, len([x for x in lines if " key_move " in x])))
+
+    monkeypatch.setattr(fw.asyncio, "sleep", sleep)
+    shops = {ONE: _sizes(BY_KEY, 3) + _sizes(APART, 2), TWO: _sizes(APART, 1)}
+    stored = [WOMEN_STORED, SPELT_STORED, CEDAR_STORED]
+    rig = _run(monkeypatch, tmp_path, caplog, shops, split="true", stored=stored)
+    words = [move["word"] for move in _said(rig, ONE)]
+    assert words == ["own_gender", "split_by_key"] * 2 + ["split_by_key"]
+    assert waits == [(1, 0), (1, 2), (1, 4), (1, 5)]
+
+
+@pytest.mark.parametrize("page", ["page-a", None])
+def test_ck2b_p2_5_h38_one_title_and_one_address_are_one_line(
+    monkeypatch, tmp_path, caplog, page
+):
+    """CONTROL, STATED LIMIT: two listings of one shop. Without an address the title
+    alone ties them. The counts hold both."""
+    feed = [_listing(n, MEN, handle=page) for n in range(2)]
+    rig = _run(monkeypatch, tmp_path, caplog, {ONE: feed}, split="true")
+    assert _total(rig, "own_gender") == [2] and len(_moves(rig)) == 1
+    assert _line(rig, "key_shop host=" + ONE).endswith(" logged 1 of 1")
 
 
 def test_ck2b_p2_5_h12_the_products_are_read_page_by_page_in_one_order(
@@ -721,6 +1065,36 @@ def test_ck2b_p2_5_h18_the_old_price_of_a_moved_listing(
     assert EMBER not in _shown(monkeypatch, shelf)
 
 
+@pytest.mark.parametrize(
+    "split, join, filed",
+    [(None, None, EMBER), ("true", "true", EMBER), ("apply", "true", OWN_MEN)],
+)
+def test_ck2b_p2_5_h34_the_next_written_reading_undoes_a_night(
+    monkeypatch, tmp_path, caplog, split, join, filed
+):
+    """CONTROL: both switches absent, or at the word that counts. The shop's next reading
+    that is written files the listing as before the rule, a failed one changes nothing.
+    The product with a mark stays, and its price grows old. The join switch alone at
+    that word does not bring this listing back: it was set apart, not joined."""
+    shelf, shops = Shelf(), {SHOP: [_listing(0, MEN)]}
+    words = {"split": "apply", "join": "apply", "shelf": shelf}
+    _run(monkeypatch, tmp_path, caplog, shops, **words)
+    assert _shown(monkeypatch, shelf) == {OWN_MEN}
+    words = {"split": split, "join": join, "shelf": shelf}
+    shelf.nights_later()
+    failed = _run(monkeypatch, tmp_path, caplog, {SHOP: BUSY}, **words)
+    assert _ids(failed) == [] and _shown(monkeypatch, shelf) == {OWN_MEN}
+    shelf.nights_later()
+    old = dict(shelf.rows[0])
+    rig = _run(monkeypatch, tmp_path, caplog, shops, **words)
+    assert _ids(rig) == [filed] and _shown(monkeypatch, shelf) == {filed}
+    assert OWN_MEN in shelf.products
+    assert (shelf.rows[0] == old) == (filed == EMBER)
+    assert old["variant_id"] == OWN_MEN + "|100"
+    for one in (failed, rig):
+        assert "delete" not in {query.kind() for query in one.client.executed}
+
+
 # ------------------------------------------------------- the other ends of a walk
 @pytest.mark.parametrize(
     "word, mode, shops",
@@ -766,6 +1140,19 @@ def test_ck2b_p2_5_h20_a_house_that_gives_no_id_loses_no_listing(
     counted = _run(monkeypatch, tmp_path, caplog, {TWO: feed}, **words)
     for one in (rig, counted):
         assert _total(one, "own_house", "own_house_unsure") == [1, 1]
+
+
+@pytest.mark.parametrize("page", [["a", "b"], {"a": 1}, 7, None])
+def test_ck2b_p2_5_h35_a_page_address_that_is_no_text(
+    monkeypatch, tmp_path, caplog, page
+):
+    """CONTROL: the listing goes to the title's house all the same, and has its line."""
+    shops = {TWO: [_listing(0, AMBER_TITLE, handle=page)]}
+    rig = _run(monkeypatch, tmp_path, caplog, shops, split="apply", copy="true")
+    assert _total(rig, "own_house", "own_house_unsure") == [1, 0]
+    assert _ids(rig) == [AMBER]
+    lines = [(move["word"], move["address"]) for move in _said(rig)]
+    assert lines == [("own_house", page)]
 
 
 def test_ck2b_p2_5_h25_a_title_that_breaks_the_rule_costs_nothing(
