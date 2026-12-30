@@ -36,6 +36,7 @@ from app.services import jsonld_widen as _jsonld_widen
 # extract_price_from_training_data log a CONSTANT %-template with
 # exc_summary(e) (the type survives an empty str(e)). log_scrub is a leaf.
 from app.services.log_scrub import exc_summary
+from app.services.link_address import short_link_product
 
 logger = logging.getLogger(__name__)
 
@@ -2679,6 +2680,8 @@ If this is a cross-tier comparison, frame it as "different products for differen
         # claim about a product whose card renders "Pricing lands…".
         _p1 = _verdict_safe_product(_scrub_youtube_signal_if_off(_scrub_consult_quotes_if_off(product1)), category)
         _p2 = _verdict_safe_product(_scrub_youtube_signal_if_off(_scrub_consult_quotes_if_off(product2)), category)
+        # LINK-STORE: a product of a link comparison is read with its address in the short form.
+        _p1, _p2 = short_link_product(_p1), short_link_product(_p2)
         user_msg = f"""<USER_INPUT>
 PRODUCT 1:
 {neutralize_prompt_tags(json.dumps(_p1, indent=2))}

@@ -210,14 +210,14 @@ def _run_off(monkeypatch, client, flag, *, v2=None, verb="POST", **kw):
 @pytest.mark.parametrize("flag", OFF_VALUES)
 def test_p01_off_v1_success_body_is_the_base_literal(monkeypatch, client, caplog, flag, verb):
     """PIN P01: flag OFF on V1 (guard, gate, resolver, egress stop ON): the success
-    body equals the base literal; the save query is f"{url1} vs {url2}"; no retry, no
-    resolver call; the base fetch headers and 30 s timeout; the base verdict kwargs."""
+    body equals the base literal; the save query is the stripped _url_log_query form; no
+    retry, no resolver call; the base fetch headers and 30 s timeout; the base verdict kwargs."""
     caplog.set_level(logging.INFO)
     resp, h = _run_off(monkeypatch, client, flag, verb=verb)
     assert resp.status_code == 200, (resp.status_code, resp.text[:300])
     assert resp.json() == P01_BODY, resp.json()
     assert len(h.ledger.saves) == 1, h.ledger.saves
-    assert h.ledger.saves[0].get("query") == f"{URL1} vs {URL2}", h.ledger.saves[0]
+    assert h.ledger.saves[0].get("query") == url_routes._url_log_query(URL1, URL2), h.ledger.saves[0]
     assert h.retry_calls == [] and h.resolver_calls == [], (h.retry_calls, h.resolver_calls)
     assert tuple(sorted(h.gen_calls[0])) == P01_GEN_KWARGS, h.gen_calls
     _assert_base_requests(h)
@@ -233,7 +233,7 @@ def test_p02_off_v2_success_body_is_the_base_literal(monkeypatch, client, caplog
     assert resp.status_code == 200, (resp.status_code, resp.text[:300])
     assert resp.json() == P02_BODY, resp.json()
     assert len(h.ledger.saves) == 1, h.ledger.saves
-    assert h.ledger.saves[0].get("query") == f"{URL1} vs {URL2}", h.ledger.saves[0]
+    assert h.ledger.saves[0].get("query") == url_routes._url_log_query(URL1, URL2), h.ledger.saves[0]
     assert h.retry_calls == [] and h.resolver_calls == [], (h.retry_calls, h.resolver_calls)
     assert tuple(sorted(h.gen_calls[0])) == P02_GEN_KWARGS, h.gen_calls
     _assert_base_requests(h)

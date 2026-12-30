@@ -5,7 +5,6 @@ import asyncio
 import logging
 import time
 from typing import Dict, Optional
-from urllib.parse import urlsplit
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field, HttpUrl
 from starlette.requests import Request
@@ -20,6 +19,7 @@ from app.middleware.rate_limiter import limiter
 from app.utils.url_validator import _validate_url_offloop_or_sync
 # D03b: the ONE banned-host list, asked before the address guard with no switch.
 from app.services.deny_hosts import is_denied_url
+from app.services.link_address import short_address, with_short_addresses
 
 from app.services.url_extraction_service import (
     extract_from_url,
@@ -235,16 +235,7 @@ def _url_log_query(url1, url2) -> str:
     path; the query string, the fragment AND the userinfo (`user:pass@`) are
     DROPPED -- tracking/session tokens and credentials never land in an
     analytics table. A malformed url gives '' for its half, never a raise."""
-    def _one(u) -> str:
-        try:
-            p = urlsplit(u if isinstance(u, str) else "")
-            _ = p.port  # ValueError on a malformed port
-        except ValueError:
-            return ""
-        if not p.scheme or not p.hostname:
-            return ""
-        return f"{p.scheme}://{p.netloc.rpartition('@')[2]}{p.path}"
-    return f"{_one(url1)} vs {_one(url2)}"
+    return f"{short_address(url1)} vs {short_address(url2)}"
 
 
 # W4-13 T8, post-green ruling R9(a): the '<2 products' exit's message is a
@@ -404,12 +395,14 @@ async def _compare_urls_metered(
         logger.info("[RESULT_GATE] refused input=%s reason=%s", "url", _refusal.get("reason"))
         _surface_comparison_failure(_refusal)
 
+    # LINK-STORE: what is kept of the answer holds each address in its short form; the
+    # answer itself keeps them as they were given.
+    kept = with_short_addresses(result, (url1, url2))
     if paid_route_metering_enabled() and user_id:
         fire_and_forget(
             save_comparison_and_track_cohort(
-                full_response=result,
-                # INC-U1: the stripped form under the flag (no query, fragment, userinfo).
-                query=_url_log_query(url1, url2) if link_result else f"{url1} vs {url2}",
+                full_response=kept,
+                query=_url_log_query(url1, url2),
                 input_type="url", user_id=user_id,
             ),
             label="save_comparison.url",
@@ -428,7 +421,7 @@ async def _compare_urls_metered(
 
     # B1 (S80): the route's own wall as compare_ms (the envelope has no elapsed_ms).
     capture_result_status(result, "url", compare_ms=int((time.time() - _start) * 1000))
-    _compare_runs.record_compare_run(result, "url", compare_ms=int((time.time() - _start) * 1000))  # S81-22
+    _compare_runs.record_compare_run(kept, "url", compare_ms=int((time.time() - _start) * 1000))  # S81-22
     return result
 
 

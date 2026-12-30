@@ -1072,7 +1072,8 @@ def _l_off_row(monkeypatch, client, caplog, *, flag, g, v2, pair):
     assert want, ("literal not measured", pair, v2)
     assert resp.json() == want, resp.json()
     assert len(h.ledger.saves) == 1, h.ledger.saves
-    assert h.ledger.saves[0].get("query") == f"{URL1} vs {URL2}", h.ledger.saves[0]
+    short = url_routes._url_log_query(URL1, URL2)
+    assert h.ledger.saves[0].get("query") == short, h.ledger.saves[0]
     assert h.retry_calls == [] and h.resolver_calls == [], (
         h.retry_calls,
         h.resolver_calls,
@@ -1092,7 +1093,7 @@ def test_b05_mix_l_off_g_on_body_is_the_base_literal(
 ):
     """PIN B05: L in each OFF spelling with G ON (the guard, gate, resolver and egress
     stop ON; V1 and V2): the body equals the base literal (sar-bhd measured here,
-    bhd-bhd the frozen P01 / P02 literals), the save query is f"{url1} vs {url2}", no
+    bhd-bhd the frozen P01 / P02 literals), the save query is the stripped form, no
     URL_PAGE_READ line, and the new reader is never called."""
     _l_off_row(monkeypatch, client, caplog, flag=flag, g=g, v2=v2, pair=pair)
 
