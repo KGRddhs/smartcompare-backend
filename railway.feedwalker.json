@@ -15,6 +15,7 @@
       "app/services/deny_hosts.py",
       "scripts/feed_row_rules.py",
       "scripts/feed_text_read.py",
+      "scripts/feed_list_strength.py",
       "scripts/feed_shop_words.py",
       "scripts/copy_marks.py",
       "app/services/robots_eval.py",
