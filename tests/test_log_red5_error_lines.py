@@ -215,6 +215,18 @@ def test_b6_a_typed_text_in_an_address(monkeypatch, typed, text, left):
     + [
         ("Bearer", "for Bearer %s at a.test" % token, "for CODE [redacted] at a.test")
         for token in ("zq7.zq7", "7077", "ZQ-QZ")
+    ]
+    + [
+        (
+            "Bearer",
+            "for Bearer zq7.zq7 at a.test, token zq7.zq7 is old",
+            "for CODE [redacted] at a.test, token [redacted] is old",
+        ),
+        (
+            "212",
+            "id 9c4e: %s212c4e here" % (HEX[:20] + HEX[:12]),
+            "id 9c4e: [TOKEN_REDACTED]CODE[redacted] here",
+        ),
     ],
 )
 def test_b7_a_typed_text_in_a_key_leaves_nothing_of_it(monkeypatch, typed, text, left):
@@ -244,6 +256,10 @@ def test_b10_a_long_text_is_read_to_a_limit(monkeypatch):
     monkeypatch.setattr(typed_text, "hide", noted)
     said = _said(monkeypatch, TYPED, TYPED + " is not known" + "." * 400_000)
     assert said.startswith("CODE is not known...") and max(read) == 32_768
+
+
+def test_b10b_short_words_fill_a_line(monkeypatch):
+    assert _said(monkeypatch, TYPED, TYPED + " a" * 300) == "CODE" + " a" * 90
 
 
 def test_b11_the_rest_of_a_typed_text_at_that_limit(monkeypatch):

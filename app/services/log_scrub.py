@@ -104,15 +104,17 @@ def _hidden_and_cleaned(text: str) -> str:
     """LOG-RED-5: the typed texts of the request are hidden in ``text`` as it came, since the cleaning can change one
     so that ``typed_text`` does not know it any more; then the text is cleaned. But a typed text can also be a part of
     a key, or the word in front of it, and once that is hidden the cleaning does not know the key. So the text is
-    cleaned as it came, too, and a word stays only when it stands in a word of that second text, or when it has no
-    letter and no digit. Behind each cleaning the typed texts are hidden once more: it can bring the parts of one
-    together."""
+    cleaned as it came, too, and a word stays only when it stands in the words of that second text as often as here,
+    or when it has no letter and no digit. Behind each cleaning the typed texts are hidden once more: it can bring the
+    parts of one together. In such a text no more is looked at than one line can say."""
     text = text[: 2 * _EXC_SUMMARY_SCRUB_CAP]  # so that a typed text across the end of what is cleaned is known, too
     hidden, cleaned = typed_text.hide(text), typed_text.hide(_cleaned(text))
     if hidden != text:
-        words = " ".join(_BETWEEN_WORDS_RE.split(cleaned)[::2])
         parts = _BETWEEN_WORDS_RE.split(typed_text.hide(_cleaned(hidden)))
-        parts[::2] = [w if w in words or not _LETTER_RE.search(w) else "[redacted]" for w in parts[::2]]
+        here, there = " ".join(parts[::2]), " ".join(_BETWEEN_WORDS_RE.split(cleaned)[::2])
+        parts = parts[: 2 * _SAFE_EXC_MAX_CHARS]
+        stays = [here.count(w) <= there.count(w) or not _LETTER_RE.search(w) for w in parts[::2]]
+        parts[::2] = [w if stay else "[redacted]" for w, stay in zip(parts[::2], stays)]
         cleaned = "".join(parts)
     return cleaned
 
