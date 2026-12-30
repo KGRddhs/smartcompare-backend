@@ -2237,7 +2237,7 @@ def build_verdict_prompt(
         from app.services.verdict_exemplar_loader import build_exemplar_block
         base += build_exemplar_block(category)
     except Exception as exc:  # noqa: BLE001 — exemplar injection is best-effort
-        logger.warning("verdict exemplar injection failed: %s", exc)
+        logger.warning("verdict exemplar injection failed: %s", exc_summary(exc))
 
     # A-L4.2 — inject top-3 pain-workflow constraints + decision-style hint
     try:
@@ -2248,7 +2248,7 @@ def build_verdict_prompt(
         base += build_pain_workflow_block(user_cohort)
         base += build_decision_style_block(user_cohort)
     except Exception as exc:  # noqa: BLE001 — pain-workflow injection is best-effort
-        logger.warning("pain_workflow injection failed: %s", exc)
+        logger.warning("pain_workflow injection failed: %s", exc_summary(exc))
 
     if comparison_quality == "weird":
         base += _WEIRD_VERDICT_INSTRUCTION

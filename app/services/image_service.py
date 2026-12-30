@@ -412,7 +412,7 @@ async def get_product_image_url(
                     response = await search_images(_rel.query(), num_results=_rel.num())
             except Exception as e:
                 _outcome = "error:" + type(e).__name__
-                logger.warning("[image] Tier 1 Serper Images raised: %r", e)
+                logger.warning("[image] Tier 1 Serper Images raised: %s", exc_summary(e))
                 response = None
 
             if isinstance(response, dict):
@@ -447,7 +447,7 @@ async def get_product_image_url(
                 gpt_url = await extract_image_via_gpt(name, organic_results)
             except Exception as e:
                 _outcome = "error:" + type(e).__name__
-                logger.warning("[image] Tier 3 orchestrator caught: %r", e)
+                logger.warning("[image] Tier 3 orchestrator caught: %s", exc_summary(e))
                 gpt_url = None
             if _is_valid_image_url(gpt_url) and (
                     _rel is None or _rel.accept_pick(gpt_url.strip(), organic_results)):
@@ -676,7 +676,7 @@ async def get_product_image_url_late(
                     response = await search_images(_rel.query(), num_results=_rel.num())
             except Exception as e:  # noqa: BLE001 - the base tier's arm
                 _outcome = "error:" + type(e).__name__
-                logger.warning("[image] Tier 1 Serper Images raised: %r", e)
+                logger.warning("[image] Tier 1 Serper Images raised: %s", exc_summary(e))
                 response = None
             finally:
                 _cur = asyncio.current_task()
@@ -722,7 +722,7 @@ async def get_product_image_url_late(
                     gpt_url = await extract_image_via_gpt(name, organic)
                 except Exception as e:  # noqa: BLE001 - the base tier's arm
                     _outcome = "error:" + type(e).__name__
-                    logger.warning("[image] Tier 3 orchestrator caught: %r", e)
+                    logger.warning("[image] Tier 3 orchestrator caught: %s", exc_summary(e))
                     gpt_url = None
                 if _is_valid_image_url(gpt_url) and (
                         _rel is None or _rel.accept_pick(gpt_url.strip(), organic)):

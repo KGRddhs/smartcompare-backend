@@ -42,6 +42,7 @@ logger = logging.getLogger(__name__)
 BRIGHTDATA_URL = "https://api.brightdata.com/request"
 _GOOGLE_SEARCH = "https://www.google.com/search"
 from app.services.adapter_timeouts import adapter_timeout
+from app.services.log_scrub import exc_summary
 # M13-34: Bright Data SERP proxies a real Google fetch (1-5s) but its 20s ceiling
 # sat ABOVE the 15s _PRICE_RACE_TIMEOUT, so the Serper-depletion fallback could
 # only ever return after the race had cancelled. Clamp under the race.
@@ -210,7 +211,7 @@ async def _bd_post(query: str, *, country: str, num: int, shopping: bool) -> Opt
             )
         return parsed
     except Exception as e:  # noqa: BLE001 — fallback must never break the compare
-        logger.warning("[brightdata] request failed for %r: %s", query[:60], e)
+        logger.warning("[brightdata] request failed for %r: %s", query[:60], exc_summary(e))
         return None
 
 

@@ -437,7 +437,7 @@ def _serper_budget_ok() -> bool:
     try:
         allowed = serper_gate_allows()
     except Exception as e:  # noqa: BLE001 — never let the gate break the call
-        logger.warning("[BUDGET] serper gate unavailable (%s) — failing open", e)
+        logger.warning("[BUDGET] serper gate unavailable (%s) — failing open", exc_summary(e))
         allowed = True
     ttl = _serper_gate_cache_ttl()
     _serper_gate_cache = (now + ttl, allowed) if ttl > 0 else None
@@ -484,7 +484,7 @@ def _serper_breaker_closed() -> bool:
     try:
         closed = is_circuit_closed("serper")
     except Exception as e:  # noqa: BLE001 — a monitoring failure must not block calls
-        logger.warning("[CIRCUIT] serper breaker check failed (%s) — failing open", e)
+        logger.warning("[CIRCUIT] serper breaker check failed (%s) — failing open", exc_summary(e))
         closed = True
     ttl = _serper_gate_cache_ttl()
     _serper_breaker_cache = (now + ttl, closed) if ttl > 0 else None
@@ -499,7 +499,7 @@ def _serper_record_failure() -> None:
     try:
         record_failure("serper")
     except Exception as e:  # noqa: BLE001
-        logger.warning("[CIRCUIT] serper record_failure failed: %s", e)
+        logger.warning("[CIRCUIT] serper record_failure failed: %s", exc_summary(e))
     finally:
         _reset_serper_breaker_cache()
 
@@ -512,7 +512,7 @@ def _serper_record_success() -> None:
     try:
         record_success("serper")
     except Exception as e:  # noqa: BLE001
-        logger.warning("[CIRCUIT] serper record_success failed: %s", e)
+        logger.warning("[CIRCUIT] serper record_success failed: %s", exc_summary(e))
     finally:
         _reset_serper_breaker_cache()
 
@@ -838,7 +838,7 @@ async def search_web(
     except Exception as e:
         logger.error("Search error: %s", exc_summary(e))
         if _brightdata_enabled():
-            logger.info("[brightdata] Serper /search failed (%s) — fallback", str(e)[:60])
+            logger.info("[brightdata] Serper /search failed (%s) — fallback", exc_summary(e)[:60])
             return await bd_search_web(query, num_results, country)
         return {"organic": [], "error": str(e)}
 
@@ -1187,7 +1187,7 @@ async def search_price_organic(
     except Exception as e:
         logger.error("Price organic search error: %s", exc_summary(e))
         if _brightdata_enabled():
-            logger.info("[brightdata] Serper price-organic failed (%s) — fallback", str(e)[:60])
+            logger.info("[brightdata] Serper price-organic failed (%s) — fallback", exc_summary(e)[:60])
             return {**(await bd_search_web(search_query, 10, country)), "query": search_query}
         return {"organic": [], "error": str(e)}
 
@@ -1310,10 +1310,7 @@ async def search_images(
         # PYTHON-FASTAPI-M/-K, super-low actionability, 0 users) and include the
         # exception TYPE so an empty str(e) (some httpx/transient errors carry no
         # message) is still debuggable.
-        logger.warning(
-            f"Image search failed (non-critical, placeholder fallback): "
-            f"{type(e).__name__}: {e}"
-        )
+        logger.warning("Image search failed (non-critical, placeholder fallback): %s", exc_summary(e))
         return {"images": [], "error": str(e)}
 
 

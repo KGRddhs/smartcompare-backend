@@ -27,8 +27,9 @@ from uvicorn.config import LOGGING_CONFIG
 
 from app.api import image_routes
 from app.middleware import error_handler, logging_config
-from app.services import content_safety_service, log_scrub, openai_service
-from app.services import sentry_service
+from app.services import brightdata_service, content_safety_service
+from app.services import firecrawl_service, image_service, log_scrub, openai_service
+from app.services import sentry_service, serper_service, zyte_service
 from app.services import structured_comparison_service as scs
 from app.services.log_scrub import exc_summary
 from app.utils import typed_text
@@ -572,6 +573,72 @@ def test_e4_the_place_is_the_one_of_the_fault(monkeypatch, printed):
     assert "json.loads(" in source[int(number) - 1]
 
 
+# ------------------------------------------- the calls to the search and to other services
+SHOP = "https://shop.example.test/a"
+CALLS = {
+    "[FIRECRAWL] Error: ": lambda: firecrawl_service.scrape_page(SHOP),
+    "[FIRECRAWL] Error:  ": lambda: firecrawl_service.scrape_page_with_status(SHOP),
+    "[brightdata] request failed for 'a b': ": lambda: brightdata_service._bd_post(
+        "a b", country="bh", num=1, shopping=False
+    ),
+    "[ZYTE] transport error for %s (attempt 1/1): "
+    % SHOP: lambda: zyte_service._zyte_extract(SHOP, {}),
+}
+
+
+@pytest.mark.parametrize("kind", ["stars", "cause", "address", "long"])
+@pytest.mark.parametrize("start", CALLS)
+def test_f1_a_call_that_fails(monkeypatch, printed, start, kind):
+    error = ERRORS[kind]()
+    client = SimpleNamespace(post=_fails(error))
+
+    class Client:
+        def __init__(self, **_kwargs):
+            pass
+
+        async def __aenter__(self):
+            return client
+
+        async def __aexit__(self, *_error):
+            return False
+
+    monkeypatch.setattr(httpx, "AsyncClient", Client)
+    for name in "FIRECRAWL_API_KEY", "BRIGHTDATA_API_KEY", "BRIGHTDATA_ZONE":
+        monkeypatch.setenv(name, "a")
+    monkeypatch.setenv("ZYTE_API_KEY", "a")
+    monkeypatch.setenv("ZYTE_RETRIES", "1")
+    monkeypatch.setenv("ZYTE_RETRY_BACKOFF", "0")
+    assert asyncio.run(CALLS[start]()) in (None, (None, 0))
+    lines = printed()
+    _no_secret(lines)
+    start = start.rstrip() + " "
+    (line,) = [one for one in lines if one["message"].startswith(start)]
+    assert line["message"] == start + SAID[kind] and line["level"] == "WARNING"
+
+
+@pytest.mark.parametrize("kind", ["stars", "cause", "address", "long"])
+def test_f2_the_calls_for_a_picture(monkeypatch, printed, kind):
+    error = ERRORS[kind]()
+    monkeypatch.setattr(serper_service, "_active_serper_key", lambda: "a")
+    monkeypatch.setattr(serper_service, "_serper_budget_ok", lambda: True)
+    monkeypatch.setattr(serper_service, "_serper_post", _fails(error))
+    assert asyncio.run(serper_service.search_images("a"))["images"] == []
+    monkeypatch.setattr(image_service, "try_consume_serper_image_credit", lambda _: 1)
+    monkeypatch.setattr(image_service, "search_images", _fails(error))
+    monkeypatch.setattr(image_service, "extract_image_via_gpt", _fails(error))
+    found = [{"link": SHOP, "snippet": "b"}]
+    call = image_service.get_product_image_url("a", organic_results=found)
+    assert asyncio.run(call) is None
+    lines = [one["message"] for one in printed() if one["level"] == "WARNING"]
+    _no_secret(lines)
+    starts = [
+        "Image search failed (non-critical, placeholder fallback): ",
+        "[image] Tier 1 Serper Images raised: ",
+        "[image] Tier 3 orchestrator caught: ",
+    ]
+    assert lines == [start + SAID[kind] for start in starts]
+
+
 # ------------------------------------------------- the server's own line and the reports
 def _uvicorn_handler():
     """The one that uvicorn makes at its start, out of its own settings."""
@@ -660,9 +727,43 @@ def _raw_lines(path, *levels):
         ("middleware/error_handler.py", ()),
         ("services/content_safety_service.py", ()),
         ("services/openai_service.py", ()),
+        ("services/extraction_service.py", ()),
+        ("services/image_service.py", ()),
+        ("services/serper_service.py", ()),
+        ("services/firecrawl_service.py", ()),
+        ("services/brightdata_service.py", ()),
+        ("services/zyte_service.py", ()),
         ("services/structured_comparison_service.py", ("error", "exception")),
     ],
     ids=lambda value: os.path.basename(value) if isinstance(value, str) else "",
 )
 def test_h1_no_line_holds_an_error_as_it_is(path, levels):
     assert _raw_lines(path, *levels) == []
+
+
+@pytest.mark.parametrize(
+    "path, start",
+    [
+        ("extraction_service", "verdict exemplar injection failed"),
+        ("extraction_service", "pain_workflow injection failed"),
+        ("image_service", "[image] Tier 1 Serper Images raised"),
+        ("image_service", "[image] Tier 3 orchestrator caught"),
+        ("serper_service", "[BUDGET] serper gate unavailable"),
+        ("serper_service", "[CIRCUIT] serper breaker check failed"),
+        ("serper_service", "[CIRCUIT] serper record_failure failed"),
+        ("serper_service", "[CIRCUIT] serper record_success failed"),
+        ("serper_service", "[brightdata] Serper /search failed"),
+        ("serper_service", "[brightdata] Serper price-organic failed"),
+    ],
+)
+def test_h2_a_line_that_no_row_drives_names_its_error(path, start):
+    tree = ast.parse((APP / "services" / (path + ".py")).read_text(encoding="utf-8"))
+    said = [
+        (handler.name, ast.unparse(call))
+        for handler in ast.walk(tree)
+        if isinstance(handler, ast.ExceptHandler)
+        for call, _values in red3._log_calls(handler)
+        if str(getattr(call.args[0], "value", "")).startswith(start)
+    ]
+    assert len(said) == (2 if path == "image_service" else 1)
+    assert all("exc_summary(%s)" % name in line for name, line in said)
