@@ -32,9 +32,9 @@ from app.services import api_budget_service as _llm_breaker
 from app.services import llm_router as _llm_router
 # D08 (ENABLE_JSONLD_RATING): the stdlib leaf by module attribute; the flag is read per call.
 from app.services import jsonld_widen as _jsonld_widen
-# Session 70 OAI_OBS R3.3 / C1 — extract_specs / extract_price /
-# extract_price_from_training_data log a CONSTANT %-template with
-# exc_summary(e) (the type survives an empty str(e)). log_scrub is a leaf.
+# Session 70 OAI_OBS R3.3 / C1, LOG-RED-4 — a model call that fails logs a
+# CONSTANT %-template with exc_summary(e) (the type survives an empty
+# str(e)). log_scrub is a leaf.
 from app.services.log_scrub import exc_summary
 
 logger = logging.getLogger(__name__)
@@ -42,8 +42,8 @@ logger = logging.getLogger(__name__)
 # W4-9 (PO-RECORDED-MEASURED-05, rulings R2(b)/(c)/(e)) — constant `error`
 # markers for the three catches whose result dict reaches a response body, an
 # SSE event, a persisted comparison row or the public share payload. str(e)
-# there carried OpenAI quota text + org ids; the raw text now goes ONLY to
-# logger.error(..., exc_info=True). Every consumer tests the key for
+# there carried OpenAI quota text + org ids; the log line has it as
+# exc_summary(e). Every consumer tests the key for
 # truthiness, so a non-empty constant preserves each branch.
 PARSE_PRODUCT_QUERY_ERROR = "product parsing unavailable"
 REVIEWS_EXTRACTION_ERROR = "reviews extraction unavailable"
@@ -1423,7 +1423,7 @@ async def classify_category_llm(texts: list) -> str:
     except Exception as e:
         # asyncio.TimeoutError is an Exception subclass (TimeoutError since 3.11),
         # so a cap breach is caught here and degrades to "other".
-        logger.warning(f"classify_category_llm failed, defaulting to 'other': {e}")
+        logger.warning("classify_category_llm failed, defaulting to 'other': %s", exc_summary(e))
         return "other"
 
 
@@ -1583,7 +1583,7 @@ async def parse_product_query(query: str) -> Tuple[Dict[str, Any], Dict[str, int
         elif isinstance(e, _llm_breaker.LLMUnavailableError):
             logger.warning("Product parsing error: %s", type(e).__name__)
         else:
-            logger.error(f"Product parsing error: {e}", exc_info=True)
+            logger.error("Product parsing error: %s", exc_summary(e))
         return {"products": [], "error": PARSE_PRODUCT_QUERY_ERROR}, {"prompt_tokens": 0, "completion_tokens": 0}
 
 
@@ -1922,7 +1922,7 @@ SEARCH CONTEXT:
         if isinstance(e, _llm_breaker.LLMUnavailableError):  # S81-04c (R-04C-1): by type, no text
             logger.warning("Reviews extraction error: %s", type(e).__name__)
         else:
-            logger.error(f"Reviews extraction error: {e}", exc_info=True)
+            logger.error("Reviews extraction error: %s", exc_summary(e))
         return {"average_rating": None, "error": REVIEWS_EXTRACTION_ERROR}, {"prompt_tokens": 0, "completion_tokens": 0}
 
 
@@ -2869,7 +2869,7 @@ Primary concern: {neutralize_prompt_tags(f"{concern}")}
         if isinstance(e, _llm_breaker.LLMUnavailableError):
             logger.warning("Comparison generation error: %s", type(e).__name__)
         else:
-            logger.error(f"Comparison generation error: {e}", exc_info=True)
+            logger.error("Comparison generation error: %s", exc_summary(e))
         return {"winner_index": 0, "error": COMPARISON_GENERATION_ERROR}, {"prompt_tokens": 0, "completion_tokens": 0}
 
 
