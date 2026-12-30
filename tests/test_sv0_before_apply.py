@@ -1,12 +1,12 @@
-"""What the stored price step answers where several of its switches are on together (rows A01 to A21).
+"""What the stored price step answers where several of its switches are on together (rows A01 to A28).
 
 Before ENABLE_KB_KEY_SERVE goes to "apply": a price that comes first only because an older one, or one
 that only warns, has held back another is asked the second question of ENABLE_SV0_LOWEST_FIRST too, and
 by the store key without that switch as well (A01 to A04, A08 to A10); after a fault in the order an
 early read still gives the price of today (A05); a word tells a price that the second question hides, in
-the count and where the key answers (A11 to A14, A19 to A21); a line tells a price whose listing says more or less
-than was asked (A06); and what the reading by the store key costs and brings, stated case by case (A07,
-A15 to A18).
+the count and where the key answers (A11 to A14, A19 to A21), also where the order picks (A22 to A28); a
+line tells a price whose listing says more or less than was asked (A06); and what the reading by the store
+key costs and brings, stated case by case (A07, A15 to A18).
 
 The step (app/services/stored_price_fallback.py) and the hook of the store key have their rows in
 tests/test_sv0*.py and tests/test_ck2b_p2_6_*.py; their store and their fake client are used here.
@@ -802,7 +802,8 @@ def rule_a13(mp, caplog, mod, case):
     offers, *words, silent, told = {**TOLD, **REFUSED}[case]
     for lowest in (None, DRY) if case in REFUSED else (None, DRY, APPLY):
         out = _by(mp, caplog, mod, offers, ASK_MEN, key=DRY, lowest=lowest)
-        asked = NOT_ASKED if lowest == APPLY else told  # the order picks by a rule of its own
+        # the order picks: of these prices it comes to the hidden one alone (see A22)
+        asked = told if lowest != APPLY or case == "hidden" else NOT_ASKED
         want = _says(*words, (0, silent, 0), twice=(asked, NOT_ASKED))
         assert [_fields(text) for text in out.keys] == [want], (case, lowest, out.keys)
     # the second product has a field of its own
@@ -843,7 +844,8 @@ def _second_fails(mp, caplog, mod, key):
 
 def rule_a14(mp, caplog, mod):
     # no such line where the price is kept, where another rule has found it too far, after a fault,
-    # for a shop that the live result rules out, and without the key's answering words
+    # for a shop that the live result rules out, and without the key's answering words; with the order
+    # at its answering word it is the same line
     for key in KEY_WORDS:
         for offers, want in ((SPARED, 24.0), (BETWEEN, 24.0), (APART, "far_price")):
             for lowest in (None, DRY):
@@ -859,12 +861,11 @@ def rule_a14(mp, caplog, mod):
         out = _second_fails(mp, caplog, mod, key)
         _shows(out, 24.0, key)
         assert out.keys == [], out.keys
-        # the order picks by a rule of its own
         out = _by(mp, caplog, mod, WALKED + SILENT, ASK_MEN, key=key, lowest=APPLY)
         _shows(out, "far_price", key)
-        assert out.keys == [], (key, out.keys)
+        assert out.keys == [ASKED_TWICE], (key, out.keys)
         out = _early(mp, caplog, mod, WALKED + SILENT, key=key, lowest=APPLY)
-        assert (out.got, _key_lines(caplog)) == ("far_price", []), key
+        assert (out.got, _key_lines(caplog)) == ("far_price", [ASKED_TWICE]), key
     for key, given in ((None, {}), (None, {"witness": "true"}), (DRY, {})):
         for offers in (WALKED + SILENT, WALKED + AGED, APART):
             for lowest in (None, DRY, APPLY):
@@ -872,6 +873,19 @@ def rule_a14(mp, caplog, mod):
                 out = _by(mp, caplog, mod, offers, ASK_MEN, **case)
                 assert ASKED_TWICE not in out.keys, (case, out.keys)
                 assert len(out.keys) == (key == DRY), (case, out.keys)
+    # the count tells nothing of it after a fault of the question, or for a shop that the live result
+    # rules out
+    not_asked = {"held": (0, 2, 0), "twice": (NOT_ASKED, NOT_ASKED)}
+    out = _second_fails(mp, caplog, mod, DRY)
+    want = _says("served", "served", "0", "0", **not_asked)
+    assert [_fields(text) for text in out.keys] == [want], out.keys
+    store = _shelf("men men50", *WALKED, *SILENT, now=LATE)
+    for lowest in (None, DRY):
+        _set(mp, LOWEST_SWITCH, lowest)
+        given = {**_no_house(ASK_MEN), "pd": _ruled_out(SHOPS[1])}
+        out = _go(mp, caplog, mod, DRY, store, now=LATE, **given)
+        want = _says("served", "live_refused_same_shop", **not_asked)
+        assert [_fields(text) for text in out.keys] == [want], (lowest, out.keys)
 
 
 def rule_a19(mp, caplog, mod):
@@ -944,6 +958,202 @@ def rule_a21(mp, caplog, mod):
     words = "served", "far_price", "-", "-"
     want = _says(*words[:2], held=(0, 4, 0), second=words, twice=(HIDDEN, HIDDEN))
     assert [_fields(text) for text in out.keys] == [want], out.keys
+
+
+# ---------------------------------------------------------------------------
+# the same word where the order picks
+# ---------------------------------------------------------------------------
+
+UNCOUNTED = "[SV0L] not counted: RuntimeError"
+WITNESS = {"witness": "true"}
+#: the offers, the shop that the live result rules out, the older switches; what the order shows, or the
+#: word; what it has made of the price that is shown without it
+ROAD = {
+    "one price alone": (WALKED[:1], None, {}, 37.0, NOT_ASKED),
+    "spared, and first in the order": (SPARED, None, {}, 24.0, NOT_ASKED),
+    "spared, and another one in front": (
+        (
+            ("men", SHOPS[0], 25.0, 0.1),
+            ("men", SHOPS[1], 24.0, 0.5),
+            ("men", SHOPS[2], 30.0, 1.0),
+        ),
+        *(None, {}, 24.0, NOT_ASKED),
+    ),
+    "passed over, and no price": (WALKED + SILENT, None, {}, "far_price", HIDDEN),
+    "passed over beside older ones": (WALKED + AGED, None, WITNESS, "far_price", HIDDEN),
+    # the word of the product is then the one of the title in front of it
+    "passed over behind a title": (
+        STANDS[:2] + (("men50", SHOPS[2], 30.0, 1.0),) + STANDS[3:],
+        *(None, {}, "title_size", HIDDEN),
+    ),
+    "passed over, and another price": (
+        (
+            ("men", SHOPS[0], 45.0, 0.1),
+            ("men", SHOPS[1], 24.0, 0.5),
+            ("men50", SHOPS[2], 28.0, 1.0),
+            ("men", SHOPS[3], 41.0, 1.2),
+            ("men", SHOPS[4], 27.0, 9.0),
+        ),
+        *(None, WITNESS, 41.0, HIDDEN),
+    ),
+    "asked and shown": (BETWEEN, None, {}, 24.0, KEPT),
+    "another one in front is shown": (STANDS, None, {}, 30.0, NOT_ASKED),
+    "a last check refuses it, and another price": (
+        (WALKED[0], ("men50", SHOPS[1], 24.0, 0.5), ("men", SHOPS[2], 30.0, 1.0)) + SILENT,
+        *(None, {}, 30.0, NOT_ASKED),
+    ),
+    "a last check refuses it, and no price": (
+        (WALKED[0], ("men50", SHOPS[1], 24.0, 0.5), WALKED[2]) + SILENT,
+        *(None, {}, "title_size", NOT_ASKED),
+    ),
+    "the live result rules it out": (BETWEEN, SHOPS[1], {}, 30.0, NOT_ASKED),
+    "the live result rules out the one between": (
+        BETWEEN,
+        *(SHOPS[2], {}, "far_price", HIDDEN),
+    ),
+}
+
+
+def _picked(mp, caplog, mod, case, key):
+    """This case with the order at its answering word, by the step's own read."""
+    offers, host, older, *_told = ROAD[case]
+    listings = " ".join(sorted({which for which, *_offer in offers}))
+    _set(mp, LOWEST_SWITCH, APPLY)
+    _set(mp, WITNESS_SWITCH, older.get("witness"))
+    store = _shelf(listings, *offers, now=LATE)
+    given = {**_no_house(ASK_MEN), "pd": _ruled_out(host)}
+    out = _go(mp, caplog, mod, key, store, now=LATE, **given)
+    out.got = out.pd[0]["price"]["amount"] if out.r0 == "served" else out.r0
+    return out
+
+
+def rule_a22(mp, caplog, mod, case):
+    offers, host, _older, shown, told = ROAD[case]
+    # the count tells it for its own answer
+    out = _picked(mp, caplog, mod, case, DRY)
+    ((_r0, why, *_between, first, second, _ms),) = [_fields(text) for text in out.keys]
+    word = "served" if isinstance(shown, float) else shown
+    assert (why, first, second) == (word, told, NOT_ASKED), out.keys
+    # and one line where no price is shown and that question has hidden it, whatever the product's word
+    lines = [ASKED_TWICE] if told == HIDDEN and word != "served" else []
+    for key in KEY_WORDS:
+        out = _picked(mp, caplog, mod, case, key)
+        numbers = _numbers(caplog)
+        assert (out.got, out.keys) == (shown, lines), (key, out.lines, out.keys)
+        assert len(numbers) == 1 and numbers[0].startswith("[SV0L] changed="), (key, numbers)
+        out = _early(mp, caplog, mod, offers, host, key=key, lowest=APPLY)
+        assert (out.got, _key_lines(caplog)) == (shown, lines), (key, out.lines, _key_lines(caplog))
+        assert _numbers(caplog) == numbers, (key, _numbers(caplog))
+
+
+def rule_a23(mp, caplog, mod):
+    # a fault while the word is worked out changes no answer: one warning names it, and one the fault
+    # of the order's line behind it
+    case = "passed over, and no price"
+    for key in KEY_WORDS:
+        with mp.context() as m:
+            m.setattr(mod, "_first_shown", _fails_at(mod, 2, None))
+            out = _picked(m, caplog, mod, case, key)
+        assert (out.got, out.keys) == ("far_price", []), (key, out.lines, out.keys)
+        assert _numbers(caplog) == [UNCOUNTED] * 2, (key, _numbers(caplog))
+        with mp.context() as m:
+            m.setattr(mod, "_first_shown", _fails_at(mod, 2, None))
+            out = _picked(m, caplog, mod, "asked and shown", key)
+        assert (out.got, out.keys) == (24.0, []), (key, out.lines, out.keys)
+        assert {*_numbers(caplog)} == {UNCOUNTED}, (key, _numbers(caplog))
+    # in the count: the step has asked for the order twice, and the count once before
+    for case, why in ((case, "far_price"), ("asked and shown", "served")):
+        with mp.context() as m:
+            m.setattr(mod, "_first_shown", _fails_at(mod, 4))
+            out = _picked(m, caplog, mod, case, DRY)
+        fields = _fields(out.keys[0])
+        assert (len(out.keys), fields[1], *fields[-3:-1]) == (1, why, NOT_ASKED, NOT_ASKED), out.keys
+        lines = [text for text in _numbers(caplog) if not text.startswith("[SV0L] changed=")]
+        assert lines == [UNCOUNTED], (case, lines)
+
+
+def rule_a24(mp, caplog, mod):
+    # without the store key no word is worked out: the order is asked where it picks and for its own
+    # line, by an early read also as its answer is taken
+    asked, real = [], mod._first_shown
+
+    def _counted(*args):
+        asked.append(1)
+        return real(*args)
+
+    _set(mp, WITNESS_SWITCH, "true")
+    for offers in (WALKED + AGED, WALKED + SILENT, BETWEEN):
+        with mp.context() as m:
+            m.setattr(mod, "_first_shown", _counted)
+            asked.clear()
+            out = _by(m, caplog, mod, offers, ASK_MEN, lowest=APPLY, witness="true")
+            assert (len(asked), out.keys) == (2, []), (len(asked), out.keys)
+            asked.clear()
+            out = _early(m, caplog, mod, offers, key=None, lowest=APPLY)
+            assert (len(asked), _key_lines(caplog)) == (3, []), (len(asked), out.lines)
+
+
+def rule_a25(mp, caplog, mod):
+    # after a fault of the order the price of today is asked from the order's own list, also where an
+    # early answer is taken: the step's own read writes the same lines
+    offers = WALKED + SILENT
+    for key, since in itertools.product(KEY_WORDS, ((), (None,))):
+        with mp.context() as m:
+            m.setattr(mod, "_first_shown", _fails_at(mod, 1, *since))
+            own = _picked(m, caplog, mod, "passed over, and no price", key)
+            lines = _numbers(caplog), _key_lines(caplog)
+        assert (own.got, *lines) == ("far_price", [UNORDERED], [ASKED_TWICE]), (key, since, lines)
+        with mp.context() as m:
+            m.setattr(mod, "_first_shown", _fails_at(mod, 2, *since))
+            out = _early(m, caplog, mod, offers, key=key, lowest=APPLY)
+        assert out.got == "far_price", (key, since, out.lines)
+        assert (_numbers(caplog), _key_lines(caplog)) == lines, (key, since, _key_lines(caplog))
+
+
+def rule_a26(mp, caplog, mod):
+    # a fault in the second question: the count tells nothing of it, also beside the order's count
+    for lowest, number in ((None, 1), (DRY, 2)):  # the order's own line has asked it before
+        with mp.context() as m:
+            m.setattr(mod, "_of_today", _breaks_at(mod, "_of_today", number))
+            _set(m, LOWEST_SWITCH, lowest)
+            store = _shelf("men men50", *WALKED, *SILENT, now=LATE)
+            out = _go(m, caplog, mod, DRY, store, now=LATE, **_no_house(ASK_MEN))
+        want = _says("served", "served", "0", "0", (0, 2, 0), twice=(NOT_ASKED, NOT_ASKED))
+        assert [_fields(text) for text in out.keys] == [want], (lowest, out.keys)
+        assert UNASKED in _numbers(caplog), (lowest, _numbers(caplog))
+
+
+def rule_a27(mp, caplog, mod):
+    # the order picks, and the count's time is up behind the first product: nothing is told of its price
+    both = {
+        "products": [_prod(ASK_MEN), _prod(ASK_MEN)],
+        "explicit_pair": (ASK_MEN, ASK_MEN),
+    }
+    _set(mp, LOWEST_SWITCH, APPLY)
+    for offers in (WALKED + SILENT, BETWEEN):
+        store = _shelf("men men50", *offers, now=LATE)
+        own = FakeClient(store, raising={("kb_products", 3): TimeoutError()})
+        pd = [_pd(ASK_MEN), _pd(ASK_MEN)]
+        out = _go(mp, caplog, mod, DRY, store, own=own, now=LATE, pd=pd, **both)
+        given = {"held": (0, 2, 0), "fault": "TimeoutError", "twice": (NOT_ASKED,) * 2}
+        want = _says("served", "timeout", second=("served", "timeout", "-", "-"), **given)
+        assert [_fields(text) for text in out.keys] == [want], out.keys
+
+
+def rule_a28(mp, caplog, mod):
+    # the reading by the store key fails and the word lists answer: nothing was asked by the key, although
+    # the order has passed the price over beside older ones
+    case, failed = "passed over beside older ones", "[SV0K] reading failed: RuntimeError"
+    with mp.context() as m:
+        hook._faulty(m, "__init__")
+        out = _picked(m, caplog, mod, case, DRY)
+        ((_r0, why, *_between, fault, first, second, _ms),) = [_fields(text) for text in out.keys]
+        assert (why, fault, first, second) == ("far_price", "RuntimeError", NOT_ASKED, NOT_ASKED), out.keys
+        for key in KEY_WORDS:
+            out = _picked(m, caplog, mod, case, key)
+            assert (out.got, out.keys) == ("far_price", [failed]), (key, out.lines, out.keys)
+            out = _early(m, caplog, mod, ROAD[case][0], key=key, lowest=APPLY)
+            assert (out.got, _key_lines(caplog)) == ("far_price", [failed]), (key, _key_lines(caplog))
 
 
 # ---------------------------------------------------------------------------
@@ -1129,3 +1339,39 @@ def test_a20_the_line_after_a_wait(monkeypatch, caplog):
 def test_a21_a_word_for_each_product(monkeypatch, caplog):
     """A21 RED: hidden for the first product, not asked twice for the second."""
     _hold(rule_a21, monkeypatch, caplog)
+
+
+@pytest.mark.parametrize("case", ROAD)
+def test_a22_the_word_where_the_order_picks(monkeypatch, caplog, case):
+    """A22 RED where the order has come to the price of today and asked it; else a CONTROL."""
+    _hold(rule_a22, monkeypatch, caplog, case)
+
+
+def test_a23_a_fault_while_the_word_is_worked_out(monkeypatch, caplog):
+    """A23 RED: it is named, and the answer stays."""
+    _hold(rule_a23, monkeypatch, caplog)
+
+
+def test_a24_no_word_without_the_key(monkeypatch, caplog):
+    """A24 CONTROL: the order is asked no more often than for itself."""
+    _hold(rule_a24, monkeypatch, caplog)
+
+
+def test_a25_the_line_after_a_fault_of_the_order(monkeypatch, caplog):
+    """A25 RED: the same from an early read and from the step's own."""
+    _hold(rule_a25, monkeypatch, caplog)
+
+
+def test_a26_the_count_after_a_fault_of_the_question(monkeypatch, caplog):
+    """A26 CONTROL: it was not asked, with the order's count and without it."""
+    _hold(rule_a26, monkeypatch, caplog)
+
+
+def test_a27_a_count_that_is_not_ended_in_the_order(monkeypatch, caplog):
+    """A27 CONTROL: as A19, where the order picks."""
+    _hold(rule_a27, monkeypatch, caplog)
+
+
+def test_a28_the_word_after_a_fault_of_the_key(monkeypatch, caplog):
+    """A28 CONTROL: the word lists have answered, and nothing was asked by the key."""
+    _hold(rule_a28, monkeypatch, caplog)
