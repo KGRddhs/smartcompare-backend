@@ -15,10 +15,10 @@ only for such a one, this module makes the id from what the store key reads:
             has them, with "-" between them: "el-an". Each of them is a word that today's
             id drops, however a shop writes the house (_kept_today), but for the words of
             _IN_PHRASES: a name of these alone is one perfume in both ids. And today's id
-            drops it in every spelling with a sign inside ("e-l") too. A title that states
-            men or women beside the name gets the id that the filing step gives a product
-            set apart ("...|y~men~bottle~y|EDP"), so it never shares one with a silent
-            title ("unisex" is silent too, as in that step).
+            drops it with one sign inside ("e-l"), or with that sign between all its
+            letters, too. A title that states men or women beside the name gets the id that
+            the filing step gives a product set apart ("...|y~men~bottle~y|EDP"), so it
+            never shares one with a silent title ("unisex" is silent too, as in that step).
   strength  as in every id today.
 
 There is none for a title that names its house, shop words and a shop's signs only, or
@@ -27,12 +27,13 @@ a copy, and for two sizes or two strengths in one title. Nor where two perfumes 
 one id: behind a bar, where today's id stops and the store key reads on; when the name
 lacks the gender word that opens the title, or a "Homme", "Man" or the like behind it
 ("Pour Homme Be It" and "Man Be It", "Men Pour Homme" and "Men Man"); behind an initial of
-the house ("S. Veyra Uomo"); with the house on both sides of "by"; beside a number that is
-no size, a picture, or a strength that today's id does not read ("E D T"); with a word of
-two letters behind the strength or size, where it is a shop's code; with a name that is a
-word of its house, for a shop that writes "MaisonVeyra" has it today. Nor for a page with an
-option that says more than a size ("Gold / 100ml"), or shop words only ("Spray / 100ml"):
-its title does not tell the perfumes apart, and today's result stays.
+the house ("S. Veyra Uomo"); with the house directly in front of "by" and again behind it,
+or in front with nothing else that names a perfume; beside a number that is no size, a
+picture, or a strength that today's id does not read ("E D T"); with a word of two letters
+behind the strength or size, where it is a shop's code; with a name that is a word of its
+house, for a shop that writes "MaisonVeyra" has it today. Nor for a page with an option that
+says more than a size ("Gold / 100ml"), or shop words only ("Spray / 100ml"): its title does
+not tell the perfumes apart, and today's result stays.
 
 ours() asks it of an id: is it one that this module gives and today's rule does not?
 
@@ -164,8 +165,8 @@ def _spellings(word: str) -> Iterator[str]:
 
 def ours(brand: Any, product_id: Any) -> bool:
     """Whether an id, a product's or a size's, is one that this rule gives and today's does
-    not. brand is the product's. In doubt, and for an odd row, the answer is no. A fault
-    inside is no answer: it goes up to the caller."""
+    not. brand is the product's, or the house as the id writes it. In doubt, and for an odd
+    row, the answer is no. A fault inside is no answer: it goes up to the caller."""
     from app.services import kb_store_key as key
 
     parts = product_id.split("|") if isinstance(product_id, str) else []
@@ -187,7 +188,9 @@ def ours(brand: Any, product_id: Any) -> bool:
         return False
     own = [word for word in words if word not in _IN_PHRASES]
     # another shop may write the house as one word, as the id does
-    return bool(own) and not (_kept_today(brand, own) or _kept_today(parts[1], own))
+    return 0 < len(own) <= 8 and not (
+        _kept_today(brand, own) or _kept_today(parts[1], own)
+    )
 
 
 def _says(word: str) -> bool:
@@ -359,7 +362,8 @@ def plain_id(brand: Any, title: Any) -> Tuple[Optional[str], str]:
         return None, "nameless"
     # a word that today's id drops beside a number only ("30 capsules"), not by itself
     own = [word for word in words if word not in _IN_PHRASES]
-    if _kept_today(brand, own):
+    # (more than eight words of its own are no name of a perfume: none of them is asked)
+    if len(own) > 8 or _kept_today(brand, own):
         return None, "refused"
     if _house_on_both_sides(text, names):
         return None, "refused"

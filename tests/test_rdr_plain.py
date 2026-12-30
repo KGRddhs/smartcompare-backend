@@ -5,9 +5,6 @@ no id for them and drops them (no_identity). scripts/feed_plain_names.py makes t
 from what the store key reads. Switch ENABLE_FEED_WALKER_PLAIN_NAMES: absent is off,
 "true" counts and samples, "apply" stores.
 
-The number behind a row names the mutants of the draft that turn it red (R01 to R47 of
-the rule, H01 to H18 of the reader's hook).
-
 Hermetic: the D09 rig (fake fetch, clock and in-memory client). Every perfume, shop and
 listing is invented, and every house: where a row needs one that the app's own tables
 know, it takes it from the table.
@@ -18,7 +15,9 @@ import importlib
 import json
 import logging
 import re
+import string
 import sys
+import unicodedata
 from pathlib import Path
 
 import pytest
@@ -527,7 +526,8 @@ def test_rdr_plain_n09_the_rule_reads_nothing_but_its_two_words():
 PAGES = [
     ("Pour Homme EDT", ["Default Title"], ""),
     ("Pour Homme EDT", ["100ml", "50 ML / 1.7 oz", "100 \u0645\u0644", "50-ml"], ""),
-    ("Pour Homme EDT 100ml", ["50ml", "EDT 75ml", "Pour Homme", "100ml Spray"], "?"),
+    ("Pour Homme EDT 100ml", ["50ml", "EDT 75ml", "Pour Homme"], ""),
+    ("Pour Homme EDT 100ml", ["100ml Spray"], "?"),
     ("Y EDP", ["Default title", "75 ml", "Unisex / 50ml", "100-%d9%85%d9%84"], ""),
     ("Man Eau Fraiche EDT", ["Man EDT 100ml"], ""),
     ("Pour Homme EDT 3.4 oz", ["1.7 oz", "3.4 oz"], ""),
@@ -1029,7 +1029,7 @@ def test_rdr_plain_n32_an_id_that_todays_rule_can_give_is_not_this_rules():
             pid = _today("Veyra %s %s EDP 100ml" % (one, two), SOLE)
             ids += [(SOLE, pid)] if pid else []
     ids += [(house, _today(title, house)) for house, title, _ in HIDDEN]
-    assert len(ids) > 150 and None not in dict(ids).values()
+    assert len(ids) > 150 and None not in [pid for _brand, pid in ids]
     wrong = [pid for brand, pid in ids if _ours(brand, pid)]
     wrong += [pid for brand, pid in ids if _ours(brand, pid + "|100")]
     assert wrong == [], wrong
@@ -1144,6 +1144,67 @@ def test_rdr_plain_n41_a_word_of_more_than_24_letters_is_kept_without_a_question
     assert got == want, got
 
 
+def test_rdr_plain_n42_a_name_of_more_than_eight_words_gets_no_id_without_a_question(
+    monkeypatch,
+):
+    """No word of such a name is asked, of a title or of an id. A name of eight words is
+    asked as before, and a word of both rules is not counted."""
+    rule = importlib.import_module(RULE)
+    today, asked, got = rule._today, [], {}
+
+    def counts_it(brand, text):
+        asked.append(text.startswith("lastword "))
+        return today(brand, text)
+
+    monkeypatch.setattr(rule, "_today", counts_it)
+    eight = "Y My Be It El An Si Go"
+    beside, nine = eight + " Le Parfum", eight + " Zo"
+    # a word of two letters has one place for a sign; each word is asked with both
+    # spellings of the house
+    number = 2 * (1 + 7 * (1 + len(INSIDE)))
+    want = {
+        eight: ((_sole("y-my-be-it-el-an-si-go"), "named"), number),
+        beside: ((_sole("y-my-be-it-el-an-si-go-leparfum"), "named"), number),
+        nine: ((None, "refused"), 0),
+    }
+    for name in want:
+        _forget_answers()
+        asked.clear()
+        got[name] = _plain("Veyra %s EDP 100ml" % name, SOLE), sum(asked)
+    assert got == want, got
+    for name, is_ours, questions in (
+        ("y-my-be-it-el-an-si-go", True, number),
+        ("y-my-be-it-el-an-si-go-leparfum", True, number),
+        ("y-my-be-it-el-an-si-go-zo", False, 0),
+    ):
+        _forget_answers()
+        asked.clear()
+        answer = _ours(SOLE, _sole(name)), sum(asked)
+        assert answer == (is_ours, questions), "%s: %s" % (name, answer)
+
+
+#: every ASCII sign, the dashes and the apostrophes
+SIGNS = string.punctuation + (
+    "\u2010\u2011\u2012\u2013\u2014\u2015\u2212\ufe58\ufe63\uff0d"
+    "\u2018\u2019\u201a\u201b\u02b9\u02bb\u02bc\u00b4\u2032\uff07"
+)
+
+
+def test_rdr_plain_n43_the_signs_that_todays_id_takes_out_are_the_rules_signs():
+    """Today's id itself is asked which signs it takes out of a word: the rule must ask
+    each of them. A wide sign that today's id reads as a plain one counts as it."""
+    asked = getattr(importlib.import_module(RULE), "_INSIDE", "")
+    amber = _sole("amber")
+    assert _today("Veyra Amber EDP", SOLE) == amber
+    out = [x for x in SIGNS if _today("Veyra Am%sber EDP" % x, SOLE) == amber]
+    assert {"-", "'", "\u2018", "\u2019"} <= set(out), ascii(out)
+    plain = {sign: unicodedata.normalize("NFKD", sign) for sign in out}
+    new = [
+        x for x in out if x not in asked and (plain[x] == x or plain[x] not in asked)
+    ]
+    assert new == [], "not asked by the rule: %s" % ascii(new)
+
+
 def test_rdr_plain_n36_an_odd_id_is_not_this_rules():
     """It is no fault, and in doubt the answer is no."""
     assert _plain("Veyra Y My EDP", SOLE)[0] == _sole("y-my")
@@ -1170,6 +1231,7 @@ def test_rdr_plain_n36_an_odd_id_is_not_this_rules():
         "fragrances|veyra|y|",  # an empty part
         "fragrances|veyra|y|EDP|",
         "fragrances||y|EDP",
+        "fragrances|veyra|y|EDP|100|x",  # too many parts
         # marks that this rule does not write
         "fragrances|veyra|y~men|EDP",
         "fragrances|veyra|y~veyra~men~bottle|EDP",
@@ -1550,8 +1612,7 @@ def test_rdr_plain_h06_the_switch_is_read_once_a_run(monkeypatch, tmp_path, capl
 def test_rdr_plain_h07_the_filing_step_leaves_these_ids(monkeypatch, tmp_path, caplog):
     """H12. The filing step (CK2b-P2-5) would file such a listing under a stored product
     with an equal key, whatever else is filed there; an id of this rule names its house
-    and its gender already. Asleep until that step is in the reader: then this row asks
-    for its "and not plain"."""
+    and its gender already."""
     hook = pytest.importorskip("tests.test_ck2b_p2_5_hook")
 
     noisy = "fragrances|maisonveyra|packaging|EDT"
@@ -1901,9 +1962,9 @@ def test_rdr_plain_h22_without_such_a_product_the_step_is_as_before(
 def test_rdr_plain_h24_the_stored_brand_is_asked_not_the_ids_house(
     monkeypatch, tmp_path, caplog
 ):
-    """CONTROL. An ordinary product of a house of two words stays in the index. Its id
-    writes the house with a plus, and read as a brand that plus is a word: then today's
-    rule would find no name in this title."""
+    """CONTROL of the effect alone. An ordinary product of a house of two words stays in the
+    index. Its id writes the house with a plus and an id of the plain names' rule never
+    does, so the two are never equal, whichever brand is asked."""
     hook = _hook(monkeypatch, tmp_path)
     made = _kept_rules(monkeypatch)
     title = "Maison Veyra Plus for Men EDP"
@@ -1997,6 +2058,8 @@ ASKED = [
     ("homme", "Veyra Pour Homme EDP", True),
     ("y-leparfum", "Veyra Y Le Parfum EDP", True),
     ("leparfum~men~bottle", "Veyra Le Parfum for Men EDP", True),
+    # a house of several words: its brand is asked as it is stored
+    ("el-an", "Maison Veyra El An EDP", True),
     # the stored name is asked, not the look of the id
     ("go~men~bottle", "Veyra Go~Men~Bottle EDP", False),
     # this rule names the title, but with another id
@@ -2022,12 +2085,15 @@ def test_rdr_plain_h30_the_stored_name_tells_whose_product_it_is(
     hook = _hook(monkeypatch, tmp_path)
     made = _kept_rules(monkeypatch)
     beside = _filed(hook, "Veyra Si EDP", *hook.STORE)  # one more that leaves
-    stored = [hook._stored(_sole(name), SOLE, title), *beside]
+    house, pid = SOLE, _sole(name)
+    if title.startswith(HOUSE):
+        house, pid = HOUSE, _id(name, "EDP")
+    stored = [hook._stored(pid, house, title), *beside]
     shops = {hook.ONE: [hook._listing(0, "Birch Grove EDP 100ml")]}
     words = {"split": "apply", "join": "apply", "stored": stored}
     rig = hook._run(monkeypatch, tmp_path, caplog, shops, **words)
     assert " products=4 index_failed=0 " in hook._line(rig, "key_rule")
-    left = _sole(name) not in made[0]._names
+    left = pid not in made[0]._names
     assert left is leaves, "%s %s" % (ascii(title), "left" if left else "stays")
     assert _numbers(hook._line(rig, "key_shop"))["known"] == 3 - leaves
 
@@ -2255,7 +2321,7 @@ def test_rdr_plain_h18_the_first_fault_of_a_run_is_named_once(
         raise (RuntimeError if len(faults) == 1 else KeyError)("secret words")
 
     monkeypatch.setattr(module, "plain_id", broken)
-    second = ["Y (U) EDP 100ml", "Si (U) EDP 100ml"]
+    second = ["Y (U) EDP 100ml", "Si (U) EDP 100ml", "Zo EDP 100ml"]
     shops = {WOO: _woo(FEED), SHOP: _shopify(second)}
     rig = _run(monkeypatch, tmp_path, caplog, shops, plain=word)
     host = SHOP if clean else WOO
@@ -2264,8 +2330,14 @@ def test_rdr_plain_h18_the_first_fault_of_a_run_is_named_once(
     heads = ["plain host=" + WOO, "plain host=" + SHOP, "plain_fault", "plain_total"]
     order = [head for line in rig.plain for head in heads if line.startswith(head)]
     assert order == (heads if clean else [heads[0], heads[2], heads[1], heads[3]])
+    # directly behind the plain line of its shop, in front of the shop's samples
+    at = rig.plain.index(told[0])
+    assert rig.plain[at - 1].startswith("plain host=%s " % host), rig.plain[at - 1]
+    if clean and word == "true":
+        sample = "plain_sample host=%s kind=named " % host
+        assert rig.plain[at + 1].startswith(sample), rig.plain[at + 1]
     assert not [x for x in rig.plain + rig.lines if "secret" in x]
-    errors = 2 if clean else 15
+    errors = 2 if clean else 16
     assert _numbers(rig.plain[-1])["error"] == errors == len(faults)
     levels = {r.levelname for r in caplog.records if "plain_fault" in r.getMessage()}
     assert levels == {"WARNING"}

@@ -1513,9 +1513,9 @@ def _leave_plain_out(rule: Any, rows: List[Dict[str, Any]]) -> None:
     stored brand and name that rule gives this very id. The store key writes "El An" and "Elan" alike, so by its key a
     listing of the one could be filed under the other, or miss its own product because the key is no longer the key of
     one. The rule names no title that has an id today, so a product made with such an id stays, whatever the id looks
-    like. A product that an older form of the rule named, and that the rule as it stands does not, stays too. Those
-    that leave stay counted, and they still say which houses there are. This hangs on the filing step alone, not on
-    the plain names' switch."""
+    like, for as long as today's rule stays as it is. A product that an older form of the rule named, and that the
+    rule as it stands does not, stays too. Those that leave stay counted, and they still say which houses there are.
+    This hangs on the filing step alone, not on the plain names' switch."""
     from scripts import feed_plain_names
 
     for row in rows:
