@@ -123,9 +123,15 @@ WATCHED = sorted(
 )
 
 # The base record of a NON-class exception (RuntimeError(PLAIN_TEXT)), measured at
-# a74caba7 (spec 1.3): (level, exc_info?, getMessage(), str(record.msg)).
+# a74caba7 (spec 1.3): (level, exc_info?, getMessage(), str(record.msg)); parse, reviews,
+# verdict and camera as they are since LOG-RED-4.
 P1_BASE = {
-    "parse": ("ERROR", True, "Product parsing error: " + PLAIN_TEXT, None),
+    "parse": (
+        "ERROR",
+        False,
+        "Product parsing error: RuntimeError: " + PLAIN_TEXT,
+        "Product parsing error: %s",
+    ),
     "specs": (
         "ERROR",
         False,
@@ -144,15 +150,30 @@ P1_BASE = {
         "Price fallback error: RuntimeError: " + PLAIN_TEXT,
         "Price fallback error: %s",
     ),
-    "reviews": ("ERROR", True, "Reviews extraction error: " + PLAIN_TEXT, None),
-    "verdict": ("ERROR", True, "Comparison generation error: " + PLAIN_TEXT, None),
+    "reviews": (
+        "ERROR",
+        False,
+        "Reviews extraction error: RuntimeError: " + PLAIN_TEXT,
+        "Reviews extraction error: %s",
+    ),
+    "verdict": (
+        "ERROR",
+        False,
+        "Comparison generation error: RuntimeError: " + PLAIN_TEXT,
+        "Comparison generation error: %s",
+    ),
     "url_extract": (
         "ERROR",
         False,
         "AI extraction error: RuntimeError",
         "AI extraction error: %s",
     ),
-    "camera": ("ERROR", False, "[IMAGE] Vision call failed: " + PLAIN_TEXT, None),
+    "camera": (
+        "ERROR",
+        False,
+        "[IMAGE] Vision call failed: RuntimeError: " + PLAIN_TEXT,
+        "[IMAGE] Vision call failed: %s",
+    ),
 }
 
 P1 = {
