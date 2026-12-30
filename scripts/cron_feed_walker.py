@@ -116,7 +116,9 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import hashlib
 import html
+import ipaddress
 import json
 import logging
 import os
@@ -262,6 +264,25 @@ RETRY_WAIT_MAX = 120
 RETRY_RUN_MAX = 900
 #: RDR-RETRY: a page's tag anywhere in a 429's body makes it a page (it may be a check, not a waiting time).
 _PAGE_TAG = re.compile(r"<(?:!doctype|html|head|title|body|script)\b", re.IGNORECASE)
+#: RDR-REFUSAL-NOTE: the headers whose values the line of a refusal holds: those that speak of a limit, those that say
+#: who answered and when, and the edge's and the platform's own. Of every other header the line holds the name only: a
+#: cookie or a key never joins this list.
+REFUSAL_HEADERS = ("retry-after", "ratelimit", "ratelimit-policy", "x-ratelimit-limit", "x-ratelimit-remaining",
+                   "x-ratelimit-reset", "x-envoy-ratelimited", "server", "via", "powered-by", "content-type", "date",
+                   "age", "cf-ray", "cf-mitigated", "cf-cache-status", "x-request-id", "x-dc", "x-shopid",
+                   "x-shardid", "x-sorting-hat-podid", "x-sorting-hat-shopid")
+#: RDR-REFUSAL-NOTE: how many signs of a value, of the body and of a header's name the line holds, and how many names.
+REFUSAL_VALUE_CUT, REFUSAL_BODY_CUT, REFUSAL_NAME_CUT, REFUSAL_NAMES = 80, 300, 40, 60
+#: RDR-REFUSAL-NOTE: an internet address in a refusal's text, which may be ours, the one that asked: four numbers or
+#: more with dots between them, or hexadecimal groups with colons that are no clock time. And a limit's partition key
+#: (pk=), which may be that address in another form. Wider than the addresses there are: a text too many only costs that
+#: text. An address written in another way (its signs coded, with dashes, as one number) is not known.
+_NET_ADDRESS = re.compile(r"(?<![0-9])[0-9]{1,3}(?:\.[0-9]{1,3}){3,}(?![0-9])"
+                          r"|(?<![0-9A-Fa-f:])(?![0-9]{1,2}:[0-9]{2}:[0-9]{2}(?![0-9A-Fa-f:]))(?=[A-Fa-f:]*[0-9])"
+                          r"[0-9A-Fa-f]*(?::[0-9A-Fa-f]*){2,}(?:\.[0-9]{1,3})*"
+                          r"|(?<=[; ]pk=)[^;, ]+")
+#: RDR-REFUSAL-NOTE: a sign that no header's name may hold; the line writes ? for it (a tag in a name: ?ip?xxxx?).
+_NO_NAME_SIGN = re.compile(r"[^0-9a-z!#$%&'*+.^_`|~-]")
 #: the Arabic-script blocks: Arabic, Arabic Supplement, Arabic Extended-A and the two presentation-form blocks
 _ARABIC_BLOCKS = ((0x0600, 0x06FF), (0x0750, 0x077F), (0x08A0, 0x08FF), (0xFB50, 0xFDFF), (0xFE70, 0xFEFF))
 _FOLD_RUN = re.compile(r"[\W_]+")
@@ -1034,6 +1055,9 @@ class HostWalk:
         self.throttle_decision = ""
         # RDR-RETRY, set by _run for the throttle stop only: the shop was refused and got its one second ask.
         self.retry_refused = False
+        # RDR-REFUSAL-NOTE, set by _run: the run's start time (taken when it has read the list of shops), and the
+        # requests it had sent before this shop, in all and to the shops of its kind. None (no run): no line.
+        self.run_before: Optional[Tuple[Any, int, int]] = None
         # RDR-KEEP, set by _run only while the kept cut's switch is not off (else it stays as here and no hook of the
         # unit runs): keep_on for the page loop, which then says in cut how the reading was cut, see _cut_short; asks
         # counts what _standing asks the store.
@@ -2240,6 +2264,67 @@ def _note_throttle(walk: HostWalk, res: Any, at: str) -> None:
     walk.throttle_at = at
 
 
+def _address_tag(found: Any) -> str:
+    """RDR-REFUSAL-NOTE: what the line writes for an internet address: [ip:xxxx], with the first four signs of a digest
+    of its one normal spelling, so that two lines can be compared without the address. An IPv4 address that is written
+    as an IPv6 one (::ffff:) counts as the IPv4 address; a text that is no address counts as it stands."""
+    text = found.group()
+    for spelling in (text, text.strip(":")):  # a colon beside an address is not part of it
+        try:
+            address = ipaddress.ip_address(spelling)
+        except ValueError:
+            continue
+        text = str(getattr(address, "ipv4_mapped", None) or address)
+        break
+    return "[ip:%s]" % hashlib.sha256(text.encode("utf-8")).hexdigest()[:4]
+
+
+def _refusal_text(value: Any, cut: int) -> str:
+    """RDR-REFUSAL-NOTE: a text of a refusal for its line: white space made single, characters that show
+    nothing (Unicode's classes C) dropped, every internet address written as its tag (_address_tag), then its first
+    ``cut`` characters."""
+    # 20 * cut: a bound for the steps below; a text of nothing but addresses still fills the cut
+    text = " ".join(value.split())[:20 * cut] if isinstance(value, str) else ""
+    text = "".join(ch for ch in text if not unicodedata.category(ch).startswith("C"))
+    return _NET_ADDRESS.sub(_address_tag, " ".join(text.split()))[:cut].rstrip(" ")
+
+
+def _refusal_headers(headers: Any) -> Tuple[str, str]:
+    """RDR-REFUSAL-NOTE: the values of REFUSAL_HEADERS that a refusal carries, in that order, as JSON text, and the
+    names of all its headers, sorted, with commas between them ("+3" at the end: three more names were left out)."""
+    held: Dict[str, str] = {}
+    for key, value in headers.items():
+        held.setdefault(str(key).strip().lower(), str(value))
+    values = {name: _refusal_text(held[name], REFUSAL_VALUE_CUT) for name in REFUSAL_HEADERS if name in held}
+    names = sorted(_NO_NAME_SIGN.sub("?", _refusal_text(name, REFUSAL_NAME_CUT)) for name in held)
+    if len(names) > REFUSAL_NAMES:
+        names[REFUSAL_NAMES:] = ["+%d" % (len(names) - REFUSAL_NAMES)]
+    return json.dumps(values, ensure_ascii=False, separators=(",", ":")), ",".join(names) or "-"
+
+
+def _note_refusal(walk: HostWalk, fetcher: Any, res: Any, at: str, page: int) -> None:
+    """RDR-REFUSAL-NOTE: one line with what a refusal itself says, written where its answer ends the shop as throttled:
+    the status, the request it answers (``at`` and ``page``; 0: the meta page), the requests that the run had sent
+    before that one in this shop's walk and to all shops of its kind (these among them; a redirect's hops are not
+    counted), the whole seconds since its start time, the values of REFUSAL_HEADERS, the first characters of the body
+    and the names of all headers. Log only: it asks nothing, waits for nothing and stores nothing, and a fault is one
+    WARNING with its type name."""
+    if walk.run_before is None:
+        return
+    try:
+        began, sent, sent_kind = walk.run_before
+        before = fetcher.requests - 1 - sent
+        before_kind = sent_kind + before
+        values, names = _refusal_headers(res.headers)
+        body = json.dumps(_refusal_text(res.body, REFUSAL_BODY_CUT), ensure_ascii=False)
+        seconds = (common._now() - began).total_seconds()
+        logger.info("%s refusal host=%s status=%d at=%s page=%d shop_before=%d kind=%s kind_before=%d seconds=%d "
+                    "values=%s body=%s names=%s", PREFIX, walk.host, res.status, at, page, before,
+                    walk.entry.get("mechanism"), before_kind, seconds, values, body, names)
+    except Exception as exc:  # noqa: BLE001 - a line for the log never changes a reading
+        logger.warning("%s refusal_skipped host=%s (%s)", PREFIX, walk.host, type(exc).__name__)
+
+
 class ThrottleStop:
     """RDR-THROTTLE: one run's throttle stop over the run's one host order, the relay's sampled stop. It is asked only
     at a Shopify host's first request (ask), so a host of another reader and a Shopify host that a gate of its own
@@ -2436,6 +2521,8 @@ async def _check_meta(walk: HostWalk, fetcher: Any, origin: str, row_cur: str, n
 
     res = await fetcher.get(origin + "/meta.json", walk.row, now, timeout=FEED_TIMEOUT, delay=delay)
     reason = _end_reason(res)
+    if reason == "throttled":
+        _note_refusal(walk, fetcher, res, "meta", 0)
     if reason == "throttled" and walk.throttle_on:
         _note_throttle(walk, res, "meta")
     if reason is not None:
@@ -2523,6 +2610,8 @@ async def walk_host(walk: HostWalk, fetcher: Any, now: Any) -> None:
         res = await fetcher.get(_feed_url(mech, origin, page), walk.row, now, timeout=FEED_TIMEOUT,
                                 delay=delay)
         reason = _end_reason(res)
+        if reason == "throttled":
+            _note_refusal(walk, fetcher, res, "feed", page)
         if reason == "throttled" and walk.throttle_on:
             _note_throttle(walk, res, "feed")
         if reason is not None:
@@ -2832,6 +2921,7 @@ async def _run(args: argparse.Namespace, mode: str, client: Any) -> int:
     now = common._now()
     fetcher = common.PoliteFetcher(require_tos=True)
     writer = common.KbWriter(client)
+    kind_requests: Dict[str, int] = {}  # RDR-REFUSAL-NOTE: the requests that the run sent to the shops of each kind
     report: Dict[str, Any] = {"hosts": [], "ranking": []}
     carriers: Dict[str, set] = {}
     totals: Dict[str, int] = {}
@@ -2968,10 +3058,13 @@ async def _run(args: argparse.Namespace, mode: str, client: Any) -> int:
             walk.throttle_on = True
             walk.throttle_stop = stop
             asked = fetcher.requests
+        kind, sent = str(entry.get("mechanism")), fetcher.requests
+        walk.run_before = (now, sent, kind_requests.get(kind, 0))
         try:
             await walk_host(walk, fetcher, now)
         except Exception as exc:  # noqa: BLE001 - one host never ends the run
             walk.reason = "error_" + type(exc).__name__
+        common.bump(kind_requests, kind, fetcher.requests - sent)
         ok = walk.reason == "ok"
         # RDR-KEEP: at apply the pages of a cut shop may stand like those of a shop that was read to its end.
         stands = ok or (walk.cut != "" and _keep_cut(client, walk, keep_mode, keep_totals))

@@ -438,8 +438,9 @@ def test_rdr_throttle_r02_retry_after_words(monkeypatch, tmp_path, caplog):
         assert n == 1, "r02 %s: %d throttle lines with the word expected, want 1" % (case, n)
         n = len(run.holding(" throttle host="))
         assert n == 1, "r02 %s: %d throttle lines, want 1" % (case, n)
-        leaked += sum(1 for m in run.msgs if "abc" in m or "Oct" in m)
-    assert leaked == 0, "r02: %d records hold header text" % leaked
+        # RDR-REFUSAL-NOTE's own line holds the header's words on purpose
+        leaked += sum(1 for m in run.msgs if " refusal host=" not in m and ("abc" in m or "Oct" in m))
+    assert leaked == 0, "r02: %d other records hold header text" % leaked
     run = _go(monkeypatch, tmp_path, caplog, _woo429_world, DRY)
     n = len(run.exact(_throttle_line(run.prefix, "W9", 429, "60", "feed")))
     assert n == 1, "r02 woo: %d throttle lines at=feed with the word expected, want 1" % n

@@ -750,7 +750,9 @@ def test_rdr_retry_r23_every_refusal_names_its_body(monkeypatch, tmp_path, caplo
         run = _go(monkeypatch, tmp_path, caplog, world, mode)
         lines = run.new_lines()[1:-1]
         assert lines == want, "r23 %s: not one line for each of the refusals (%d)" % (mode, len(lines))
-        assert not [m for m in run.msgs if said in m], "r23 %s: a line holds words of an answer" % mode
+        # RDR-REFUSAL-NOTE's own line holds the answer's first words on purpose
+        others = [m for m in run.msgs if said in m and " refusal host=" not in m]
+        assert not others, "r23 %s: %d other lines hold words of an answer" % (mode, len(others))
         after = _go(monkeypatch, tmp_path, caplog, _redirect_world, mode).new_lines()[1:-1]
         assert after == [_unwaited("S1", 60)], "r23 %s: a refusal after a redirect has no line of its own" % mode
 

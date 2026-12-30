@@ -305,7 +305,9 @@ def test_l10_no_address_and_no_text(monkeypatch, tmp_path, caplog):
     run = _night(monkeypatch, tmp_path, caplog, world)
     want = _end("W1", 503, "html", reason="throttled", moved=1, mark=1)
     assert _ends(run) == [want]
-    assert not [m for m in run.msgs if "zanvoria" in m]
+    # RDR-REFUSAL-NOTE's own line holds the answer's words on purpose
+    others = [m for m in run.msgs if " refusal host=" not in m]
+    assert not [m for m in others if "zanvoria" in m]
     assert "zanvoria" not in json.dumps(run.report)
     assert not [mark for mark in rty.MARKERS if mark in "%s %s" % (run.prefix, want)]
 
