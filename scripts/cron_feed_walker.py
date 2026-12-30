@@ -1082,10 +1082,11 @@ class HostWalk:
         self.neg_rules: Optional[NegRules] = None
         self.neg: Dict[str, int] = {}
         # RDR-PLAIN, set by _run only while its switch is not off (else plain_mode stays off and no hook of the unit
-        # runs): the mode, the host's counts and, in the dry mode, its samples: the kind, the id or -, the house
-        # field and the title.
+        # runs but _leave_plain_out, which is the filing step's): the mode, the host's counts, the type name of its
+        # first fault and, in the dry mode, its samples: the kind, the id or -, the house field and the title.
         self.plain_mode = common.MODE_OFF
         self.plain: Dict[str, int] = {}
+        self.plain_fault = ""
         self.plain_samples: List[Tuple[str, str, str, str]] = []
         # RDR-SMALL: the four row rules, all off until _run gives the run's modes.
         self.rules = feed_row_rules.RowRules(feed_row_rules.ALL_OFF)
@@ -1507,16 +1508,36 @@ def _listing_house(walk: HostWalk, brand: str, title: str, page: Any, kinds: Opt
     return walk.key_rule.house(walk.host, brand, title, page, fits)
 
 
+def _leave_plain_out(rule: Any, rows: List[Dict[str, Any]]) -> None:
+    """The stored products of the plain names' rule (RDR-PLAIN) leave the index of the filing rule: those to whose
+    stored brand and name that rule gives this very id. The store key writes "El An" and "Elan" alike, so by its key a
+    listing of the one could be filed under the other, or miss its own product because the key is no longer the key of
+    one. The rule names no title that has an id today, so a product made with such an id stays, whatever the id looks
+    like. A product that an older form of the rule named, and that the rule as it stands does not, stays too. Those
+    that leave stay counted, and they still say which houses there are. This hangs on the filing step alone, not on
+    the plain names' switch."""
+    from scripts import feed_plain_names
+
+    for row in rows:
+        if row["id"] not in rule._names or feed_plain_names.plain_id(row["brand"], row["name"])[0] != row["id"]:
+            continue
+        # a name of the words that ids of both rules hold is one perfume with one id: other listings have that id too
+        # and are held against this product, so it stays
+        if not feed_plain_names._IN_PHRASES.issuperset(row["id"].split("|")[2].split("-")):
+            rule._forget(row["id"])
+
+
 def _plain_id(walk: HostWalk, brand: str, title: str, sold_as: Any) -> Optional[str]:
     """RDR-PLAIN, switch not off: the id of a title that has none today, given in apply only; ``sold_as`` is the page's
-    options. A fault is counted and leaves today's result."""
+    options. A fault is counted and leaves today's result; the host's first one leaves its type name."""
     try:
         from scripts import feed_plain_names
 
         pid, kind, option = feed_plain_names.page_id(brand, title, sold_as)
         sample = (kind, pid or "-", _perf_title(brand), _perf_title(title + option))
-    except Exception:  # noqa: BLE001 - a new reading never ends a host
+    except Exception as exc:  # noqa: BLE001 - a new reading never ends a host
         common.bump(walk.plain, "error")
+        walk.plain_fault = walk.plain_fault or type(exc).__name__
         return None
     common.bump(walk.plain, kind)
     if walk.plain_mode == common.MODE_APPLY:
@@ -2633,6 +2654,7 @@ def _key_rule(client: Any) -> Any:
 
             rows, expected = _stored_products(client)
             rule = KeyJoin(rows, expected, split=split, join=join, by_hosts=title_house_hosts())
+            _leave_plain_out(rule, rows)  # no listing is filed by its key under one that leaves
         except Exception as exc:  # noqa: BLE001 - without the products the run files as before
             fault = type(exc).__name__
             continue
@@ -2759,19 +2781,27 @@ def _standing(client: Any, walk: HostWalk) -> Tuple[set, set]:
 def _askable(walk: HostWalk, sizes: set) -> set:
     """RDR-PLAIN, at apply: the sizes but those that the stored price step refuses for their name: too short for it
     (asked_core_short), as nearly every name of that rule, or with a second strength in it (asked_conc_ambiguous). A
-    cut night neither gains nor loses them. The step's own word rules are asked for the name in the id, where "le
-    parfum" and "eau fraiche" stand as one word. In every other mode the sizes come back as they are."""
+    cut night neither gains nor loses them. A size that is not of that rule (feed_plain_names.ours) is not asked: it
+    counts as without the switch. For the others, and for a name that ids of both rules have, the step's own word rules
+    are asked for the name in the id, where "le parfum" stands as one word. In every other mode the sizes come back as
+    they are."""
     if walk.plain_mode != common.MODE_APPLY:
         return sizes
     from app.services import price_service as ps
     from app.services import stored_price_fallback as spf
+    from scripts import feed_plain_names
 
     alias = set().union(*spf._alias_groups(ps))
 
     def told(size: str) -> bool:
-        name, strength = (size.split("|")[2:4] + ["", ""])[:2]
+        house, name, strength = (size.split("|")[1:4] + ["", "", ""])[:3]
         name = name.partition("~")[0].replace("-", " ")
-        name = name.replace("leparfum", " le parfum ").replace("eaufraiche", " eau fraiche ")
+        # A name of the words that ids of both rules hold does not tell which one made it, unless the house stands with
+        # a plus, as today's id alone writes it. Where nothing stands in front of a "~", there is no such name.
+        both = "+" not in house and name.strip() != "" and feed_plain_names._IN_PHRASES.issuperset(name.split())
+        if not both and not feed_plain_names.ours(house, size):
+            return True
+        name = name.replace("leparfum", " le parfum ")
         words = spf._core(ps, name, ()) - alias
         return spf._conc_labels(ps, name) <= {strength} and any(len(w) >= spf.SV0_MIN_FILTER_CHARS for w in words)
 
@@ -2880,8 +2910,8 @@ async def _run(args: argparse.Namespace, mode: str, client: Any) -> int:
                         "exclude_words=%d exclude_words_pinned=%d", PREFIX, perf_mode, len(perf_shops.hosts),
                         PERFUME_SHOPS_HOSTS, len(perf_shops.rules_off), PERFUME_SHOPS_RULES_OFF,
                         len(perf_shops.exclude), PERFUME_SHOPS_EXCLUDE_WORDS)
-    # RDR-PLAIN: the plain names' switch, read once per run; while it is off no hook of the unit runs and no line of
-    # it is logged. The run's totals: each field summed over the hosts.
+    # RDR-PLAIN: the plain names' switch, read once per run; while it is off no hook of the unit runs but
+    # _leave_plain_out and no line of it is logged. The run's totals: each field summed over the hosts.
     plain_mode = common.run_mode(PLAIN_NAMES_FLAG)
     plain_totals: Dict[str, int] = {}
     # RDR-NEG: the scent denial's switch, read once per run; while it is off, or its rules do not build (one WARNING
@@ -3056,12 +3086,15 @@ async def _run(args: argparse.Namespace, mode: str, client: Any) -> int:
             except Exception as exc:  # noqa: BLE001 - one host's neg counts never end the run
                 logger.warning("%s neg_skipped (%s)", PREFIX, type(exc).__name__)
         if plain_mode != common.MODE_OFF:
-            # RDR-PLAIN: the host's plain line, then (dry only) its samples in the order taken, then its counts into
-            # the run's totals; a fault is one WARNING with its type name and never ends the run.
+            # RDR-PLAIN: the host's plain line, then the type name of the run's first fault of the rule (one WARNING a
+            # run), then (dry only) the host's samples in the order taken, then its counts into the run's totals; a
+            # fault here is one WARNING with its type name and never ends the run.
             try:
                 values = [walk.plain.get(key, 0) for key in PLAIN_LOG_KEYS]
                 logger.info("%s plain host=%s named=%d no_house=%d tail=%d gender_lost=%d nameless=%d goods=%d "
                             "not_bottle=%d two_genders=%d option=%d refused=%d error=%d", PREFIX, walk.host, *values)
+                if walk.plain_fault and not plain_totals.get("error"):
+                    logger.warning("%s plain_fault host=%s (%s)", PREFIX, walk.host, walk.plain_fault)
                 for sample in walk.plain_samples:
                     logger.info("%s plain_sample host=%s kind=%s id=%s house=%s title=%s", PREFIX, walk.host,
                                 *sample)
